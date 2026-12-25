@@ -526,10 +526,7 @@ impl DriveClient {
             HashMap::with_capacity(nodes.len());
 
         for node in &nodes {
-            let (mut name, size_bytes, mime_type, verified) = decrypt_node_summary(&vault, node)?;
-            if !verified {
-                name.insert_str(0, "[UNVERIFIED] ");
-            }
+            let (name, size_bytes, mime_type) = list_entry(&vault, node);
             decoded.insert(node.id, (node.parent_id, name, size_bytes, mime_type));
         }
 
@@ -791,6 +788,20 @@ fn open_verified_file_metadata(
                 node.id
             ),
         }),
+    }
+}
+
+/// `(display_name, size_bytes, mime_type)` for `list_nodes`. Never fails, so that one bad entry
+/// cannot hide all the others; downloading an unreadable entry reports the actual error.
+fn list_entry(vault: &UnlockedVault, node: &NodeResponse) -> (String, u64, String) {
+    match decrypt_node_summary(vault, node) {
+        Ok((name, size, mime, true)) => (name, size, mime),
+        Ok((name, size, mime, false)) => (format!("[UNVERIFIED] {name}"), size, mime),
+        Err(_) => (
+            format!("[UNREADABLE] {}", node.id),
+            0,
+            "application/octet-stream".to_string(),
+        ),
     }
 }
 
@@ -1132,5 +1143,31 @@ mod tests {
         node.encrypted_meta_b64 =
             encode_b64(&authenticate_metadata(&generate_key(), &binding, &sealed));
         assert!(decrypt_node_summary(&vault, &node).is_err());
+    }
+
+    #[test]
+    fn damaged_entries_are_listed_as_unreadable() {
+        let pq_keypair = generate_pq_keypair();
+        let good = forged_node(&pq_keypair.public);
+        let vault = UnlockedVault {
+            master_key: generate_key(),
+            pq_keypair: Some(pq_keypair),
+        };
+        for (meta, version) in [
+            ("not base64!", 1),
+            ("", 1),
+            ("QVUwMQ==", 1), // "AU01" with no tag
+            ("UFEwMQ==", 1), // "PQ01" with no ciphertext
+            (good.encrypted_meta_b64.as_str(), 2),
+            (good.encrypted_meta_b64.as_str(), -1),
+        ] {
+            let bad = NodeResponse {
+                encrypted_meta_b64: meta.to_string(),
+                version,
+                ..good.clone()
+            };
+            let (name, size, _) = list_entry(&vault, &bad);
+            assert_eq!((name, size), (format!("[UNREADABLE] {}", bad.id), 0));
+        }
     }
 }

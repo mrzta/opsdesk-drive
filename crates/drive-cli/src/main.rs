@@ -468,13 +468,14 @@ fn cmd_ls(api: &DriveApiClient, password: &str) -> Result<()> {
 
     let mut decoded: HashMap<Uuid, (Option<Uuid>, &'static str, u64, String)> =
         HashMap::with_capacity(nodes.len());
-    let mut unverified = 0;
+    let (mut unverified, mut unreadable) = (0, 0);
 
     for node in &nodes {
-        let (kind_str, size_bytes, mut name, verified) = decrypt_node_summary(&vault, node)?;
-        if !verified {
-            unverified += 1;
-            name.insert_str(0, "[UNVERIFIED] ");
+        let (kind_str, size_bytes, name, state) = list_entry(&vault, node);
+        match state {
+            EntryState::Verified => {}
+            EntryState::Unverified => unverified += 1,
+            EntryState::Unreadable => unreadable += 1,
         }
         decoded.insert(node.id, (node.parent_id, kind_str, size_bytes, name));
     }
@@ -492,7 +493,38 @@ fn cmd_ls(api: &DriveApiClient, password: &str) -> Result<()> {
              or forged by the server; do not trust their names or contents"
         );
     }
+    if unreadable > 0 {
+        eprintln!(
+            "warning: {unreadable} node(s) marked [UNREADABLE] are damaged, altered on the server, \
+             or encrypted with different keys"
+        );
+    }
     Ok(())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EntryState {
+    Verified,
+    Unverified,
+    Unreadable,
+}
+
+/// `(kind, size_bytes, display_name, state)` for `ls`. Never fails, so that one bad entry cannot
+/// hide all the others.
+fn list_entry(
+    vault: &UnlockedVault,
+    node: &NodeResponse,
+) -> (&'static str, u64, String, EntryState) {
+    match decrypt_node_summary(vault, node) {
+        Ok((kind, size, name, true)) => (kind, size, name, EntryState::Verified),
+        Ok((kind, size, name, false)) => {
+            (kind, size, format!("[UNVERIFIED] {name}"), EntryState::Unverified)
+        }
+        Err(err) => {
+            let kind = if node.is_dir { "dir" } else { "file" };
+            (kind, 0, format!("[UNREADABLE] {err:#}"), EntryState::Unreadable)
+        }
+    }
 }
 
 /// Fields of `node` that its metadata tag must match.
@@ -1194,5 +1226,32 @@ mod tests {
         node.encrypted_meta_b64 =
             encode_b64(&authenticate_metadata(&generate_key(), &binding, &sealed));
         assert!(decrypt_node_summary(&vault, &node).is_err());
+    }
+
+    #[test]
+    fn damaged_entries_are_listed_as_unreadable() {
+        let pq_keypair = generate_pq_keypair();
+        let good = forged_node(&pq_keypair.public);
+        let vault = UnlockedVault {
+            master_key: generate_key(),
+            pq_keypair: Some(pq_keypair),
+        };
+        for (meta, version) in [
+            ("not base64!", 1),
+            ("", 1),
+            ("QVUwMQ==", 1), // "AU01" with no tag
+            ("UFEwMQ==", 1), // "PQ01" with no ciphertext
+            (good.encrypted_meta_b64.as_str(), 2),
+            (good.encrypted_meta_b64.as_str(), -1),
+        ] {
+            let bad = NodeResponse {
+                encrypted_meta_b64: meta.to_string(),
+                version,
+                ..good.clone()
+            };
+            let (kind, size, name, state) = list_entry(&vault, &bad);
+            assert_eq!((kind, size, state), ("file", 0, EntryState::Unreadable), "{name}");
+            assert!(name.starts_with("[UNREADABLE] "));
+        }
     }
 }

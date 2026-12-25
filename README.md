@@ -74,7 +74,8 @@ cargo run -p drive-cli -- backup-key --out ~/opsdesk-keystore-backup.json
 # Add --resume [--version N] [--session ID] for collision-free resumable uploads
 cargo run -p drive-cli -- upload /path/to/report.pdf
 
-# List non-deleted nodes with locally decrypted filenames & sizes
+# List non-deleted nodes with locally decrypted filenames & sizes. Entries that cannot be decrypted
+# are shown as [UNREADABLE] and do not affect the rest.
 cargo run -p drive-cli -- ls
 
 # Audit raw on-disk blobs to prove zero plaintext filename/magic-header leakage

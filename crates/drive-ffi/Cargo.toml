@@ -1,0 +1,32 @@
+[package]
+name = "drive-ffi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib", "lib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+
+[dependencies]
+base64.workspace = true
+blake3.workspace = true
+drive-core = { path = "../drive-core" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+uniffi = { version = "=0.32.2", features = ["cli"] }
+uuid.workspace = true
+zeroize.workspace = true
+
+[target.'cfg(target_os = "windows")'.dependencies]
+# Pure-Rust BLAKE3 avoids requiring MSVC ml64.exe during cross-checks, and native-tls uses
+# Windows built-in SChannel so `drive_ffi.dll` builds cleanly without CMake/NASM for aws-lc-sys.
+blake3 = { version = "1.8", features = ["pure"] }
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "native-tls", "json"] }
+
+[target.'cfg(not(target_os = "windows"))'.dependencies]
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "rustls", "json"] }

@@ -1,0 +1,971 @@
+use std::{
+    collections::{HashMap, HashSet},
+    fs::{self, File},
+    io::{BufReader, BufWriter, Read, Write},
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+use drive_core::{
+    decode_b64, decrypt_chunk, decrypt_metadata, decrypt_metadata_pq, decrypt_node_metadata,
+    decrypt_node_metadata_pq, decrypt_pq_secret_key, derive_kek, encode_b64, encrypt_chunk,
+    encrypt_metadata, encrypt_metadata_pq, encrypt_pq_secret_key, generate_key,
+    generate_pq_keypair, node_metadata_aad, read_chunk_into, unwrap_master_key, wrap_master_key,
+    EncryptedMasterKey, FileMetadata, NodeKind, NodeMetadata, PqKeyPair, PqPublicKey, SecretKey,
+    CHUNK_SIZE, PQ_CIPHER_SUITE, PQ_ENVELOPE_MAGIC, SALT_LEN,
+};
+use reqwest::{
+    blocking::{Client, RequestBuilder, Response},
+    header, StatusCode,
+};
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+use uuid::Uuid;
+use zeroize::Zeroizing;
+
+uniffi::setup_scaffolding!();
+
+const DEFAULT_KEYSTORE_ID: &str = "default";
+const DEFAULT_FILE_VERSION: u64 = 1;
+
+/// Errors exposed across the UniFFI boundary to Windows (C#), Android (Kotlin), and other hosts.
+#[derive(Debug, Error, uniffi::Error)]
+pub enum DriveError {
+    #[error("invalid argument: {message}")]
+    InvalidArgument { message: String },
+
+    #[error("crypto error: {message}")]
+    Crypto { message: String },
+
+    #[error("network error: {message}")]
+    Network { message: String },
+
+    #[error("unauthorized: {message}")]
+    Unauthorized { message: String },
+
+    #[error("not found: {message}")]
+    NotFound { message: String },
+
+    #[error("keystore already exists on server (pass force=true to overwrite)")]
+    KeystoreAlreadyExists,
+
+    #[error("server returned HTTP {status}: {message}")]
+    Server { status: u16, message: String },
+
+    #[error("I/O error: {message}")]
+    Io { message: String },
+
+    #[error("integrity verification failed: {message}")]
+    Integrity { message: String },
+}
+
+impl From<drive_core::CoreError> for DriveError {
+    fn from(err: drive_core::CoreError) -> Self {
+        Self::Crypto {
+            message: err.to_string(),
+        }
+    }
+}
+
+impl From<reqwest::Error> for DriveError {
+    fn from(err: reqwest::Error) -> Self {
+        Self::Network {
+            message: err.to_string(),
+        }
+    }
+}
+
+impl From<std::io::Error> for DriveError {
+    fn from(err: std::io::Error) -> Self {
+        Self::Io {
+            message: err.to_string(),
+        }
+    }
+}
+
+/// Summary returned after uploading an encrypted file.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct UploadResult {
+    pub node_id: String,
+    pub version: u64,
+    pub chunk_count: u32,
+    pub resumed_skipped_chunks: u32,
+    pub size_bytes: u64,
+    pub blake3_hash: String,
+}
+
+/// Decrypted node metadata summary returned by [`DriveClient::list_nodes`].
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct NodeSummary {
+    pub node_id: String,
+    pub parent_id: Option<String>,
+    pub is_dir: bool,
+    pub name: String,
+    pub path: String,
+    pub size_bytes: u64,
+    pub mime_type: String,
+    pub version: u64,
+    pub updated_at: i64,
+}
+
+/// Single delta sync event returned by [`DriveClient::list_changes`].
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct MobileSyncEvent {
+    pub seq_id: i64,
+    pub node_id: String,
+    pub action: String,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct KeyStoreDto {
+    cipher_suite: String,
+    salt_b64: String,
+    wrapped_master_key_b64: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pq_public_key_b64: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    wrapped_pq_secret_key_b64: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct ChunkRefDto {
+    chunk_index: i32,
+    blob_id: Uuid,
+    size_bytes: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct CommitNodeRequest {
+    id: Uuid,
+    #[serde(default)]
+    parent_id: Option<Uuid>,
+    #[serde(default)]
+    is_dir: bool,
+    encrypted_meta_b64: String,
+    version: i64,
+    #[serde(default)]
+    chunks: Vec<ChunkRefDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct NodeResponse {
+    id: Uuid,
+    parent_id: Option<Uuid>,
+    is_dir: bool,
+    encrypted_meta_b64: String,
+    version: i64,
+    chunks: Vec<ChunkRefDto>,
+    updated_at: i64,
+    #[allow(dead_code)]
+    deleted_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct SyncEventDto {
+    seq_id: i64,
+    node_id: Uuid,
+    action: String,
+    created_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct ChangesResponse {
+    events: Vec<SyncEventDto>,
+    #[allow(dead_code)]
+    latest_seq: i64,
+}
+
+#[derive(Debug, Deserialize)]
+struct ErrorEnvelope {
+    error: String,
+}
+
+struct UnlockedVault {
+    master_key: SecretKey,
+    pq_keypair: Option<PqKeyPair>,
+}
+
+/// Thread-safe UniFFI zero-knowledge drive client handling all file I/O, 1 MiB bounded-buffer
+/// streaming, post-quantum hybrid (`ML-KEM-1024 + X25519 + SHA3-256 + AES-256-GCM`) crypto, AAD
+/// binding, collision-free `v2` resumable uploads, and HTTP transport inside Rust.
+#[derive(uniffi::Object)]
+pub struct DriveClient {
+    base_url: String,
+    api_token: Option<String>,
+    password: Zeroizing<String>,
+    http: Client,
+}
+
+#[uniffi::export]
+impl DriveClient {
+    /// Create a new [`DriveClient`] configured for `server_url`, optional Bearer `api_token`, and
+    /// vault `password`.
+    #[uniffi::constructor]
+    pub fn new(
+        server_url: String,
+        api_token: Option<String>,
+        password: String,
+    ) -> Result<Arc<Self>, DriveError> {
+        let trimmed = server_url.trim().trim_end_matches('/').to_string();
+        if trimmed.is_empty()
+            || (!trimmed.starts_with("http://") && !trimmed.starts_with("https://"))
+        {
+            return Err(DriveError::InvalidArgument {
+                message: "server_url must start with http:// or https://".to_string(),
+            });
+        }
+        if password.is_empty() {
+            return Err(DriveError::InvalidArgument {
+                message: "password must not be empty".to_string(),
+            });
+        }
+
+        let http = Client::builder().build()?;
+        Ok(Arc::new(Self {
+            base_url: trimmed,
+            api_token: api_token.filter(|t| !t.is_empty()),
+            password: Zeroizing::new(password),
+            http,
+        }))
+    }
+
+    /// Return the default post-quantum cipher suite identifier used by this client.
+    pub fn cipher_suite(&self) -> String {
+        PQ_CIPHER_SUITE.to_string()
+    }
+
+    /// Generate a random 256-bit `master_key` + hybrid PQ keypair (`ML-KEM-1024 + X25519`), wrap
+    /// with an Argon2id-derived KEK, and upload to `PUT /api/v1/keystore/default`.
+    ///
+    /// Fails with [`DriveError::KeystoreAlreadyExists`] if a keystore already exists and `force`
+    /// is `false`.
+    pub fn init_keystore(&self, force: bool) -> Result<(), DriveError> {
+        if !force && self.get_keystore_raw()?.is_some() {
+            return Err(DriveError::KeystoreAlreadyExists);
+        }
+
+        let master_key = generate_key();
+        let wrapped = wrap_master_key(self.password.as_str(), &master_key)?;
+        let kek = derive_kek(self.password.as_str(), &wrapped.salt)?;
+
+        let pq_kp = generate_pq_keypair();
+        let wrapped_pq_secret = encrypt_pq_secret_key(&pq_kp.secret, &kek)?;
+
+        let dto = KeyStoreDto {
+            cipher_suite: PQ_CIPHER_SUITE.to_string(),
+            salt_b64: encode_b64(&wrapped.salt),
+            wrapped_master_key_b64: encode_b64(&wrapped.wrapped_key),
+            pq_public_key_b64: Some(encode_b64(&pq_kp.public.to_bytes())),
+            wrapped_pq_secret_key_b64: Some(encode_b64(&wrapped_pq_secret)),
+        };
+
+        let url = format!("{}/api/v1/keystore/{DEFAULT_KEYSTORE_ID}", self.base_url);
+        let resp = self.with_auth(self.http.put(&url)).json(&dto).send()?;
+        check_response(resp)?;
+        Ok(())
+    }
+
+    /// Stream-encrypt `local_path` in 1 MiB bounded-memory chunks with AES-256-GCM + AAD, upload
+    /// encrypted blobs (skipping existing chunks via `HEAD` when `resume` is `true` using
+    /// collision-free `v2` deterministic IDs), seal metadata with hybrid PQ encryption, and commit
+    /// the node.
+    pub fn upload_file(
+        &self,
+        local_path: String,
+        file_name: String,
+        mime_type: String,
+        parent_id: Option<String>,
+        resume: bool,
+    ) -> Result<UploadResult, DriveError> {
+        if file_name.trim().is_empty() {
+            return Err(DriveError::InvalidArgument {
+                message: "file_name must not be empty".to_string(),
+            });
+        }
+        let parsed_parent = match parent_id {
+            Some(pid) if !pid.trim().is_empty() => Some(parse_uuid(&pid, "parent_id")?),
+            _ => None,
+        };
+
+        let path = Path::new(&local_path);
+        let effective_mime = if mime_type.trim().is_empty() {
+            guess_mime_type(path).to_string()
+        } else {
+            mime_type
+        };
+
+        let vault = self.fetch_and_unlock_vault()?;
+        let version = DEFAULT_FILE_VERSION;
+
+        let (node_id, file_key, resume_digest) = if resume {
+            let (digest, _) = hash_file_bounded(path)?;
+            let (nid, fkey) = derive_resume_plan(&vault.master_key, &digest, version, None);
+            (nid, fkey, Some(digest))
+        } else {
+            (Uuid::new_v4(), generate_key(), None)
+        };
+
+        let file = File::open(path)?;
+        let mut reader = BufReader::new(file);
+        let mut chunk_buf = Zeroizing::new(vec![0u8; CHUNK_SIZE]);
+        let mut hasher = blake3::Hasher::new();
+        let mut chunks = Vec::new();
+        let mut chunk_index: u32 = 0;
+        let mut total_plaintext_bytes: u64 = 0;
+        let mut skipped_chunks: u32 = 0;
+
+        loop {
+            let filled = read_chunk_into(&mut reader, chunk_buf.as_mut_slice())?;
+            if filled == 0 {
+                break;
+            }
+
+            let plaintext = &chunk_buf[..filled];
+            hasher.update(plaintext);
+            total_plaintext_bytes += filled as u64;
+
+            let blob_id = match resume_digest.as_ref() {
+                Some(digest) => {
+                    derive_resume_blob_id(&file_key, node_id, version, chunk_index, digest)
+                }
+                None => Uuid::new_v4(),
+            };
+
+            let size_bytes = if resume
+                && let Some(existing_len) = self.head_blob(blob_id)?
+            {
+                skipped_chunks += 1;
+                i64::try_from(existing_len).map_err(|_| DriveError::Integrity {
+                    message: "existing blob size overflow".to_string(),
+                })?
+            } else {
+                let encrypted = encrypt_chunk(&file_key, node_id, chunk_index, version, plaintext)?;
+                let enc_len = i64::try_from(encrypted.len()).map_err(|_| DriveError::Integrity {
+                    message: "chunk size overflow".to_string(),
+                })?;
+                self.put_blob(blob_id, encrypted)?;
+                enc_len
+            };
+
+            let idx_i32 = i32::try_from(chunk_index).map_err(|_| DriveError::Integrity {
+                message: "chunk index overflow".to_string(),
+            })?;
+            chunks.push(ChunkRefDto {
+                chunk_index: idx_i32,
+                blob_id,
+                size_bytes,
+            });
+
+            chunk_index = chunk_index
+                .checked_add(1)
+                .ok_or_else(|| DriveError::Integrity {
+                    message: "chunk count exceeded u32::MAX".to_string(),
+                })?;
+        }
+
+        let blake3_hash = hasher.finalize().to_hex().to_string();
+        let metadata = FileMetadata {
+            name: file_name,
+            size_bytes: total_plaintext_bytes,
+            mime_type: effective_mime,
+            file_key,
+            blake3_hash: blake3_hash.clone(),
+        };
+
+        let aad = node_metadata_aad(node_id, version, NodeKind::File.as_u8());
+        let encrypted_meta = match &vault.pq_keypair {
+            Some(kp) => encrypt_metadata_pq(&kp.public, &metadata, &aad)?,
+            None => encrypt_metadata(&vault.master_key, &metadata, &aad)?,
+        };
+
+        let req = CommitNodeRequest {
+            id: node_id,
+            parent_id: parsed_parent,
+            is_dir: false,
+            encrypted_meta_b64: encode_b64(&encrypted_meta),
+            version: i64::try_from(version).map_err(|_| DriveError::Integrity {
+                message: "version overflow".to_string(),
+            })?,
+            chunks,
+        };
+
+        let url = format!("{}/api/v1/nodes", self.base_url);
+        let resp = self.with_auth(self.http.post(&url)).json(&req).send()?;
+        let stored: NodeResponse = check_response(resp)?.json()?;
+
+        Ok(UploadResult {
+            node_id: stored.id.to_string(),
+            version,
+            chunk_count: u32::try_from(stored.chunks.len()).unwrap_or(u32::MAX),
+            resumed_skipped_chunks: skipped_chunks,
+            size_bytes: total_plaintext_bytes,
+            blake3_hash,
+        })
+    }
+
+    /// Fetch node metadata + chunks, decrypt with AAD verification, stream plaintext into
+    /// `<dest_path>.tmp`, verify full BLAKE3 hash and byte count, and atomically rename to
+    /// `dest_path`. Cleans up `<dest_path>.tmp` on any failure.
+    pub fn download_file(&self, node_id: String, dest_path: String) -> Result<(), DriveError> {
+        let parsed_id = parse_uuid(&node_id, "node_id")?;
+        let vault = self.fetch_and_unlock_vault()?;
+
+        let url = format!("{}/api/v1/nodes/{parsed_id}", self.base_url);
+        let resp = self.with_auth(self.http.get(&url)).send()?;
+        let mut node: NodeResponse = check_response(resp)?.json()?;
+
+        if node.is_dir {
+            return Err(DriveError::InvalidArgument {
+                message: format!("node {parsed_id} is a directory, not a file"),
+            });
+        }
+
+        let version = u64::try_from(node.version).map_err(|_| DriveError::Integrity {
+            message: "negative node version from server".to_string(),
+        })?;
+        let raw_meta = decode_b64(&node.encrypted_meta_b64)?;
+        let metadata = decrypt_node_file_metadata(&vault, node.id, version, &raw_meta)?;
+
+        node.chunks.sort_by_key(|c| c.chunk_index);
+
+        let dest = Path::new(&dest_path);
+        if let Some(parent) = dest.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            fs::create_dir_all(parent)?;
+        }
+
+        let tmp_path = temp_output_path(dest);
+        let download_res: Result<(), DriveError> = (|| {
+            let tmp_file = File::create(&tmp_path)?;
+            let mut writer = BufWriter::new(tmp_file);
+            let mut hasher = blake3::Hasher::new();
+            let mut total_written: u64 = 0;
+
+            for (expected_idx, chunk) in node.chunks.iter().enumerate() {
+                let chunk_index =
+                    u32::try_from(chunk.chunk_index).map_err(|_| DriveError::Integrity {
+                        message: "negative chunk_index from server".to_string(),
+                    })?;
+                if chunk_index as usize != expected_idx {
+                    return Err(DriveError::Integrity {
+                        message: format!(
+                            "non-contiguous chunk index: expected {expected_idx}, got {chunk_index}"
+                        ),
+                    });
+                }
+
+                let encrypted = self.get_blob(chunk.blob_id)?;
+                let plaintext = Zeroizing::new(decrypt_chunk(
+                    &metadata.file_key,
+                    node.id,
+                    chunk_index,
+                    version,
+                    &encrypted,
+                )?);
+                hasher.update(&plaintext);
+                writer.write_all(&plaintext)?;
+                total_written += plaintext.len() as u64;
+            }
+
+            writer.flush()?;
+            writer.get_ref().sync_data()?;
+            drop(writer);
+
+            if total_written != metadata.size_bytes {
+                return Err(DriveError::Integrity {
+                    message: format!(
+                        "size mismatch: expected {} bytes, got {total_written}",
+                        metadata.size_bytes
+                    ),
+                });
+            }
+
+            let actual_blake3 = hasher.finalize().to_hex().to_string();
+            if actual_blake3 != metadata.blake3_hash {
+                return Err(DriveError::Integrity {
+                    message: format!(
+                        "BLAKE3 hash mismatch: expected {}, got {actual_blake3}",
+                        metadata.blake3_hash
+                    ),
+                });
+            }
+
+            // On Windows `fs::rename` fails if destination exists; remove existing destination
+            // right before rename when replacing an existing file.
+            #[cfg(windows)]
+            if dest.exists() {
+                let _ = fs::remove_file(dest);
+            }
+            fs::rename(&tmp_path, dest)?;
+            Ok(())
+        })();
+
+        if download_res.is_err() {
+            let _ = fs::remove_file(&tmp_path);
+        }
+
+        download_res
+    }
+
+    /// Fetch all non-deleted nodes from `GET /api/v1/nodes` and decrypt their metadata locally.
+    pub fn list_nodes(&self) -> Result<Vec<NodeSummary>, DriveError> {
+        let vault = self.fetch_and_unlock_vault()?;
+        let url = format!("{}/api/v1/nodes", self.base_url);
+        let resp = self.with_auth(self.http.get(&url)).send()?;
+        let nodes: Vec<NodeResponse> = check_response(resp)?.json()?;
+
+        let mut decoded: HashMap<Uuid, (Option<Uuid>, String, u64, String)> =
+            HashMap::with_capacity(nodes.len());
+
+        for node in &nodes {
+            let (name, size_bytes, mime_type) = decrypt_node_summary(&vault, node)?;
+            decoded.insert(node.id, (node.parent_id, name, size_bytes, mime_type));
+        }
+
+        let mut summaries = Vec::with_capacity(nodes.len());
+        for node in nodes {
+            let (_, name, size_bytes, mime_type) = &decoded[&node.id];
+            let path = resolve_display_path(&decoded, node.id);
+            summaries.push(NodeSummary {
+                node_id: node.id.to_string(),
+                parent_id: node.parent_id.map(|id| id.to_string()),
+                is_dir: node.is_dir,
+                name: name.clone(),
+                path,
+                size_bytes: *size_bytes,
+                mime_type: mime_type.clone(),
+                version: u64::try_from(node.version).unwrap_or(1),
+                updated_at: node.updated_at,
+            });
+        }
+
+        Ok(summaries)
+    }
+
+    /// Fetch delta sync events strictly after `since_seq` from `GET /api/v1/sync/changes`.
+    pub fn list_changes(
+        &self,
+        since_seq: i64,
+        limit: u32,
+    ) -> Result<Vec<MobileSyncEvent>, DriveError> {
+        let mut url = format!("{}/api/v1/sync/changes?since={since_seq}", self.base_url);
+        if limit > 0 {
+            url.push_str(&format!("&limit={limit}"));
+        }
+        let resp = self.with_auth(self.http.get(&url)).send()?;
+        let changes: ChangesResponse = check_response(resp)?.json()?;
+
+        Ok(changes
+            .events
+            .into_iter()
+            .map(|ev| MobileSyncEvent {
+                seq_id: ev.seq_id,
+                node_id: ev.node_id.to_string(),
+                action: ev.action,
+                created_at: ev.created_at,
+            })
+            .collect())
+    }
+
+    /// Soft-delete a node via `DELETE /api/v1/nodes/{node_id}`.
+    pub fn delete_node(&self, node_id: String) -> Result<(), DriveError> {
+        let parsed_id = parse_uuid(&node_id, "node_id")?;
+        let url = format!("{}/api/v1/nodes/{parsed_id}", self.base_url);
+        let resp = self.with_auth(self.http.delete(&url)).send()?;
+        check_response(resp)?;
+        Ok(())
+    }
+}
+
+impl DriveClient {
+    fn with_auth(&self, builder: RequestBuilder) -> RequestBuilder {
+        match self.api_token.as_deref() {
+            Some(token) => builder.bearer_auth(token),
+            None => builder,
+        }
+    }
+
+    fn get_keystore_raw(&self) -> Result<Option<KeyStoreDto>, DriveError> {
+        let url = format!("{}/api/v1/keystore/{DEFAULT_KEYSTORE_ID}", self.base_url);
+        let resp = self.with_auth(self.http.get(&url)).send()?;
+        if resp.status() == StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        Ok(Some(check_response(resp)?.json()?))
+    }
+
+    fn head_blob(&self, blob_id: Uuid) -> Result<Option<u64>, DriveError> {
+        let url = format!("{}/api/v1/blobs/{blob_id}", self.base_url);
+        let resp = self.with_auth(self.http.head(&url)).send()?;
+        if resp.status() == StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        let resp = check_response(resp)?;
+        let len = resp
+            .headers()
+            .get(header::CONTENT_LENGTH)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.parse::<u64>().ok())
+            .unwrap_or(0);
+        Ok(Some(len))
+    }
+
+    fn put_blob(&self, blob_id: Uuid, ciphertext: Vec<u8>) -> Result<(), DriveError> {
+        let url = format!("{}/api/v1/blobs/{blob_id}", self.base_url);
+        let resp = self
+            .with_auth(self.http.put(&url))
+            .header(header::CONTENT_TYPE, "application/octet-stream")
+            .body(ciphertext)
+            .send()?;
+        check_response(resp)?;
+        Ok(())
+    }
+
+    fn get_blob(&self, blob_id: Uuid) -> Result<Vec<u8>, DriveError> {
+        let url = format!("{}/api/v1/blobs/{blob_id}", self.base_url);
+        let resp = self.with_auth(self.http.get(&url)).send()?;
+        Ok(check_response(resp)?.bytes()?.to_vec())
+    }
+
+    fn fetch_and_unlock_vault(&self) -> Result<UnlockedVault, DriveError> {
+        let record = self
+            .get_keystore_raw()?
+            .ok_or_else(|| DriveError::NotFound {
+                message: "keystore not initialized on server; call init_keystore first".to_string(),
+            })?;
+
+        let salt_vec = decode_b64(&record.salt_b64)?;
+        let salt: [u8; SALT_LEN] = salt_vec.try_into().map_err(|_| DriveError::Integrity {
+            message: format!("keystore salt must be {SALT_LEN} bytes"),
+        })?;
+        let wrapped_key = decode_b64(&record.wrapped_master_key_b64)?;
+
+        let encrypted_mk = EncryptedMasterKey { salt, wrapped_key };
+        let master_key = unwrap_master_key(self.password.as_str(), &encrypted_mk)?;
+
+        let pq_keypair = match (
+            record.pq_public_key_b64.as_deref(),
+            record.wrapped_pq_secret_key_b64.as_deref(),
+        ) {
+            (Some(pk_b64), Some(sk_b64)) => {
+                let kek = derive_kek(self.password.as_str(), &salt)?;
+                let pk_bytes = decode_b64(pk_b64)?;
+                let sk_bytes = decode_b64(sk_b64)?;
+                let public = PqPublicKey::from_bytes(&pk_bytes)?;
+                let secret = decrypt_pq_secret_key(&sk_bytes, &kek)?;
+                if secret.public_key() != public {
+                    return Err(DriveError::Integrity {
+                        message: "server pq_public_key does not match decrypted PQ secret key"
+                            .to_string(),
+                    });
+                }
+                Some(PqKeyPair { public, secret })
+            }
+            _ => None,
+        };
+
+        Ok(UnlockedVault {
+            master_key,
+            pq_keypair,
+        })
+    }
+}
+
+fn decrypt_node_file_metadata(
+    vault: &UnlockedVault,
+    node_id: Uuid,
+    version: u64,
+    raw_meta: &[u8],
+) -> Result<FileMetadata, DriveError> {
+    let aad = node_metadata_aad(node_id, version, NodeKind::File.as_u8());
+    if raw_meta.starts_with(PQ_ENVELOPE_MAGIC) {
+        let kp = vault
+            .pq_keypair
+            .as_ref()
+            .ok_or_else(|| DriveError::Integrity {
+                message: "node metadata is PQ-sealed, but keystore has no PQ secret key"
+                    .to_string(),
+            })?;
+        Ok(decrypt_metadata_pq(&kp.secret, raw_meta, &aad)?)
+    } else {
+        Ok(decrypt_metadata(&vault.master_key, raw_meta, &aad)?)
+    }
+}
+
+fn decrypt_node_summary(
+    vault: &UnlockedVault,
+    node: &NodeResponse,
+) -> Result<(String, u64, String), DriveError> {
+    let version = u64::try_from(node.version).map_err(|_| DriveError::Integrity {
+        message: "negative node version from server".to_string(),
+    })?;
+    let raw_meta = decode_b64(&node.encrypted_meta_b64)?;
+    let kind = if node.is_dir {
+        NodeKind::Directory
+    } else {
+        NodeKind::File
+    };
+
+    if !node.is_dir
+        && let Ok(file_meta) = decrypt_node_file_metadata(vault, node.id, version, &raw_meta)
+    {
+        return Ok((file_meta.name, file_meta.size_bytes, file_meta.mime_type));
+    }
+
+    let node_meta: NodeMetadata = if raw_meta.starts_with(PQ_ENVELOPE_MAGIC) {
+        let kp = vault
+            .pq_keypair
+            .as_ref()
+            .ok_or_else(|| DriveError::Integrity {
+                message: "node metadata is PQ-sealed, but keystore has no PQ secret key"
+                    .to_string(),
+            })?;
+        decrypt_node_metadata_pq(&kp.secret, node.id, version, kind, &raw_meta)?
+    } else {
+        decrypt_node_metadata(&vault.master_key, node.id, version, kind, &raw_meta)?
+    };
+
+    match node_meta {
+        NodeMetadata::File(f) => Ok((f.name, f.size_bytes, f.mime_type)),
+        NodeMetadata::Directory(d) => Ok((d.name, 0, "inode/directory".to_string())),
+    }
+}
+
+fn resolve_display_path(
+    decoded: &HashMap<Uuid, (Option<Uuid>, String, u64, String)>,
+    node_id: Uuid,
+) -> String {
+    let mut parts = Vec::new();
+    let mut visited = HashSet::new();
+    let mut current = Some(node_id);
+
+    while let Some(id) = current {
+        if !visited.insert(id) {
+            break;
+        }
+        let Some((parent_id, name, _, _)) = decoded.get(&id) else {
+            break;
+        };
+        parts.push(name.as_str());
+        current = *parent_id;
+    }
+
+    parts.reverse();
+    format!("/{}", parts.join("/"))
+}
+
+fn hash_file_bounded(path: &Path) -> Result<([u8; 32], u64), DriveError> {
+    let file = File::open(path)?;
+    hash_reader_bounded(BufReader::new(file))
+}
+
+fn hash_reader_bounded<R: Read>(mut reader: R) -> Result<([u8; 32], u64), DriveError> {
+    let mut buf = Zeroizing::new(vec![0u8; CHUNK_SIZE]);
+    let mut hasher = blake3::Hasher::new();
+    let mut total: u64 = 0;
+
+    loop {
+        let filled = read_chunk_into(&mut reader, buf.as_mut_slice())?;
+        if filled == 0 {
+            break;
+        }
+        hasher.update(&buf[..filled]);
+        total += filled as u64;
+    }
+
+    Ok((*hasher.finalize().as_bytes(), total))
+}
+
+/// Collision-free `v2` deterministic resume plan (matches `drive-cli`).
+fn derive_resume_plan(
+    master_key: &SecretKey,
+    file_blake3: &[u8; 32],
+    version: u64,
+    session: Option<&str>,
+) -> (Uuid, SecretKey) {
+    let session_bytes = session.unwrap_or("").as_bytes();
+
+    let mut node_input = Vec::with_capacity(16 + 32 + 8 + 4 + session_bytes.len());
+    node_input.extend_from_slice(b"opsdesk-r-nodev2");
+    node_input.extend_from_slice(file_blake3);
+    node_input.extend_from_slice(&version.to_be_bytes());
+    node_input.extend_from_slice(&(session_bytes.len() as u32).to_be_bytes());
+    node_input.extend_from_slice(session_bytes);
+    let node_hash = blake3::keyed_hash(master_key.as_bytes(), &node_input);
+    let node_id = uuid_from_hash(node_hash.as_bytes());
+
+    let mut key_input = Vec::with_capacity(16 + 32 + 8 + 4 + session_bytes.len());
+    key_input.extend_from_slice(b"opsdesk-r-fkeyv2");
+    key_input.extend_from_slice(file_blake3);
+    key_input.extend_from_slice(&version.to_be_bytes());
+    key_input.extend_from_slice(&(session_bytes.len() as u32).to_be_bytes());
+    key_input.extend_from_slice(session_bytes);
+    let key_hash = blake3::keyed_hash(master_key.as_bytes(), &key_input);
+    let file_key = SecretKey::from_bytes(*key_hash.as_bytes());
+
+    (node_id, file_key)
+}
+
+/// Collision-free `v2` deterministic chunk `blob_id` (matches `drive-cli`).
+fn derive_resume_blob_id(
+    file_key: &SecretKey,
+    node_id: Uuid,
+    version: u64,
+    chunk_index: u32,
+    file_blake3: &[u8; 32],
+) -> Uuid {
+    let mut input = Vec::with_capacity(16 + 16 + 8 + 4 + 32);
+    input.extend_from_slice(b"opsdesk-r-blobv2");
+    input.extend_from_slice(node_id.as_bytes());
+    input.extend_from_slice(&version.to_be_bytes());
+    input.extend_from_slice(&chunk_index.to_be_bytes());
+    input.extend_from_slice(file_blake3);
+    let hash = blake3::keyed_hash(file_key.as_bytes(), &input);
+    uuid_from_hash(hash.as_bytes())
+}
+
+fn uuid_from_hash(bytes: &[u8; 32]) -> Uuid {
+    let mut raw = [0u8; 16];
+    raw.copy_from_slice(&bytes[..16]);
+    raw[6] = (raw[6] & 0x0f) | 0x40;
+    raw[8] = (raw[8] & 0x3f) | 0x80;
+    Uuid::from_bytes(raw)
+}
+
+fn parse_uuid(value: &str, field: &str) -> Result<Uuid, DriveError> {
+    Uuid::parse_str(value.trim()).map_err(|_| DriveError::InvalidArgument {
+        message: format!("invalid UUID for {field}: '{value}'"),
+    })
+}
+
+fn temp_output_path(out: &Path) -> PathBuf {
+    let mut os = out.as_os_str().to_os_string();
+    os.push(".tmp");
+    PathBuf::from(os)
+}
+
+fn check_response(resp: Response) -> Result<Response, DriveError> {
+    let status = resp.status();
+    if status.is_success() {
+        return Ok(resp);
+    }
+    let raw = resp.text().unwrap_or_default();
+    Err(map_http_error(status, &raw))
+}
+
+fn map_http_error(status: StatusCode, raw_body: &str) -> DriveError {
+    let message = serde_json::from_str::<ErrorEnvelope>(raw_body)
+        .map(|env| env.error)
+        .unwrap_or_else(|_| {
+            let trimmed = raw_body.trim();
+            if trimmed.is_empty() {
+                status
+                    .canonical_reason()
+                    .unwrap_or("unknown error")
+                    .to_string()
+            } else {
+                trimmed.to_string()
+            }
+        });
+
+    match status {
+        StatusCode::UNAUTHORIZED => DriveError::Unauthorized { message },
+        StatusCode::NOT_FOUND => DriveError::NotFound { message },
+        StatusCode::BAD_REQUEST => DriveError::InvalidArgument { message },
+        s => DriveError::Server {
+            status: s.as_u16(),
+            message,
+        },
+    }
+}
+
+fn guess_mime_type(path: &Path) -> &'static str {
+    match path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("txt" | "md" | "rs" | "toml" | "sql") => "text/plain",
+        Some("json") => "application/json",
+        Some("pdf") => "application/pdf",
+        Some("png") => "image/png",
+        Some("jpg" | "jpeg") => "image/jpeg",
+        Some("webp") => "image/webp",
+        Some("mp4") => "video/mp4",
+        Some("zip") => "application/zip",
+        _ => "application/octet-stream",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validates_client_config_and_reports_pq_suite() {
+        assert!(matches!(
+            DriveClient::new("ftp://invalid".into(), None, "pw".into()),
+            Err(DriveError::InvalidArgument { .. })
+        ));
+        assert!(matches!(
+            DriveClient::new("https://drive.local".into(), None, "".into()),
+            Err(DriveError::InvalidArgument { .. })
+        ));
+
+        let client = DriveClient::new(
+            "https://drive.local/".into(),
+            Some("tok".into()),
+            "strong-pw".into(),
+        )
+        .unwrap();
+        assert_eq!(client.base_url, "https://drive.local");
+        assert_eq!(client.cipher_suite(), PQ_CIPHER_SUITE);
+    }
+
+    #[test]
+    fn v2_resume_ids_are_deterministic_and_version_isolated() {
+        let mk = generate_key();
+        let d1 = *blake3::hash(b"payload-v1").as_bytes();
+        let d2 = *blake3::hash(b"payload-v2").as_bytes();
+
+        let (n1, k1) = derive_resume_plan(&mk, &d1, 1, None);
+        let (n1_again, k1_again) = derive_resume_plan(&mk, &d1, 1, None);
+        assert_eq!(n1, n1_again);
+        assert_eq!(k1, k1_again);
+        assert_eq!(
+            derive_resume_blob_id(&k1, n1, 1, 0, &d1),
+            derive_resume_blob_id(&k1_again, n1_again, 1, 0, &d1)
+        );
+
+        let (n_ver2, k_ver2) = derive_resume_plan(&mk, &d1, 2, None);
+        assert_ne!(
+            derive_resume_blob_id(&k1, n1, 1, 0, &d1),
+            derive_resume_blob_id(&k_ver2, n_ver2, 2, 0, &d1)
+        );
+
+        let (n_mod, k_mod) = derive_resume_plan(&mk, &d2, 1, None);
+        assert_ne!(
+            derive_resume_blob_id(&k1, n1, 1, 0, &d1),
+            derive_resume_blob_id(&k_mod, n_mod, 1, 0, &d2)
+        );
+    }
+
+    #[test]
+    fn maps_http_errors_to_typed_drive_error() {
+        assert!(matches!(
+            map_http_error(StatusCode::UNAUTHORIZED, r#"{"error":"bad token"}"#),
+            DriveError::Unauthorized { ref message } if message == "bad token"
+        ));
+        assert!(matches!(
+            map_http_error(StatusCode::NOT_FOUND, r#"{"error":"missing"}"#),
+            DriveError::NotFound { ref message } if message == "missing"
+        ));
+        assert!(matches!(
+            map_http_error(StatusCode::INTERNAL_SERVER_ERROR, "boom"),
+            DriveError::Server { status: 500, ref message } if message == "boom"
+        ));
+    }
+}

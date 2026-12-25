@@ -1,0 +1,5 @@
+[bindings.csharp]
+namespace = "OpsDesk.Drive.Ffi"
+
+[bindings.kotlin]
+package_name = "com.opsdesk.drive.ffi"

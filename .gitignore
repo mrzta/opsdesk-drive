@@ -4,3 +4,7 @@
 *.db-shm
 /data
 .env
+windows/**/bin/
+windows/**/obj/
+windows/**/Native/
+windows/.vs/

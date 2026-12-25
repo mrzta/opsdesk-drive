@@ -35,6 +35,10 @@ pub struct Config {
     pub max_blob_bytes: u64,
     pub gc_interval_secs: u64,
     pub gc_grace_secs: u64,
+    /// Take the client's address from `X-Forwarded-For`, which only a reverse proxy may set.
+    pub trust_proxy: bool,
+    /// Refuse to create an account, e.g. on a server that is set up but not in use yet.
+    pub registration_closed: bool,
 }
 
 impl fmt::Debug for Config {
@@ -47,6 +51,8 @@ impl fmt::Debug for Config {
             .field("max_blob_bytes", &self.max_blob_bytes)
             .field("gc_interval_secs", &self.gc_interval_secs)
             .field("gc_grace_secs", &self.gc_grace_secs)
+            .field("trust_proxy", &self.trust_proxy)
+            .field("registration_closed", &self.registration_closed)
             .finish()
     }
 }
@@ -113,6 +119,8 @@ impl Config {
             max_blob_bytes,
             gc_interval_secs,
             gc_grace_secs,
+            trust_proxy: parse_bool_env(&lookup, "TRUST_PROXY")?,
+            registration_closed: parse_bool_env(&lookup, "REGISTRATION_CLOSED")?,
         })
     }
 }
@@ -127,6 +135,20 @@ where
             message: format!("{e}"),
         }),
         None => Ok(default),
+    }
+}
+
+fn parse_bool_env(
+    lookup: impl Fn(&str) -> Option<String>,
+    var: &'static str,
+) -> Result<bool, ConfigError> {
+    match lookup(var).unwrap_or_default().trim().to_ascii_lowercase().as_str() {
+        "" | "false" | "0" => Ok(false),
+        "true" | "1" => Ok(true),
+        _ => Err(ConfigError::InvalidEnv {
+            var,
+            message: "must be true or false".to_string(),
+        }),
     }
 }
 
@@ -172,6 +194,7 @@ mod tests {
         map.insert("MAX_BLOB_BYTES", "4194304".to_string());
         map.insert("GC_INTERVAL_SECS", "0".to_string());
         map.insert("GC_GRACE_SECS", "1800".to_string());
+        map.insert("TRUST_PROXY", "true".to_string());
 
         let custom = Config::from_lookup(|k| map.get(k).cloned()).unwrap();
         assert_eq!(custom.data_dir, PathBuf::from("/mnt/tank/drive"));
@@ -179,6 +202,7 @@ mod tests {
         assert_eq!(custom.max_blob_bytes, 4_194_304);
         assert_eq!(custom.gc_interval_secs, 0);
         assert_eq!(custom.gc_grace_secs, 1800);
+        assert!(custom.trust_proxy && !cfg.trust_proxy);
 
         let dbg = format!("{custom:?}");
         assert!(!dbg.contains("super-secret-token"));

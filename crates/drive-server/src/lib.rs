@@ -3,6 +3,7 @@ pub mod dto;
 pub mod error;
 pub mod gc;
 pub mod history;
+pub mod limits;
 pub mod recovery;
 pub mod routes;
 pub mod shares;
@@ -15,7 +16,7 @@ use sqlx::PgPool;
 pub use config::Config;
 pub use gc::{run_gc_once, spawn_gc_worker, GcStats, GC_LOCK_KEY};
 pub use history::RETENTION_DAYS;
-pub use routes::{build_router, AppState};
+pub use routes::{build_router, build_router_with, Access, AppState};
 pub use storage::BlobStore;
 
 /// Run embedded PostgreSQL migrations from `crates/drive-server/migrations/`.

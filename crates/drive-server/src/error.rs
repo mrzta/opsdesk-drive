@@ -1,5 +1,5 @@
 use axum::{
-    http::StatusCode,
+    http::{header, StatusCode},
     response::{IntoResponse, Response},
     Json,
 };
@@ -27,6 +27,9 @@ pub enum AppError {
     #[error("conflict: {0}")]
     Conflict(String),
 
+    #[error("too many failed attempts; try again in {0} seconds")]
+    TooManyRequests(u64),
+
     #[error("service unavailable: {0}")]
     ServiceUnavailable(String),
 
@@ -45,6 +48,15 @@ impl IntoResponse for AppError {
             AppError::NotFound(msg) => (StatusCode::NOT_FOUND, msg.clone()),
             AppError::BadRequest(msg) => (StatusCode::BAD_REQUEST, msg.clone()),
             AppError::Conflict(msg) => (StatusCode::CONFLICT, msg.clone()),
+            AppError::TooManyRequests(seconds) => {
+                let mut response = (
+                    StatusCode::TOO_MANY_REQUESTS,
+                    Json(json!({ "error": self.to_string() })),
+                )
+                    .into_response();
+                response.headers_mut().insert(header::RETRY_AFTER, (*seconds).into());
+                return response;
+            }
             AppError::ServiceUnavailable(msg) => (StatusCode::SERVICE_UNAVAILABLE, msg.clone()),
             AppError::Storage(StorageError::InvalidBlobId) => (
                 StatusCode::BAD_REQUEST,

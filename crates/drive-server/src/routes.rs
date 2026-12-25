@@ -30,6 +30,7 @@ use crate::{
     error::AppError,
     gc::GC_LOCK_KEY,
     history,
+    limits::{limit_sign_in, SignInLimiter},
     recovery,
     storage::{BlobCheck, BlobStore},
     upgrade,
@@ -63,6 +64,18 @@ pub struct AppState {
 /// Build the HTTP API. It sends no CORS headers: every client is native, so browsers must not let
 /// web pages call it.
 pub fn build_router(state: AppState) -> Router {
+    build_router_with(state, Access::default())
+}
+
+/// Who may sign in or sign up, and how fast.
+#[derive(Clone, Default)]
+pub struct Access {
+    pub registration_closed: bool,
+    pub limiter: SignInLimiter,
+}
+
+/// [`build_router`] with settings other than the defaults.
+pub fn build_router_with(state: AppState, access: Access) -> Router {
     let blob_routes = Router::new()
         .route(
             "/api/v1/blobs/{blob_id}",
@@ -71,14 +84,19 @@ pub fn build_router(state: AppState) -> Router {
         // Dynamic streaming enforcement of MAX_BLOB_BYTES happens inside BlobStore::put.
         .layer(DefaultBodyLimit::disable());
 
+    let register = if access.registration_closed {
+        post(registration_closed)
+    } else {
+        post(auth_register)
+    };
     let public_auth_routes = Router::new()
-        .route("/api/v1/auth/status", get(auth_status))
-        .route("/api/v1/auth/register", post(auth_register))
+        .route("/api/v1/auth/register", register)
         .route("/api/v1/auth/challenge", post(auth_challenge))
         .route("/api/v1/auth/login", post(auth_login))
         .route("/api/v1/auth/recovery/start", post(recovery::recovery_start))
         .route("/api/v1/auth/recovery/finish", post(recovery::recovery_finish))
-        .layer(RequestBodyLimitLayer::new(MAX_JSON_BODY_BYTES));
+        .layer(RequestBodyLimitLayer::new(MAX_JSON_BODY_BYTES))
+        .layer(middleware::from_fn_with_state(access.limiter, limit_sign_in));
 
     let json_routes = Router::new()
         .route("/api/v1/auth/logout", post(auth_logout))
@@ -124,6 +142,7 @@ pub fn build_router(state: AppState) -> Router {
 
     Router::new()
         .route("/healthz", get(healthz))
+        .route("/api/v1/auth/status", get(auth_status))
         .merge(public_auth_routes)
         .merge(api_routes)
         .merge(crate::shares::public_routes())
@@ -216,6 +235,10 @@ async fn auth_status(State(state): State<AppState>) -> Result<Json<AuthStatusRes
         has_users,
         has_keystore,
     }))
+}
+
+async fn registration_closed() -> AppError {
+    AppError::Forbidden("new accounts are turned off on this server".to_string())
 }
 
 /// `POST /api/v1/auth/register` — create the owner's zero-knowledge account + keystore and issue

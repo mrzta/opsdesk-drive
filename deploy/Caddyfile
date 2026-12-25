@@ -1,0 +1,17 @@
+{$DOMAIN} {
+	# Match drive-server's MAX_COMMIT_BODY_BYTES (256 MiB): the final request of an
+	# upload lists every chunk (~95 bytes per 1 MiB chunk).
+	request_body {
+		max_size 256MiB
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+		-Server
+	}
+
+	# No CORS headers are added: drive-server intentionally serves native clients only.
+	reverse_proxy drive-server:8080
+}

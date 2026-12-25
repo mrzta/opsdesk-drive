@@ -1,0 +1,143 @@
+name: Release Windows App
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to create/update (e.g. v0.1.0)"
+        required: true
+        default: "v0.1.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release-windows:
+    name: Build & Release OpsDesk Drive (Windows x64)
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Determine release tag
+        id: meta
+        shell: pwsh
+        run: |
+          if ("${{ github.event_name }}" -eq "workflow_dispatch") {
+            $tag = "${{ inputs.tag }}"
+          } else {
+            $tag = "${{ github.ref_name }}"
+          }
+          if (-not $tag) { throw "Release tag could not be determined" }
+          Write-Host "Release tag: $tag"
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Setup Rust toolchain (x86_64-pc-windows-msvc)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Setup .NET 11 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "11.0.x"
+          dotnet-quality: "ga"
+
+      - name: Print toolchain versions
+        shell: pwsh
+        run: |
+          rustc --version
+          cargo --version
+          dotnet --version
+
+      - name: Run Rust unit tests for drive-ffi
+        shell: pwsh
+        run: cargo test --locked --target x86_64-pc-windows-msvc -p drive-ffi
+
+      - name: Build drive_ffi.dll (Release)
+        shell: pwsh
+        run: |
+          cargo build --release --locked --target x86_64-pc-windows-msvc -p drive-ffi
+          $dll = "target\x86_64-pc-windows-msvc\release\drive_ffi.dll"
+          if (-not (Test-Path $dll)) { throw "drive_ffi.dll not found at $dll" }
+          New-Item -ItemType Directory -Force -Path "windows\OpsDeskDrive\Native\x64" | Out-Null
+          Copy-Item -Force $dll "windows\OpsDeskDrive\Native\x64\drive_ffi.dll"
+
+      - name: Publish WinUI 3 app (self-contained win-x64)
+        shell: pwsh
+        run: |
+          dotnet publish windows\OpsDeskDrive\OpsDeskDrive.csproj `
+            -c Release `
+            -r win-x64 `
+            -p:Platform=x64 `
+            --self-contained true `
+            -o dist\opsdesk-drive-windows-x64
+          if (-not (Test-Path "dist\opsdesk-drive-windows-x64\OpsDeskDrive.exe")) {
+            throw "OpsDeskDrive.exe missing from publish output"
+          }
+          if (-not (Test-Path "dist\opsdesk-drive-windows-x64\drive_ffi.dll")) {
+            throw "drive_ffi.dll missing from publish output"
+          }
+
+      - name: Package release archive & SHA-256 checksums
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          New-Item -ItemType Directory -Force -Path dist\release | Out-Null
+          $zipPath = "dist\release\opsdesk-drive-windows-x64-$env:RELEASE_TAG.zip"
+          $dllCopy = "dist\release\drive_ffi-windows-x64-$env:RELEASE_TAG.dll"
+          Compress-Archive -Path "dist\opsdesk-drive-windows-x64\*" -DestinationPath $zipPath -Force
+          Copy-Item -Force "target\x86_64-pc-windows-msvc\release\drive_ffi.dll" $dllCopy
+
+          $checksumLines = @()
+          foreach ($file in @($zipPath, $dllCopy)) {
+            $hash = (Get-FileHash -Algorithm SHA256 -Path $file).Hash.ToLowerInvariant()
+            $name = Split-Path -Leaf $file
+            $checksumLines += "$hash  $name"
+          }
+          $checksumPath = "dist\release\SHA256SUMS.txt"
+          $checksumLines | Set-Content -Path $checksumPath -Encoding ascii
+          Get-Content $checksumPath
+
+      - name: Create or update GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          $assets = @(
+            "dist\release\opsdesk-drive-windows-x64-$env:RELEASE_TAG.zip",
+            "dist\release\drive_ffi-windows-x64-$env:RELEASE_TAG.dll",
+            "dist\release\SHA256SUMS.txt"
+          )
+
+          $ErrorActionPreference = "Continue"
+          gh release view $env:RELEASE_TAG *> $null
+          $exists = ($LASTEXITCODE -eq 0)
+          $ErrorActionPreference = "Stop"
+
+          if ($exists) {
+            gh release upload $env:RELEASE_TAG @assets --clobber
+            if ($LASTEXITCODE -ne 0) { throw "gh release upload failed" }
+          } else {
+            $notes = @(
+              "## OpsDesk Drive $env:RELEASE_TAG (Windows x64)",
+              "",
+              "Native **WinUI 3 (.NET 11 / Windows App SDK 2.7.2)** zero-knowledge post-quantum desktop client backed by Rust ``drive_ffi.dll`` (``ML-KEM-1024 + X25519 + SHA3-256 + AES-256-GCM``).",
+              "",
+              "### Included Assets",
+              "- ``opsdesk-drive-windows-x64-$env:RELEASE_TAG.zip`` — Portable self-contained Windows x64 bundle (unzip and run ``OpsDeskDrive.exe``)",
+              "- ``drive_ffi-windows-x64-$env:RELEASE_TAG.dll`` — Standalone native Rust UniFFI DLL",
+              "- ``SHA256SUMS.txt`` — SHA-256 verification checksums"
+            ) -join "`n"
+
+            gh release create $env:RELEASE_TAG @assets `
+              --title "OpsDesk Drive $env:RELEASE_TAG (Windows x64)" `
+              --notes $notes
+            if ($LASTEXITCODE -ne 0) { throw "gh release create failed" }
+          }

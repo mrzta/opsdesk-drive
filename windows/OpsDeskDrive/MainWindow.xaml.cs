@@ -120,9 +120,16 @@ public sealed partial class MainWindow : Window
             SuggestedFileName = selected.Name,
         };
         var ext = Path.GetExtension(selected.Name);
-        picker.FileTypeChoices.Add(
-            string.IsNullOrEmpty(ext) ? "All Files" : $"{ext.TrimStart('.').ToUpperInvariant()} File",
-            new List<string> { string.IsNullOrEmpty(ext) ? "." : ext });
+        if (!string.IsNullOrEmpty(ext))
+        {
+            picker.FileTypeChoices.Add(
+                $"{ext.TrimStart('.').ToUpperInvariant()} File",
+                new List<string> { ext });
+        }
+        else
+        {
+            picker.FileTypeChoices.Add("Binary File", new List<string> { ".bin" });
+        }
         InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(this));
 
         var dest = await picker.PickSaveFileAsync();

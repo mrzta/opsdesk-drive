@@ -21,3 +21,6 @@ zeroize.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true
+
+[target.'cfg(target_os = "android")'.dependencies]
+blake3 = { version = "1.8", features = ["pure"] }

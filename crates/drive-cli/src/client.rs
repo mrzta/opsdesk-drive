@@ -228,6 +228,13 @@ impl DriveApiClient {
         Ok(resp.json()?)
     }
 
+    pub fn list_nodes(&self) -> Result<Vec<NodeResponse>, ApiError> {
+        let url = format!("{}/api/v1/nodes", self.base_url);
+        let resp = self.with_auth(self.http.get(&url)).send()?;
+        let resp = check_response(resp)?;
+        Ok(resp.json()?)
+    }
+
     pub fn get_sync_changes(
         &self,
         since: i64,

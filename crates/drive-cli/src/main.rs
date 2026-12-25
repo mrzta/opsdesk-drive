@@ -1,6 +1,7 @@
 mod client;
 
 use std::{
+    collections::{HashMap, HashSet},
     fs::{self, File},
     io::{self, BufReader, BufWriter, Read, Write},
     path::{Path, PathBuf},
@@ -10,16 +11,16 @@ use std::{
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
 use drive_core::{
-    decode_b64, decrypt_chunk, decrypt_metadata, decrypt_metadata_pq, decrypt_pq_secret_key,
-    derive_kek, encode_b64, encrypt_chunk, encrypt_metadata, encrypt_metadata_pq,
-    encrypt_pq_secret_key, generate_key, generate_pq_keypair, node_metadata_aad, read_chunk_into,
-    unwrap_master_key, wrap_master_key, EncryptedMasterKey, FileMetadata, NodeKind, PqKeyPair,
-    PqPublicKey, SecretKey, CHUNK_SIZE, ENVELOPE_VERSION_AES256_GCM, PQ_CIPHER_SUITE,
-    PQ_ENVELOPE_MAGIC, SALT_LEN,
+    decode_b64, decrypt_chunk, decrypt_metadata, decrypt_metadata_pq, decrypt_node_metadata,
+    decrypt_node_metadata_pq, decrypt_pq_secret_key, derive_kek, encode_b64, encrypt_chunk,
+    encrypt_metadata, encrypt_metadata_pq, encrypt_pq_secret_key, generate_key,
+    generate_pq_keypair, node_metadata_aad, read_chunk_into, unwrap_master_key, wrap_master_key,
+    EncryptedMasterKey, FileMetadata, NodeKind, NodeMetadata, PqKeyPair, PqPublicKey, SecretKey,
+    CHUNK_SIZE, ENVELOPE_VERSION_AES256_GCM, PQ_CIPHER_SUITE, PQ_ENVELOPE_MAGIC, SALT_LEN,
 };
 use uuid::Uuid;
 
-use crate::client::{ChunkRefDto, CommitNodeRequest, DriveApiClient, KeyStoreDto};
+use crate::client::{ChunkRefDto, CommitNodeRequest, DriveApiClient, KeyStoreDto, NodeResponse};
 
 const DEFAULT_KEYSTORE_ID: &str = "default";
 const DEFAULT_FILE_VERSION: u64 = 1;
@@ -85,10 +86,21 @@ enum Command {
         #[arg(long)]
         parent_id: Option<Uuid>,
 
+        /// Logical file version (bound into chunk AAD and `--resume` blob ID derivation).
+        #[arg(long, default_value_t = DEFAULT_FILE_VERSION)]
+        version: u64,
+
+        /// Optional upload session salt for deterministic `--resume` isolation across retries.
+        #[arg(long)]
+        session: Option<String>,
+
         /// Check `HEAD /api/v1/blobs/{blob_id}` and skip chunks already present on disk.
         #[arg(long)]
         resume: bool,
     },
+
+    /// List all non-deleted nodes by decrypting metadata locally.
+    Ls,
 
     /// Fetch node metadata, decrypt, stream-download chunks, verify BLAKE3, and atomically write to `--out`.
     Download {
@@ -145,10 +157,24 @@ fn main() -> Result<()> {
         Command::Upload {
             file_path,
             parent_id,
+            version,
+            session,
             resume,
         } => {
             let password = resolve_password(cli.password)?;
-            cmd_upload(&api, &password, &file_path, parent_id, resume)
+            cmd_upload(
+                &api,
+                &password,
+                &file_path,
+                parent_id,
+                version,
+                session.as_deref(),
+                resume,
+            )
+        }
+        Command::Ls => {
+            let password = resolve_password(cli.password)?;
+            cmd_ls(&api, &password)
         }
         Command::Download { node_id, out } => {
             let password = resolve_password(cli.password)?;
@@ -220,8 +246,14 @@ fn cmd_upload(
     password: &str,
     file_path: &Path,
     parent_id: Option<Uuid>,
+    version: u64,
+    session: Option<&str>,
     resume: bool,
 ) -> Result<()> {
+    if version < 1 {
+        bail!("--version must be >= 1");
+    }
+
     let start = Instant::now();
     let file_name = file_path
         .file_name()
@@ -232,14 +264,16 @@ fn cmd_upload(
 
     let vault = fetch_and_unlock_vault(api, password)?;
 
-    // In `--resume` mode, deterministically derive `(node_id, file_key)` from a secret-keyed
-    // BLAKE3 hash of the plaintext stream so skipped chunks from a prior interrupted attempt
-    // share the exact same key and AAD `(node_id || chunk_index || version)`.
-    let (node_id, file_key) = if resume {
+    // In `--resume` mode, deterministically derive `(node_id, file_key, blob_id[i])` from
+    // `(master_key, file_blake3, version, session)` so retries within the same version/session
+    // skip already-uploaded chunks via HEAD while any modified content, bumped version, or
+    // distinct session produces collision-free blob UUIDs that never overwrite older versions.
+    let (node_id, file_key, resume_digest) = if resume {
         let (digest, _) = hash_file_bounded(file_path)?;
-        derive_resume_plan(&vault.master_key, &digest)
+        let (nid, fkey) = derive_resume_plan(&vault.master_key, &digest, version, session);
+        (nid, fkey, Some(digest))
     } else {
-        (Uuid::new_v4(), generate_key())
+        (Uuid::new_v4(), generate_key(), None)
     };
 
     let file = File::open(file_path)
@@ -264,10 +298,9 @@ fn cmd_upload(
         hasher.update(plaintext);
         total_plaintext_bytes += filled as u64;
 
-        let blob_id = if resume {
-            derive_resume_blob_id(&file_key, chunk_index)
-        } else {
-            Uuid::new_v4()
+        let blob_id = match resume_digest.as_ref() {
+            Some(digest) => derive_resume_blob_id(&file_key, node_id, version, chunk_index, digest),
+            None => Uuid::new_v4(),
         };
 
         let size_bytes = if resume
@@ -276,8 +309,7 @@ fn cmd_upload(
             skipped_chunks += 1;
             i64::try_from(existing_len).context("existing blob size overflow")?
         } else {
-            let encrypted =
-                encrypt_chunk(&file_key, node_id, chunk_index, DEFAULT_FILE_VERSION, plaintext)?;
+            let encrypted = encrypt_chunk(&file_key, node_id, chunk_index, version, plaintext)?;
             let enc_len = i64::try_from(encrypted.len()).context("chunk size overflow")?;
             api.put_blob(blob_id, encrypted)?;
             enc_len
@@ -303,7 +335,7 @@ fn cmd_upload(
         blake3_hash: blake3_hash.clone(),
     };
 
-    let aad = node_metadata_aad(node_id, DEFAULT_FILE_VERSION, NodeKind::File.as_u8());
+    let aad = node_metadata_aad(node_id, version, NodeKind::File.as_u8());
     let encrypted_meta = match &vault.pq_keypair {
         Some(kp) => encrypt_metadata_pq(&kp.public, &metadata, &aad)?,
         None => encrypt_metadata(&vault.master_key, &metadata, &aad)?,
@@ -314,7 +346,7 @@ fn cmd_upload(
         parent_id,
         is_dir: false,
         encrypted_meta_b64: encode_b64(&encrypted_meta),
-        version: DEFAULT_FILE_VERSION as i64,
+        version: i64::try_from(version).context("version overflow")?,
         chunks,
     };
     let stored = api.commit_node(&req)?;
@@ -323,6 +355,7 @@ fn cmd_upload(
     let throughput_mb_s = (total_plaintext_bytes as f64 / (1024.0 * 1024.0)) / elapsed_secs;
 
     println!("node_id: {}", stored.id);
+    println!("version: {}", stored.version);
     println!("chunk_count: {}", stored.chunks.len());
     if resume {
         println!("resumed_skipped_chunks: {skipped_chunks}");
@@ -331,6 +364,85 @@ fn cmd_upload(
     println!("blake3_hash: {blake3_hash}");
     println!("throughput: {throughput_mb_s:.2} MB/s");
     Ok(())
+}
+
+fn cmd_ls(api: &DriveApiClient, password: &str) -> Result<()> {
+    let vault = fetch_and_unlock_vault(api, password)?;
+    let nodes = api.list_nodes()?;
+
+    let mut decoded: HashMap<Uuid, (Option<Uuid>, &'static str, u64, String)> =
+        HashMap::with_capacity(nodes.len());
+
+    for node in &nodes {
+        let (kind_str, size_bytes, name) = decrypt_node_summary(&vault, node)?;
+        decoded.insert(node.id, (node.parent_id, kind_str, size_bytes, name));
+    }
+
+    println!("node_id | kind | size_bytes | path/name");
+    println!("--------------------------------------+------+------------+----------");
+    for node in &nodes {
+        let (_, kind_str, size_bytes, _) = &decoded[&node.id];
+        let full_path = resolve_display_path(&decoded, node.id);
+        println!("{} | {} | {} | {}", node.id, kind_str, size_bytes, full_path);
+    }
+    Ok(())
+}
+
+fn decrypt_node_summary(
+    vault: &UnlockedVault,
+    node: &NodeResponse,
+) -> Result<(&'static str, u64, String)> {
+    let version = u64::try_from(node.version).context("invalid negative node version")?;
+    let raw_meta = decode_b64(&node.encrypted_meta_b64)?;
+    let kind = if node.is_dir {
+        NodeKind::Directory
+    } else {
+        NodeKind::File
+    };
+
+    if !node.is_dir
+        && let Ok(file_meta) = decrypt_node_file_metadata(vault, node.id, version, &raw_meta)
+    {
+        return Ok(("file", file_meta.size_bytes, file_meta.name));
+    }
+
+    let node_meta: NodeMetadata = if raw_meta.starts_with(PQ_ENVELOPE_MAGIC) {
+        let kp = vault
+            .pq_keypair
+            .as_ref()
+            .context("node metadata is PQ-sealed, but keystore has no PQ secret key")?;
+        decrypt_node_metadata_pq(&kp.secret, node.id, version, kind, &raw_meta)?
+    } else {
+        decrypt_node_metadata(&vault.master_key, node.id, version, kind, &raw_meta)?
+    };
+
+    match node_meta {
+        NodeMetadata::File(f) => Ok(("file", f.size_bytes, f.name)),
+        NodeMetadata::Directory(d) => Ok(("dir", 0, d.name)),
+    }
+}
+
+fn resolve_display_path(
+    decoded: &HashMap<Uuid, (Option<Uuid>, &'static str, u64, String)>,
+    node_id: Uuid,
+) -> String {
+    let mut parts = Vec::new();
+    let mut visited = HashSet::new();
+    let mut current = Some(node_id);
+
+    while let Some(id) = current {
+        if !visited.insert(id) {
+            break;
+        }
+        let Some((parent_id, _, _, name)) = decoded.get(&id) else {
+            break;
+        };
+        parts.push(name.as_str());
+        current = *parent_id;
+    }
+
+    parts.reverse();
+    format!("/{}", parts.join("/"))
 }
 
 fn cmd_download(api: &DriveApiClient, password: &str, node_id: Uuid, out: &Path) -> Result<()> {
@@ -586,26 +698,48 @@ fn hash_reader_bounded<R: Read>(mut reader: R) -> Result<([u8; 32], u64)> {
     Ok((*hasher.finalize().as_bytes(), total))
 }
 
-fn derive_resume_plan(master_key: &SecretKey, file_blake3: &[u8; 32]) -> (Uuid, SecretKey) {
-    let mut node_input = Vec::with_capacity(16 + 32);
-    node_input.extend_from_slice(b"opsdesk-r-nodev1");
+fn derive_resume_plan(
+    master_key: &SecretKey,
+    file_blake3: &[u8; 32],
+    version: u64,
+    session: Option<&str>,
+) -> (Uuid, SecretKey) {
+    let session_bytes = session.unwrap_or("").as_bytes();
+
+    let mut node_input = Vec::with_capacity(16 + 32 + 8 + 4 + session_bytes.len());
+    node_input.extend_from_slice(b"opsdesk-r-nodev2");
     node_input.extend_from_slice(file_blake3);
+    node_input.extend_from_slice(&version.to_be_bytes());
+    node_input.extend_from_slice(&(session_bytes.len() as u32).to_be_bytes());
+    node_input.extend_from_slice(session_bytes);
     let node_hash = blake3::keyed_hash(master_key.as_bytes(), &node_input);
     let node_id = uuid_from_hash(node_hash.as_bytes());
 
-    let mut key_input = Vec::with_capacity(16 + 32);
-    key_input.extend_from_slice(b"opsdesk-r-fkeyv1");
+    let mut key_input = Vec::with_capacity(16 + 32 + 8 + 4 + session_bytes.len());
+    key_input.extend_from_slice(b"opsdesk-r-fkeyv2");
     key_input.extend_from_slice(file_blake3);
+    key_input.extend_from_slice(&version.to_be_bytes());
+    key_input.extend_from_slice(&(session_bytes.len() as u32).to_be_bytes());
+    key_input.extend_from_slice(session_bytes);
     let key_hash = blake3::keyed_hash(master_key.as_bytes(), &key_input);
     let file_key = SecretKey::from_bytes(*key_hash.as_bytes());
 
     (node_id, file_key)
 }
 
-fn derive_resume_blob_id(file_key: &SecretKey, chunk_index: u32) -> Uuid {
-    let mut input = [0u8; 20];
-    input[..16].copy_from_slice(b"opsdesk-r-blobv1");
-    input[16..].copy_from_slice(&chunk_index.to_be_bytes());
+fn derive_resume_blob_id(
+    file_key: &SecretKey,
+    node_id: Uuid,
+    version: u64,
+    chunk_index: u32,
+    file_blake3: &[u8; 32],
+) -> Uuid {
+    let mut input = Vec::with_capacity(16 + 16 + 8 + 4 + 32);
+    input.extend_from_slice(b"opsdesk-r-blobv2");
+    input.extend_from_slice(node_id.as_bytes());
+    input.extend_from_slice(&version.to_be_bytes());
+    input.extend_from_slice(&chunk_index.to_be_bytes());
+    input.extend_from_slice(file_blake3);
     let hash = blake3::keyed_hash(file_key.as_bytes(), &input);
     uuid_from_hash(hash.as_bytes())
 }
@@ -714,6 +848,10 @@ mod tests {
             "/tmp/video.mp4",
             "--parent-id",
             &parent.to_string(),
+            "--version",
+            "3",
+            "--session",
+            "sess-abc",
             "--resume",
             "--password",
             "pw",
@@ -724,9 +862,14 @@ mod tests {
             Command::Upload {
                 ref file_path,
                 parent_id: Some(p),
+                version: 3,
+                session: Some(ref s),
                 resume: true
-            } if file_path == Path::new("/tmp/video.mp4") && p == parent
+            } if file_path == Path::new("/tmp/video.mp4") && p == parent && s == "sess-abc"
         ));
+
+        let cli = Cli::try_parse_from(["drive-cli", "ls"]).unwrap();
+        assert!(matches!(cli.command, Command::Ls));
 
         let nid = Uuid::new_v4();
         let cli = Cli::try_parse_from([
@@ -780,31 +923,56 @@ mod tests {
     }
 
     #[test]
-    fn bounded_buffer_hashing_and_resume_ids_are_deterministic_and_keyed() {
-        let data: Vec<u8> = (0..(CHUNK_SIZE * 2 + 513))
+    fn resume_ids_stay_deterministic_within_session_and_never_collide_across_versions_or_edits() {
+        let data_v1: Vec<u8> = (0..(CHUNK_SIZE * 2 + 513))
             .map(|i| ((i * 19) % 256) as u8)
             .collect();
-        let (digest, total) = hash_reader_bounded(Cursor::new(&data)).unwrap();
-        assert_eq!(total, data.len() as u64);
-        assert_eq!(digest, *blake3::hash(&data).as_bytes());
+        let mut data_modified = data_v1.clone();
+        data_modified[4096] ^= 0x01;
+
+        let (digest_v1, total) = hash_reader_bounded(Cursor::new(&data_v1)).unwrap();
+        let (digest_mod, _) = hash_reader_bounded(Cursor::new(&data_modified)).unwrap();
+        assert_eq!(total, data_v1.len() as u64);
+        assert_eq!(digest_v1, *blake3::hash(&data_v1).as_bytes());
+        assert_ne!(digest_v1, digest_mod);
 
         let mk_a = generate_key();
         let mk_b = generate_key();
 
-        let (node_a1, fk_a1) = derive_resume_plan(&mk_a, &digest);
-        let (node_a2, fk_a2) = derive_resume_plan(&mk_a, &digest);
-        let (node_b, fk_b) = derive_resume_plan(&mk_b, &digest);
+        // 1. Same file + same version + same session -> identical IDs (resumable).
+        let (node_1, fk_1) = derive_resume_plan(&mk_a, &digest_v1, 1, Some("s1"));
+        let (node_1_retry, fk_1_retry) = derive_resume_plan(&mk_a, &digest_v1, 1, Some("s1"));
+        assert_eq!(node_1, node_1_retry);
+        assert_eq!(fk_1, fk_1_retry);
+        let b0_v1 = derive_resume_blob_id(&fk_1, node_1, 1, 0, &digest_v1);
+        let b0_v1_retry = derive_resume_blob_id(&fk_1_retry, node_1_retry, 1, 0, &digest_v1);
+        assert_eq!(b0_v1, b0_v1_retry);
+        assert_ne!(b0_v1, derive_resume_blob_id(&fk_1, node_1, 1, 1, &digest_v1));
 
-        assert_eq!(node_a1, node_a2);
-        assert_eq!(fk_a1, fk_a2);
-        assert_ne!(node_a1, node_b);
-        assert_ne!(fk_a1, fk_b);
+        // 2. Modified file content -> distinct node_id, file_key, and blob_ids (no collision).
+        let (node_mod, fk_mod) = derive_resume_plan(&mk_a, &digest_mod, 1, Some("s1"));
+        let b0_mod = derive_resume_blob_id(&fk_mod, node_mod, 1, 0, &digest_mod);
+        assert_ne!(node_1, node_mod);
+        assert_ne!(fk_1, fk_mod);
+        assert_ne!(b0_v1, b0_mod);
 
-        let b0 = derive_resume_blob_id(&fk_a1, 0);
-        let b0_again = derive_resume_blob_id(&fk_a1, 0);
-        let b1 = derive_resume_blob_id(&fk_a1, 1);
-        assert_eq!(b0, b0_again);
-        assert_ne!(b0, b1);
+        // 3. Bumped version of identical bytes -> distinct blob_ids (never overwrites v1 before GC).
+        let (node_v2, fk_v2) = derive_resume_plan(&mk_a, &digest_v1, 2, Some("s1"));
+        let b0_v2 = derive_resume_blob_id(&fk_v2, node_v2, 2, 0, &digest_v1);
+        assert_ne!(node_1, node_v2);
+        assert_ne!(fk_1, fk_v2);
+        assert_ne!(b0_v1, b0_v2);
+
+        // 4. Distinct upload session salt -> distinct blob_ids.
+        let (node_s2, fk_s2) = derive_resume_plan(&mk_a, &digest_v1, 1, Some("s2"));
+        let b0_s2 = derive_resume_blob_id(&fk_s2, node_s2, 1, 0, &digest_v1);
+        assert_ne!(b0_v1, b0_s2);
+
+        // 5. Distinct master key -> distinct IDs.
+        let (node_other_vault, fk_other_vault) =
+            derive_resume_plan(&mk_b, &digest_v1, 1, Some("s1"));
+        assert_ne!(node_1, node_other_vault);
+        assert_ne!(fk_1, fk_other_vault);
     }
 
     #[test]

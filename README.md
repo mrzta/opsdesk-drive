@@ -57,8 +57,12 @@ export OPS_DRIVE_PASSWORD="your-strong-passphrase"
 # Initialize post-quantum keystore
 cargo run -p drive-cli -- init-key
 
-# Upload a file (1 MiB bounded-buffer chunks + PQ-sealed metadata; add --resume for resumable uploads)
+# Upload a file (1 MiB bounded-buffer chunks + PQ-sealed metadata)
+# Add --resume [--version N] [--session ID] for collision-free resumable uploads
 cargo run -p drive-cli -- upload /path/to/report.pdf
+
+# List non-deleted nodes with locally decrypted filenames & sizes
+cargo run -p drive-cli -- ls
 
 # Audit raw on-disk blobs to prove zero plaintext filename/magic-header leakage
 cargo run -p drive-cli -- verify-zk --node-id <NODE_UUID> --data-dir ./data
@@ -68,6 +72,27 @@ cargo run -p drive-cli -- download --node-id <NODE_UUID> --out /tmp/restored.pdf
 
 # Inspect delta sync events
 cargo run -p drive-cli -- changes --since 0
+```
+
+### 5. Large-File Soak, Chaos Resume & Backup/Restore Drill
+
+`scripts/soak-test.sh` exercises a large upload (default `256 MiB`, configurable via `SIZE_MB`), measures server RAM, simulates a mid-stream `SIGKILL` chaos resume, lists nodes with `drive-cli ls`, verifies byte-for-byte downloads and `verify-zk`, and runs a `pg_dump` + sharded blob layout check:
+
+```bash
+SIZE_MB=256 \
+SERVER_URL="http://127.0.0.1:8080" \
+API_TOKEN="your-api-token" \
+DATA_DIR="/mnt/tank/opsdesk-drive" \
+  ./scripts/soak-test.sh
+```
+
+### 6. Android Cross-Compile Check (`drive-core`)
+
+`crates/drive-core` enables pure-Rust `blake3` (`features = ["pure"]`) automatically on `target_os = "android"` so all dependencies (`ml-kem` ML-KEM-1024, `x25519-dalek`, `argon2`, `aes-gcm`, `sha3`, `blake3`, `zeroize`) cross-compile cleanly without needing a C/clang toolchain during `cargo check`:
+
+```bash
+rustup target add aarch64-linux-android
+cargo check -p drive-core --target aarch64-linux-android
 ```
 
 ---

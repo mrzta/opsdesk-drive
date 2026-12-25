@@ -46,7 +46,7 @@ pub fn build_router(state: AppState) -> Router {
 
     let json_routes = Router::new()
         .route("/api/v1/keystore/{id}", put(put_keystore).get(get_keystore))
-        .route("/api/v1/nodes", post(commit_node))
+        .route("/api/v1/nodes", post(commit_node).get(list_nodes))
         .route(
             "/api/v1/nodes/{node_id}",
             get(get_node).delete(delete_node),
@@ -379,6 +379,38 @@ async fn commit_node(
     tx.commit().await?;
 
     Ok(Json(build_node_response(node, stored_chunks)))
+}
+
+/// `GET /api/v1/nodes` — list all non-deleted nodes with their ordered `file_chunks`.
+async fn list_nodes(State(state): State<AppState>) -> Result<Json<Vec<NodeResponse>>, AppError> {
+    let nodes = sqlx::query_as::<_, NodeRow>(
+        r#"
+        SELECT id, parent_id, is_dir, encrypted_meta, version, updated_at, deleted_at
+        FROM nodes
+        WHERE deleted_at IS NULL
+        ORDER BY updated_at DESC, id ASC
+        "#,
+    )
+    .fetch_all(&state.pool)
+    .await?;
+
+    let mut responses = Vec::with_capacity(nodes.len());
+    for node in nodes {
+        let chunks = sqlx::query_as::<_, ChunkRow>(
+            r#"
+            SELECT chunk_index, blob_id, size_bytes
+            FROM file_chunks
+            WHERE node_id = $1
+            ORDER BY chunk_index ASC
+            "#,
+        )
+        .bind(node.id)
+        .fetch_all(&state.pool)
+        .await?;
+        responses.push(build_node_response(node, chunks));
+    }
+
+    Ok(Json(responses))
 }
 
 /// `GET /api/v1/nodes/{node_id}` — fetch node metadata + ordered `file_chunks`.

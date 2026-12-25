@@ -1,6 +1,6 @@
-use drive_server::{build_router, run_migrations, AppState, BlobStore, Config};
+use drive_server::{build_router, run_migrations, spawn_gc_worker, AppState, BlobStore, Config};
 use sqlx::postgres::PgPoolOptions;
-use tokio::{net::TcpListener, signal};
+use tokio::{net::TcpListener, signal, sync::watch};
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
 
 #[tokio::main]
@@ -27,6 +27,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let blobs = BlobStore::new(&cfg.data_dir, cfg.max_blob_bytes);
     blobs.init().await?;
 
+    let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    let gc_handle = spawn_gc_worker(
+        pool.clone(),
+        cfg.data_dir.clone(),
+        cfg.gc_interval_secs,
+        cfg.gc_grace_secs,
+        shutdown_rx,
+    );
+
     let state = AppState {
         pool,
         blobs,
@@ -39,6 +48,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         addr = %cfg.bind_addr,
         data_dir = %cfg.data_dir.display(),
         max_blob_bytes = cfg.max_blob_bytes,
+        gc_interval_secs = cfg.gc_interval_secs,
+        gc_grace_secs = cfg.gc_grace_secs,
         auth_enabled = cfg.api_token.is_some(),
         "drive-server listening"
     );
@@ -46,6 +57,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal())
         .await?;
+
+    let _ = shutdown_tx.send(true);
+    if let Some(handle) = gc_handle {
+        let _ = handle.await;
+    }
 
     tracing::info!("drive-server shut down cleanly");
     Ok(())

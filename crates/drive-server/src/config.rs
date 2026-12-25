@@ -5,6 +5,8 @@ use thiserror::Error;
 pub const DEFAULT_DATA_DIR: &str = "./data";
 pub const DEFAULT_BIND_ADDR: &str = "127.0.0.1:8080";
 pub const DEFAULT_MAX_BLOB_BYTES: u64 = 2 * 1024 * 1024; // 2 MiB
+pub const DEFAULT_GC_INTERVAL_SECS: u64 = 3600; // 1 hour (0 disables GC)
+pub const DEFAULT_GC_GRACE_SECS: u64 = 3600; // 1 hour grace window
 
 #[derive(Debug, Error)]
 pub enum ConfigError {
@@ -23,6 +25,8 @@ pub struct Config {
     pub bind_addr: SocketAddr,
     pub api_token: Option<String>,
     pub max_blob_bytes: u64,
+    pub gc_interval_secs: u64,
+    pub gc_grace_secs: u64,
 }
 
 impl fmt::Debug for Config {
@@ -36,6 +40,8 @@ impl fmt::Debug for Config {
                 &self.api_token.as_ref().map(|_| "[REDACTED]"),
             )
             .field("max_blob_bytes", &self.max_blob_bytes)
+            .field("gc_interval_secs", &self.gc_interval_secs)
+            .field("gc_grace_secs", &self.gc_grace_secs)
             .finish()
     }
 }
@@ -87,13 +93,31 @@ impl Config {
             None => DEFAULT_MAX_BLOB_BYTES,
         };
 
+        let gc_interval_secs = parse_u64_env(&lookup, "GC_INTERVAL_SECS", DEFAULT_GC_INTERVAL_SECS)?;
+        let gc_grace_secs = parse_u64_env(&lookup, "GC_GRACE_SECS", DEFAULT_GC_GRACE_SECS)?;
+
         Ok(Self {
             database_url,
             data_dir,
             bind_addr,
             api_token,
             max_blob_bytes,
+            gc_interval_secs,
+            gc_grace_secs,
         })
+    }
+}
+
+fn parse_u64_env<F>(lookup: &F, var: &'static str, default: u64) -> Result<u64, ConfigError>
+where
+    F: Fn(&str) -> Option<String>,
+{
+    match lookup(var).filter(|v| !v.trim().is_empty()) {
+        Some(raw) => raw.parse::<u64>().map_err(|e| ConfigError::InvalidEnv {
+            var,
+            message: format!("{e}"),
+        }),
+        None => Ok(default),
     }
 }
 
@@ -120,19 +144,24 @@ mod tests {
         assert_eq!(cfg.bind_addr, "127.0.0.1:8080".parse().unwrap());
         assert_eq!(cfg.api_token, None);
         assert_eq!(cfg.max_blob_bytes, 2_097_152);
+        assert_eq!(cfg.gc_interval_secs, 3600);
+        assert_eq!(cfg.gc_grace_secs, 3600);
 
         map.insert("DATA_DIR", "/mnt/tank/drive".to_string());
         map.insert("BIND_ADDR", "0.0.0.0:9090".to_string());
         map.insert("API_TOKEN", "super-secret-token".to_string());
         map.insert("MAX_BLOB_BYTES", "4194304".to_string());
+        map.insert("GC_INTERVAL_SECS", "0".to_string());
+        map.insert("GC_GRACE_SECS", "1800".to_string());
 
         let custom = Config::from_lookup(|k| map.get(k).cloned()).unwrap();
         assert_eq!(custom.data_dir, PathBuf::from("/mnt/tank/drive"));
         assert_eq!(custom.bind_addr, "0.0.0.0:9090".parse().unwrap());
         assert_eq!(custom.api_token.as_deref(), Some("super-secret-token"));
         assert_eq!(custom.max_blob_bytes, 4_194_304);
+        assert_eq!(custom.gc_interval_secs, 0);
+        assert_eq!(custom.gc_grace_secs, 1800);
 
-        // Redacted Debug never exposes secrets.
         let dbg = format!("{custom:?}");
         assert!(!dbg.contains("super-secret-token"));
         assert!(!dbg.contains("postgres://"));

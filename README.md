@@ -1,24 +1,118 @@
 # opsdesk-drive
 
-Pure Rust zero-knowledge, post-quantum encryption and sync core (`crates/drive-core`) for a self-hosted end-to-end encrypted cloud drive.
+Self-hosted, zero-knowledge, post-quantum end-to-end encrypted cloud drive built in Rust (edition 2024) for a 2 TB Linux server backed by PostgreSQL.
 
-## Workspace Layout
+## Workspace Architecture
 
-Single-crate Cargo workspace (`resolver = "2"`, Rust edition 2024) containing **`crates/drive-core`** — completely platform-agnostic with no async runtime, HTTP client, or database driver dependencies:
+- **`crates/drive-core`** — Pure Rust, platform-agnostic zero-knowledge cryptography and sync core:
+  - Memory-hardened `SecretKey` (`ZeroizeOnDrop` + redacted `Debug`), Argon2id (`64 MiB`, `3` iterations, `1` lane) KEK derivation, and versioned AES-256-GCM envelopes (`[0x01][12B nonce][ct + 16B tag]`) with mandatory AAD binding (`chunk_aad`, `node_metadata_aad`, `manifest_aad`).
+  - Post-quantum hybrid encryption by default (**NIST FIPS 203 ML-KEM-1024 + X25519 + SHA3-256 + AES-256-GCM**) with `PQ01` envelopes and 256-byte metadata bucket padding.
+  - Bounded-memory `1 MiB` streaming chunker with plaintext BLAKE3 integrity verification, encrypted file manifests, blind virtual filesystem tree, Lamport conflict reconciliation, Filen-style keyring rotation, and pure mark-and-sweep GC.
+- **`crates/drive-server`** — Async Axum + Tokio + SQLx (PostgreSQL) blind storage server with `<DATA_DIR>/blobs/<xx>/<uuid>` disk sharding, atomic `tmp/` staging, constant-time Bearer `API_TOKEN` auth, graceful shutdown, and an opt-in background blob garbage collector (`GC_INTERVAL_SECS` / `GC_GRACE_SECS`).
+- **`crates/drive-cli`** — End-to-end CLI test harness and zero-knowledge auditor (`init-key`, `upload [--resume]`, `download`, `changes`, `verify-zk`).
 
-- **`crypto.rs`** — Memory-hardened `SecretKey` (`ZeroizeOnDrop` + redacted `Debug`), Argon2id (`64 MiB`, `3` iterations, `1` lane) KEK derivation, versioned AES-256-GCM envelopes (`[0x01][12B nonce][ct + 16B tag]`) with mandatory version authentication and AAD binding (`chunk_aad`, `node_metadata_aad`, `manifest_aad`), and `EncryptedMasterKey` wrap/unwrap.
-- **`pq.rs`** — Pure-Rust post-quantum hybrid KEM (**NIST FIPS 203 ML-KEM-1024** + **X25519** + **SHA3-256** + **AES-256-GCM**) with AAD-bound `PQ01` sealed envelopes and redacted, zeroized `PqSecretKey`.
-- **`chunker.rs`** — Bounded-memory fixed `1 MiB` (`CHUNK_SIZE`) streaming encryption/decryption using a single reusable `Zeroizing` 1 MiB buffer, per-chunk AAD `(node_id || chunk_index || file_version)`, and plaintext **BLAKE3** integrity verification.
-- **`metadata.rs`** — Blind `FileMetadata` with 256-byte bucket padding (`pad_metadata` / `unpad_metadata`) concealing filename lengths across both symmetric and post-quantum envelopes.
-- **`manifest.rs`** — AAD-bound encrypted `FileManifest` & `ChunkEntry`, structural validation (`validate_manifest`), and resumable upload diffing (`missing_chunks`).
-- **`tree.rs`** — Blind virtual filesystem (`NodeKind`, `DirectoryMetadata`, `NodeMetadata`, `NodeRecord`), AAD-bound padded node metadata, multi-key `resolve_path_with_keyring`, `resolve_path_pq`, soft-delete helpers, and cycle detection (`detect_cycle`).
-- **`sync.rs`** — Lamport logical clock reconciliation (`reconcile_edit`, `reconcile_three_way`, `format_conflict_filename`), idempotent out-of-order `compute_diff`, and `compact_events`.
-- **`keys.rs`** — Filen-style `Keyring` chaining, password rotation (`rotate_password`) without re-encrypting files, and master-key rotation (`rotate_master_key`).
-- **`storage.rs`** & **`gc.rs`** — Storage-agnostic `BlobStore` trait, `InMemoryBlobStore`, and mark-and-sweep garbage collection (`find_orphaned_blobs`, `collect_grace_period_refs`, `mark_and_sweep`).
+---
 
-## Testing & Linting
+## Local Development Quickstart
+
+### 1. Start PostgreSQL
 
 ```bash
-cargo test --workspace
-cargo clippy --workspace --all-targets -- -D warnings
+cp .env.example .env
+docker compose up -d postgres
 ```
+
+### 2. Run Unit, Property (`proptest`), and Clippy Checks
+
+```bash
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+```
+
+### 3. Run the Automated End-to-End Integration Suite
+
+`scripts/test-e2e.sh` builds both binaries, starts an isolated `drive-server` against PostgreSQL with a temporary `DATA_DIR`, runs `init-key`, uploads a 3.5 MiB canary PDF, runs `verify-zk` + raw disk grep to assert zero plaintext leakage, downloads and checks byte-for-byte SHA-256/BLAKE3 equality, verifies `UPSERT` and `DELETE` delta sync events, and cleans up on exit:
+
+```bash
+./scripts/test-e2e.sh
+```
+
+### 4. Manual CLI Workflow & Zero-Knowledge Disk Audit
+
+```bash
+export DATABASE_URL="postgres://drive:drive@127.0.0.1:5432/opsdesk_drive"
+export DATA_DIR="./data"
+export BIND_ADDR="127.0.0.1:8080"
+export API_TOKEN="dev-secret-token"
+cargo run -p drive-server
+```
+
+In a second terminal:
+
+```bash
+export OPS_DRIVE_SERVER="http://127.0.0.1:8080"
+export OPS_DRIVE_TOKEN="dev-secret-token"
+export OPS_DRIVE_PASSWORD="your-strong-passphrase"
+
+# Initialize post-quantum keystore
+cargo run -p drive-cli -- init-key
+
+# Upload a file (1 MiB bounded-buffer chunks + PQ-sealed metadata; add --resume for resumable uploads)
+cargo run -p drive-cli -- upload /path/to/report.pdf
+
+# Audit raw on-disk blobs to prove zero plaintext filename/magic-header leakage
+cargo run -p drive-cli -- verify-zk --node-id <NODE_UUID> --data-dir ./data
+
+# Download, verify AAD + BLAKE3, and atomically rename into place
+cargo run -p drive-cli -- download --node-id <NODE_UUID> --out /tmp/restored.pdf
+
+# Inspect delta sync events
+cargo run -p drive-cli -- changes --since 0
+```
+
+---
+
+## Deploying to a 2 TB Linux Server (Docker Compose)
+
+`docker-compose.yml` binds both PostgreSQL (`127.0.0.1:5432`) and `drive-server` (`127.0.0.1:8080`) to localhost only so they are never exposed directly to the public internet.
+
+### 1. Prepare Storage & Environment
+
+```bash
+sudo mkdir -p /mnt/tank/opsdesk-drive/blobs/tmp
+sudo chown -R 10001:10001 /mnt/tank/opsdesk-drive
+
+cp .env.example .env
+# Edit .env:
+#   POSTGRES_PASSWORD=<strong-random-password>
+#   API_TOKEN=<strong-random-bearer-token>
+#   BLOBS_PATH=/mnt/tank/opsdesk-drive
+#   GC_INTERVAL_SECS=3600
+#   GC_GRACE_SECS=3600
+```
+
+### 2. Build & Start Services
+
+```bash
+docker compose up -d --build
+docker compose ps
+curl -sf http://127.0.0.1:8080/healthz
+```
+
+### 3. Expose Securely (Choose One)
+
+- **Tailscale / WireGuard (recommended for private self-hosting):**
+  Keep `drive-server` bound to `127.0.0.1:8080` and expose via Tailscale Serve (`tailscale serve https / http://127.0.0.1:8080`) or bind `BIND_PORT` to your WireGuard interface IP.
+- **Caddy Reverse Proxy (HTTPS with automatic TLS):**
+  ```caddyfile
+  drive.example.com {
+      request_body {
+          max_size 4MB
+      }
+      reverse_proxy 127.0.0.1:8080
+  }
+  ```
+
+### Background Garbage Collection
+
+`drive-server` runs a background sweep every `GC_INTERVAL_SECS` (default `3600` seconds; set `0` to disable). It queries PostgreSQL for all `blob_id`s referenced by active (non-deleted) `nodes`, protects any blob or staging `.tmp` file newer than `GC_GRACE_SECS` (default `3600` seconds) to avoid racing in-flight uploads, and deletes only confirmed orphans while logging reclaimed bytes.

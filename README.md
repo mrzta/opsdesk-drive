@@ -9,7 +9,7 @@ Self-hosted, zero-knowledge, post-quantum end-to-end encrypted cloud drive built
   - Post-quantum hybrid encryption by default (**NIST FIPS 203 ML-KEM-1024 + X25519 + SHA3-256 + AES-256-GCM**) with `PQ01` envelopes and 256-byte metadata bucket padding.
   - Authenticated file details: an `AU01` envelope adds a BLAKE3 tag keyed from the master key over the node ID, parent folder, version, kind, and sealed metadata, so the server cannot forge files or move them between folders.
   - Bounded-memory `1 MiB` streaming chunker with plaintext BLAKE3 integrity verification, encrypted file manifests, blind virtual filesystem tree, Lamport conflict reconciliation, Filen-style keyring rotation, and pure mark-and-sweep GC.
-- **`crates/drive-server`** — Async Axum + Tokio + SQLx (PostgreSQL) blind storage server with `<DATA_DIR>/blobs/<xx>/<uuid>` disk sharding, atomic `tmp/` staging, constant-time Bearer `API_TOKEN` auth, graceful shutdown, and an opt-in background blob garbage collector (`GC_INTERVAL_SECS` / `GC_GRACE_SECS`).
+- **`crates/drive-server`** — Async Axum + Tokio + SQLx (PostgreSQL) blind storage server with `<DATA_DIR>/blobs/<xx>/<uuid>` disk sharding, atomic `tmp/` staging, mandatory constant-time Bearer `API_TOKEN` auth, no cross-origin (CORS) access, graceful shutdown, and an opt-in background blob garbage collector (`GC_INTERVAL_SECS` / `GC_GRACE_SECS`).
 - **`crates/drive-cli`** — End-to-end CLI test harness and zero-knowledge auditor (`init-key`, `upload [--resume]`, `ls`, `download`, `changes`, `verify-zk`).
 - **`crates/drive-ffi`** — UniFFI (`v0.32.2`, proc-macro mode) `cdylib` + `lib` bridge exposing `DriveClient` to Windows (C# / WinUI 3 via `uniffi-bindgen-cs v0.12.1+v0.32.2`) and future mobile clients — keeping all crypto, 1 MiB chunking, `v2` resume, and HTTP inside Rust.
 - **`windows/OpsDeskDrive`** — Native Windows 10/11 **WinUI 3** (.NET 11 / Windows App SDK 2.7.2) desktop client backed by `drive_ffi.dll` (`OpsDesk.Drive.Ffi`).
@@ -136,7 +136,7 @@ sudo chown -R 10001:10001 /mnt/tank/opsdesk-drive
 cp .env.example .env
 # Edit .env:
 #   POSTGRES_PASSWORD=<strong-random-password>
-#   API_TOKEN=<strong-random-bearer-token>
+#   API_TOKEN=<output of: openssl rand -hex 32>   (required; the server will not start without it)
 #   BLOBS_PATH=/mnt/tank/opsdesk-drive
 #   GC_INTERVAL_SECS=3600
 #   GC_GRACE_SECS=604800

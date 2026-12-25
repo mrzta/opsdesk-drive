@@ -14,7 +14,7 @@ use serde_json::json;
 use sqlx::{FromRow, PgConnection, PgPool};
 use subtle::ConstantTimeEq;
 use tokio_util::io::ReaderStream;
-use tower_http::{cors::CorsLayer, limit::RequestBodyLimitLayer, trace::TraceLayer};
+use tower_http::{limit::RequestBodyLimitLayer, trace::TraceLayer};
 use uuid::Uuid;
 
 use crate::{
@@ -33,9 +33,11 @@ const MAX_JSON_BODY_BYTES: usize = 2 * 1024 * 1024; // 2 MiB safety cap for JSON
 pub struct AppState {
     pub pool: PgPool,
     pub blobs: BlobStore,
-    pub api_token: Option<String>,
+    pub api_token: String,
 }
 
+/// Build the HTTP API. It sends no CORS headers: every client is native, so browsers must not let
+/// web pages call it.
 pub fn build_router(state: AppState) -> Router {
     let blob_routes = Router::new()
         .route(
@@ -67,20 +69,15 @@ pub fn build_router(state: AppState) -> Router {
         .route("/healthz", get(healthz))
         .merge(api_routes)
         .layer(TraceLayer::new_for_http())
-        .layer(CorsLayer::permissive())
         .with_state(state)
 }
 
-/// Constant-time Bearer token middleware applied to all `/api/v1/*` routes when `API_TOKEN` is set.
+/// Constant-time Bearer token middleware applied to all `/api/v1/*` routes.
 async fn require_api_token(
     State(state): State<AppState>,
     req: Request,
     next: Next,
 ) -> Result<Response, AppError> {
-    let Some(expected) = state.api_token.as_deref() else {
-        return Ok(next.run(req).await);
-    };
-
     let provided = req
         .headers()
         .get(header::AUTHORIZATION)
@@ -88,7 +85,7 @@ async fn require_api_token(
         .and_then(|s| s.strip_prefix("Bearer "));
 
     match provided {
-        Some(token) if constant_time_str_eq(token, expected) => Ok(next.run(req).await),
+        Some(token) if constant_time_str_eq(token, &state.api_token) => Ok(next.run(req).await),
         _ => Err(AppError::Unauthorized),
     }
 }

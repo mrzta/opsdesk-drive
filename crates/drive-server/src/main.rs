@@ -13,7 +13,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with(tracing_subscriber::fmt::layer())
         .init();
 
-    let cfg = Config::from_env()?;
+    // As a string, because `main` prints errors with `Debug`, which would hide the explanation.
+    let cfg = Config::from_env().map_err(|err| err.to_string())?;
 
     tracing::info!("connecting to PostgreSQL");
     let pool = PgPoolOptions::new()
@@ -50,7 +51,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         max_blob_bytes = cfg.max_blob_bytes,
         gc_interval_secs = cfg.gc_interval_secs,
         gc_grace_secs = cfg.gc_grace_secs,
-        auth_enabled = cfg.api_token.is_some(),
         "drive-server listening"
     );
 

@@ -14,6 +14,13 @@ pub enum ConfigError {
     #[error("missing required environment variable: {0}")]
     MissingEnv(&'static str),
 
+    #[error(
+        "API_TOKEN is not set: refusing to start, because anyone who can reach the server could \
+         delete files or replace the vault keys. Generate one with `openssl rand -hex 32` and use \
+         the same value in your clients"
+    )]
+    MissingApiToken,
+
     #[error("invalid value for {var}: {message}")]
     InvalidEnv { var: &'static str, message: String },
 }
@@ -24,7 +31,7 @@ pub struct Config {
     pub database_url: String,
     pub data_dir: PathBuf,
     pub bind_addr: SocketAddr,
-    pub api_token: Option<String>,
+    pub api_token: String,
     pub max_blob_bytes: u64,
     pub gc_interval_secs: u64,
     pub gc_grace_secs: u64,
@@ -36,10 +43,7 @@ impl fmt::Debug for Config {
             .field("database_url", &"[REDACTED]")
             .field("data_dir", &self.data_dir)
             .field("bind_addr", &self.bind_addr)
-            .field(
-                "api_token",
-                &self.api_token.as_ref().map(|_| "[REDACTED]"),
-            )
+            .field("api_token", &"[REDACTED]")
             .field("max_blob_bytes", &self.max_blob_bytes)
             .field("gc_interval_secs", &self.gc_interval_secs)
             .field("gc_grace_secs", &self.gc_grace_secs)
@@ -75,7 +79,11 @@ impl Config {
             message: format!("{e}"),
         })?;
 
-        let api_token = lookup("API_TOKEN").filter(|v| !v.is_empty());
+        // Trimmed because clients cannot send surrounding whitespace in an HTTP header.
+        let api_token = lookup("API_TOKEN")
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+            .ok_or(ConfigError::MissingApiToken)?;
 
         let max_blob_bytes = match lookup("MAX_BLOB_BYTES").filter(|v| !v.trim().is_empty()) {
             Some(raw) => {
@@ -140,17 +148,27 @@ mod tests {
             "DATABASE_URL",
             "postgres://drive:drive@127.0.0.1:5432/opsdesk_drive".to_string(),
         );
+        for blank in [None, Some(""), Some("  \n")] {
+            if let Some(value) = blank {
+                map.insert("API_TOKEN", value.to_string());
+            }
+            assert!(matches!(
+                Config::from_lookup(|k| map.get(k).cloned()),
+                Err(ConfigError::MissingApiToken)
+            ));
+        }
+
+        map.insert("API_TOKEN", " super-secret-token\n".to_string());
         let cfg = Config::from_lookup(|k| map.get(k).cloned()).unwrap();
         assert_eq!(cfg.data_dir, PathBuf::from("./data"));
         assert_eq!(cfg.bind_addr, "127.0.0.1:8080".parse().unwrap());
-        assert_eq!(cfg.api_token, None);
+        assert_eq!(cfg.api_token, "super-secret-token");
         assert_eq!(cfg.max_blob_bytes, 2_097_152);
         assert_eq!(cfg.gc_interval_secs, 3600);
         assert_eq!(cfg.gc_grace_secs, 604_800);
 
         map.insert("DATA_DIR", "/mnt/tank/drive".to_string());
         map.insert("BIND_ADDR", "0.0.0.0:9090".to_string());
-        map.insert("API_TOKEN", "super-secret-token".to_string());
         map.insert("MAX_BLOB_BYTES", "4194304".to_string());
         map.insert("GC_INTERVAL_SECS", "0".to_string());
         map.insert("GC_GRACE_SECS", "1800".to_string());
@@ -158,7 +176,6 @@ mod tests {
         let custom = Config::from_lookup(|k| map.get(k).cloned()).unwrap();
         assert_eq!(custom.data_dir, PathBuf::from("/mnt/tank/drive"));
         assert_eq!(custom.bind_addr, "0.0.0.0:9090".parse().unwrap());
-        assert_eq!(custom.api_token.as_deref(), Some("super-secret-token"));
         assert_eq!(custom.max_blob_bytes, 4_194_304);
         assert_eq!(custom.gc_interval_secs, 0);
         assert_eq!(custom.gc_grace_secs, 1800);

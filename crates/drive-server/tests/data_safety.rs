@@ -19,6 +19,7 @@ use tower::ServiceExt;
 use uuid::Uuid;
 
 const HOUR: Duration = Duration::from_secs(3600);
+const TOKEN: &str = "test-token";
 const BLOB: &[u8] = b"encrypted-chunk";
 
 struct Server {
@@ -41,7 +42,7 @@ impl Server {
         let app = build_router(AppState {
             pool: pool.clone(),
             blobs: blobs.clone(),
-            api_token: None,
+            api_token: TOKEN.to_string(),
         });
         Self {
             app,
@@ -56,6 +57,7 @@ impl Server {
             .method(method)
             .uri(uri)
             .header("content-type", "application/json")
+            .header("authorization", format!("Bearer {TOKEN}"))
             .body(body)
             .unwrap();
         let resp = self.app.clone().oneshot(req).await.unwrap();

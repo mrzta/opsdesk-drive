@@ -1,0 +1,10 @@
+//! Keeps a local folder and an encrypted OpsDesk Drive vault the same.
+//!
+//! [`engine`] decides what to do and is independent of the operating system. The Windows binary
+//! supplies the folder: a File Explorer sync root whose files download when they are opened.
+
+pub mod engine;
+pub mod names;
+pub mod vault;
+#[cfg(windows)]
+pub mod windows;

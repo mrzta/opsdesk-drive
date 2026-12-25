@@ -130,9 +130,9 @@ async fn require_api_token(
 
     if token.starts_with(SESSION_TOKEN_PREFIX) {
         let token_hash = hash_session_token(token);
-        let valid: Option<i32> = sqlx::query_scalar(
+        let expires_at: Option<DateTime<Utc>> = sqlx::query_scalar(
             r#"
-            SELECT 1
+            SELECT expires_at
             FROM sessions
             WHERE token_hash = $1
               AND revoked_at IS NULL
@@ -143,7 +143,16 @@ async fn require_api_token(
         .fetch_optional(&state.pool)
         .await?;
 
-        if valid.is_some() {
+        if let Some(expires_at) = expires_at {
+            // A device in use stays signed in. Renewing daily avoids a write per request.
+            let renewed = Utc::now() + Duration::days(SESSION_TTL_DAYS);
+            if renewed - expires_at > Duration::days(1) {
+                sqlx::query("UPDATE sessions SET expires_at = $1 WHERE token_hash = $2")
+                    .bind(renewed)
+                    .bind(token_hash.as_slice())
+                    .execute(&state.pool)
+                    .await?;
+            }
             return Ok(next.run(req).await);
         }
     }

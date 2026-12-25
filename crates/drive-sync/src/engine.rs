@@ -1,0 +1,615 @@
+//! Decides how to make the local folder and the vault the same, and does it.
+//!
+//! Each run compares the vault with the folder. Every synced local item carries a [`Tag`] saying
+//! which stored item it is and what it looked like when last synced, so the side that changed can
+//! be told apart without a separate database.
+//!
+//! Rules that protect data:
+//! - A stored item is deleted only when the user was seen deleting it, never merely because it is
+//!   missing locally.
+//! - A local item is deleted only when the server confirms its deletion and it has no edits.
+//! - If both sides edited a file, both versions are kept.
+
+use std::{
+    collections::{HashMap, HashSet},
+    io::Read,
+    path::{Path, PathBuf},
+};
+
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::{
+    names::{conflict_name, free_name, is_ignored},
+    vault::{ChangedDuringUpload, Conflict, Existence, Node, Vault},
+};
+
+/// Which stored item a local item is, and its state when last synced.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tag {
+    pub id: Uuid,
+    #[serde(rename = "v")]
+    pub version: u64,
+    #[serde(rename = "c")]
+    pub content_version: u64,
+    #[serde(rename = "p")]
+    pub parent: Option<Uuid>,
+    /// Local name, which can differ from the stored one (see [`crate::names`]).
+    #[serde(rename = "n")]
+    pub name: String,
+}
+
+impl Tag {
+    fn new(node: &Node, local_name: &str) -> Self {
+        Self {
+            id: node.id,
+            version: node.version,
+            content_version: node.content_version(),
+            parent: node.parent,
+            name: local_name.to_string(),
+        }
+    }
+}
+
+/// Changes whenever a file is written to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Stamp {
+    pub size: u64,
+    pub modified: u64,
+}
+
+#[derive(Debug, Clone)]
+pub struct LocalItem {
+    /// Relative to the synced folder.
+    pub path: PathBuf,
+    pub is_dir: bool,
+    /// `None` if this item has never been synced.
+    pub tag: Option<Tag>,
+    /// A synced file has been edited since.
+    pub edited: bool,
+}
+
+/// The synced folder. Paths are relative to it.
+pub trait LocalFolder {
+    /// Everything in the folder, parents before children.
+    fn scan(&self) -> Result<Vec<LocalItem>>;
+    fn stamp(&self, path: &Path) -> Result<Stamp>;
+    fn open(&self, path: &Path) -> Result<Box<dyn Read>>;
+    /// Add an item from the vault. File contents are downloaded later, on demand.
+    fn create(&self, path: &Path, node: &Node, tag: &Tag) -> Result<()>;
+    /// Point an unedited file at new contents in the vault.
+    fn replace(&self, path: &Path, node: &Node, tag: &Tag) -> Result<()>;
+    /// Store an item's tag. With a stamp, also clear its edited state if it still matches the
+    /// stamp; without one, an edited file stays edited.
+    fn mark_synced(&self, path: &Path, tag: &Tag, stamp: Option<Stamp>) -> Result<()>;
+    fn rename(&self, from: &Path, to: &Path) -> Result<()>;
+    /// Remove a file, or a folder if it is empty.
+    fn remove(&self, path: &Path, tag: &Tag) -> Result<()>;
+}
+
+#[derive(Debug, Default)]
+pub struct Report {
+    /// What happened, in order, for the activity list.
+    pub activity: Vec<String>,
+    pub problems: Vec<String>,
+    /// Something was left for the next run.
+    pub again: bool,
+}
+
+pub struct Engine<'a, F> {
+    pub vault: &'a Vault,
+    pub folder: &'a F,
+}
+
+struct Run<'a, F> {
+    vault: &'a Vault,
+    folder: &'a F,
+    remote: HashMap<Uuid, Node>,
+    /// Stored folders that exist locally, by path.
+    folder_ids: HashMap<PathBuf, Uuid>,
+    /// Where each stored item is locally.
+    local: HashMap<Uuid, LocalItem>,
+    report: Report,
+}
+
+impl<F: LocalFolder> Engine<'_, F> {
+    /// Bring both sides up to date. `deleted` holds items the user deleted locally; each is
+    /// removed from it once deleted from the vault.
+    ///
+    /// Fails only if either side could not be read. Trouble with single items is in the report.
+    pub fn sync(&self, deleted: &mut HashSet<Uuid>) -> Result<Report> {
+        let (remote, skipped) = self.vault.list()?;
+        let items = self.folder.scan()?;
+        let mut run = Run {
+            vault: self.vault,
+            folder: self.folder,
+            remote,
+            folder_ids: HashMap::new(),
+            local: HashMap::new(),
+            report: Report::default(),
+        };
+        if skipped > 0 {
+            run.report.problems.push(format!(
+                "{skipped} stored item(s) are damaged or from an old version and are not shown"
+            ));
+        }
+
+        run.rescue_orphans();
+
+        let mut untagged = Vec::new();
+        let mut gone = Vec::new();
+        for item in items {
+            match &item.tag {
+                Some(tag) if !run.local.contains_key(&tag.id) => {
+                    // Also resolves the parents of items further down the scan.
+                    if item.is_dir && run.remote.contains_key(&tag.id) {
+                        run.folder_ids.insert(item.path.clone(), tag.id);
+                    }
+                    run.local.insert(tag.id, item);
+                }
+                // A second item with the same tag is a copy, so it is new.
+                _ => untagged.push(item),
+            }
+        }
+
+        // Something still present was moved or restored, not deleted.
+        deleted.retain(|id| !run.local.contains_key(id) && run.remote.contains_key(id));
+        for id in deleted.clone() {
+            // May already be gone, along with a folder deleted before it.
+            if !run.remote.contains_key(&id) || run.delete_stored(id) {
+                deleted.remove(&id);
+            }
+        }
+
+        let mut known: Vec<LocalItem> = run.local.values().cloned().collect();
+        known.sort_by_key(|item| item.path.components().count());
+        for item in known {
+            let tag = item.tag.clone().expect("only tagged items are known");
+            match run.remote.get(&tag.id).cloned() {
+                Some(node) => run.push_changes(&item, &tag, &node),
+                None => gone.push((item, tag)),
+            }
+        }
+        // A folder deleted elsewhere is needed again if it holds something not stored yet.
+        let unsaved: Vec<PathBuf> = untagged
+            .iter()
+            .filter(|item| !is_ignored(&file_name(&item.path)))
+            .chain(gone.iter().map(|(item, _)| item).filter(|item| item.edited))
+            .map(|item| item.path.clone())
+            .collect();
+        let (mut kept, mut gone): (Vec<_>, Vec<_>) = gone
+            .into_iter()
+            .partition(|(item, _)| unsaved.iter().any(|path| path.starts_with(&item.path)));
+        kept.sort_by_key(|(item, _)| item.path.components().count());
+        for (item, tag) in kept {
+            run.store_again(&item, &tag);
+        }
+        untagged.sort_by_key(|item| item.path.components().count());
+        for item in untagged {
+            run.add_to_vault(&item);
+        }
+        // Deepest first, so that folders are empty by the time they are removed.
+        gone.sort_by_key(|(item, _)| std::cmp::Reverse(item.path.components().count()));
+        for (item, tag) in gone {
+            run.remove_locally(&item, &tag);
+        }
+        run.pull_changes(deleted);
+        Ok(run.report)
+    }
+}
+
+impl<F: LocalFolder> Run<'_, F> {
+    /// The stored folder containing `path`: `Some(None)` at the top level, `None` if that folder
+    /// is not stored yet.
+    fn parent_of(&self, path: &Path) -> Option<Option<Uuid>> {
+        match path.parent() {
+            Some(dir) if !dir.as_os_str().is_empty() => self.folder_ids.get(dir).copied().map(Some),
+            _ => Some(None),
+        }
+    }
+
+    /// Move items whose folder was deleted without them to the top level, so they stay reachable.
+    fn rescue_orphans(&mut self) {
+        let orphans: Vec<Node> = self
+            .remote
+            .values()
+            .filter(|n| n.parent.is_some_and(|p| !self.remote.contains_key(&p)))
+            .cloned()
+            .collect();
+        for node in orphans {
+            let path = PathBuf::from(&node.name);
+            let result = self.vault.existence(node.parent.expect("orphans had a parent"));
+            if self.attempt("check", &path, result) == Some(Existence::Deleted) {
+                let result = self.vault.relocate(&node, None, &node.name);
+                if let Some(node) = self.attempt("restore", &path, result) {
+                    self.remote.insert(node.id, node);
+                }
+            }
+        }
+    }
+
+    /// Run one step for one item, turning failures into something to show and try again.
+    fn attempt<T>(&mut self, what: &str, path: &Path, result: Result<T>) -> Option<T> {
+        match result {
+            Ok(value) => Some(value),
+            Err(err) => {
+                self.report.again = true;
+                // Expected while a file is being worked on; the next run picks it up.
+                if !err.is::<ChangedDuringUpload>() && !in_use(&err) {
+                    let line = format!("could not {what} {}: {err:#}", path.display());
+                    self.report.problems.push(line);
+                }
+                None
+            }
+        }
+    }
+
+    fn upload(
+        &mut self,
+        item: &LocalItem,
+        id: Uuid,
+        parent: Option<Uuid>,
+        version: u64,
+        stored_name: &str,
+    ) -> Result<Node> {
+        let path = &item.path;
+        let stamp = self.folder.stamp(path)?;
+        let contents = self.folder.open(path)?;
+        let unchanged = || self.folder.stamp(path).is_ok_and(|now| now == stamp);
+        let node = self
+            .vault
+            .put_file(id, parent, version, stored_name, contents, unchanged)?;
+        self.remote.insert(id, node.clone());
+        let tag = Tag::new(&node, &file_name(path));
+        self.folder.mark_synced(path, &tag, Some(stamp))?;
+        self.remember(item, tag);
+        Ok(node)
+    }
+
+    fn remember(&mut self, item: &LocalItem, tag: Tag) {
+        if item.is_dir {
+            self.folder_ids.insert(item.path.clone(), tag.id);
+        }
+        let item = LocalItem {
+            edited: false,
+            tag: Some(tag.clone()),
+            ..item.clone()
+        };
+        self.local.insert(tag.id, item);
+    }
+
+    /// Send an edit, rename or move of an already stored item to the vault.
+    fn push_changes(&mut self, item: &LocalItem, tag: &Tag, node: &Node) {
+        let name = file_name(&item.path);
+        let Some(parent) = self.parent_of(&item.path) else {
+            self.report.again = true;
+            return;
+        };
+        if node.version != tag.version {
+            // Changed in the vault too. `pull_changes` applies that, unless it would discard edits.
+            if item.edited && node.content_version() != tag.content_version {
+                // Also the case if an upload finished but recording it here did not.
+                let stamp = self.folder.stamp(&item.path).ok();
+                if self.has_contents_of(&item.path, node) {
+                    let tag = Tag {
+                        content_version: node.content_version(),
+                        ..tag.clone()
+                    };
+                    let result = self.folder.mark_synced(&item.path, &tag, stamp);
+                    self.attempt("link", &item.path, result);
+                    self.report.again = true;
+                    self.remember(item, tag);
+                    return;
+                }
+                self.keep_both(item, parent, &name);
+            } else if item.edited {
+                // Only renamed or moved there: apply that first, then upload the edit.
+                self.report.again = true;
+            }
+            return;
+        }
+        let moved = name != tag.name || parent != tag.parent;
+        if moved && is_ignored(&name) {
+            // Programs briefly rename the original while saving a new version.
+            self.report.again = true;
+            return;
+        }
+        // Keep the stored name if only its Windows form is unchanged.
+        let stored_name = if name == tag.name { &node.name } else { &name };
+        if item.edited {
+            let result = self.upload(item, node.id, parent, node.version + 1, stored_name);
+            if result.as_ref().is_err_and(|err| err.is::<Conflict>()) {
+                self.report.again = true;
+            } else if self.attempt("upload", &item.path, result).is_some() {
+                self.report.activity.push(format!("Updated {name}"));
+            }
+        } else if moved {
+            let result = self.vault.relocate(node, parent, stored_name).and_then(|node| {
+                let tag = Tag::new(&node, &name);
+                self.folder.mark_synced(&item.path, &tag, None)?;
+                Ok((node, tag))
+            });
+            if let Some((node, tag)) = self.attempt("move", &item.path, result) {
+                self.remote.insert(node.id, node);
+                self.remember(item, tag);
+                self.report.activity.push(format!("Moved {name}"));
+            }
+        }
+    }
+
+    /// Edited here and elsewhere: store the local version as a new file next to the other one.
+    fn keep_both(&mut self, item: &LocalItem, parent: Option<Uuid>, name: &str) {
+        let old_id = item.tag.as_ref().map(|tag| tag.id);
+        let dir = item.path.parent().unwrap_or(Path::new(""));
+        let copy_name = free_name(&conflict_name(name), &self.names_in(dir));
+        let copy = LocalItem {
+            path: dir.join(&copy_name),
+            ..item.clone()
+        };
+        let result = self
+            .folder
+            .rename(&item.path, &copy.path)
+            .and_then(|()| self.upload(&copy, Uuid::new_v4(), parent, 1, &copy_name));
+        if self.attempt("keep both versions of", &item.path, result).is_some() {
+            // The other version now has no local item, so `pull_changes` creates it.
+            if let Some(id) = old_id {
+                self.local.remove(&id);
+            }
+            self.report.activity.push(format!(
+                "{name} was changed in two places; your version is now {copy_name}"
+            ));
+        }
+    }
+
+    fn add_to_vault(&mut self, item: &LocalItem) {
+        let name = file_name(&item.path);
+        if is_ignored(&name) {
+            return;
+        }
+        let Some(parent) = self.parent_of(&item.path) else {
+            self.report.again = true;
+            return;
+        };
+        if let Some(node) = self.same_item_in_vault(item, parent, &name) {
+            let tag = Tag::new(&node, &name);
+            let stamp = self.folder.stamp(&item.path).ok().filter(|_| !item.is_dir);
+            let result = self.folder.mark_synced(&item.path, &tag, stamp);
+            if self.attempt("link", &item.path, result).is_some() {
+                self.remember(item, tag);
+            }
+            return;
+        }
+        let id = Uuid::new_v4();
+        let result = if item.is_dir {
+            self.vault.put_folder(id, parent, &name).and_then(|node| {
+                let tag = Tag::new(&node, &name);
+                self.remote.insert(id, node);
+                self.folder.mark_synced(&item.path, &tag, None)?;
+                self.remember(item, tag);
+                Ok(())
+            })
+        } else {
+            self.upload(item, id, parent, 1, &name).map(drop)
+        };
+        if self.attempt("upload", &item.path, result).is_some() {
+            self.report.activity.push(format!("Added {name}"));
+        }
+    }
+
+    /// An item that is already stored but lost its tag, for example after reinstalling. Linking
+    /// it avoids storing everything twice.
+    fn same_item_in_vault(
+        &self,
+        item: &LocalItem,
+        parent: Option<Uuid>,
+        name: &str,
+    ) -> Option<Node> {
+        let node = self.remote.values().find(|node| {
+            node.parent == parent
+                && node.name == name
+                && node.is_dir() == item.is_dir
+                && !self.local.contains_key(&node.id)
+        })?;
+        (item.is_dir || self.has_contents_of(&item.path, node)).then(|| node.clone())
+    }
+
+    fn has_contents_of(&self, path: &Path, node: &Node) -> bool {
+        let hash = || {
+            let mut hasher = blake3::Hasher::new();
+            std::io::copy(&mut self.folder.open(path).ok()?, &mut hasher).ok()?;
+            Some(hasher.finalize().to_hex().to_string())
+        };
+        self.folder.stamp(path).is_ok_and(|s| s.size == node.size())
+            && hash().as_deref() == node.blake3_hash()
+    }
+
+    /// Delete an item and everything in it from the vault.
+    fn delete_stored(&mut self, id: Uuid) -> bool {
+        let mut doomed = vec![id];
+        let mut next = 0;
+        while next < doomed.len() {
+            let parent = doomed[next];
+            // Something moved out of the folder before it was deleted must survive.
+            let children: Vec<Uuid> = self
+                .remote
+                .values()
+                .filter(|n| n.parent == Some(parent) && !self.local.contains_key(&n.id))
+                .filter(|n| !doomed.contains(&n.id))
+                .map(|n| n.id)
+                .collect();
+            doomed.extend(children);
+            next += 1;
+        }
+        let name = self.remote.get(&id).map_or(String::new(), |n| n.name.clone());
+        for id in doomed.into_iter().rev() {
+            let result = self.vault.delete(id);
+            if self.attempt("delete", Path::new(&name), result).is_none() {
+                return false;
+            }
+            self.remote.remove(&id);
+        }
+        self.report.activity.push(format!("Deleted {name}"));
+        true
+    }
+
+    /// Whether the server confirms that a local item was deleted from the vault.
+    fn is_deleted(&mut self, item: &LocalItem, tag: &Tag) -> bool {
+        let existence = self.vault.existence(tag.id);
+        let existence = self.attempt("check", &item.path, existence);
+        if existence == Some(Existence::Unknown) {
+            self.report.problems.push(format!(
+                "{} belongs to a different vault and was left alone",
+                item.path.display()
+            ));
+        }
+        existence == Some(Existence::Deleted)
+    }
+
+    /// Store a deleted item as a new one, because it has local changes.
+    fn store_again(&mut self, item: &LocalItem, tag: &Tag) {
+        if self.is_deleted(item, tag) {
+            self.local.remove(&tag.id);
+            self.add_to_vault(&LocalItem {
+                tag: None,
+                ..item.clone()
+            });
+        }
+    }
+
+    /// Remove a local item that was deleted from the vault.
+    fn remove_locally(&mut self, item: &LocalItem, tag: &Tag) {
+        if !self.is_deleted(item, tag) {
+            return;
+        }
+        let result = self.folder.remove(&item.path, tag);
+        if item.is_dir && result.is_err() {
+            // Something in it was moved elsewhere, which `pull_changes` has yet to do.
+            self.report.again = true;
+        } else if self.attempt("remove", &item.path, result).is_some() {
+            self.local.remove(&tag.id);
+            self.report.activity.push(format!("Removed {}", tag.name));
+        }
+    }
+
+    /// Lowercase names used by the items directly inside `dir`.
+    fn names_in(&self, dir: &Path) -> HashSet<String> {
+        self.folder
+            .scan()
+            .unwrap_or_default()
+            .iter()
+            .filter(|item| item.path.parent() == Some(dir))
+            .map(|item| file_name(&item.path).to_lowercase())
+            .collect()
+    }
+
+    /// Apply additions, edits, renames and moves from the vault, top level first.
+    fn pull_changes(&mut self, deleted: &HashSet<Uuid>) {
+        let mut children: HashMap<Option<Uuid>, Vec<Node>> = HashMap::new();
+        for node in self.remote.values() {
+            children.entry(node.parent).or_default().push(node.clone());
+        }
+        let mut taken: HashMap<PathBuf, HashSet<String>> = HashMap::new();
+        for item in self.folder.scan().unwrap_or_default() {
+            let dir = item.path.parent().unwrap_or(Path::new("")).to_path_buf();
+            let names = taken.entry(dir).or_default();
+            names.insert(file_name(&item.path).to_lowercase());
+        }
+
+        let mut queue = vec![(None, PathBuf::new())];
+        while let Some((parent, dir)) = queue.pop() {
+            let mut nodes = children.remove(&parent).unwrap_or_default();
+            nodes.sort_by_key(|node| node.id);
+            for node in nodes {
+                if deleted.contains(&node.id) {
+                    continue;
+                }
+                let names = taken.entry(dir.clone()).or_default();
+                let path = match self.local.get(&node.id).cloned() {
+                    None => {
+                        let name = free_name(&node.name, names);
+                        let path = dir.join(&name);
+                        let tag = Tag::new(&node, &name);
+                        let result = self.folder.create(&path, &node, &tag);
+                        if self.attempt("add", &path, result).is_none() {
+                            continue;
+                        }
+                        names.insert(name.to_lowercase());
+                        path
+                    }
+                    Some(item) => {
+                        let tag = item.tag.clone().expect("known items have tags");
+                        if tag.version == node.version {
+                            item.path
+                        } else {
+                            match self.pull_one(&item, &tag, &node, &dir, names) {
+                                Some(path) => path,
+                                None => continue,
+                            }
+                        }
+                    }
+                };
+                if node.is_dir() {
+                    queue.push((Some(node.id), path));
+                }
+            }
+        }
+    }
+
+    fn pull_one(
+        &mut self,
+        item: &LocalItem,
+        tag: &Tag,
+        node: &Node,
+        dir: &Path,
+        names: &mut HashSet<String>,
+    ) -> Option<PathBuf> {
+        let current = file_name(&item.path);
+        let in_place = item.path.parent().unwrap_or(Path::new("")) == dir;
+        // The local name can carry a number, so compare against the name it would get afresh.
+        if in_place {
+            names.remove(&current.to_lowercase());
+        }
+        let name = free_name(&node.name, names);
+        names.insert(name.to_lowercase());
+        let path = dir.join(&name);
+        let new_tag = Tag::new(node, &name);
+        let result = (|| {
+            if path != item.path {
+                self.folder.rename(&item.path, &path)?;
+            }
+            if node.content_version() != tag.content_version {
+                self.folder.replace(&path, node, &new_tag)
+            } else {
+                self.folder.mark_synced(&path, &new_tag, None)
+            }
+        })();
+        self.attempt("update", &item.path, result)?;
+        if path != item.path && item.is_dir {
+            // Paths found by this run's scan are out of date below here.
+            self.report.again = true;
+        }
+        self.report.activity.push(format!("Updated {name}"));
+        (path == item.path || !item.is_dir).then_some(path)
+    }
+}
+
+/// Another program has the file open and does not share it.
+fn in_use(err: &anyhow::Error) -> bool {
+    const SHARING_VIOLATION: i32 = 32;
+    const LOCK_VIOLATION: i32 = 33;
+    cfg!(windows)
+        && err.chain().any(|cause| {
+            cause
+                .downcast_ref::<std::io::Error>()
+                .and_then(std::io::Error::raw_os_error)
+                .is_some_and(|code| [SHARING_VIOLATION, LOCK_VIOLATION].contains(&code))
+        })
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned()
+}

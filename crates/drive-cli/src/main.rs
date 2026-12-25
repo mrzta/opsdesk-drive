@@ -375,6 +375,7 @@ fn cmd_upload(
         mime_type,
         file_key,
         blake3_hash: blake3_hash.clone(),
+        content_version: None,
     };
 
     let aad = node_metadata_aad(node_id, version, NodeKind::File.as_u8());
@@ -652,6 +653,7 @@ fn cmd_download(
         let mut hasher = blake3::Hasher::new();
         let mut total_written: u64 = 0;
 
+        let chunk_version = metadata.chunk_version(version);
         for (expected_idx, chunk) in node.chunks.iter().enumerate() {
             let chunk_index = u32::try_from(chunk.chunk_index)
                 .context("negative chunk_index from server")?;
@@ -663,7 +665,7 @@ fn cmd_download(
 
             let encrypted = api.get_blob(chunk.blob_id)?;
             let plaintext =
-                decrypt_chunk(&metadata.file_key, node.id, chunk_index, version, &encrypted)?;
+                decrypt_chunk(&metadata.file_key, node.id, chunk_index, chunk_version, &encrypted)?;
             hasher.update(&plaintext);
             writer.write_all(&plaintext)?;
             total_written += plaintext.len() as u64;
@@ -1183,6 +1185,7 @@ mod tests {
             mime_type: "text/plain".to_string(),
             file_key: generate_key(),
             blake3_hash: blake3::hash(b"").to_hex().to_string(),
+            content_version: None,
         };
         let aad = node_metadata_aad(id, 1, NodeKind::File.as_u8());
         NodeResponse {

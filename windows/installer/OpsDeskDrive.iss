@@ -52,11 +52,25 @@ Name: "{autoprograms}\OpsDesk Drive"; Filename: "{app}\OpsDeskDrive.exe"
 Name: "{autodesktop}\OpsDesk Drive"; Filename: "{app}\OpsDeskDrive.exe"; Tasks: desktopicon
 
 [Run]
+Filename: "{app}\OpsDeskDriveSync.exe"; Parameters: "run"; Flags: nowait
 Filename: "{app}\OpsDeskDrive.exe"; Description: "{cm:LaunchProgram,OpsDesk Drive}"; Flags: nowait postinstall skipifsilent
 Filename: "{app}\OpsDeskDrive.exe"; Flags: nowait postinstall; Check: LaunchAfterSilentUpdate
+
+[UninstallRun]
+Filename: "{app}\OpsDeskDriveSync.exe"; Parameters: "uninstall"; RunOnceId: "RemoveExplorerFolder"
 
 [Code]
 function LaunchAfterSilentUpdate: Boolean;
 begin
   Result := ExpandConstant('{param:LaunchAfterUpdate|0}') = '1';
+end;
+
+{ Files of a running program cannot be replaced. }
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  ResultCode: Integer;
+begin
+  Result := '';
+  if FileExists(ExpandConstant('{app}\OpsDeskDriveSync.exe')) then
+    Exec(ExpandConstant('{app}\OpsDeskDriveSync.exe'), 'stop', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
 end;

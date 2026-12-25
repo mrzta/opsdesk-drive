@@ -5,6 +5,7 @@ members = [
     "crates/drive-server",
     "crates/drive-cli",
     "crates/drive-ffi",
+    "crates/drive-sync",
 ]
 
 [workspace.package]

@@ -70,3 +70,39 @@ jobs:
         with:
           persist-credentials: false
       - run: docker build --pull -t opsdesk-drive:ci .
+
+  windows:
+    name: File Explorer folder on Windows
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      # The runner's own PostgreSQL, with its published default password.
+      DATABASE_URL: postgres://postgres:root@127.0.0.1:5432/postgres
+      API_TOKEN: test-token
+      BIND_ADDR: 127.0.0.1:18080
+      DATA_DIR: server-data
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy
+          rustup default stable
+      - run: cargo clippy -p drive-sync --all-targets --locked -- -D warnings
+      - run: cargo build -p drive-server -p drive-sync --locked
+      - name: Test the folder against a real server
+        shell: pwsh
+        run: |
+          Get-Service postgresql* | Set-Service -StartupType Manual -PassThru | Start-Service
+          New-Item -ItemType Directory -Force server-data | Out-Null
+          $server = Start-Process -PassThru -NoNewWindow target\debug\drive-server.exe
+          try {
+            curl.exe -sf --retry 30 --retry-delay 1 --retry-all-errors http://127.0.0.1:18080/healthz
+            if ($LASTEXITCODE -ne 0) { throw "the server did not start" }
+            cargo test -p drive-sync --locked -- --include-ignored --nocapture
+            if ($LASTEXITCODE -ne 0) { throw "tests failed" }
+          } finally {
+            Stop-Process -Id $server.Id
+            Get-Content "$env:LOCALAPPDATA\OpsDeskDrive\sync.log" -ErrorAction SilentlyContinue
+          }

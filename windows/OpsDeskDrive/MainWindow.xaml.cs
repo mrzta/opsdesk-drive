@@ -145,6 +145,7 @@ public sealed partial class MainWindow : Window
                 await LoadNodesInternalAsync();
                 ShowVaultView(saved.Email, suite);
                 SetStatus(InfoBarSeverity.Success, "Signed in", $"Loaded {_items.Count} encrypted item(s).");
+                await StartExplorerFolderAsync(_settings.ServerUrl, saved.SessionToken, saved.KekBase64);
                 return;
             }
             catch (Exception ex) when (DriveVaultService.IsUnauthorized(ex))
@@ -296,6 +297,10 @@ public sealed partial class MainWindow : Window
                 _createAccountMode
                     ? "Your post-quantum zero-knowledge vault is ready."
                     : $"Loaded {_items.Count} encrypted item(s).");
+            if (keepSignedIn)
+            {
+                await StartExplorerFolderAsync(serverUrl, signedIn.SessionToken, signedIn.KekBase64);
+            }
         }
         catch (Exception ex)
         {
@@ -310,6 +315,19 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    /// <summary>Show the vault in File Explorer. The app itself works without it.</summary>
+    private async Task StartExplorerFolderAsync(string serverUrl, string sessionToken, string kekBase64)
+    {
+        try
+        {
+            await ExplorerService.SignInAsync(serverUrl, sessionToken, kekBase64);
+        }
+        catch (Exception ex)
+        {
+            SetStatus(InfoBarSeverity.Warning, "Signed in, but not in File Explorer", ex.Message);
+        }
+    }
+
     private async void OnSignOutClick(object sender, RoutedEventArgs e)
     {
         if (_isBusy)
@@ -320,6 +338,15 @@ public sealed partial class MainWindow : Window
         SetBusy(true, "Signing out...");
         try
         {
+            try
+            {
+                await ExplorerService.SignOutAsync();
+            }
+            catch (Exception ex)
+            {
+                SetStatus(InfoBarSeverity.Error, "Could not sign out", ex.Message);
+                return;
+            }
             await _vault.SignOutAsync();
             AppSettingsService.SetSavedSession(_settings, null);
             AppSettingsService.Save(_settings);

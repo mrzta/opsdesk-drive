@@ -21,61 +21,56 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Every commit on main gets its own release. GitHub drops a waiting run when a newer one arrives,
+  # so each run also releases any earlier commits that have none yet.
+  plan:
+    name: Find commits without a release
+    runs-on: ubuntu-latest
+    outputs:
+      releases: ${{ steps.plan.outputs.releases }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          git fetch --tags --force
+          python3 .github/scripts/plan-releases.py | tee -a "$GITHUB_OUTPUT"
+
   build-and-release-windows:
-    name: Build & Release OpsDesk Drive Installer (Windows x64)
+    name: ${{ matrix.release.tag }}
+    needs: plan
+    if: needs.plan.outputs.releases != '[]'
     runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        release: ${{ fromJSON(needs.plan.outputs.releases) }}
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          ref: ${{ matrix.release.sha }}
 
-      - name: Determine release tag and changelog
+      - name: Set version
         id: meta
         shell: pwsh
+        env:
+          TAG: ${{ matrix.release.tag }}
+          PREV_TAG: ${{ matrix.release.prev }}
         run: |
-          git fetch --tags --force
-          $allTags = @(git tag -l 'v*.*.*')
-          $parsedTags = @()
-          foreach ($t in $allTags) {
-            if ($t -match '^v(\d+)\.(\d+)\.(\d+)$') {
-              $parsedTags += [PSCustomObject]@{
-                Tag = $t
-                Ver = [Version]"$($Matches[1]).$($Matches[2]).$($Matches[3])"
-              }
-            }
-          }
-          $sortedTags = @($parsedTags | Sort-Object Ver -Descending)
-
-          if ("${{ github.event_name }}" -eq "workflow_dispatch") {
-            $tag = "${{ inputs.tag }}"
-            $prevTag = ($sortedTags | Where-Object { $_.Tag -ne $tag } | Select-Object -First 1).Tag
-          } elseif ("${{ github.ref_type }}" -eq "tag") {
-            $tag = "${{ github.ref_name }}"
-            $prevTag = ($sortedTags | Where-Object { $_.Tag -ne $tag } | Select-Object -First 1).Tag
-          } else {
-            if ($sortedTags.Count -gt 0) {
-              $latest = $sortedTags[0]
-              $prevTag = $latest.Tag
-              $tag = "v$($latest.Ver.Major).$($latest.Ver.Minor).$($latest.Ver.Build + 1)"
-            } else {
-              $prevTag = ""
-              $tag = "v0.1.0"
-            }
-          }
-
-          if (-not $tag) { throw "Release tag could not be determined" }
-          if ($tag -match '^v?(\d+\.\d+\.\d+)') {
-            $appVersion = $Matches[1]
-          } else {
-            $appVersion = "0.1.0"
-          }
-
-          Write-Host "Release tag: $tag (AppVersion: $appVersion, previous tag: $prevTag)"
-          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          $appVersion = if ($env:TAG -match '^v?(\d+\.\d+\.\d+)') { $Matches[1] } else { "0.1.0" }
+          "tag=$env:TAG" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "app_version=$appVersion" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
-          "prev_tag=$prevTag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "prev_tag=$env:PREV_TAG" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
 
       - name: Setup Rust toolchain (x86_64-pc-windows-msvc)
         uses: dtolnay/rust-toolchain@stable
@@ -108,6 +103,14 @@ jobs:
           New-Item -ItemType Directory -Force -Path "windows\OpsDeskDrive\Native\x64" | Out-Null
           Copy-Item -Force $dll "windows\OpsDeskDrive\Native\x64\drive_ffi.dll"
 
+      - name: Build OpsDeskDriveSync.exe (Release)
+        shell: pwsh
+        run: |
+          # Commits from before the File Explorer folder can still be waiting for a release.
+          if (-not (Test-Path crates\drive-sync)) { exit 0 }
+          cargo build --release --locked --target x86_64-pc-windows-msvc -p drive-sync
+          if ($LASTEXITCODE -ne 0) { throw "drive-sync failed to build" }
+
       - name: Publish WinUI 3 app (self-contained win-x64)
         shell: pwsh
         env:
@@ -122,6 +125,10 @@ jobs:
             -p:InformationalVersion=$env:RELEASE_TAG `
             --self-contained true `
             -o dist\opsdesk-drive-windows-x64
+          if ($LASTEXITCODE -ne 0) { throw "the app failed to build" }
+          if (Test-Path crates\drive-sync) {
+            Copy-Item -Force "target\x86_64-pc-windows-msvc\release\OpsDeskDriveSync.exe" "dist\opsdesk-drive-windows-x64"
+          }
 
           # Bundle app-local Visual C++ x64 CRT DLLs so the installer runs on clean Windows machines
           $crtNames = @(
@@ -166,6 +173,7 @@ jobs:
             "Microsoft.WindowsAppRuntime.dll",
             "vcruntime140.dll"
           )
+          if (Test-Path crates\drive-sync) { $requiredFiles += "OpsDeskDriveSync.exe" }
           foreach ($f in $requiredFiles) {
             if (-not (Test-Path (Join-Path $pubDir $f))) {
               throw "Required publish asset missing: $f"
@@ -289,7 +297,8 @@ jobs:
             gh release upload $env:RELEASE_TAG $env:INSTALLER_PATH --clobber
             if ($LASTEXITCODE -ne 0) { throw "gh release upload failed" }
           } else {
-            if ($env:PREV_TAG) {
+            git rev-parse -q --verify "refs/tags/$env:PREV_TAG" *> $null
+            if ($env:PREV_TAG -and $LASTEXITCODE -eq 0) {
               $changes = @(git log "$env:PREV_TAG..HEAD" --no-merges --pretty=format:"- %s (%h)")
             } else {
               $changes = @(git log -n 10 --no-merges --pretty=format:"- %s (%h)")
@@ -319,7 +328,7 @@ jobs:
             $notesLines | Set-Content -Path $notesFile -Encoding utf8
 
             gh release create $env:RELEASE_TAG $env:INSTALLER_PATH `
-              --target "${{ github.sha }}" `
+              --target "${{ matrix.release.sha }}" `
               --title "OpsDesk Drive $env:RELEASE_TAG (Windows x64)" `
               --notes-file $notesFile
             if ($LASTEXITCODE -ne 0) { throw "gh release create failed" }

@@ -1,0 +1,52 @@
+[package]
+name = "drive-sync"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+
+[[bin]]
+name = "OpsDeskDriveSync"
+path = "src/main.rs"
+
+[lib]
+name = "drive_sync"
+
+[dependencies]
+anyhow = "1"
+blake3.workspace = true
+drive-core = { path = "../drive-core" }
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+zeroize.workspace = true
+
+[target.'cfg(target_os = "windows")'.dependencies]
+blake3 = { version = "1.8", features = ["pure"] }
+cloud-filter = "0.1"
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "native-tls", "json"] }
+nt-time = "0.15"
+windows = { version = "0.62.2", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_Security_Credentials",
+    "Win32_Storage_FileSystem",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[target.'cfg(not(target_os = "windows"))'.dependencies]
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "rustls", "json"] }
+
+[target.'cfg(not(target_os = "windows"))'.dev-dependencies]
+axum = "0.8"
+drive-server = { path = "../drive-server" }
+sqlx = { version = "0.9", default-features = false, features = ["postgres", "runtime-tokio", "migrate", "macros"] }
+tempfile = "3"
+tokio = { version = "1", features = ["full"] }
+
+[dev-dependencies]
+drive-ffi = { path = "../drive-ffi" }

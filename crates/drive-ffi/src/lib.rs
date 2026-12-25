@@ -609,6 +609,7 @@ impl DriveClient {
             mime_type: effective_mime,
             file_key,
             blake3_hash: blake3_hash.clone(),
+            content_version: None,
         };
 
         let aad = node_metadata_aad(node_id, version, NodeKind::File.as_u8());
@@ -705,7 +706,7 @@ impl DriveClient {
                     &metadata.file_key,
                     node.id,
                     chunk_index,
-                    version,
+                    metadata.chunk_version(version),
                     &encrypted,
                 )?);
                 hasher.update(&plaintext);
@@ -1396,6 +1397,7 @@ mod tests {
             mime_type: "text/plain".to_string(),
             file_key: generate_key(),
             blake3_hash: blake3::hash(b"").to_hex().to_string(),
+            content_version: None,
         };
         let aad = node_metadata_aad(id, 1, NodeKind::File.as_u8());
         NodeResponse {

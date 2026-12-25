@@ -82,6 +82,7 @@ fn aad_blocks_chunk_swap_cross_file_transplant_and_version_rollback() {
         mime_type: "application/octet-stream".to_string(),
         file_key: generate_key(),
         blake3_hash: blake3_hex(b"secret"),
+        content_version: None,
     });
     let enc_meta = encrypt_node_metadata(&master_key, file_a, 3, &meta).unwrap();
 
@@ -178,6 +179,7 @@ fn metadata_padding_conceals_short_vs_long_filenames_in_same_bucket() {
         mime_type: "text/plain".to_string(),
         file_key: generate_key(),
         blake3_hash: blake3_hex(b"short"),
+        content_version: None,
     });
     let long_meta = NodeMetadata::File(FileMetadata {
         name: "forty-character-filename-for-padding.txt".to_string(), // 40 chars
@@ -185,6 +187,7 @@ fn metadata_padding_conceals_short_vs_long_filenames_in_same_bucket() {
         mime_type: "text/plain".to_string(),
         file_key: generate_key(),
         blake3_hash: blake3_hex(b"long"),
+        content_version: None,
     });
     assert_eq!(short_meta.name().len(), 5);
     assert_eq!(long_meta.name().len(), 40);
@@ -274,6 +277,7 @@ fn keyring_mixed_old_and_new_keys_in_same_tree_after_password_rotation() {
         mime_type: "application/octet-stream".to_string(),
         file_key: generate_key(),
         blake3_hash: blake3_hex(b"mixed"),
+        content_version: None,
     });
 
     let mut nodes = HashMap::new();

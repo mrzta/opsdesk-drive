@@ -1,0 +1,469 @@
+//! The folder in File Explorer, using the Windows Cloud Files API as OneDrive does: files are
+//! listed without being stored, download when opened, and show their state as an icon.
+
+use std::{
+    collections::{HashMap, HashSet},
+    fs::{self, File, OpenOptions},
+    io::{self, Read},
+    os::windows::fs::{MetadataExt, OpenOptionsExt},
+    path::{Path, PathBuf},
+    sync::{mpsc::Sender, Arc, Mutex, MutexGuard, PoisonError},
+};
+
+use anyhow::{bail, ensure, Context, Result};
+use cloud_filter::{
+    error::{CResult, CloudErrorKind},
+    filter::{info, ticket, Request, StateWatchEvent, SyncFilter},
+    metadata::Metadata,
+    placeholder::{ConvertOptions, PinOptions, PinState, Placeholder, UpdateOptions},
+    placeholder_create_info::PlaceholderCreateInfo,
+    root::{
+        Connection, HydrationPolicy, HydrationType, PopulationType, SecurityId, Session,
+        SyncRootId, SyncRootIdBuilder, SyncRootInfo,
+    },
+    usn::Usn,
+    utility::WriteAt,
+};
+use nt_time::FileTime;
+use uuid::Uuid;
+use windows::{
+    core::PCWSTR,
+    Win32::Storage::FileSystem::{
+        MoveFileW, FILE_ATTRIBUTE_PINNED, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
+        FILE_ATTRIBUTE_UNPINNED, FILE_FLAG_BACKUP_SEMANTICS, FILE_READ_ATTRIBUTES, WRITE_DAC,
+    },
+};
+
+use super::{runner::Event, wide};
+use crate::{
+    engine::{LocalFolder, LocalItem, Stamp, Tag},
+    vault::{Node, Vault},
+};
+
+/// What the callbacks saw that the next run has to know.
+#[derive(Default)]
+pub struct Seen {
+    /// Items the user deleted or moved out of the folder.
+    pub deleted: HashSet<Uuid>,
+    /// Items moved into the folder, such as from the Recycle Bin. Their tags are out of date.
+    restored: HashSet<PathBuf>,
+}
+
+pub struct ExplorerFolder {
+    root: PathBuf,
+    seen: Arc<Mutex<Seen>>,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn root_id(fingerprint: &str) -> Result<SyncRootId> {
+    Ok(SyncRootIdBuilder::new("OpsDeskDrive")
+        .user_security_id(SecurityId::current_user()?)
+        .account_name(fingerprint)
+        .build())
+}
+
+/// Take the folder out of File Explorer's sidebar. Downloaded files stay on disk.
+pub fn unregister(fingerprint: &str) -> Result<()> {
+    Ok(root_id(fingerprint)?.unregister()?)
+}
+
+impl ExplorerFolder {
+    /// Show `root` in File Explorer and start answering requests for its files.
+    pub fn connect(
+        root: &Path,
+        icon: &Path,
+        vault: Arc<Vault>,
+        events: Sender<Event>,
+    ) -> Result<(Self, Connection<Callbacks>)> {
+        let id = root_id(&vault.fingerprint())?;
+        let is_new = !root.exists();
+        fs::create_dir_all(root)?;
+        if is_new || !id.is_registered()? {
+            let _ = id.unregister();
+            let name = root.file_name().context("the folder has no name")?;
+            let info = SyncRootInfo::default()
+                .with_display_name(name)
+                .with_icon(format!("{},0", icon.display()))
+                .with_version(env!("CARGO_PKG_VERSION"))
+                .with_hydration_type(HydrationType::Progressive)
+                .with_hydration_policy(HydrationPolicy::AutoDehydrationAllowed)
+                .with_population_type(PopulationType::AlwaysFull)
+                .with_allow_pinning(true)
+                .with_path(root)?;
+            id.register(info).context("Windows refused the folder")?;
+        }
+        let seen = Arc::new(Mutex::new(Seen::default()));
+        let callbacks = Callbacks {
+            root: root.to_path_buf(),
+            vault,
+            seen: seen.clone(),
+            events: Mutex::new(events),
+            deleting: Mutex::default(),
+            last_node: Mutex::default(),
+        };
+        let connection = Session::new()
+            .connect(root, callbacks)
+            .context("could not connect to the folder")?;
+        let root = root.to_path_buf();
+        Ok((Self { root, seen }, connection))
+    }
+
+    pub fn take_deleted(&self) -> HashSet<Uuid> {
+        std::mem::take(&mut lock(&self.seen).deleted)
+    }
+
+    /// Carry out "Always keep on this device" and "Free up space".
+    pub fn apply_pins(&self) -> Result<()> {
+        for item in self.scan()? {
+            let path = self.root.join(&item.path);
+            let Ok(attributes) = fs::metadata(&path).map(|m| m.file_attributes()) else {
+                continue;
+            };
+            let online_only = attributes & FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS.0 != 0;
+            if item.is_dir || item.edited || item.tag.is_none() {
+                continue;
+            }
+            if attributes & FILE_ATTRIBUTE_PINNED.0 != 0 && online_only {
+                Placeholder::open(&path)?.hydrate(..)?;
+            } else if attributes & FILE_ATTRIBUTE_UNPINNED.0 != 0 && !online_only {
+                // Fails while the file is open, in which case it is done later.
+                if let Ok(mut file) = Placeholder::options().exclusive().write_access().open(&path)
+                {
+                    let options = UpdateOptions::default().update_if_in_sync().dehydrate();
+                    let _ = file.update(options, None);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn walk(&self, dir: &Path, items: &mut Vec<LocalItem>) -> Result<()> {
+        let entries = match fs::read_dir(self.root.join(dir)) {
+            // Deleted since its parent was read. The top folder has to exist.
+            Err(e) if e.kind() == io::ErrorKind::NotFound && !dir.as_os_str().is_empty() => {
+                return Ok(())
+            }
+            entries => entries.with_context(|| format!("could not read {}", dir.display()))?,
+        };
+        for entry in entries {
+            let entry = entry?;
+            let file_type = entry.file_type()?;
+            if file_type.is_symlink() {
+                continue;
+            }
+            let path = dir.join(entry.file_name());
+            let info = match open_for(&entry.path(), FILE_READ_ATTRIBUTES.0) {
+                Ok(handle) => handle.info()?,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(e).with_context(|| format!("could not read {path:?}")),
+            };
+            let is_dir = file_type.is_dir();
+            let restored = lock(&self.seen).restored.contains(&path);
+            let tag = info
+                .as_ref()
+                .filter(|_| !restored)
+                .and_then(|info| parse_tag(info.blob()));
+            items.push(LocalItem {
+                path: path.clone(),
+                is_dir,
+                edited: !is_dir && tag.is_some() && info.is_some_and(|info| !info.is_in_sync()),
+                tag,
+            });
+            if is_dir {
+                self.walk(&path, items)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn parse_tag(blob: &[u8]) -> Option<Tag> {
+    serde_json::from_slice(blob).ok()
+}
+
+/// Open a file or folder for its properties only, which works while programs have it open.
+fn open_for(path: &Path, access: u32) -> io::Result<Placeholder> {
+    let file = OpenOptions::new()
+        .access_mode(access)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS.0)
+        .open(path)?;
+    Ok(file.into())
+}
+
+fn metadata_for(node: &Node) -> Metadata {
+    let time = FileTime::from_unix_time_secs(node.updated_at).unwrap_or(FileTime::UNIX_EPOCH);
+    let metadata = if node.is_dir() {
+        Metadata::directory()
+    } else {
+        Metadata::file().size(node.size())
+    };
+    metadata.created(time).written(time).changed(time)
+}
+
+impl LocalFolder for ExplorerFolder {
+    fn scan(&self) -> Result<Vec<LocalItem>> {
+        let mut items = Vec::new();
+        self.walk(Path::new(""), &mut items)?;
+        Ok(items)
+    }
+
+    fn stamp(&self, path: &Path) -> Result<Stamp> {
+        let metadata = fs::metadata(self.root.join(path))?;
+        Ok(Stamp {
+            size: metadata.file_size(),
+            modified: metadata.last_write_time(),
+        })
+    }
+
+    fn open(&self, path: &Path) -> Result<Box<dyn Read>> {
+        Ok(Box::new(File::open(self.root.join(path))?))
+    }
+
+    fn create(&self, path: &Path, node: &Node, tag: &Tag) -> Result<()> {
+        let parent = path.parent().unwrap_or(Path::new(""));
+        let mut info = PlaceholderCreateInfo::new(path.file_name().context("no name")?)
+            .metadata(metadata_for(node))
+            .blob(serde_json::to_vec(tag)?)
+            .mark_in_sync();
+        if node.is_dir() {
+            info = info.has_no_children();
+        }
+        info.create(self.root.join(parent))?;
+        Ok(())
+    }
+
+    fn replace(&self, path: &Path, node: &Node, tag: &Tag) -> Result<()> {
+        let mut file = Placeholder::options()
+            .exclusive()
+            .write_access()
+            .open(self.root.join(path))?;
+        let info = file.info()?.context("not a synced file")?;
+        ensure!(info.is_in_sync(), "it was edited just now");
+        // Windows refuses to drop the contents of a file marked "Always keep on this device".
+        let pinned = matches!(info.pin_state(), PinState::Pinned);
+        if pinned {
+            file.mark_pin(PinState::Unspecified, PinOptions::default())?;
+        }
+        let blob = serde_json::to_vec(tag)?;
+        let options = UpdateOptions::default()
+            .metadata(metadata_for(node))
+            .blob(&blob)
+            .update_if_in_sync()
+            .mark_in_sync()
+            .dehydrate();
+        let updated = file.update(options, None).map(drop);
+        if pinned {
+            file.mark_pin(PinState::Pinned, PinOptions::default())?;
+        }
+        Ok(updated?)
+    }
+
+    fn mark_synced(&self, path: &Path, tag: &Tag, stamp: Option<Stamp>) -> Result<()> {
+        let full = self.root.join(path);
+        let is_dir = fs::metadata(&full)?.is_dir();
+        let mut item = open_for(&full, FILE_READ_ATTRIBUTES.0 | WRITE_DAC.0)?;
+        let blob = serde_json::to_vec(tag)?;
+        // Filled in below, so that Windows can tell if the file is written to after that.
+        let mut usn = Usn::default();
+        if item.info()?.is_none() {
+            let options = ConvertOptions::default().blob(blob);
+            item.convert_to_placeholder(options, &mut usn)?;
+        } else {
+            item.update(UpdateOptions::default().blob(&blob), &mut usn)?;
+        }
+        if is_dir {
+            item.mark_in_sync(true, None)?;
+        } else if let Some(stamp) = stamp
+            && self.stamp(path)? == stamp
+        {
+            item.mark_in_sync(true, &mut usn)?;
+        }
+        lock(&self.seen).restored.remove(path);
+        Ok(())
+    }
+
+    fn rename(&self, from: &Path, to: &Path) -> Result<()> {
+        // Unlike `fs::rename`, this never replaces an existing file.
+        let (from, to) = (wide(self.root.join(from)), wide(self.root.join(to)));
+        unsafe { MoveFileW(PCWSTR(from.as_ptr()), PCWSTR(to.as_ptr())) }?;
+        Ok(())
+    }
+
+    fn remove(&self, path: &Path, tag: &Tag) -> Result<()> {
+        let full = self.root.join(path);
+        let info = open_for(&full, FILE_READ_ATTRIBUTES.0)?.info()?;
+        let info = info.context("not a synced item")?;
+        let same = parse_tag(info.blob()).is_some_and(|now| now.id == tag.id);
+        ensure!(same, "it was replaced just now");
+        if fs::metadata(&full)?.is_dir() {
+            for junk in ["desktop.ini", "Thumbs.db"] {
+                let _ = fs::remove_file(full.join(junk));
+            }
+            fs::remove_dir(full)?;
+        } else if info.is_in_sync() {
+            fs::remove_file(full)?;
+        } else {
+            bail!("it was edited just now");
+        }
+        Ok(())
+    }
+}
+
+/// Answers Windows when something happens to the folder's files.
+pub struct Callbacks {
+    root: PathBuf,
+    vault: Arc<Vault>,
+    seen: Arc<Mutex<Seen>>,
+    events: Mutex<Sender<Event>>,
+    /// Tags of items whose deletion was approved but not yet reported as done.
+    deleting: Mutex<HashMap<PathBuf, Uuid>>,
+    /// Saves asking the server again for each part of a file.
+    last_node: Mutex<Option<Node>>,
+}
+
+impl Callbacks {
+    fn wake(&self) {
+        let _ = lock(&self.events).send(Event::Changed);
+    }
+
+    /// `path` relative to the folder, or `None` if it is outside.
+    fn relative(&self, path: &Path) -> Option<PathBuf> {
+        let clean = |p: &Path| p.to_string_lossy().trim_start_matches(r"\\?\").to_string();
+        let (path, root) = (clean(path), clean(&self.root));
+        let head = path.get(..root.len())?;
+        let rest = &path[root.len()..];
+        (head.eq_ignore_ascii_case(&root) && (rest.is_empty() || rest.starts_with('\\')))
+            .then(|| PathBuf::from(rest.trim_start_matches('\\')))
+    }
+
+    fn node_for(&self, tag: &Tag) -> Result<Node> {
+        let fits = |n: &Node| n.id == tag.id && n.content_version() == tag.content_version;
+        if let Some(node) = lock(&self.last_node).as_ref().filter(|n| fits(n)) {
+            return Ok(node.clone());
+        }
+        let node = self.vault.node(tag.id)?;
+        ensure!(fits(&node), "a newer version is on its way");
+        *lock(&self.last_node) = Some(node.clone());
+        Ok(node)
+    }
+
+    fn download(
+        &self,
+        request: &Request,
+        ticket: &ticket::FetchData,
+        info: &info::FetchData,
+    ) -> Result<()> {
+        let tag = parse_tag(request.file_blob()).context("unknown file")?;
+        let node = self.node_for(&tag)?;
+        ensure!(node.size() == request.file_size(), "the size changed");
+        self.vault
+            .read(&node, info.required_file_range(), |offset, bytes| {
+                ticket.write_at(bytes, offset)?;
+                Ok(())
+            })
+    }
+}
+
+fn refused(_: windows::core::Error) -> CloudErrorKind {
+    CloudErrorKind::Unsuccessful
+}
+
+/// Whether `path` is, or contains, a file whose contents are only in the vault.
+fn is_online_only(path: &Path) -> bool {
+    let Ok(metadata) = fs::symlink_metadata(path) else {
+        return false;
+    };
+    if metadata.is_dir() {
+        return fs::read_dir(path)
+            .is_ok_and(|mut entries| entries.any(|e| e.is_ok_and(|e| is_online_only(&e.path()))));
+    }
+    metadata.file_attributes() & FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS.0 != 0
+}
+
+fn collect(path: &Path, relative: &Path, into: &mut HashSet<PathBuf>) {
+    into.insert(relative.to_path_buf());
+    if fs::symlink_metadata(path).is_ok_and(|m| m.is_dir()) {
+        for entry in fs::read_dir(path).into_iter().flatten().flatten() {
+            collect(&entry.path(), &relative.join(entry.file_name()), into);
+        }
+    }
+}
+
+impl SyncFilter for Callbacks {
+    fn fetch_data(
+        &self,
+        request: Request,
+        ticket: ticket::FetchData,
+        info: info::FetchData,
+    ) -> CResult<()> {
+        self.download(&request, &ticket, &info).map_err(|err| {
+            super::account::log(&format!("could not open {:?}: {err:#}", request.path()));
+            CloudErrorKind::NetworkUnavailable
+        })
+    }
+
+    fn dehydrate(
+        &self,
+        _: Request,
+        ticket: ticket::Dehydrate,
+        _: info::Dehydrate,
+    ) -> CResult<()> {
+        ticket.pass().map_err(refused)
+    }
+
+    fn delete(&self, request: Request, ticket: ticket::Delete, info: info::Delete) -> CResult<()> {
+        if let Some(tag) = parse_tag(request.file_blob())
+            && !info.is_undelete()
+        {
+            lock(&self.deleting).insert(request.path(), tag.id);
+        }
+        ticket.pass().map_err(refused)
+    }
+
+    fn deleted(&self, request: Request, _: info::Deleted) {
+        let id = lock(&self.deleting).remove(&request.path());
+        if let Some(id) = id.or_else(|| parse_tag(request.file_blob()).map(|tag| tag.id)) {
+            lock(&self.seen).deleted.insert(id);
+        }
+        self.wake();
+    }
+
+    fn rename(&self, request: Request, ticket: ticket::Rename, info: info::Rename) -> CResult<()> {
+        let leaving = info.source_in_scope() && !info.target_in_scope();
+        let target = info.target_path().to_string_lossy().to_lowercase();
+        // Outside the folder nothing could download the contents any more.
+        if leaving && !target.contains(r"\$recycle.bin\") && is_online_only(&request.path()) {
+            return Err(CloudErrorKind::NotSupported);
+        }
+        ticket.pass().map_err(refused)
+    }
+
+    fn renamed(&self, request: Request, info: info::Renamed) {
+        let from = self.relative(&info.source_path());
+        let to = self.relative(&request.path());
+        match (from, to) {
+            (Some(_), None) => {
+                if let Some(tag) = parse_tag(request.file_blob()) {
+                    lock(&self.seen).deleted.insert(tag.id);
+                }
+            }
+            (None, Some(to)) => {
+                collect(&request.path(), &to, &mut lock(&self.seen).restored);
+            }
+            _ => {}
+        }
+        self.wake();
+    }
+
+    fn state_changed(&self, event: StateWatchEvent) {
+        if let StateWatchEvent::Stopped(err) = event {
+            super::account::log(&format!("stopped watching the folder: {err}"));
+            let _ = lock(&self.events).send(Event::Reconnect);
+        } else {
+            self.wake();
+        }
+    }
+}

@@ -22,6 +22,17 @@ pub struct FileMetadata {
     pub mime_type: String,
     pub file_key: SecretKey,
     pub blake3_hash: String,
+    /// Node version the chunks were encrypted under, when that differs from the node's own
+    /// version: renaming or moving a file raises its version without re-uploading its chunks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content_version: Option<u64>,
+}
+
+impl FileMetadata {
+    /// Version to decrypt this file's chunks with, given the version of its node.
+    pub fn chunk_version(&self, node_version: u64) -> u64 {
+        self.content_version.unwrap_or(node_version)
+    }
 }
 
 /// Pad `payload` to a multiple of [`METADATA_PADDING_BUCKET`] (minimum 256 bytes).

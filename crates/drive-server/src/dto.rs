@@ -1,0 +1,87 @@
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+/// Default post-quantum hybrid cipher suite recorded on key store records.
+pub const DEFAULT_PQ_CIPHER_SUITE: &str = "ML-KEM-1024+X25519+SHA3-256+AES-256-GCM";
+
+fn default_cipher_suite() -> String {
+    DEFAULT_PQ_CIPHER_SUITE.to_string()
+}
+
+fn default_version() -> i64 {
+    1
+}
+
+/// Encrypted key bundle stored under `/api/v1/keystore/{id}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeyStoreDto {
+    #[serde(default = "default_cipher_suite")]
+    pub cipher_suite: String,
+    pub salt_b64: String,
+    pub wrapped_master_key_b64: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pq_public_key_b64: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wrapped_pq_secret_key_b64: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<i64>,
+}
+
+/// Ordered chunk reference associated with a file node.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChunkRefDto {
+    pub chunk_index: i32,
+    pub blob_id: Uuid,
+    pub size_bytes: i64,
+}
+
+/// Request payload for `POST /api/v1/nodes`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommitNodeRequest {
+    pub id: Uuid,
+    #[serde(default)]
+    pub parent_id: Option<Uuid>,
+    #[serde(default)]
+    pub is_dir: bool,
+    pub encrypted_meta_b64: String,
+    #[serde(default = "default_version")]
+    pub version: i64,
+    #[serde(default)]
+    pub chunks: Vec<ChunkRefDto>,
+}
+
+/// Response payload for `POST /api/v1/nodes` and `GET /api/v1/nodes/{node_id}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NodeResponse {
+    pub id: Uuid,
+    pub parent_id: Option<Uuid>,
+    pub is_dir: bool,
+    pub encrypted_meta_b64: String,
+    pub version: i64,
+    pub chunks: Vec<ChunkRefDto>,
+    pub updated_at: i64,
+    pub deleted_at: Option<i64>,
+}
+
+/// Single event entry returned by `GET /api/v1/sync/changes`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SyncEventDto {
+    pub seq_id: i64,
+    pub node_id: Uuid,
+    pub action: String,
+    pub created_at: i64,
+}
+
+/// Response payload for `GET /api/v1/sync/changes?since=<seq_id>&limit=<n>`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChangesResponse {
+    pub events: Vec<SyncEventDto>,
+    pub latest_seq: i64,
+}
+
+/// Response payload for `PUT /api/v1/blobs/{blob_id}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlobUploadResponse {
+    pub blob_id: Uuid,
+    pub size_bytes: u64,
+}

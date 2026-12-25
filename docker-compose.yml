@@ -1,0 +1,19 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: opsdesk-drive-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-drive}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-drive}
+      POSTGRES_DB: ${POSTGRES_DB:-opsdesk_drive}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - ./data/pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-drive} -d ${POSTGRES_DB:-opsdesk_drive}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s

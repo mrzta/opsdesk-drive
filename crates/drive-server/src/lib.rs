@@ -7,6 +7,7 @@ pub mod recovery;
 pub mod routes;
 pub mod storage;
 pub mod upgrade;
+pub mod usage;
 
 use sqlx::PgPool;
 

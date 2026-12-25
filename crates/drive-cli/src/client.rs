@@ -120,6 +120,15 @@ pub struct BlobUploadResponse {
     pub size_bytes: u64,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UsageResponse {
+    pub used_bytes: u64,
+    pub reclaimable_bytes: u64,
+    pub file_count: u64,
+    pub folder_count: u64,
+    pub free_bytes: u64,
+}
+
 #[derive(Debug, Deserialize)]
 struct ErrorEnvelope {
     error: String,
@@ -258,6 +267,13 @@ impl DriveApiClient {
         let resp = self.with_auth(self.http.get(&url)).send()?;
         let resp = check_response(resp)?;
         Ok(resp.bytes()?.to_vec())
+    }
+
+    pub fn get_usage(&self) -> Result<UsageResponse, ApiError> {
+        let url = format!("{}/api/v1/usage", self.base_url);
+        let resp = self.with_auth(self.http.get(&url)).send()?;
+        let resp = check_response(resp)?;
+        Ok(resp.json()?)
     }
 
     pub fn commit_node(&self, req: &CommitNodeRequest) -> Result<NodeResponse, ApiError> {

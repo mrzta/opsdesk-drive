@@ -105,6 +105,7 @@ pub fn build_router(state: AppState) -> Router {
             post(history::restore_node),
         )
         .route("/api/v1/sync/changes", get(get_sync_changes))
+        .route("/api/v1/usage", get(crate::usage::get_usage))
         .layer(RequestBodyLimitLayer::new(MAX_JSON_BODY_BYTES));
 
     let commit_routes = Router::new()

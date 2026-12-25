@@ -50,6 +50,11 @@ pub struct BlobStore {
 }
 
 impl BlobStore {
+    /// The folder on disk that holds the blobs.
+    pub(crate) fn dir(&self) -> &Path {
+        &self.blobs_dir
+    }
+
     /// Create a [`BlobStore`] rooted at `<data_dir>/blobs` with a per-blob size limit.
     pub fn new(data_dir: impl AsRef<Path>, max_blob_bytes: u64) -> Self {
         let blobs_dir = data_dir.as_ref().join("blobs");

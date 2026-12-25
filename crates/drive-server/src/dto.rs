@@ -125,6 +125,16 @@ pub struct BlobUploadResponse {
     pub size_bytes: u64,
 }
 
+/// Response payload for `GET /api/v1/usage`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UsageResponse {
+    pub used_bytes: u64,
+    pub reclaimable_bytes: u64,
+    pub file_count: u64,
+    pub folder_count: u64,
+    pub free_bytes: u64,
+}
+
 /// Response payload for `GET /api/v1/auth/status`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AuthStatusResponse {

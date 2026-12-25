@@ -840,6 +840,7 @@ dependencies = [
  "futures-util",
  "http-body-util",
  "rand",
+ "rustix",
  "serde",
  "serde_json",
  "sqlx",

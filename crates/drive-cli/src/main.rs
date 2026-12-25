@@ -23,7 +23,9 @@ use drive_core::{
 };
 use uuid::Uuid;
 
-use crate::client::{ChunkRefDto, CommitNodeRequest, DriveApiClient, KeyStoreDto, NodeResponse};
+use crate::client::{
+    ChunkRefDto, CommitNodeRequest, DriveApiClient, KeyStoreDto, NodeResponse,
+};
 
 const DEFAULT_KEYSTORE_ID: &str = "default";
 const DEFAULT_FILE_VERSION: u64 = 1;
@@ -123,6 +125,9 @@ enum Command {
 
     /// List all non-deleted nodes by decrypting metadata locally.
     Ls,
+
+    /// Display encrypted-drive storage usage and blob disk capacity.
+    Usage,
 
     /// Fetch node metadata, decrypt, stream-download chunks, verify BLAKE3, and atomically write to `--out`.
     Download {
@@ -250,6 +255,7 @@ fn main() -> Result<()> {
             let password = resolve_password(cli.password)?;
             cmd_ls(&api, &password)
         }
+        Command::Usage => cmd_usage(&api),
         Command::Download {
             node_id,
             out,
@@ -303,6 +309,31 @@ fn resolve_password(provided: Option<String>) -> Result<String> {
         bail!("vault password must not be empty (pass --password or set OPS_DRIVE_PASSWORD)");
     }
     Ok(trimmed)
+}
+
+fn cmd_usage(api: &DriveApiClient) -> Result<()> {
+    let usage = api.get_usage()?;
+    println!("Used:          {}", format_bytes(usage.used_bytes));
+    println!("Reclaimable:   {}", format_bytes(usage.reclaimable_bytes));
+    println!("Files:         {}", usage.file_count);
+    println!("Folders:       {}", usage.folder_count);
+    println!("Free disk:     {}", format_bytes(usage.free_bytes));
+    Ok(())
+}
+
+fn format_bytes(bytes: u64) -> String {
+    const UNITS: [&str; 6] = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"];
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= 1024.0 && unit + 1 < UNITS.len() {
+        value /= 1024.0;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{bytes} {}", UNITS[unit])
+    } else {
+        format!("{value:.2} {}", UNITS[unit])
+    }
 }
 
 fn cmd_init_key(api: &DriveApiClient, password: &str, force: bool) -> Result<()> {
@@ -1061,6 +1092,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn formats_usage_bytes_readably() {
+        assert_eq!(format_bytes(512), "512 B");
+        assert_eq!(format_bytes(1536), "1.50 KiB");
+        assert_eq!(format_bytes(5 * 1024 * 1024), "5.00 MiB");
+    }
+
+    #[test]
     fn cli_parses_all_subcommands_and_flags() {
         let cli = Cli::try_parse_from([
             "drive-cli",
@@ -1108,6 +1146,9 @@ mod tests {
 
         let cli = Cli::try_parse_from(["drive-cli", "ls"]).unwrap();
         assert!(matches!(cli.command, Command::Ls));
+
+        let cli = Cli::try_parse_from(["drive-cli", "usage"]).unwrap();
+        assert!(matches!(cli.command, Command::Usage));
 
         let nid = Uuid::new_v4();
         let cli = Cli::try_parse_from([

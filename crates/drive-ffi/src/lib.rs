@@ -27,6 +27,8 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 pub mod account;
+mod usage;
+pub use usage::UsageSummary;
 
 uniffi::setup_scaffolding!();
 

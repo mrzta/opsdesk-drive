@@ -3,11 +3,10 @@ using Microsoft.UI.Composition.SystemBackdrops;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.Windows.Storage.Pickers;
 using OpsDeskDrive.Models;
 using OpsDeskDrive.Services;
 using Windows.Graphics;
-using Windows.Storage.Pickers;
-using WinRT.Interop;
 
 namespace OpsDeskDrive;
 
@@ -64,6 +63,10 @@ public sealed partial class MainWindow : Window
         {
             throw new InvalidOperationException("Expected first-run onboarding view to be visible.");
         }
+
+        // Fails here, not on the user's first upload, if the pickers are missing from the package.
+        _ = CreateUploadPicker();
+        _ = CreateSavePicker("smoke-test.txt");
     }
 
     // -------------------------------------------------------------------------
@@ -339,6 +342,46 @@ public sealed partial class MainWindow : Window
         });
     }
 
+    // Microsoft.Windows.Storage.Pickers, because the older Windows.Storage.Pickers crash the app when
+    // it runs as administrator.
+    private FileOpenPicker CreateUploadPicker()
+    {
+        var picker = new FileOpenPicker(AppWindow.Id);
+        picker.FileTypeFilter.Add("*");
+        return picker;
+    }
+
+    private FileSavePicker CreateSavePicker(string fileName)
+    {
+        var picker = new FileSavePicker(AppWindow.Id) { SuggestedFileName = fileName };
+        var ext = Path.GetExtension(fileName);
+        if (!string.IsNullOrEmpty(ext))
+        {
+            picker.FileTypeChoices.Add(
+                $"{ext.TrimStart('.').ToUpperInvariant()} File",
+                new List<string> { ext });
+        }
+        else
+        {
+            picker.FileTypeChoices.Add("Binary File", new List<string> { ".bin" });
+        }
+        return picker;
+    }
+
+    /// <summary>Returns the chosen path, or null if the user cancelled or the picker failed.</summary>
+    private async Task<string?> PickPathAsync(Func<Task<string?>> pick)
+    {
+        try
+        {
+            return await pick();
+        }
+        catch (Exception ex)
+        {
+            SetStatus(InfoBarSeverity.Error, "Could not open the file picker", ex.Message);
+            return null;
+        }
+    }
+
     private async void OnUploadClick(object sender, RoutedEventArgs e)
     {
         if (!_vault.IsConnected && !TryConnectFromInputs())
@@ -346,29 +389,26 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        var picker = new FileOpenPicker();
-        picker.FileTypeFilter.Add("*");
-        InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(this));
-
-        var file = await picker.PickSingleFileAsync();
-        if (file is null)
+        var path = await PickPathAsync(async () => (await CreateUploadPicker().PickSingleFileAsync())?.Path);
+        if (path is null)
         {
             return;
         }
 
+        var fileName = Path.GetFileName(path);
         var resume = ResumeToggle.IsOn;
-        await RunBusyAsync($"Encrypting and uploading '{file.Name}'...", async () =>
+        await RunBusyAsync($"Encrypting and uploading '{fileName}'...", async () =>
         {
             var res = await _vault.UploadFileAsync(
-                file.Path,
-                file.Name,
-                file.ContentType ?? string.Empty,
+                path,
+                fileName,
+                mimeType: string.Empty, // drive_ffi derives it from the file extension
                 parentId: null,
                 resume: resume);
 
             SetStatus(
                 InfoBarSeverity.Success,
-                $"Uploaded {file.Name}",
+                $"Uploaded {fileName}",
                 $"node={res.NodeId} | chunks={res.ChunkCount} (skipped {res.ResumedSkippedChunks}) | blake3={res.Blake3Hash[..16]}...");
 
             await LoadNodesInternalAsync();
@@ -382,24 +422,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        var picker = new FileSavePicker
-        {
-            SuggestedFileName = selected.Name,
-        };
-        var ext = Path.GetExtension(selected.Name);
-        if (!string.IsNullOrEmpty(ext))
-        {
-            picker.FileTypeChoices.Add(
-                $"{ext.TrimStart('.').ToUpperInvariant()} File",
-                new List<string> { ext });
-        }
-        else
-        {
-            picker.FileTypeChoices.Add("Binary File", new List<string> { ".bin" });
-        }
-        InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(this));
-
-        var dest = await picker.PickSaveFileAsync();
+        var dest = await PickPathAsync(async () => (await CreateSavePicker(selected.Name).PickSaveFileAsync())?.Path);
         if (dest is null)
         {
             return;
@@ -407,11 +430,11 @@ public sealed partial class MainWindow : Window
 
         await RunBusyAsync($"Downloading and verifying '{selected.Name}'...", async () =>
         {
-            await _vault.DownloadFileAsync(selected.NodeId, dest.Path);
+            await _vault.DownloadFileAsync(selected.NodeId, dest);
             SetStatus(
                 InfoBarSeverity.Success,
                 $"Downloaded {selected.Name}",
-                $"Decrypted and BLAKE3-verified -> {dest.Path}");
+                $"Decrypted and BLAKE3-verified -> {dest}");
         });
     }
 

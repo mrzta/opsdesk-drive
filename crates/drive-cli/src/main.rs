@@ -1,3 +1,4 @@
+mod backup;
 mod client;
 
 use std::{
@@ -74,6 +75,25 @@ enum Command {
     /// Generate a random master key + hybrid PQ keypair, wrap with Argon2id KEK, and upload to `/api/v1/keystore/default`.
     InitKey {
         /// Overwrite an existing keystore if one already exists on the server.
+        #[arg(long)]
+        force: bool,
+    },
+
+    /// Save the encrypted key bundle to a local file. Without it, losing the server's database
+    /// makes every file unreadable.
+    BackupKey {
+        /// Backup file to create (must not exist yet).
+        #[arg(long)]
+        out: PathBuf,
+    },
+
+    /// Put a key bundle saved by `backup-key` back on the server.
+    RestoreKey {
+        /// Backup file to read.
+        #[arg(long = "in")]
+        input: PathBuf,
+
+        /// Replace a different keystore that is already on the server.
         #[arg(long)]
         force: bool,
     },
@@ -160,6 +180,14 @@ fn main() -> Result<()> {
             let password = resolve_password(cli.password)?;
             cmd_init_key(&api, &password, force)
         }
+        Command::BackupKey { out } => {
+            let password = resolve_password(cli.password)?;
+            backup::cmd_backup_key(&api, &password, &out)
+        }
+        Command::RestoreKey { input, force } => {
+            let password = resolve_password(cli.password)?;
+            backup::cmd_restore_key(&api, &password, &input, force)
+        }
         Command::Upload {
             file_path,
             parent_id,
@@ -230,6 +258,14 @@ fn cmd_init_key(api: &DriveApiClient, password: &str, force: bool) -> Result<()>
         );
     }
 
+    api.put_keystore(DEFAULT_KEYSTORE_ID, &new_keystore(password)?)?;
+    println!("Initialized keystore '{DEFAULT_KEYSTORE_ID}' ({PQ_CIPHER_SUITE})");
+    println!("Back it up now: drive-cli backup-key --out <FILE>");
+    Ok(())
+}
+
+/// Generate a fresh master key and PQ keypair, wrapped by `password`.
+fn new_keystore(password: &str) -> Result<KeyStoreDto> {
     let master_key = generate_key();
     let wrapped = wrap_master_key(password, &master_key)?;
     let kek = derive_kek(password, &wrapped.salt)?;
@@ -237,18 +273,14 @@ fn cmd_init_key(api: &DriveApiClient, password: &str, force: bool) -> Result<()>
     let pq_kp = generate_pq_keypair();
     let wrapped_pq_secret = encrypt_pq_secret_key(&pq_kp.secret, &kek)?;
 
-    let dto = KeyStoreDto {
+    Ok(KeyStoreDto {
         cipher_suite: PQ_CIPHER_SUITE.to_string(),
         salt_b64: encode_b64(&wrapped.salt),
         wrapped_master_key_b64: encode_b64(&wrapped.wrapped_key),
         pq_public_key_b64: Some(encode_b64(&pq_kp.public.to_bytes())),
         wrapped_pq_secret_key_b64: Some(encode_b64(&wrapped_pq_secret)),
         updated_at: None,
-    };
-
-    api.put_keystore(DEFAULT_KEYSTORE_ID, &dto)?;
-    println!("Initialized keystore '{DEFAULT_KEYSTORE_ID}' ({PQ_CIPHER_SUITE})");
-    Ok(())
+    })
 }
 
 fn cmd_upload(
@@ -738,7 +770,10 @@ fn fetch_and_unlock_vault(api: &DriveApiClient, password: &str) -> Result<Unlock
     let record = api
         .get_keystore(DEFAULT_KEYSTORE_ID)?
         .context("keystore not initialized on server; run `drive-cli init-key` first")?;
+    unlock_keystore(&record, password)
+}
 
+fn unlock_keystore(record: &KeyStoreDto, password: &str) -> Result<UnlockedVault> {
     let salt_vec = decode_b64(&record.salt_b64)?;
     let salt: [u8; SALT_LEN] = salt_vec
         .try_into()
@@ -759,7 +794,7 @@ fn fetch_and_unlock_vault(api: &DriveApiClient, password: &str) -> Result<Unlock
             let public = PqPublicKey::from_bytes(&pk_bytes)?;
             let secret = decrypt_pq_secret_key(&sk_bytes, &kek)?;
             if secret.public_key() != public {
-                bail!("server pq_public_key does not match decrypted PQ secret key");
+                bail!("keystore pq_public_key does not match decrypted PQ secret key");
             }
             Some(PqKeyPair { public, secret })
         }

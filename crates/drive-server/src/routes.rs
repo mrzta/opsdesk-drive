@@ -27,6 +27,9 @@ use crate::{
     storage::{BlobCheck, BlobStore},
 };
 
+/// PostgreSQL advisory lock key serializing keystore writes.
+const KEYSTORE_LOCK_KEY: i64 = 0x6f70_7364_6b73;
+
 const MAX_JSON_BODY_BYTES: usize = 2 * 1024 * 1024; // 2 MiB safety cap for JSON API bodies
 
 #[derive(Clone)]
@@ -111,6 +114,8 @@ async fn healthz(State(state): State<AppState>) -> Result<Json<serde_json::Value
 
 /// `PUT /api/v1/keystore/{id}` — store or update encrypted master key + Argon2 salt (+ optional
 /// post-quantum public/wrapped-secret key).
+///
+/// A bundle that gets replaced is first copied to `key_store_archive`.
 async fn put_keystore(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -142,6 +147,34 @@ async fn put_keystore(
         .map(|v| decode_b64(v, "wrapped_pq_secret_key_b64"))
         .transpose()?;
 
+    let mut tx = state.pool.begin().await?;
+
+    // Serializes writers, including two that both create the keystore, so none is lost unarchived.
+    sqlx::query("SELECT pg_advisory_xact_lock($1)")
+        .bind(KEYSTORE_LOCK_KEY)
+        .execute(&mut *tx)
+        .await?;
+
+    let archived = sqlx::query(
+        r#"
+        INSERT INTO key_store_archive
+            (keystore_id, cipher_suite, salt, wrapped_master_key, pq_public_key, wrapped_pq_secret_key)
+        SELECT id, cipher_suite, salt, wrapped_master_key, pq_public_key, wrapped_pq_secret_key
+        FROM key_store
+        WHERE id = $1
+          AND (cipher_suite, salt, wrapped_master_key, pq_public_key, wrapped_pq_secret_key)
+              IS DISTINCT FROM ($2, $3, $4, $5, $6)
+        "#,
+    )
+    .bind(&id)
+    .bind(&payload.cipher_suite)
+    .bind(&salt)
+    .bind(&wrapped_master_key)
+    .bind(&pq_public_key)
+    .bind(&wrapped_pq_secret_key)
+    .execute(&mut *tx)
+    .await?;
+
     let updated_at: DateTime<Utc> = sqlx::query_scalar(
         r#"
         INSERT INTO key_store (id, cipher_suite, salt, wrapped_master_key, pq_public_key, wrapped_pq_secret_key, updated_at)
@@ -162,8 +195,13 @@ async fn put_keystore(
     .bind(&wrapped_master_key)
     .bind(&pq_public_key)
     .bind(&wrapped_pq_secret_key)
-    .fetch_one(&state.pool)
+    .fetch_one(&mut *tx)
     .await?;
+
+    tx.commit().await?;
+    if archived.rows_affected() > 0 {
+        tracing::warn!(keystore_id = %id, "keystore replaced; previous keys kept in key_store_archive");
+    }
 
     Ok(Json(KeyStoreDto {
         updated_at: Some(updated_at.timestamp()),

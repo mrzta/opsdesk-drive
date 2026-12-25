@@ -29,7 +29,27 @@ if ! (exec 3<>"/dev/tcp/${PG_HOST}/${PG_PORT}") 2>/dev/null; then
 fi
 exec 3>&- 3<&- || true
 
+# Run in a throwaway database on that PostgreSQL server, never in the one DATABASE_URL names: this
+# suite creates a keystore, and replacing a real one would make every stored file unreadable.
+PG_CONTAINER="${PG_CONTAINER:-opsdesk-drive-postgres}"
+URL_BASE="${DATABASE_URL%%\?*}"
+URL_QUERY="${DATABASE_URL#"$URL_BASE"}"
+MAIN_DB="${URL_BASE##*/}"
+PG_USER="${URL_BASE#*://}"
+PG_USER="${PG_USER%%[:@]*}"
+E2E_DB="opsdesk_e2e_$(date +%s)_$$"
+E2E_DATABASE_URL="${URL_BASE%/*}/${E2E_DB}${URL_QUERY}"
+
+admin_sql() {
+  if command -v psql >/dev/null 2>&1; then
+    psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -qc "$1"
+  else
+    docker exec "$PG_CONTAINER" psql -U "$PG_USER" -d "$MAIN_DB" -v ON_ERROR_STOP=1 -qc "$1"
+  fi
+}
+
 TMP_DIR="$(mktemp -d -t opsdesk-drive-e2e-XXXXXX)"
+DB_CREATED=0
 SERVER_PID=""
 
 cleanup() {
@@ -42,6 +62,10 @@ cleanup() {
     echo "--- drive-server log ---"
     cat "$TMP_DIR/server.log"
   fi
+  if [ "$DB_CREATED" -eq 1 ]; then
+    admin_sql "DROP DATABASE IF EXISTS ${E2E_DB} WITH (FORCE)" \
+      || echo "WARNING: could not drop temporary database ${E2E_DB}"
+  fi
   rm -rf "$TMP_DIR"
   exit "$exit_code"
 }
@@ -53,8 +77,15 @@ cargo build -p drive-server -p drive-cli --quiet
 SERVER_BIN="$ROOT_DIR/target/debug/drive-server"
 CLI_BIN="$ROOT_DIR/target/debug/drive-cli"
 
+if ! admin_sql "CREATE DATABASE ${E2E_DB}"; then
+  echo "ERROR: could not create temporary database ${E2E_DB}."
+  echo "Install psql, or set PG_CONTAINER to the PostgreSQL container DATABASE_URL points to."
+  exit 1
+fi
+DB_CREATED=1
+
 echo "==> [3/10] Starting drive-server on 127.0.0.1:${E2E_PORT} with temporary DATA_DIR=${TMP_DIR}/data"
-DATABASE_URL="$DATABASE_URL" \
+DATABASE_URL="$E2E_DATABASE_URL" \
 DATA_DIR="${TMP_DIR}/data" \
 BIND_ADDR="127.0.0.1:${E2E_PORT}" \
 API_TOKEN="$API_TOKEN" \
@@ -84,12 +115,11 @@ export OPS_DRIVE_SERVER="http://127.0.0.1:${E2E_PORT}"
 export OPS_DRIVE_TOKEN="$API_TOKEN"
 export OPS_DRIVE_PASSWORD="$VAULT_PASSWORD"
 
-# Record current sync cursor so script is repeatable against reused databases.
 INITIAL_SEQ="$("$CLI_BIN" changes --since 0 | awk '/^latest_seq:/ {print $2}')"
 INITIAL_SEQ="${INITIAL_SEQ:-0}"
 
 echo "==> [4/10] Initializing zero-knowledge post-quantum keystore"
-"$CLI_BIN" init-key --force
+"$CLI_BIN" init-key
 
 CANARY_NAME="canary-secret-report-2026.pdf"
 CANARY_MARKER="OPSDESK_ZK_CANARY_PLAINTEXT_MUST_NEVER_APPEAR_ON_DISK"

@@ -287,6 +287,37 @@ async fn gc_waits_for_an_in_flight_commit_and_keeps_its_blobs(pool: PgPool) {
     assert!(s.on_disk(blob));
 }
 
+#[sqlx::test]
+#[ignore = "needs PostgreSQL (set DATABASE_URL)"]
+async fn replaced_keys_are_always_archived(pool: PgPool) {
+    let s = Server::new(pool);
+    let put = |key: &'static str| {
+        let body = json!({ "salt_b64": "AAAA", "wrapped_master_key_b64": key }).to_string();
+        s.send(Method::PUT, "/api/v1/keystore/default".into(), Body::from(body))
+    };
+    let archived = || async {
+        sqlx::query_scalar::<_, String>(
+            "SELECT encode(wrapped_master_key, 'base64') FROM key_store_archive ORDER BY archive_id",
+        )
+        .fetch_all(&s.pool)
+        .await
+        .unwrap()
+    };
+
+    // Even when two clients create the keystore at once, the loser's keys survive.
+    let (a, b) = tokio::join!(put("AAAA"), put("BBBB"));
+    assert_eq!((a.0, b.0), (StatusCode::OK, StatusCode::OK));
+    let uri = "/api/v1/keystore/default";
+    let (_, current) = s.send(Method::GET, uri.into(), Body::empty()).await;
+    let current = current["wrapped_master_key_b64"].as_str().unwrap().to_string();
+    let loser = if current == "AAAA" { "BBBB" } else { "AAAA" };
+    assert_eq!(archived().await, [loser]);
+
+    assert_eq!(put("CCCC").await.0, StatusCode::OK);
+    assert_eq!(put("CCCC").await.0, StatusCode::OK); // unchanged: nothing to archive
+    assert_eq!(archived().await, [loser.to_string(), current]);
+}
+
 async fn wait_for_lock(pool: &PgPool, mode: &str, granted: bool) {
     for _ in 0..500 {
         let found: bool = sqlx::query_scalar(

@@ -10,7 +10,7 @@ Self-hosted, zero-knowledge, post-quantum end-to-end encrypted cloud drive built
   - Authenticated file details: an `AU01` envelope adds a BLAKE3 tag keyed from the master key over the node ID, parent folder, version, kind, and sealed metadata, so the server cannot forge files or move them between folders.
   - Bounded-memory `1 MiB` streaming chunker with plaintext BLAKE3 integrity verification, encrypted file manifests, blind virtual filesystem tree, Lamport conflict reconciliation, Filen-style keyring rotation, and pure mark-and-sweep GC.
 - **`crates/drive-server`** — Async Axum + Tokio + SQLx (PostgreSQL) blind storage server with `<DATA_DIR>/blobs/<xx>/<uuid>` disk sharding, atomic `tmp/` staging, mandatory constant-time Bearer `API_TOKEN` auth, no cross-origin (CORS) access, graceful shutdown, and an opt-in background blob garbage collector (`GC_INTERVAL_SECS` / `GC_GRACE_SECS`).
-- **`crates/drive-cli`** — End-to-end CLI test harness and zero-knowledge auditor (`init-key`, `upload [--resume]`, `ls`, `download`, `changes`, `verify-zk`).
+- **`crates/drive-cli`** — End-to-end CLI test harness and zero-knowledge auditor (`init-key`, `backup-key`, `restore-key`, `upload [--resume]`, `ls`, `download`, `changes`, `verify-zk`).
 - **`crates/drive-ffi`** — UniFFI (`v0.32.2`, proc-macro mode) `cdylib` + `lib` bridge exposing `DriveClient` to Windows (C# / WinUI 3 via `uniffi-bindgen-cs v0.12.1+v0.32.2`) and future mobile clients — keeping all crypto, 1 MiB chunking, `v2` resume, and HTTP inside Rust.
 - **`windows/OpsDeskDrive`** — Native Windows 10/11 **WinUI 3** (.NET 11 / Windows App SDK 2.7.2) desktop client backed by `drive_ffi.dll` (`OpsDesk.Drive.Ffi`).
 
@@ -41,7 +41,7 @@ DATABASE_URL="postgres://drive:drive@127.0.0.1:5432/opsdesk_drive" \
 
 ### 3. Run the Automated End-to-End Integration Suite
 
-`scripts/test-e2e.sh` builds both binaries, starts an isolated `drive-server` against PostgreSQL with a temporary `DATA_DIR`, runs `init-key`, uploads a 3.5 MiB canary PDF, runs `verify-zk` + raw disk grep to assert zero plaintext leakage, downloads and checks byte-for-byte SHA-256/BLAKE3 equality, verifies `UPSERT` and `DELETE` delta sync events, and cleans up on exit:
+`scripts/test-e2e.sh` builds both binaries, starts an isolated `drive-server` with a temporary `DATA_DIR` and its own temporary database (created with `psql`, or through the `PG_CONTAINER` container, and dropped afterwards; your real database is not used), runs `init-key`, uploads a 3.5 MiB canary PDF, runs `verify-zk` + raw disk grep to assert zero plaintext leakage, downloads and checks byte-for-byte SHA-256/BLAKE3 equality, verifies `UPSERT` and `DELETE` delta sync events, and cleans up on exit:
 
 ```bash
 ./scripts/test-e2e.sh
@@ -66,6 +66,9 @@ export OPS_DRIVE_PASSWORD="your-strong-passphrase"
 
 # Initialize post-quantum keystore
 cargo run -p drive-cli -- init-key
+
+# Back up the encrypted keys, and copy the file somewhere other than the server
+cargo run -p drive-cli -- backup-key --out ~/opsdesk-keystore-backup.json
 
 # Upload a file (1 MiB bounded-buffer chunks + PQ-sealed metadata)
 # Add --resume [--version N] [--session ID] for collision-free resumable uploads
@@ -169,6 +172,25 @@ curl -sf http://127.0.0.1:8080/healthz
 `drive-server` runs a background sweep every `GC_INTERVAL_SECS` (default `3600` seconds; set `0` to disable). It queries PostgreSQL for all `blob_id`s referenced by active (non-deleted) `nodes`, protects any blob or staging `.tmp` file newer than `GC_GRACE_SECS` (default `604800` seconds, 7 days), and deletes only confirmed orphans while logging reclaimed bytes. References are re-checked under a PostgreSQL advisory lock shared with commits, so a sweep cannot delete a chunk that is being committed.
 
 Chunks are unreferenced until their upload completes, so keep `GC_GRACE_SECS` longer than your slowest upload. If chunks do expire, the commit is rejected with `409` and nothing is saved; upload again with `--resume` to send only the missing chunks.
+
+### Backing Up Your Keys
+
+Every file is unreadable without the key bundle in the `key_store` table **and** your vault password. There is no way to recover from a lost password.
+
+- **Back up:** `drive-cli backup-key --out <FILE>` saves the bundle after checking that your password opens it. The file is encrypted with your password, so a weak password makes a stolen backup dangerous. Keep it off the server.
+- **Restore:** `drive-cli restore-key --in <FILE>`. It refuses to replace a different keystore unless you add `--force`.
+- **Accidentally replaced keys:** the server copies any key bundle it replaces to `key_store_archive`. To turn the latest one into a backup file for `restore-key --force`, using the password it had at the time:
+
+```bash
+docker compose exec -T postgres psql -U drive -d opsdesk_drive -Atc "
+  SELECT json_build_object('format', 'opsdesk-drive-keystore-v1', 'keystore', json_build_object(
+    'cipher_suite', cipher_suite,
+    'salt_b64', translate(encode(salt, 'base64'), E'\\n', ''),
+    'wrapped_master_key_b64', translate(encode(wrapped_master_key, 'base64'), E'\\n', ''),
+    'pq_public_key_b64', translate(encode(pq_public_key, 'base64'), E'\\n', ''),
+    'wrapped_pq_secret_key_b64', translate(encode(wrapped_pq_secret_key, 'base64'), E'\\n', '')))
+  FROM key_store_archive WHERE keystore_id = 'default' ORDER BY archive_id DESC LIMIT 1" > recovered-keystore.json
+```
 
 ### Commit Rules
 

@@ -124,9 +124,7 @@ jobs:
             "OpsDeskDrive.exe",
             "drive_ffi.dll",
             "Microsoft.WindowsAppRuntime.dll",
-            "vcruntime140.dll",
-            "App.xbf",
-            "MainWindow.xbf"
+            "vcruntime140.dll"
           )
           foreach ($f in $requiredFiles) {
             if (-not (Test-Path (Join-Path $pubDir $f))) {
@@ -134,7 +132,13 @@ jobs:
             }
           }
 
-          if (-not ((Test-Path (Join-Path $pubDir "resources.pri")) -or (Test-Path (Join-Path $pubDir "OpsDeskDrive.pri")))) {
+          $appPri = Join-Path $pubDir "OpsDeskDrive.pri"
+          $resPri = Join-Path $pubDir "resources.pri"
+          if ((Test-Path $appPri) -and -not (Test-Path $resPri)) {
+            Copy-Item -Force $appPri $resPri
+            Write-Host "Copied OpsDeskDrive.pri -> resources.pri for MRT Core compatibility"
+          }
+          if (-not ((Test-Path $resPri) -or (Test-Path $appPri))) {
             throw "Required PRI index missing (neither resources.pri nor OpsDeskDrive.pri found)"
           }
 

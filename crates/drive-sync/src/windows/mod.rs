@@ -3,6 +3,7 @@
 pub mod account;
 pub mod folder;
 pub mod icon;
+pub mod notify;
 pub mod runner;
 pub mod tray;
 

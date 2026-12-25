@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Text.Json;
 using System.Collections.ObjectModel;
 using Microsoft.UI.Composition.SystemBackdrops;
 using Microsoft.UI.Xaml;
@@ -40,13 +42,10 @@ public sealed partial class MainWindow : Window
             // Keep default window size if resizing is unavailable.
         }
 
-        AppTitleText.Text = $"OpsDesk Drive {AutoUpdateService.GetCurrentVersionString()}";
-
         _settings = AppSettingsService.Load();
         AuthServerUrlBox.Text = _settings.ServerUrl;
         AuthEmailBox.Text = _settings.Email;
         KeepSignedInCheckBox.IsChecked = _settings.KeepSignedIn;
-        UpdateServerExpanderHeader();
 
         FilesListView.ItemsSource = _items;
         Closed += (_, _) =>
@@ -85,12 +84,12 @@ public sealed partial class MainWindow : Window
         _ = CreateUploadPicker();
         _ = CreateSavePicker("smoke-test.txt");
 
-        // Offline verification of SemVer comparison, SHA-256 parsing, and DPAPI token protection.
+        // Run local update and platform-protection smoke checks.
         AutoUpdateService.RunSelfCheckForSmokeTest();
     }
 
     // -------------------------------------------------------------------------
-    // Zero-Knowledge Sign-In & Auto-Restore
+    // Sign-in and session restore
     // -------------------------------------------------------------------------
 
     private void ShowSignInView()
@@ -99,11 +98,16 @@ public sealed partial class MainWindow : Window
         VaultView.Visibility = Visibility.Collapsed;
     }
 
-    private void ShowVaultView(string email, string cipherSuite)
+    private void ShowVaultView(string email)
     {
-        AccountSubtitleText.Text = $"{email}  ·  {cipherSuite}";
+        AccountText.Text = email;
+        FolderLocationText.Text = GetFolderLocation();
+        SyncStatusText.Text = "The icon by the clock shows whether your files are up to date.";
         SignInView.Visibility = Visibility.Collapsed;
         VaultView.Visibility = Visibility.Visible;
+        SettingsPage.Visibility = Visibility.Visible;
+        FilesPage.Visibility = Visibility.Collapsed;
+        MainNavigation.SelectedItem = SettingsNavItem;
         UpdateActionButtons();
     }
 
@@ -111,22 +115,14 @@ public sealed partial class MainWindow : Window
     {
         _createAccountMode = createAccount;
         AuthHeadingText.Text = createAccount
-            ? "Create your OpsDesk Drive account"
-            : "Sign in to OpsDesk Drive";
-        AuthSubmitButton.Content = createAccount ? "Create Account" : "Sign In";
+            ? "Create an account"
+            : "Sign in";
+        AuthSubmitButton.Content = createAccount ? "Create account" : "Sign in";
         AuthSwitchModeButton.Content = createAccount
-            ? "Already have an account? Sign in"
-            : "New here? Create your account";
+            ? "Sign in instead"
+            : "Create an account";
         AuthConfirmPasswordPanel.Visibility = createAccount ? Visibility.Visible : Visibility.Collapsed;
         AuthStatusBar.IsOpen = false;
-    }
-
-    private void UpdateServerExpanderHeader()
-    {
-        var url = (AuthServerUrlBox.Text ?? string.Empty).Trim();
-        ServerExpander.Header = string.IsNullOrEmpty(url)
-            ? "Server Address"
-            : $"Server: {url}";
     }
 
     private async Task InitializeSessionOnStartupAsync()
@@ -137,14 +133,14 @@ public sealed partial class MainWindow : Window
             SetAuthBusy(true);
             try
             {
-                var suite = await _vault.RestoreSessionAsync(
+                await _vault.RestoreSessionAsync(
                     _settings.ServerUrl,
                     saved.SessionToken,
                     saved.Email,
                     saved.KekBase64);
                 await LoadNodesInternalAsync();
-                ShowVaultView(saved.Email, suite);
-                SetStatus(InfoBarSeverity.Success, "Signed in", $"Loaded {_items.Count} encrypted item(s).");
+                ShowVaultView(saved.Email);
+                SetStatus(InfoBarSeverity.Success, "Signed in", $"Loaded {_items.Count} item(s).");
                 await StartExplorerFolderAsync(_settings.ServerUrl, saved.SessionToken, saved.KekBase64);
                 return;
             }
@@ -180,8 +176,7 @@ public sealed partial class MainWindow : Window
         }
         catch
         {
-            // Server URL might need to be configured first; expand the Server Address section.
-            ServerExpander.IsExpanded = true;
+            ServerPanel.Visibility = Visibility.Visible;
         }
     }
 
@@ -190,11 +185,70 @@ public sealed partial class MainWindow : Window
         SetAuthMode(!_createAccountMode);
     }
 
+    private void OnServerLinkClick(object sender, RoutedEventArgs e)
+    {
+        ServerPanel.Visibility = ServerPanel.Visibility == Visibility.Visible
+            ? Visibility.Collapsed
+            : Visibility.Visible;
+    }
+
+    private void OnMainNavigationChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs e)
+    {
+        if (sender.SelectedItem is not NavigationViewItem item)
+        {
+            return;
+        }
+
+        var showFiles = string.Equals(item.Tag as string, "Files", StringComparison.Ordinal);
+        SettingsPage.Visibility = showFiles ? Visibility.Collapsed : Visibility.Visible;
+        FilesPage.Visibility = showFiles ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void OnOpenFolderClick(object sender, RoutedEventArgs e)
+    {
+        var folder = GetFolderLocation();
+        try
+        {
+            Directory.CreateDirectory(folder);
+            Process.Start(new ProcessStartInfo(folder) { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            SetStatus(InfoBarSeverity.Error, "Could not open folder", ex.Message);
+        }
+    }
+
+    private static string GetFolderLocation()
+    {
+        var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        var foldersFile = Path.Combine(localAppData, "OpsDeskDrive", "folders.json");
+        try
+        {
+            using var document = JsonDocument.Parse(File.ReadAllText(foldersFile));
+            foreach (var property in document.RootElement.EnumerateObject())
+            {
+                if (property.Value.ValueKind == JsonValueKind.String)
+                {
+                    var path = property.Value.GetString();
+                    if (!string.IsNullOrWhiteSpace(path))
+                    {
+                        return path;
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // Fall back to the standard folder name.
+        }
+
+        var userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        return Path.Combine(userProfile, "OpsDesk Drive");
+    }
+
     private async void OnCheckServerClick(object sender, RoutedEventArgs e)
     {
         var url = (AuthServerUrlBox.Text ?? string.Empty).Trim();
-        UpdateServerExpanderHeader();
-
         SetAuthBusy(true);
         try
         {
@@ -226,12 +280,11 @@ public sealed partial class MainWindow : Window
         var email = (AuthEmailBox.Text ?? string.Empty).Trim();
         var password = AuthPasswordBox.Password ?? string.Empty;
         var keepSignedIn = KeepSignedInCheckBox.IsChecked == true;
-        UpdateServerExpanderHeader();
 
         if (!Uri.TryCreate(serverUrl, UriKind.Absolute, out var uri) ||
             (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
         {
-            ServerExpander.IsExpanded = true;
+            ServerPanel.Visibility = Visibility.Visible;
             SetAuthStatus(InfoBarSeverity.Warning, "Invalid Server URL", "Enter a valid http:// or https:// server address.");
             return;
         }
@@ -290,13 +343,13 @@ public sealed partial class MainWindow : Window
             AuthPasswordBox.Password = string.Empty;
             AuthConfirmPasswordBox.Password = string.Empty;
 
-            ShowVaultView(signedIn.Email, signedIn.CipherSuite);
+            ShowVaultView(signedIn.Email);
             SetStatus(
                 InfoBarSeverity.Success,
                 _createAccountMode ? "Account created" : "Signed in",
                 _createAccountMode
-                    ? "Your post-quantum zero-knowledge vault is ready."
-                    : $"Loaded {_items.Count} encrypted item(s).");
+                    ? "Your account is ready."
+                    : $"Loaded {_items.Count} item(s).");
             if (keepSignedIn)
             {
                 await StartExplorerFolderAsync(serverUrl, signedIn.SessionToken, signedIn.KekBase64);
@@ -389,10 +442,10 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        await RunBusyAsync("Refreshing encrypted file list...", async () =>
+        await RunBusyAsync("Refreshing file list...", async () =>
         {
             await LoadNodesInternalAsync();
-            SetStatus(InfoBarSeverity.Success, "Refreshed", $"Loaded {_items.Count} encrypted item(s).");
+            SetStatus(InfoBarSeverity.Success, "Refreshed", $"Loaded {_items.Count} item(s).");
         });
     }
 
@@ -463,7 +516,7 @@ public sealed partial class MainWindow : Window
             SetStatus(
                 InfoBarSeverity.Success,
                 $"Uploaded {fileName}",
-                $"node={res.NodeId} | chunks={res.ChunkCount} (skipped {res.ResumedSkippedChunks}) | blake3={res.Blake3Hash[..16]}...");
+                $"{res.SizeBytes / 1024} KB ready.");
 
             await LoadNodesInternalAsync();
         });
@@ -488,7 +541,7 @@ public sealed partial class MainWindow : Window
             SetStatus(
                 InfoBarSeverity.Success,
                 $"Downloaded {selected.Name}",
-                $"Decrypted and BLAKE3-verified -> {destPath}");
+                $"Saved to {destPath}");
         });
     }
 
@@ -530,7 +583,7 @@ public sealed partial class MainWindow : Window
         }
 
         IReadOnlyList<SyncEventViewModel>? events = null;
-        await RunBusyAsync("Fetching delta sync log...", async () =>
+        await RunBusyAsync("Fetching recent changes...", async () =>
         {
             events = await _vault.ListChangesAsync(sinceSeq: 0, limit: 100);
         });
@@ -546,7 +599,7 @@ public sealed partial class MainWindow : Window
 
         var dialog = new ContentDialog
         {
-            Title = $"Delta Sync Log ({events.Count} events)",
+            Title = $"Recent changes ({events.Count})",
             Content = new ScrollViewer
             {
                 MaxHeight = 400,
@@ -690,7 +743,7 @@ public sealed partial class MainWindow : Window
                     ShowUpdateBanner(
                         InfoBarSeverity.Informational,
                         $"Update available: OpsDesk Drive {result.Release.TagName}",
-                        $"Current version: {AutoUpdateService.GetCurrentVersionString()}. SHA-256 verified update ready.",
+                        $"Current version: {AutoUpdateService.GetCurrentVersionString()}. This update is ready.",
                         "Install & Restart",
                         buttonEnabled: true);
 
@@ -752,14 +805,14 @@ public sealed partial class MainWindow : Window
             ShowUpdateBanner(
                 InfoBarSeverity.Informational,
                 $"Downloading OpsDesk Drive {release.TagName}...",
-                "Downloading installer in the background and verifying SHA-256.",
+                "Downloading the installer in the background.",
                 "Downloading...",
                 buttonEnabled: false);
 
             var progress = new Progress<double>(p =>
             {
                 var pct = (int)Math.Round(p * 100.0);
-                UpdateBanner.Message = $"Downloading {release.AssetName} ({pct}%) — SHA-256 will be verified before install.";
+                UpdateBanner.Message = $"Downloading {release.AssetName} ({pct}%).";
             });
 
             var path = await AutoUpdateService.DownloadAndVerifyInstallerAsync(release, token, progress, ct);
@@ -768,7 +821,7 @@ public sealed partial class MainWindow : Window
             ShowUpdateBanner(
                 InfoBarSeverity.Success,
                 $"OpsDesk Drive {release.TagName} is ready to install",
-                "Installer downloaded and SHA-256 verified. Click Restart & Update to apply.",
+                "The update is ready. Restart to install.",
                 "Restart & Update",
                 buttonEnabled: true);
         }
@@ -850,7 +903,7 @@ public sealed partial class MainWindow : Window
 
         var autoDownloadToggle = new ToggleSwitch
         {
-            Header = "Pre-download & SHA-256 verify updates in background",
+            Header = "Download updates in the background",
             OnContent = "On",
             OffContent = "Off",
             IsOn = _settings.AutoDownloadUpdates,
@@ -867,8 +920,8 @@ public sealed partial class MainWindow : Window
         var tokenBox = new PasswordBox
         {
             Header = hasSavedToken
-                ? "GitHub Read-Only Token (saved securely with Windows DPAPI)"
-                : "GitHub Read-Only Token (required for private repos)",
+                ? "GitHub access token (saved securely)"
+                : "GitHub access token (for private repositories)",
             PlaceholderText = hasSavedToken
                 ? "Leave blank to keep saved token, or paste a new token"
                 : "Fine-grained PAT with Contents: Read-only",
@@ -882,7 +935,7 @@ public sealed partial class MainWindow : Window
 
         var versionNote = new TextBlock
         {
-            Text = $"Installed version: {AutoUpdateService.GetCurrentVersionString()}. Updates are verified against GitHub's SHA-256 release digest before running.",
+            Text = $"Installed version: {AutoUpdateService.GetCurrentVersionString()}. Updates are verified before they run.",
             TextWrapping = TextWrapping.Wrap,
             FontSize = 12,
         };

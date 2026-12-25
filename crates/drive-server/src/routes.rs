@@ -995,6 +995,7 @@ async fn commit_node(
         .await?;
     }
 
+    history::lock_events(&mut tx).await?;
     sqlx::query("INSERT INTO sync_events (node_id, action) VALUES ($1, 'UPSERT')")
         .bind(req.id)
         .execute(&mut *tx)
@@ -1116,6 +1117,7 @@ async fn delete_node(
         )));
     }
 
+    history::lock_events(&mut tx).await?;
     sqlx::query("INSERT INTO sync_events (node_id, action) VALUES ($1, 'DELETE')")
         .bind(node_id)
         .execute(&mut *tx)

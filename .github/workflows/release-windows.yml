@@ -116,6 +116,7 @@ jobs:
         env:
           RELEASE_TAG: ${{ steps.meta.outputs.tag }}
           APP_VERSION: ${{ steps.meta.outputs.app_version }}
+          DefaultServerUrl: ${{ vars.DEFAULT_SERVER_URL }}
         run: |
           dotnet publish windows\OpsDeskDrive\OpsDeskDrive.csproj `
             -c Release `

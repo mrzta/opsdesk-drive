@@ -105,7 +105,10 @@ mod app {
             return Ok(());
         };
         let window = Window::create()?;
-        let shared = Arc::new(Shared::new(move || window.status_changed()));
+        let shared = Arc::new(Shared::with_notifications(
+            move || window.status_changed(),
+            move |notification| window.notify(notification),
+        ));
         let (sender, events) = mpsc::channel();
         let worker = {
             let (shared, sender) = (shared.clone(), sender.clone());

@@ -22,7 +22,14 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <LangVersion>15</LangVersion>
+    <!-- The server the app offers. Change it here, or for one build with -p:DefaultServerUrl=...
+         or the repository variable DEFAULT_SERVER_URL on GitHub. -->
+    <DefaultServerUrl Condition="'$(DefaultServerUrl)' == ''">https://us.dev-ops.uk</DefaultServerUrl>
   </PropertyGroup>
+
+  <ItemGroup>
+    <AssemblyMetadata Include="DefaultServerUrl" Value="$(DefaultServerUrl)" />
+  </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.7.2" />

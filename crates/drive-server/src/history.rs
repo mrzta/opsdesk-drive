@@ -152,6 +152,7 @@ pub(crate) async fn restore_node(
         .bind(&restored)
         .execute(&mut *tx)
         .await?;
+    lock_events(&mut tx).await?;
     sqlx::query(
         r#"
         INSERT INTO sync_events (node_id, action)
@@ -308,6 +309,16 @@ pub(crate) async fn keep_version(
     .execute(&mut *conn)
     .await?;
     Ok(())
+}
+
+/// Take before adding to `sync_events`. Without it a change with a lower number could appear after a
+/// higher one, and a client that had already read the higher one would never notice it.
+pub(crate) async fn lock_events(conn: &mut PgConnection) -> Result<(), sqlx::Error> {
+    sqlx::query("SELECT pg_advisory_xact_lock($1)")
+        .bind(0x6f70_7364_6576_i64)
+        .execute(conn)
+        .await
+        .map(drop)
 }
 
 /// Whether `version` of a file has exactly the chunks of the version it replaced, as after a rename.

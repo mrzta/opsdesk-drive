@@ -54,7 +54,19 @@ public sealed record SyncEventViewModel(
             .ToLocalTime()
             .ToString("yyyy-MM-dd HH:mm:ss");
 
-    public string SummaryLine => $"#{SeqId}  [{Action}]  {NodeId}  ({FormattedTime})";
+    public string SummaryLine
+    {
+        get
+        {
+            var label = Action.ToLowerInvariant() switch
+            {
+                "upsert" => "Updated",
+                "delete" => "Deleted",
+                _ => Action,
+            };
+            return $"{label} - {FormattedTime}";
+        }
+    }
 }
 
 public sealed record UploadSummaryViewModel(

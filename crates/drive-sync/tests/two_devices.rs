@@ -2,250 +2,23 @@
 //! `DATABASE_URL=... cargo test -p drive-sync -- --ignored`
 #![cfg(not(windows))]
 
+mod common;
+
 use std::{
-    cell::{Cell, RefCell},
-    collections::{BTreeMap, HashSet},
-    io::{Cursor, Read},
-    path::{Path, PathBuf},
+    collections::HashSet,
+    path::Path,
     sync::Arc,
 };
 
-use anyhow::{bail, ensure, Context, Result};
 use drive_ffi::DriveClient;
 use drive_server::{build_router, AppState, BlobStore};
-use drive_sync::{
-    engine::{Engine, LocalFolder, LocalItem, Report, Stamp, Tag},
-    vault::{Node, Vault},
-};
+use drive_sync::vault::Vault;
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use common::Device;
+
 const MIB: usize = 1024 * 1024;
-
-#[derive(Clone)]
-struct Entry {
-    is_dir: bool,
-    tag: Option<Tag>,
-    edited: bool,
-    /// `None` while the contents are only in the vault.
-    data: Option<Vec<u8>>,
-    size: u64,
-    modified: u64,
-}
-
-/// Stands in for a folder managed by Windows: files download when opened, and editing one clears
-/// its synced state.
-struct Device {
-    vault: Arc<Vault>,
-    items: RefCell<BTreeMap<PathBuf, Entry>>,
-    clock: Cell<u64>,
-    deleted: RefCell<HashSet<Uuid>>,
-    /// Edit this file the first time it is opened, as if the user saved during the upload.
-    edit_on_open: RefCell<Option<PathBuf>>,
-}
-
-impl Device {
-    fn new(vault: &Arc<Vault>) -> Self {
-        Self {
-            vault: vault.clone(),
-            items: RefCell::default(),
-            clock: Cell::new(0),
-            deleted: RefCell::default(),
-            edit_on_open: RefCell::default(),
-        }
-    }
-
-    fn sync(&self) -> Report {
-        let engine = Engine {
-            vault: &self.vault,
-            folder: self,
-        };
-        engine.sync(&mut self.deleted.borrow_mut()).unwrap()
-    }
-
-    /// Sync until settled, expecting no problems and no endless work.
-    fn settle(&self) {
-        for _ in 0..4 {
-            let report = self.sync();
-            assert!(report.problems.is_empty(), "{:?}", report.problems);
-            if !report.again && report.activity.is_empty() {
-                return;
-            }
-        }
-        panic!("still not settled");
-    }
-
-    fn tick(&self) -> u64 {
-        self.clock.set(self.clock.get() + 1);
-        self.clock.get()
-    }
-
-    fn write(&self, path: &str, data: &[u8]) {
-        let modified = self.tick();
-        let mut items = self.items.borrow_mut();
-        let tag = items.get(Path::new(path)).and_then(|e| e.tag.clone());
-        let entry = Entry {
-            is_dir: false,
-            edited: tag.is_some(),
-            tag,
-            data: Some(data.to_vec()),
-            size: data.len() as u64,
-            modified,
-        };
-        items.insert(path.into(), entry);
-    }
-
-    fn mkdir(&self, path: &str) {
-        let entry = Entry {
-            is_dir: true,
-            tag: None,
-            edited: false,
-            data: None,
-            size: 0,
-            modified: 0,
-        };
-        self.items.borrow_mut().insert(path.into(), entry);
-    }
-
-    /// The user deletes an item, as Windows would report it.
-    fn delete(&self, path: &str) {
-        self.items.borrow_mut().retain(|p, entry| {
-            let hit = p.starts_with(path);
-            if hit && let Some(tag) = &entry.tag {
-                self.deleted.borrow_mut().insert(tag.id);
-            }
-            !hit
-        });
-    }
-
-    fn mv(&self, from: &str, to: &str) {
-        self.rename(Path::new(from), Path::new(to)).unwrap();
-    }
-
-    fn read(&self, path: &str) -> Vec<u8> {
-        let mut out = Vec::new();
-        let mut reader = LocalFolder::open(self, Path::new(path)).unwrap();
-        reader.read_to_end(&mut out).unwrap();
-        out
-    }
-
-    fn paths(&self) -> Vec<String> {
-        let items = self.items.borrow();
-        items.keys().map(|p| p.display().to_string()).collect()
-    }
-
-    fn is_downloaded(&self, path: &str) -> bool {
-        self.items.borrow()[Path::new(path)].data.is_some()
-    }
-}
-
-impl LocalFolder for Device {
-    fn scan(&self) -> Result<Vec<LocalItem>> {
-        let items = self.items.borrow();
-        Ok(items
-            .iter()
-            .map(|(path, e)| LocalItem {
-                path: path.clone(),
-                is_dir: e.is_dir,
-                tag: e.tag.clone(),
-                edited: e.edited,
-            })
-            .collect())
-    }
-
-    fn stamp(&self, path: &Path) -> Result<Stamp> {
-        let items = self.items.borrow();
-        let entry = items.get(path).context("missing")?;
-        Ok(Stamp {
-            size: entry.size,
-            modified: entry.modified,
-        })
-    }
-
-    fn open(&self, path: &Path) -> Result<Box<dyn Read>> {
-        let entry = self.items.borrow().get(path).cloned().context("missing")?;
-        let data = match entry.data {
-            Some(data) => data,
-            None => {
-                let tag = entry.tag.context("no contents")?;
-                let node = self.vault.node(tag.id)?;
-                ensure!(node.content_version() == tag.content_version, "stale");
-                let mut data = Vec::new();
-                self.vault.read(&node, 0..entry.size, |offset, piece| {
-                    assert_eq!(offset, data.len() as u64);
-                    data.extend_from_slice(piece);
-                    Ok(())
-                })?;
-                self.items.borrow_mut().get_mut(path).unwrap().data = Some(data.clone());
-                data
-            }
-        };
-        if self.edit_on_open.borrow_mut().take_if(|p| p == path).is_some() {
-            self.write(path.to_str().unwrap(), b"saved again");
-        }
-        Ok(Box::new(Cursor::new(data)))
-    }
-
-    fn create(&self, path: &Path, node: &Node, tag: &Tag) -> Result<()> {
-        let entry = Entry {
-            is_dir: node.is_dir(),
-            tag: Some(tag.clone()),
-            edited: false,
-            data: None,
-            size: node.size(),
-            modified: 0,
-        };
-        let previous = self.items.borrow_mut().insert(path.into(), entry);
-        ensure!(previous.is_none(), "would overwrite {}", path.display());
-        Ok(())
-    }
-
-    fn replace(&self, path: &Path, node: &Node, tag: &Tag) -> Result<()> {
-        let mut items = self.items.borrow_mut();
-        let entry = items.get_mut(path).context("missing")?;
-        ensure!(!entry.edited, "would discard edits");
-        entry.tag = Some(tag.clone());
-        entry.data = None;
-        entry.size = node.size();
-        Ok(())
-    }
-
-    fn mark_synced(&self, path: &Path, tag: &Tag, stamp: Option<Stamp>) -> Result<()> {
-        let now = self.stamp(path)?;
-        let mut items = self.items.borrow_mut();
-        let entry = items.get_mut(path).context("missing")?;
-        entry.tag = Some(tag.clone());
-        entry.edited = stamp.is_some_and(|stamp| stamp != now) || (stamp.is_none() && entry.edited);
-        Ok(())
-    }
-
-    fn rename(&self, from: &Path, to: &Path) -> Result<()> {
-        let mut items = self.items.borrow_mut();
-        ensure!(!items.contains_key(to), "{} exists", to.display());
-        let moved: Vec<PathBuf> = items.keys().filter(|p| p.starts_with(from)).cloned().collect();
-        ensure!(!moved.is_empty(), "missing");
-        for old in moved {
-            let entry = items.remove(&old).unwrap();
-            let rest = old.strip_prefix(from).unwrap();
-            let new = if rest.as_os_str().is_empty() {
-                to.to_path_buf()
-            } else {
-                to.join(rest)
-            };
-            items.insert(new, entry);
-        }
-        Ok(())
-    }
-
-    fn remove(&self, path: &Path, _: &Tag) -> Result<()> {
-        let mut items = self.items.borrow_mut();
-        if items.keys().any(|p| p != path && p.starts_with(path)) {
-            bail!("not empty");
-        }
-        items.remove(path).context("missing")?;
-        Ok(())
-    }
-}
 
 struct Setup {
     url: String,
@@ -498,6 +271,165 @@ async fn works_with_an_account(pool: PgPool) {
         other.settle();
         assert_eq!(other.read("hello.txt"), b"hello");
         assert!(Vault::from_session(&url, "opsd_wrong", &again.kek_b64).is_err());
+    })
+    .await;
+}
+
+#[sqlx::test(migrations = "../drive-server/migrations")]
+#[ignore = "needs PostgreSQL (set DATABASE_URL)"]
+async fn saving_by_replacing_the_file_keeps_its_history(pool: PgPool) {
+    with_server(pool, |Setup { vault, a, b, .. }| {
+        a.write("doc.txt", b"first");
+        a.settle();
+        b.settle();
+        let id = a.items.borrow()[Path::new("doc.txt")].tag.clone().unwrap().id;
+
+        a.mv("doc.txt", "doc.txt.tmp");
+        a.write("doc.txt", b"second");
+        a.delete("doc.txt.tmp");
+        a.settle();
+        assert_eq!(vault.list().unwrap().0.len(), 1);
+        assert_eq!(vault.node(id).unwrap().version, 2);
+        b.settle();
+        assert_eq!(b.paths(), ["doc.txt"]);
+        assert_eq!(b.read("doc.txt"), b"second");
+    })
+    .await;
+}
+
+struct Rng(u64);
+
+impl Rng {
+    /// SplitMix64.
+    fn below(&mut self, end: usize) -> usize {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        ((z ^ (z >> 31)) % end as u64) as usize
+    }
+}
+
+/// Three devices do random things and sync at random moments. Afterwards they must agree, and what
+/// was written must still exist, unless a device that had it replaced or deleted it. Where another
+/// device deleted or replaced a file without having seen the newest edit, that edit is in the trash
+/// or the version history.
+#[sqlx::test(migrations = "../drive-server/migrations")]
+#[ignore = "needs PostgreSQL (set DATABASE_URL)"]
+async fn random_changes_on_three_devices_lose_nothing(pool: PgPool) {
+    with_server(pool, |Setup { vault, app, .. }| {
+        // Set OPS_RANDOM_SEED to repeat a failure or to try others.
+        let seed = std::env::var("OPS_RANDOM_SEED").map_or(1, |s| s.parse().unwrap());
+        let mut rng = Rng(seed);
+        let devices = [Device::new(&vault), Device::new(&vault), Device::new(&vault)];
+        let mut expected: HashSet<Vec<u8>> = HashSet::new();
+        let settle = || {
+            for _ in 0..12 {
+                let quiet = devices.iter().fold(true, |quiet, device| {
+                    let report = device.sync();
+                    assert!(report.problems.is_empty(), "seed {seed}: {report:?}");
+                    quiet && !report.again && report.activity.is_empty()
+                });
+                if quiet {
+                    return;
+                }
+            }
+            panic!("seed {seed}: never settled");
+        };
+
+        for step in 0..250 {
+            let device = &devices[rng.below(3)];
+            let (files, dirs): (Vec<String>, Vec<String>) = device
+                .paths()
+                .into_iter()
+                .partition(|p| !device.items.borrow()[Path::new(p)].is_dir);
+            let some_dir = |rng: &mut Rng| match rng.below(dirs.len() + 1) {
+                0 => String::new(),
+                n => format!("{}/", dirs[n - 1]),
+            };
+            match rng.below(10) {
+                0 => {
+                    let path = format!("{}dir{}", some_dir(&mut rng), rng.below(6));
+                    if !device.items.borrow().contains_key(Path::new(&path)) {
+                        device.mkdir(&path);
+                    }
+                }
+                1..=3 => {
+                    let path = format!("{}file{}", some_dir(&mut rng), rng.below(8));
+                    if files.contains(&path) {
+                        match device.try_read(&path) {
+                            Some(old) => expected.remove(&old),
+                            None => continue,
+                        };
+                    }
+                    let data = format!("step {step} seed {seed}").into_bytes();
+                    device.write(&path, &data);
+                    expected.insert(data);
+                }
+                4 | 5 => {
+                    let all: Vec<&String> = files.iter().chain(&dirs).collect();
+                    if !all.is_empty() {
+                        let from = all[rng.below(all.len())].clone();
+                        let to = format!("{}moved{step}", some_dir(&mut rng));
+                        if !to.starts_with(&format!("{from}/")) {
+                            device.mv(&from, &to);
+                        }
+                    }
+                }
+                6 if !files.is_empty() => {
+                    let path = &files[rng.below(files.len())];
+                    if let Some(old) = device.try_read(path) {
+                        expected.remove(&old);
+                        device.delete(path);
+                    }
+                }
+                _ => drop(device.sync()),
+            }
+            if step % 50 == 49 {
+                settle();
+            }
+        }
+        settle();
+
+        let [a, b, c] = &devices;
+        // Two items with the same name in one folder may be numbered differently on each device.
+        let tree = |device: &Device| {
+            let items = device.items.borrow();
+            let tree: Vec<_> = items.values().map(|e| e.tag.clone().expect("all are stored")).collect();
+            let mut tree: Vec<_> = tree.iter().map(|t| (t.id, t.version, t.parent)).collect();
+            tree.sort();
+            tree
+        };
+        assert!(tree(a) == tree(b) && tree(a) == tree(c), "seed {seed}: devices differ");
+        assert_eq!(tree(a).len(), vault.list().unwrap().0.len(), "seed {seed}");
+        let is_file = |p: &String| !a.items.borrow()[Path::new(p)].is_dir;
+        let files: Vec<String> = a.paths().into_iter().filter(is_file).collect();
+        let mut stored: HashSet<Vec<u8>> = files.iter().map(|p| a.read(p)).collect();
+        if !expected.is_subset(&stored) {
+            for item in app.list_trash().unwrap() {
+                app.restore_from_trash(item.node_id, false).unwrap();
+            }
+            let mut read = |id: Uuid| {
+                let node = vault.node(id).unwrap();
+                let mut data = Vec::new();
+                let sink = |_, piece: &[u8]| {
+                    data.extend_from_slice(piece);
+                    Ok(())
+                };
+                vault.read(&node, 0..node.size(), sink).unwrap();
+                stored.insert(data);
+            };
+            for node in vault.list().unwrap().0.into_values().filter(|n| !n.is_dir()) {
+                read(node.id);
+                for old in app.list_versions(node.id.to_string()).unwrap() {
+                    app.restore_version(node.id.to_string(), old.version).unwrap();
+                    read(node.id);
+                }
+            }
+        }
+        for data in &expected {
+            assert!(stored.contains(data), "seed {seed}: lost {}", String::from_utf8_lossy(data));
+        }
     })
     .await;
 }

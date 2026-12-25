@@ -5,6 +5,7 @@
 
 pub mod engine;
 pub mod names;
+pub mod transfer;
 pub mod vault;
 #[cfg(windows)]
 pub mod windows;

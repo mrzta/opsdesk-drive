@@ -18,6 +18,7 @@ use super::{
     account::{data_dir, folder_for, log, Account, PendingDeletes},
     folder::ExplorerFolder,
     icon,
+    notify::{Notification, Notifier},
 };
 use crate::{engine::Engine, vault::Vault};
 
@@ -59,8 +60,10 @@ pub struct Status {
 
 pub struct Shared {
     status: Mutex<Status>,
+    notifier: Mutex<Notifier>,
     /// Redraws the tray icon.
     notify: Box<dyn Fn() + Send + Sync>,
+    show_notification: Box<dyn Fn(Notification) + Send + Sync>,
 }
 
 impl Shared {
@@ -72,8 +75,19 @@ impl Shared {
                 activity: VecDeque::new(),
                 folder: None,
             }),
+            notifier: Mutex::new(Notifier::new()),
             notify: Box::new(notify),
+            show_notification: Box::new(|_| {}),
         }
+    }
+
+    pub fn with_notifications(
+        notify: impl Fn() + Send + Sync + 'static,
+        show_notification: impl Fn(Notification) + Send + Sync + 'static,
+    ) -> Self {
+        let mut shared = Self::new(notify);
+        shared.show_notification = Box::new(show_notification);
+        shared
     }
 
     pub fn get(&self) -> Status {
@@ -92,6 +106,44 @@ impl Shared {
         let message = message.into();
         self.update(|status| (status.state, status.message) = (state, message));
     }
+
+    fn show(&self, notification: Notification) {
+        (self.show_notification)(notification);
+    }
+
+    fn offer(&self, kind: super::notify::Kind) {
+        let now = std::time::SystemTime::now();
+        let offered = self
+            .notifier
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .offer(kind, now);
+        if offered {
+            self.show(Notification::for_kind(kind));
+        }
+    }
+
+    fn observe_activity(&self, activity: &[String]) {
+        let kinds = self
+            .notifier
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .for_activity(activity, std::time::SystemTime::now());
+        for kind in kinds {
+            self.show(Notification::for_kind(kind));
+        }
+    }
+
+    fn observe_problem(&self, is_problem: bool) {
+        let kind = self
+            .notifier
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .observe_problem(is_problem, std::time::SystemTime::now());
+        if let Some(kind) = kind {
+            self.show(Notification::for_kind(kind));
+        }
+    }
 }
 
 /// Run until told to quit.
@@ -103,6 +155,10 @@ pub fn run(account: &Account, shared: &Shared, events: &Receiver<Event>, sender:
             Err(err) => {
                 log(&format!("{err:#}"));
                 shared.set(State::Problem, format!("{err:#}"));
+                if format!("{err:#}").contains("signed out") {
+                    shared.offer(super::notify::Kind::SignIn);
+                }
+                shared.observe_problem(true);
                 if wait(events, Duration::from_secs(15)) {
                     return;
                 }
@@ -178,6 +234,8 @@ fn session(
                     last_change = Some(change);
                     due = report.again;
                     report.problems.iter().for_each(|line| log(line));
+                    shared.observe_activity(&report.activity);
+                    shared.observe_problem(!report.problems.is_empty());
                     let state = match report.problems.first() {
                         Some(problem) => (State::Problem, problem.clone()),
                         None => (State::UpToDate, "Up to date".to_string()),
@@ -193,7 +251,12 @@ fn session(
                 }
                 Err(err) => {
                     log(&format!("{err:#}"));
-                    shared.set(State::Problem, format!("Cannot sync: {err:#}"));
+                    let message = format!("Cannot sync: {err:#}");
+                    if message.contains("signed out") {
+                        shared.offer(super::notify::Kind::SignIn);
+                    }
+                    shared.observe_problem(true);
+                    shared.set(State::Problem, message);
                 }
             }
             retry = if due {

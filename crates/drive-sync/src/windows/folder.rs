@@ -127,7 +127,10 @@ impl ExplorerFolder {
                 continue;
             }
             if attributes & FILE_ATTRIBUTE_PINNED.0 != 0 && online_only {
-                Placeholder::open(&path)?.hydrate(..)?;
+                // One file that cannot be downloaded must not hold up the others.
+                if let Err(err) = Placeholder::open(&path).and_then(|mut file| file.hydrate(..)) {
+                    super::account::log(&format!("could not keep {path:?} on this device: {err}"));
+                }
             } else if attributes & FILE_ATTRIBUTE_UNPINNED.0 != 0 && !online_only {
                 // Fails while the file is open, in which case it is done later.
                 if let Ok(mut file) = Placeholder::options().exclusive().write_access().open(&path)
@@ -425,7 +428,7 @@ impl SyncFilter for Callbacks {
 
     fn deleted(&self, request: Request, _: info::Deleted) {
         let id = lock(&self.deleting).remove(&request.path());
-        if let Some(id) = id.or_else(|| parse_tag(request.file_blob()).map(|tag| tag.id)) {
+        if let Some(id) = id {
             lock(&self.seen).deleted.insert(id);
         }
         self.wake();

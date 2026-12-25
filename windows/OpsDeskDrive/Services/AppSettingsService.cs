@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
@@ -13,7 +14,7 @@ public sealed class SavedSessionCredentials
 
 public sealed class AppSettings
 {
-    public string ServerUrl { get; set; } = "http://127.0.0.1:8080";
+    public string ServerUrl { get; set; } = AppSettingsService.DefaultServerUrl;
     public string Email { get; set; } = string.Empty;
     public bool KeepSignedIn { get; set; } = true;
     public string? EncryptedSessionBase64 { get; set; }
@@ -34,6 +35,12 @@ public static class AppSettingsService
     {
         WriteIndented = true,
     };
+
+    /// <summary>Set in OpsDeskDrive.csproj.</summary>
+    public static string DefaultServerUrl { get; } =
+        typeof(AppSettingsService).Assembly
+            .GetCustomAttributes<AssemblyMetadataAttribute>()
+            .First(a => a.Key == "DefaultServerUrl").Value!;
 
     public static string AppDataDir =>
         Path.Combine(
@@ -58,9 +65,11 @@ public static class AppSettingsService
                 return new AppSettings();
             }
 
-            if (string.IsNullOrWhiteSpace(parsed.ServerUrl))
+            // Versions up to 0.1.11 offered 127.0.0.1, which only suits someone signed in there.
+            if (string.IsNullOrWhiteSpace(parsed.ServerUrl) ||
+                (parsed.ServerUrl == "http://127.0.0.1:8080" && string.IsNullOrEmpty(parsed.EncryptedSessionBase64)))
             {
-                parsed.ServerUrl = "http://127.0.0.1:8080";
+                parsed.ServerUrl = DefaultServerUrl;
             }
 
             if (string.IsNullOrWhiteSpace(parsed.GitHubRepo))

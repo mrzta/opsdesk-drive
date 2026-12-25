@@ -31,6 +31,13 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
+The server's database tests need PostgreSQL and a user that may create databases. Each test runs in its own temporary database, so your data is not touched:
+
+```bash
+DATABASE_URL="postgres://drive:drive@127.0.0.1:5432/opsdesk_drive" \
+  cargo test -p drive-server --test data_safety -- --ignored
+```
+
 ### 3. Run the Automated End-to-End Integration Suite
 
 `scripts/test-e2e.sh` builds both binaries, starts an isolated `drive-server` against PostgreSQL with a temporary `DATA_DIR`, runs `init-key`, uploads a 3.5 MiB canary PDF, runs `verify-zk` + raw disk grep to assert zero plaintext leakage, downloads and checks byte-for-byte SHA-256/BLAKE3 equality, verifies `UPSERT` and `DELETE` delta sync events, and cleans up on exit:
@@ -126,7 +133,7 @@ cp .env.example .env
 #   API_TOKEN=<strong-random-bearer-token>
 #   BLOBS_PATH=/mnt/tank/opsdesk-drive
 #   GC_INTERVAL_SECS=3600
-#   GC_GRACE_SECS=3600
+#   GC_GRACE_SECS=604800
 ```
 
 ### 2. Build & Start Services
@@ -153,4 +160,10 @@ curl -sf http://127.0.0.1:8080/healthz
 
 ### Background Garbage Collection
 
-`drive-server` runs a background sweep every `GC_INTERVAL_SECS` (default `3600` seconds; set `0` to disable). It queries PostgreSQL for all `blob_id`s referenced by active (non-deleted) `nodes`, protects any blob or staging `.tmp` file newer than `GC_GRACE_SECS` (default `3600` seconds) to avoid racing in-flight uploads, and deletes only confirmed orphans while logging reclaimed bytes.
+`drive-server` runs a background sweep every `GC_INTERVAL_SECS` (default `3600` seconds; set `0` to disable). It queries PostgreSQL for all `blob_id`s referenced by active (non-deleted) `nodes`, protects any blob or staging `.tmp` file newer than `GC_GRACE_SECS` (default `604800` seconds, 7 days), and deletes only confirmed orphans while logging reclaimed bytes. References are re-checked under a PostgreSQL advisory lock shared with commits, so a sweep cannot delete a chunk that is being committed.
+
+Chunks are unreferenced until their upload completes, so keep `GC_GRACE_SECS` longer than your slowest upload. If chunks do expire, the commit is rejected with `409` and nothing is saved; upload again with `--resume` to send only the missing chunks.
+
+### Commit Rules
+
+`POST /api/v1/nodes` returns `409 Conflict` and changes nothing unless every chunk is on disk with the declared size, and the node is either new or live at exactly `version - 1`. Deleted nodes cannot be overwritten. Repeating an already stored commit returns the stored node.

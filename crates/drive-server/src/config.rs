@@ -6,7 +6,8 @@ pub const DEFAULT_DATA_DIR: &str = "./data";
 pub const DEFAULT_BIND_ADDR: &str = "127.0.0.1:8080";
 pub const DEFAULT_MAX_BLOB_BYTES: u64 = 2 * 1024 * 1024; // 2 MiB
 pub const DEFAULT_GC_INTERVAL_SECS: u64 = 3600; // 1 hour (0 disables GC)
-pub const DEFAULT_GC_GRACE_SECS: u64 = 3600; // 1 hour grace window
+/// 7 days: must outlast the slowest upload, since chunks are unreferenced until commit.
+pub const DEFAULT_GC_GRACE_SECS: u64 = 7 * 24 * 60 * 60;
 
 #[derive(Debug, Error)]
 pub enum ConfigError {
@@ -145,7 +146,7 @@ mod tests {
         assert_eq!(cfg.api_token, None);
         assert_eq!(cfg.max_blob_bytes, 2_097_152);
         assert_eq!(cfg.gc_interval_secs, 3600);
-        assert_eq!(cfg.gc_grace_secs, 3600);
+        assert_eq!(cfg.gc_grace_secs, 604_800);
 
         map.insert("DATA_DIR", "/mnt/tank/drive".to_string());
         map.insert("BIND_ADDR", "0.0.0.0:9090".to_string());

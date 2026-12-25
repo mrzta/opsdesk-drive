@@ -31,6 +31,13 @@ pub struct PutOutcome {
     pub existed_before: bool,
 }
 
+/// Outcome of [`BlobStore::check_blobs`]: how many blobs a commit cannot safely reference.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct BlobCheck {
+    pub missing: usize,
+    pub wrong_size: usize,
+}
+
 /// Sharded, streaming blind blob store designed for a 2 TB Linux filesystem.
 ///
 /// - Final path: `<DATA_DIR>/blobs/<first-2-hex>/<32-char-hex-uuid>`
@@ -154,6 +161,43 @@ impl BlobStore {
         }
     }
 
+    /// Like [`BlobStore::exists`], but also resets the blob's mtime so a resumed upload that skips
+    /// this chunk gets a full garbage-collection grace period to commit it.
+    pub async fn touch(&self, blob_id: Uuid) -> Result<Option<u64>, StorageError> {
+        let (_, final_path) = self.paths_for(blob_id);
+        run_blocking(move || {
+            let file = match std::fs::File::open(&final_path) {
+                Ok(file) => file,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+                Err(e) => return Err(e),
+            };
+            if let Err(err) = file.set_modified(std::time::SystemTime::now()) {
+                // Not fatal: commit re-checks that every blob still exists.
+                tracing::warn!(error = %err, %blob_id, "could not refresh blob mtime");
+            }
+            Ok(Some(file.metadata()?.len()))
+        })
+        .await
+    }
+
+    /// Compare `(blob_id, expected_size)` pairs with what is on disk.
+    pub async fn check_blobs(&self, expected: Vec<(Uuid, i64)>) -> Result<BlobCheck, StorageError> {
+        let store = self.clone();
+        run_blocking(move || {
+            let mut check = BlobCheck::default();
+            for (blob_id, size_bytes) in expected {
+                match std::fs::metadata(store.paths_for(blob_id).1) {
+                    Ok(meta) if i64::try_from(meta.len()) == Ok(size_bytes) => {}
+                    Ok(_) => check.wrong_size += 1,
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => check.missing += 1,
+                    Err(e) => return Err(e),
+                }
+            }
+            Ok(check)
+        })
+        .await
+    }
+
     /// Delete a blob from disk. Returns `Ok(true)` if removed or `Ok(false)` if absent.
     pub async fn delete(&self, blob_id: Uuid) -> Result<bool, StorageError> {
         let (_, final_path) = self.paths_for(blob_id);
@@ -163,6 +207,17 @@ impl BlobStore {
             Err(e) => Err(StorageError::Io(e)),
         }
     }
+}
+
+async fn run_blocking<T, F>(work: F) -> Result<T, StorageError>
+where
+    T: Send + 'static,
+    F: FnOnce() -> std::io::Result<T> + Send + 'static,
+{
+    let result = tokio::task::spawn_blocking(work)
+        .await
+        .map_err(std::io::Error::other)?;
+    Ok(result?)
 }
 
 #[cfg(test)]

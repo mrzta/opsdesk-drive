@@ -8,7 +8,7 @@ pub mod storage;
 use sqlx::PgPool;
 
 pub use config::Config;
-pub use gc::{run_gc_once, spawn_gc_worker, sweep_blobs_dir, GcStats};
+pub use gc::{run_gc_once, spawn_gc_worker, GcStats, GC_LOCK_KEY};
 pub use routes::{build_router, AppState};
 pub use storage::BlobStore;
 

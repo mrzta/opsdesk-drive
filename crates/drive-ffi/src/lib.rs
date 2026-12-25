@@ -157,7 +157,6 @@ struct NodeResponse {
     version: i64,
     chunks: Vec<ChunkRefDto>,
     updated_at: i64,
-    #[allow(dead_code)]
     deleted_at: Option<i64>,
 }
 
@@ -300,7 +299,7 @@ impl DriveClient {
 
         let (node_id, file_key, resume_digest) = if resume {
             let (digest, _) = hash_file_bounded(path)?;
-            let (nid, fkey) = derive_resume_plan(&vault.master_key, &digest, version, None);
+            let (nid, fkey) = self.plan_resume(&vault, &digest, version, &file_name)?;
             (nid, fkey, Some(digest))
         } else {
             (Uuid::new_v4(), generate_key(), None)
@@ -596,6 +595,51 @@ impl DriveClient {
         Ok(Some(check_response(resp)?.json()?))
     }
 
+    /// Pick the `(node_id, file_key)` for a resumable upload, taking existing nodes into account.
+    ///
+    /// Resume IDs depend only on content and version, so this content may already be stored:
+    /// - under a deleted node: derive the next deterministic ID, so the re-upload is resumable too.
+    /// - under another name: refuse, because the upload would not create a second file.
+    fn plan_resume(
+        &self,
+        vault: &UnlockedVault,
+        digest: &[u8; 32],
+        version: u64,
+        file_name: &str,
+    ) -> Result<(Uuid, SecretKey), DriveError> {
+        let mut session: Option<String> = None;
+        loop {
+            let (node_id, file_key) =
+                derive_resume_plan(&vault.master_key, digest, version, session.as_deref());
+            let Some(node) = self.find_node(node_id)? else {
+                return Ok((node_id, file_key));
+            };
+            if let Some(deleted_at) = node.deleted_at {
+                session = Some(session_after_delete(session.as_deref(), deleted_at));
+                continue;
+            }
+            let (stored_name, _, _) = decrypt_node_summary(vault, &node)?;
+            if stored_name != file_name {
+                return Err(DriveError::InvalidArgument {
+                    message: format!(
+                        "identical content is already stored as '{stored_name}'; \
+                         turn resume off to store a separate copy"
+                    ),
+                });
+            }
+            return Ok((node_id, file_key));
+        }
+    }
+
+    fn find_node(&self, node_id: Uuid) -> Result<Option<NodeResponse>, DriveError> {
+        let url = format!("{}/api/v1/nodes/{node_id}", self.base_url);
+        let resp = self.with_auth(self.http.get(&url)).send()?;
+        if resp.status() == StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        Ok(Some(check_response(resp)?.json()?))
+    }
+
     fn head_blob(&self, blob_id: Uuid) -> Result<Option<u64>, DriveError> {
         let url = format!("{}/api/v1/blobs/{blob_id}", self.base_url);
         let resp = self.with_auth(self.http.head(&url)).send()?;
@@ -806,6 +850,11 @@ fn derive_resume_plan(
     let file_key = SecretKey::from_bytes(*key_hash.as_bytes());
 
     (node_id, file_key)
+}
+
+/// Session salt for re-uploading content whose previous node was deleted (matches `drive-cli`).
+fn session_after_delete(session: Option<&str>, deleted_at: i64) -> String {
+    format!("{}|after-delete-{deleted_at}", session.unwrap_or(""))
 }
 
 /// Collision-free `v2` deterministic chunk `blob_id` (matches `drive-cli`).

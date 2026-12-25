@@ -11,7 +11,7 @@ use base64::{engine::general_purpose::STANDARD as B64_STANDARD, Engine};
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use serde_json::json;
-use sqlx::{FromRow, PgPool};
+use sqlx::{FromRow, PgConnection, PgPool};
 use subtle::ConstantTimeEq;
 use tokio_util::io::ReaderStream;
 use tower_http::{cors::CorsLayer, limit::RequestBodyLimitLayer, trace::TraceLayer};
@@ -23,7 +23,8 @@ use crate::{
         NodeResponse, SyncEventDto,
     },
     error::AppError,
-    storage::BlobStore,
+    gc::GC_LOCK_KEY,
+    storage::{BlobCheck, BlobStore},
 };
 
 const MAX_JSON_BODY_BYTES: usize = 2 * 1024 * 1024; // 2 MiB safety cap for JSON API bodies
@@ -234,13 +235,14 @@ async fn put_blob(
     ))
 }
 
-/// `HEAD /api/v1/blobs/{blob_id}` — check whether an encrypted blob already exists on disk.
+/// `HEAD /api/v1/blobs/{blob_id}` — check whether an encrypted blob already exists on disk, and
+/// restart its GC grace period so the resumed upload asking about it can still commit it.
 async fn head_blob(
     State(state): State<AppState>,
     Path(raw_blob_id): Path<String>,
 ) -> Result<Response, AppError> {
     let blob_id = BlobStore::parse_blob_id(&raw_blob_id)?;
-    let Some(size_bytes) = state.blobs.exists(blob_id).await? else {
+    let Some(size_bytes) = state.blobs.touch(blob_id).await? else {
         return Err(AppError::NotFound("blob not found".to_string()));
     };
 
@@ -297,8 +299,55 @@ struct ChunkRow {
     size_bytes: i64,
 }
 
-/// `POST /api/v1/nodes` — inside a PostgreSQL transaction: upsert `nodes`, replace `file_chunks`,
+/// Reject chunk lists that could never be downloaded: gaps, duplicates, or chunks on a directory.
+fn validate_chunk_list(req: &CommitNodeRequest) -> Result<(), AppError> {
+    if req.is_dir && !req.chunks.is_empty() {
+        return Err(AppError::BadRequest(
+            "directories cannot have chunks".to_string(),
+        ));
+    }
+    let mut indices: Vec<i32> = req.chunks.iter().map(|c| c.chunk_index).collect();
+    indices.sort_unstable();
+    if indices
+        .iter()
+        .enumerate()
+        .any(|(expected, &idx)| usize::try_from(idx) != Ok(expected))
+    {
+        return Err(AppError::BadRequest(
+            "chunk_index values must be exactly 0..n with no gaps or duplicates".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+/// Whether `req` repeats the commit already stored, e.g. because its response was lost.
+///
+/// Metadata is re-sealed with fresh randomness on every attempt, so an identical, non-empty chunk
+/// list identifies a retry. Without chunks only byte-identical metadata is conclusive.
+fn is_retry_of(req: &CommitNodeRequest, meta: &[u8], node: &NodeRow, chunks: &[ChunkRow]) -> bool {
+    if req.version != node.version || req.parent_id != node.parent_id || req.is_dir != node.is_dir {
+        return false;
+    }
+    if req.chunks.is_empty() || chunks.is_empty() {
+        return req.chunks.is_empty() && chunks.is_empty() && meta == node.encrypted_meta;
+    }
+    let mut wanted: Vec<(i32, Uuid)> = req
+        .chunks
+        .iter()
+        .map(|c| (c.chunk_index, c.blob_id))
+        .collect();
+    wanted.sort_unstable();
+    wanted
+        .into_iter()
+        .eq(chunks.iter().map(|c| (c.chunk_index, c.blob_id)))
+}
+
+/// `POST /api/v1/nodes` — inside a PostgreSQL transaction: write `nodes`, replace `file_chunks`,
 /// and append an `'UPSERT'` row to `sync_events`.
+///
+/// Returns `409 Conflict`, changing nothing, unless every chunk is on disk with the declared size
+/// and the node is either new or live at exactly `version - 1`. Retrying an already stored commit
+/// returns the stored node.
 async fn commit_node(
     State(state): State<AppState>,
     Json(req): Json<CommitNodeRequest>,
@@ -315,19 +364,38 @@ async fn commit_node(
         ));
     }
 
+    validate_chunk_list(&req)?;
+
     let mut tx = state.pool.begin().await?;
 
-    let node = sqlx::query_as::<_, NodeRow>(
+    // Held until this transaction ends, so GC cannot delete a blob between the check and commit.
+    sqlx::query("SELECT pg_advisory_xact_lock_shared($1)")
+        .bind(GC_LOCK_KEY)
+        .execute(&mut *tx)
+        .await?;
+
+    let expected_blobs = req
+        .chunks
+        .iter()
+        .map(|c| (c.blob_id, c.size_bytes))
+        .collect();
+    let check = state.blobs.check_blobs(expected_blobs).await?;
+    if check != BlobCheck::default() {
+        return Err(AppError::Conflict(format!(
+            "upload incomplete: of {} chunks, {} are missing and {} have the wrong size; \
+             nothing was saved, upload the file again",
+            req.chunks.len(),
+            check.missing,
+            check.wrong_size
+        )));
+    }
+
+    // Waits for any concurrent insert of the same id, so `None` means a committed row exists.
+    let inserted = sqlx::query_as::<_, NodeRow>(
         r#"
         INSERT INTO nodes (id, parent_id, is_dir, encrypted_meta, version, updated_at, deleted_at)
         VALUES ($1, $2, $3, $4, $5, NOW(), NULL)
-        ON CONFLICT (id) DO UPDATE SET
-            parent_id = EXCLUDED.parent_id,
-            is_dir = EXCLUDED.is_dir,
-            encrypted_meta = EXCLUDED.encrypted_meta,
-            version = EXCLUDED.version,
-            updated_at = NOW(),
-            deleted_at = NULL
+        ON CONFLICT (id) DO NOTHING
         RETURNING id, parent_id, is_dir, encrypted_meta, version, updated_at, deleted_at
         "#,
     )
@@ -336,8 +404,59 @@ async fn commit_node(
     .bind(req.is_dir)
     .bind(&encrypted_meta)
     .bind(req.version)
-    .fetch_one(&mut *tx)
+    .fetch_optional(&mut *tx)
     .await?;
+
+    let node = match inserted {
+        Some(node) => node,
+        None => {
+            let current = sqlx::query_as::<_, NodeRow>(
+                r#"
+                SELECT id, parent_id, is_dir, encrypted_meta, version, updated_at, deleted_at
+                FROM nodes
+                WHERE id = $1
+                FOR UPDATE
+                "#,
+            )
+            .bind(req.id)
+            .fetch_one(&mut *tx)
+            .await?;
+
+            if current.deleted_at.is_some() {
+                return Err(AppError::Conflict(format!(
+                    "node {} has been deleted; upload it as a new node",
+                    req.id
+                )));
+            }
+
+            let current_chunks = fetch_chunks(&mut tx, req.id).await?;
+            if is_retry_of(&req, &encrypted_meta, &current, &current_chunks) {
+                return Ok(Json(build_node_response(current, current_chunks)));
+            }
+            if current.version.checked_add(1) != Some(req.version) {
+                return Err(AppError::Conflict(format!(
+                    "version conflict: node {} is at version {}, so version {} cannot replace it",
+                    req.id, current.version, req.version
+                )));
+            }
+
+            sqlx::query_as::<_, NodeRow>(
+                r#"
+                UPDATE nodes
+                SET parent_id = $2, is_dir = $3, encrypted_meta = $4, version = $5, updated_at = NOW()
+                WHERE id = $1
+                RETURNING id, parent_id, is_dir, encrypted_meta, version, updated_at, deleted_at
+                "#,
+            )
+            .bind(req.id)
+            .bind(req.parent_id)
+            .bind(req.is_dir)
+            .bind(&encrypted_meta)
+            .bind(req.version)
+            .fetch_one(&mut *tx)
+            .await?
+        }
+    };
 
     sqlx::query("DELETE FROM file_chunks WHERE node_id = $1")
         .bind(req.id)
@@ -364,7 +483,15 @@ async fn commit_node(
         .execute(&mut *tx)
         .await?;
 
-    let stored_chunks = sqlx::query_as::<_, ChunkRow>(
+    let stored_chunks = fetch_chunks(&mut tx, req.id).await?;
+
+    tx.commit().await?;
+
+    Ok(Json(build_node_response(node, stored_chunks)))
+}
+
+async fn fetch_chunks(conn: &mut PgConnection, node_id: Uuid) -> Result<Vec<ChunkRow>, sqlx::Error> {
+    sqlx::query_as::<_, ChunkRow>(
         r#"
         SELECT chunk_index, blob_id, size_bytes
         FROM file_chunks
@@ -372,13 +499,9 @@ async fn commit_node(
         ORDER BY chunk_index ASC
         "#,
     )
-    .bind(req.id)
-    .fetch_all(&mut *tx)
-    .await?;
-
-    tx.commit().await?;
-
-    Ok(Json(build_node_response(node, stored_chunks)))
+    .bind(node_id)
+    .fetch_all(conn)
+    .await
 }
 
 /// `GET /api/v1/nodes` — list all non-deleted nodes with their ordered `file_chunks`.

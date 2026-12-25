@@ -270,7 +270,7 @@ fn cmd_upload(
     // distinct session produces collision-free blob UUIDs that never overwrite older versions.
     let (node_id, file_key, resume_digest) = if resume {
         let (digest, _) = hash_file_bounded(file_path)?;
-        let (nid, fkey) = derive_resume_plan(&vault.master_key, &digest, version, session);
+        let (nid, fkey) = plan_resume(api, &vault, &digest, version, session, &file_name)?;
         (nid, fkey, Some(digest))
     } else {
         (Uuid::new_v4(), generate_key(), None)
@@ -364,6 +364,46 @@ fn cmd_upload(
     println!("blake3_hash: {blake3_hash}");
     println!("throughput: {throughput_mb_s:.2} MB/s");
     Ok(())
+}
+
+/// Pick the `(node_id, file_key)` for a `--resume` upload, taking existing nodes into account.
+///
+/// Resume IDs depend only on content, version, and session, so this content may already be stored:
+/// - under a deleted node: derive the next deterministic ID, so the re-upload is itself resumable.
+/// - under another name: refuse, because the upload would not create a second file.
+fn plan_resume(
+    api: &DriveApiClient,
+    vault: &UnlockedVault,
+    digest: &[u8; 32],
+    version: u64,
+    session: Option<&str>,
+    file_name: &str,
+) -> Result<(Uuid, SecretKey)> {
+    let mut session = session.map(str::to_string);
+    loop {
+        let (node_id, file_key) =
+            derive_resume_plan(&vault.master_key, digest, version, session.as_deref());
+        let Some(node) = api.find_node(node_id)? else {
+            return Ok((node_id, file_key));
+        };
+        if let Some(deleted_at) = node.deleted_at {
+            session = Some(session_after_delete(session.as_deref(), deleted_at));
+            continue;
+        }
+        let (_, _, stored_name) = decrypt_node_summary(vault, &node)?;
+        if stored_name != file_name {
+            bail!(
+                "identical content is already stored as '{stored_name}' (node {node_id}); \
+                 upload without --resume to store a separate copy"
+            );
+        }
+        return Ok((node_id, file_key));
+    }
+}
+
+/// Session salt for re-uploading content whose previous node was deleted (matches `drive-ffi`).
+fn session_after_delete(session: Option<&str>, deleted_at: i64) -> String {
+    format!("{}|after-delete-{deleted_at}", session.unwrap_or(""))
 }
 
 fn cmd_ls(api: &DriveApiClient, password: &str) -> Result<()> {

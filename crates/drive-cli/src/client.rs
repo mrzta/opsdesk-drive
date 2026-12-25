@@ -98,6 +98,9 @@ pub enum ApiError {
     #[error("blob exceeds server limit (HTTP 413): {message}")]
     PayloadTooLarge { message: String },
 
+    #[error("conflict (HTTP 409): {message}")]
+    Conflict { message: String },
+
     #[error("server error (HTTP {status}): {message}")]
     Server { status: u16, message: String },
 
@@ -129,6 +132,7 @@ pub fn map_http_error(status: StatusCode, raw_body: &str) -> ApiError {
         StatusCode::NOT_FOUND => ApiError::NotFound { message },
         StatusCode::BAD_REQUEST => ApiError::BadRequest { message },
         StatusCode::PAYLOAD_TOO_LARGE => ApiError::PayloadTooLarge { message },
+        StatusCode::CONFLICT => ApiError::Conflict { message },
         s if s.is_server_error() => ApiError::Server {
             status: s.as_u16(),
             message,
@@ -228,6 +232,15 @@ impl DriveApiClient {
         Ok(resp.json()?)
     }
 
+    /// Like [`DriveApiClient::get_node`], but `Ok(None)` when the node has never existed.
+    pub fn find_node(&self, node_id: Uuid) -> Result<Option<NodeResponse>, ApiError> {
+        match self.get_node(node_id) {
+            Ok(node) => Ok(Some(node)),
+            Err(ApiError::NotFound { .. }) => Ok(None),
+            Err(err) => Err(err),
+        }
+    }
+
     pub fn list_nodes(&self) -> Result<Vec<NodeResponse>, ApiError> {
         let url = format!("{}/api/v1/nodes", self.base_url);
         let resp = self.with_auth(self.http.get(&url)).send()?;
@@ -296,7 +309,7 @@ mod tests {
 
         let err = map_http_error(StatusCode::CONFLICT, "");
         assert!(
-            matches!(err, ApiError::UnexpectedStatus { status: 409, ref message } if message == "Conflict")
+            matches!(err, ApiError::Conflict { ref message } if message == "Conflict")
         );
     }
 }

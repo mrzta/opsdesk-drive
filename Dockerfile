@@ -34,7 +34,7 @@ ENV DATA_DIR=/data \
     BIND_ADDR=0.0.0.0:8080 \
     MAX_BLOB_BYTES=2097152 \
     GC_INTERVAL_SECS=3600 \
-    GC_GRACE_SECS=3600 \
+    GC_GRACE_SECS=604800 \
     RUST_LOG=drive_server=info,tower_http=info
 
 EXPOSE 8080

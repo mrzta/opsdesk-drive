@@ -1,0 +1,422 @@
+//! Trash and replaced file versions. Both are kept for [`RETENTION_DAYS`].
+
+use axum::{
+    extract::{Path, Query, State},
+    Json,
+};
+use base64::{engine::general_purpose::STANDARD as B64_STANDARD, Engine};
+use chrono::{DateTime, Duration, Utc};
+use serde::Deserialize;
+use sqlx::{FromRow, PgConnection, PgPool};
+use uuid::Uuid;
+
+use crate::{
+    dto::{NodeResponse, NodeVersionDto, PurgeResponse, RestoreResponse, TrashItemDto},
+    error::AppError,
+    gc::GC_LOCK_KEY,
+    routes::{build_node_response, fetch_chunks, AppState, ChunkRow, NodeRow},
+    storage::BlobCheck,
+};
+
+/// How long deleted items and replaced versions stay restorable.
+pub const RETENTION_DAYS: i32 = 30;
+
+/// PostgreSQL advisory lock key serializing everything that takes nodes out of the trash.
+const TRASH_LOCK_KEY: i64 = 0x6f70_7364_7472;
+
+fn expires_at(since: DateTime<Utc>) -> i64 {
+    (since + Duration::days(RETENTION_DAYS.into())).timestamp()
+}
+
+async fn lock_trash(conn: &mut PgConnection) -> Result<(), sqlx::Error> {
+    sqlx::query("SELECT pg_advisory_xact_lock($1)")
+        .bind(TRASH_LOCK_KEY)
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
+fn not_in_trash(node_id: Uuid) -> AppError {
+    AppError::NotFound(format!("node {node_id} is not in the trash"))
+}
+
+/// `GET /api/v1/trash` — list deleted items that can still be restored, most recent first.
+pub(crate) async fn list_trash(
+    State(state): State<AppState>,
+) -> Result<Json<Vec<TrashItemDto>>, AppError> {
+    #[derive(FromRow)]
+    struct Row {
+        id: Uuid,
+        parent_id: Option<Uuid>,
+        is_dir: bool,
+        encrypted_meta: Vec<u8>,
+        version: i64,
+        deleted_at: DateTime<Utc>,
+    }
+    let rows = sqlx::query_as::<_, Row>(
+        r#"
+        SELECT id, parent_id, is_dir, encrypted_meta, version, deleted_at
+        FROM nodes
+        WHERE deleted_at IS NOT NULL AND purged_at IS NULL
+        ORDER BY deleted_at DESC, id ASC
+        "#,
+    )
+    .fetch_all(&state.pool)
+    .await?;
+
+    let items = rows
+        .into_iter()
+        .map(|r| TrashItemDto {
+            id: r.id,
+            parent_id: r.parent_id,
+            is_dir: r.is_dir,
+            encrypted_meta_b64: B64_STANDARD.encode(&r.encrypted_meta),
+            version: r.version,
+            deleted_at: r.deleted_at.timestamp(),
+            expires_at: expires_at(r.deleted_at),
+        })
+        .collect();
+    Ok(Json(items))
+}
+
+#[derive(Deserialize)]
+pub(crate) struct RestoreQuery {
+    #[serde(default)]
+    contents: bool,
+}
+
+/// `POST /api/v1/trash/{node_id}/restore?contents=<bool>` — take a node out of the trash.
+///
+/// Its version does not change, because the client's tag on the metadata covers it. Folders above
+/// it that are in the trash come back too, or it would not be reachable. With `contents`, so does
+/// everything in the trash below it. Each restored node gets an `'UPSERT'` sync event, folders
+/// before what they contain: for clients, a deleted node that is upserted is live again.
+pub(crate) async fn restore_node(
+    State(state): State<AppState>,
+    Path(node_id): Path<Uuid>,
+    Query(query): Query<RestoreQuery>,
+) -> Result<Json<RestoreResponse>, AppError> {
+    let mut tx = state.pool.begin().await?;
+    // Held until this transaction ends, so GC cannot delete a blob between the check and commit.
+    sqlx::query("SELECT pg_advisory_xact_lock_shared($1)")
+        .bind(GC_LOCK_KEY)
+        .execute(&mut *tx)
+        .await?;
+    lock_trash(&mut tx).await?;
+
+    let mut wanted: Vec<Uuid> = sqlx::query_scalar(
+        r#"
+        WITH RECURSIVE up AS (
+            SELECT id, parent_id, 0 AS depth FROM nodes WHERE id = $1
+            UNION ALL
+            SELECT n.id, n.parent_id, up.depth + 1 FROM nodes n JOIN up ON n.id = up.parent_id
+        ) CYCLE id SET looped USING path
+        SELECT up.id FROM up JOIN nodes n ON n.id = up.id
+        WHERE NOT looped AND n.deleted_at IS NOT NULL AND n.purged_at IS NULL
+        ORDER BY depth DESC
+        "#,
+    )
+    .bind(node_id)
+    .fetch_all(&mut *tx)
+    .await?;
+    if wanted.last() != Some(&node_id) {
+        return Err(not_in_trash(node_id));
+    }
+    if query.contents {
+        let below = subtree(&mut tx, node_id).await?;
+        wanted.extend(
+            below
+                .iter()
+                .filter(|n| n.in_trash && n.id != node_id)
+                .map(|n| n.id),
+        );
+    }
+
+    // Before items were kept in the trash, the chunks of deleted files were reclaimed.
+    let (mut restored, mut incomplete) = (Vec::new(), Vec::new());
+    for id in wanted {
+        let chunks = fetch_chunks(&mut tx, id).await?;
+        let expected = chunks.iter().map(|c| (c.blob_id, c.size_bytes)).collect();
+        if state.blobs.check_blobs(expected).await? == BlobCheck::default() {
+            restored.push(id);
+        } else if id == node_id {
+            return Err(AppError::Conflict(format!(
+                "node {node_id} cannot be restored: its contents are no longer stored"
+            )));
+        } else {
+            incomplete.push(id);
+        }
+    }
+
+    sqlx::query("UPDATE nodes SET deleted_at = NULL, updated_at = NOW() WHERE id = ANY($1)")
+        .bind(&restored)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(
+        r#"
+        INSERT INTO sync_events (node_id, action)
+        SELECT id, 'UPSERT' FROM UNNEST($1::uuid[]) WITH ORDINALITY AS t(id, position)
+        ORDER BY position
+        "#,
+    )
+    .bind(&restored)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+
+    Ok(Json(RestoreResponse {
+        restored,
+        incomplete,
+    }))
+}
+
+/// `DELETE /api/v1/trash/{node_id}` — delete a node in the trash for good, with everything below
+/// it. Returns `409 Conflict`, changing nothing, if anything below it is not in the trash.
+pub(crate) async fn purge_node(
+    State(state): State<AppState>,
+    Path(node_id): Path<Uuid>,
+) -> Result<Json<PurgeResponse>, AppError> {
+    let mut tx = state.pool.begin().await?;
+    lock_trash(&mut tx).await?;
+
+    let nodes = subtree(&mut tx, node_id).await?;
+    if !nodes.iter().any(|n| n.id == node_id && n.in_trash) {
+        return Err(not_in_trash(node_id));
+    }
+    let live = nodes.iter().filter(|n| n.live).count();
+    if live > 0 {
+        return Err(AppError::Conflict(format!(
+            "node {node_id} still contains {live} item(s) that are not in the trash; \
+             move or delete them first"
+        )));
+    }
+
+    let ids: Vec<Uuid> = nodes.iter().filter(|n| n.in_trash).map(|n| n.id).collect();
+    purge(&mut tx, &ids).await?;
+    tx.commit().await?;
+    Ok(Json(PurgeResponse {
+        purged: ids.len() as u64,
+    }))
+}
+
+#[derive(FromRow)]
+struct SubtreeNode {
+    id: Uuid,
+    live: bool,
+    in_trash: bool,
+}
+
+/// `root` and everything below it, folders before what they contain.
+async fn subtree(conn: &mut PgConnection, root: Uuid) -> Result<Vec<SubtreeNode>, sqlx::Error> {
+    sqlx::query_as(
+        r#"
+        WITH RECURSIVE down AS (
+            SELECT id, 0 AS depth FROM nodes WHERE id = $1
+            UNION ALL
+            SELECT n.id, down.depth + 1 FROM nodes n JOIN down ON n.parent_id = down.id
+        ) CYCLE id SET looped USING path
+        SELECT n.id,
+               n.deleted_at IS NULL AS live,
+               n.deleted_at IS NOT NULL AND n.purged_at IS NULL AS in_trash
+        FROM down JOIN nodes n ON n.id = down.id
+        WHERE NOT looped
+        ORDER BY depth
+        "#,
+    )
+    .bind(root)
+    .fetch_all(conn)
+    .await
+}
+
+/// Reduce trashed nodes to a record that they were deleted. GC reclaims their blobs.
+async fn purge(conn: &mut PgConnection, ids: &[Uuid]) -> Result<(), sqlx::Error> {
+    for sql in [
+        "DELETE FROM file_chunks WHERE node_id = ANY($1)",
+        "DELETE FROM node_versions WHERE node_id = ANY($1)",
+        "UPDATE nodes SET purged_at = NOW(), encrypted_meta = ''::bytea WHERE id = ANY($1)",
+    ] {
+        sqlx::query(sql).bind(ids).execute(&mut *conn).await?;
+    }
+    Ok(())
+}
+
+/// Drop trash and replaced versions older than [`RETENTION_DAYS`], returning how many of each.
+///
+/// A folder stays while anything in it is live or restorable, so restoring an item can always
+/// restore the folders above it.
+pub(crate) async fn expire(pool: &PgPool) -> Result<(u64, u64), sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    lock_trash(&mut tx).await?;
+
+    let mut purged = 0;
+    loop {
+        let ids: Vec<Uuid> = sqlx::query_scalar(
+            r#"
+            SELECT id FROM nodes n
+            WHERE deleted_at < NOW() - make_interval(days => $1) AND purged_at IS NULL
+              AND NOT EXISTS (
+                  SELECT 1 FROM nodes c WHERE c.parent_id = n.id AND c.purged_at IS NULL
+              )
+            "#,
+        )
+        .bind(RETENTION_DAYS)
+        .fetch_all(&mut *tx)
+        .await?;
+        if ids.is_empty() {
+            break;
+        }
+        purge(&mut tx, &ids).await?;
+        purged += ids.len() as u64;
+    }
+
+    let versions =
+        sqlx::query("DELETE FROM node_versions WHERE replaced_at < NOW() - make_interval(days => $1)")
+            .bind(RETENTION_DAYS)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected();
+    tx.commit().await?;
+    Ok((purged, versions))
+}
+
+/// Keep what `node` is now, before a commit replaces it.
+pub(crate) async fn keep_version(
+    conn: &mut PgConnection,
+    node: &NodeRow,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        r#"
+        INSERT INTO node_versions (node_id, version, parent_id, encrypted_meta, created_at)
+        VALUES ($1, $2, $3, $4, $5)
+        "#,
+    )
+    .bind(node.id)
+    .bind(node.version)
+    .bind(node.parent_id)
+    .bind(&node.encrypted_meta)
+    .bind(node.updated_at)
+    .execute(&mut *conn)
+    .await?;
+    sqlx::query(
+        r#"
+        INSERT INTO node_version_chunks (node_id, version, chunk_index, blob_id, size_bytes)
+        SELECT node_id, $2, chunk_index, blob_id, size_bytes FROM file_chunks WHERE node_id = $1
+        "#,
+    )
+    .bind(node.id)
+    .bind(node.version)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
+/// Whether `version` of a file has exactly the chunks of the version it replaced, as after a rename.
+pub(crate) async fn reuses_previous_chunks(
+    conn: &mut PgConnection,
+    node_id: Uuid,
+    version: i64,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        r#"
+        SELECT EXISTS (SELECT 1 FROM node_versions WHERE node_id = $1 AND version = $2 - 1)
+           AND NOT EXISTS (
+               SELECT 1
+               FROM (SELECT chunk_index, blob_id FROM file_chunks WHERE node_id = $1) now
+               FULL JOIN (
+                   SELECT chunk_index, blob_id FROM node_version_chunks
+                   WHERE node_id = $1 AND version = $2 - 1
+               ) before USING (chunk_index, blob_id)
+               WHERE now.blob_id IS NULL OR before.blob_id IS NULL
+           )
+        "#,
+    )
+    .bind(node_id)
+    .bind(version)
+    .fetch_one(conn)
+    .await
+}
+
+/// `GET /api/v1/nodes/{node_id}/versions` — list the kept versions that newer ones replaced,
+/// newest first. The current version is not included.
+pub(crate) async fn list_versions(
+    State(state): State<AppState>,
+    Path(node_id): Path<Uuid>,
+) -> Result<Json<Vec<NodeVersionDto>>, AppError> {
+    #[derive(FromRow)]
+    struct Row {
+        version: i64,
+        parent_id: Option<Uuid>,
+        encrypted_meta: Vec<u8>,
+        created_at: DateTime<Utc>,
+        replaced_at: DateTime<Utc>,
+    }
+    let exists: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM nodes WHERE id = $1 AND purged_at IS NULL)")
+            .bind(node_id)
+            .fetch_one(&state.pool)
+            .await?;
+    if !exists {
+        return Err(AppError::NotFound(format!("node {node_id} not found")));
+    }
+    let rows = sqlx::query_as::<_, Row>(
+        r#"
+        SELECT version, parent_id, encrypted_meta, created_at, replaced_at
+        FROM node_versions
+        WHERE node_id = $1
+        ORDER BY version DESC
+        "#,
+    )
+    .bind(node_id)
+    .fetch_all(&state.pool)
+    .await?;
+
+    let versions = rows
+        .into_iter()
+        .map(|r| NodeVersionDto {
+            version: r.version,
+            parent_id: r.parent_id,
+            encrypted_meta_b64: B64_STANDARD.encode(&r.encrypted_meta),
+            created_at: r.created_at.timestamp(),
+            replaced_at: r.replaced_at.timestamp(),
+            expires_at: expires_at(r.replaced_at),
+        })
+        .collect();
+    Ok(Json(versions))
+}
+
+/// `GET /api/v1/nodes/{node_id}/versions/{version}` — the node as it was at a kept version, with
+/// its chunks. To restore it, a client seals new metadata for the same chunks and commits that as
+/// the next version: the old metadata is only valid under its own version number.
+pub(crate) async fn get_version(
+    State(state): State<AppState>,
+    Path((node_id, version)): Path<(Uuid, i64)>,
+) -> Result<Json<NodeResponse>, AppError> {
+    let node = sqlx::query_as::<_, NodeRow>(
+        r#"
+        SELECT node_id AS id, parent_id, FALSE AS is_dir, encrypted_meta, version,
+               created_at AS updated_at, NULL::timestamptz AS deleted_at
+        FROM node_versions
+        WHERE node_id = $1 AND version = $2
+        "#,
+    )
+    .bind(node_id)
+    .bind(version)
+    .fetch_optional(&state.pool)
+    .await?
+    .ok_or_else(|| {
+        AppError::NotFound(format!("version {version} of node {node_id} is not kept"))
+    })?;
+    let chunks = sqlx::query_as::<_, ChunkRow>(
+        r#"
+        SELECT chunk_index, blob_id, size_bytes
+        FROM node_version_chunks
+        WHERE node_id = $1 AND version = $2
+        ORDER BY chunk_index ASC
+        "#,
+    )
+    .bind(node_id)
+    .bind(version)
+    .fetch_all(&state.pool)
+    .await?;
+    Ok(Json(build_node_response(node, chunks)))
+}

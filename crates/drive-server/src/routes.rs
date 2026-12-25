@@ -4,7 +4,7 @@ use axum::{
     http::{header, HeaderValue, StatusCode},
     middleware::{self, Next},
     response::Response,
-    routing::{get, post, put},
+    routing::{delete, get, post, put},
     Json, Router,
 };
 use base64::{
@@ -29,6 +29,7 @@ use crate::{
     },
     error::AppError,
     gc::GC_LOCK_KEY,
+    history,
     storage::{BlobCheck, BlobStore},
 };
 
@@ -81,6 +82,20 @@ pub fn build_router(state: AppState) -> Router {
         .route(
             "/api/v1/nodes/{node_id}",
             get(get_node).delete(delete_node),
+        )
+        .route(
+            "/api/v1/nodes/{node_id}/versions",
+            get(history::list_versions),
+        )
+        .route(
+            "/api/v1/nodes/{node_id}/versions/{version}",
+            get(history::get_version),
+        )
+        .route("/api/v1/trash", get(history::list_trash))
+        .route("/api/v1/trash/{node_id}", delete(history::purge_node))
+        .route(
+            "/api/v1/trash/{node_id}/restore",
+            post(history::restore_node),
         )
         .route("/api/v1/sync/changes", get(get_sync_changes))
         .layer(RequestBodyLimitLayer::new(MAX_JSON_BODY_BYTES));
@@ -195,7 +210,7 @@ async fn auth_status(State(state): State<AppState>) -> Result<Json<AuthStatusRes
 
 /// `POST /api/v1/auth/register` — create the owner's zero-knowledge account + keystore and issue
 /// a 30-day session token. Rejects registration once an account already exists, and refuses to
-/// replace a keystore that already protects live files.
+/// replace a keystore that already protects files, including any in the trash.
 async fn auth_register(
     State(state): State<AppState>,
     Json(req): Json<RegisterRequest>,
@@ -251,17 +266,17 @@ async fn auth_register(
         ));
     }
 
-    let has_live_files: bool =
-        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM nodes WHERE deleted_at IS NULL)")
+    let has_files: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM nodes WHERE purged_at IS NULL)")
             .fetch_one(&mut *tx)
             .await?;
     let has_keystore: bool =
         sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM key_store WHERE id = 'default')")
             .fetch_one(&mut *tx)
             .await?;
-    if has_keystore && has_live_files {
+    if has_keystore && has_files {
         return Err(AppError::Conflict(
-            "this server already has an initialized vault with files; back up and migrate before registering a new account"
+            "this server already has an initialized vault with files (possibly in the trash); back up and migrate before registering a new account"
                 .to_string(),
         ));
     }
@@ -723,21 +738,21 @@ async fn get_blob(
 }
 
 #[derive(FromRow)]
-struct NodeRow {
-    id: Uuid,
-    parent_id: Option<Uuid>,
-    is_dir: bool,
-    encrypted_meta: Vec<u8>,
-    version: i64,
-    updated_at: DateTime<Utc>,
-    deleted_at: Option<DateTime<Utc>>,
+pub(crate) struct NodeRow {
+    pub(crate) id: Uuid,
+    pub(crate) parent_id: Option<Uuid>,
+    pub(crate) is_dir: bool,
+    pub(crate) encrypted_meta: Vec<u8>,
+    pub(crate) version: i64,
+    pub(crate) updated_at: DateTime<Utc>,
+    pub(crate) deleted_at: Option<DateTime<Utc>>,
 }
 
 #[derive(FromRow)]
-struct ChunkRow {
-    chunk_index: i32,
-    blob_id: Uuid,
-    size_bytes: i64,
+pub(crate) struct ChunkRow {
+    pub(crate) chunk_index: i32,
+    pub(crate) blob_id: Uuid,
+    pub(crate) size_bytes: i64,
 }
 
 /// Reject chunk lists that could never be downloaded: gaps, duplicates, or chunks on a directory.
@@ -788,7 +803,7 @@ fn is_retry_of(req: &CommitNodeRequest, meta: &[u8], node: &NodeRow, chunks: &[C
 ///
 /// Returns `409 Conflict`, changing nothing, unless every chunk is on disk with the declared size
 /// and the node is either new or live at exactly `version - 1`. Retrying an already stored commit
-/// returns the stored node.
+/// returns the stored node. A replaced version of a file is kept for a while.
 async fn commit_node(
     State(state): State<AppState>,
     Json(req): Json<CommitNodeRequest>,
@@ -872,6 +887,16 @@ async fn commit_node(
 
             let current_chunks = fetch_chunks(&mut tx, req.id).await?;
             if is_retry_of(&req, &encrypted_meta, &current, &current_chunks) {
+                // A rename reuses the chunks of the version before it, so equal chunks do not show
+                // that it is the same rename: another device may have renamed the file first.
+                if encrypted_meta != current.encrypted_meta
+                    && history::reuses_previous_chunks(&mut tx, current.id, current.version).await?
+                {
+                    return Err(AppError::Conflict(format!(
+                        "version conflict: node {} was changed by another device at version {}",
+                        req.id, current.version
+                    )));
+                }
                 return Ok(Json(build_node_response(current, current_chunks)));
             }
             if current.version.checked_add(1) != Some(req.version) {
@@ -879,6 +904,10 @@ async fn commit_node(
                     "version conflict: node {} is at version {}, so version {} cannot replace it",
                     req.id, current.version, req.version
                 )));
+            }
+
+            if !current.is_dir {
+                history::keep_version(&mut tx, &current).await?;
             }
 
             sqlx::query_as::<_, NodeRow>(
@@ -935,7 +964,10 @@ async fn commit_node(
     Ok(Json(build_node_response(node, stored_chunks)))
 }
 
-async fn fetch_chunks(conn: &mut PgConnection, node_id: Uuid) -> Result<Vec<ChunkRow>, sqlx::Error> {
+pub(crate) async fn fetch_chunks(
+    conn: &mut PgConnection,
+    node_id: Uuid,
+) -> Result<Vec<ChunkRow>, sqlx::Error> {
     sqlx::query_as::<_, ChunkRow>(
         r#"
         SELECT chunk_index, blob_id, size_bytes
@@ -982,6 +1014,9 @@ async fn list_nodes(State(state): State<AppState>) -> Result<Json<Vec<NodeRespon
 }
 
 /// `GET /api/v1/nodes/{node_id}` — fetch node metadata + ordered `file_chunks`.
+///
+/// Deleted nodes are returned with `deleted_at` set; once deleted for good, without metadata or
+/// chunks.
 async fn get_node(
     State(state): State<AppState>,
     Path(node_id): Path<Uuid>,
@@ -1013,8 +1048,8 @@ async fn get_node(
     Ok(Json(build_node_response(node, chunks)))
 }
 
-/// `DELETE /api/v1/nodes/{node_id}` — soft-delete (`deleted_at = NOW()`) and append `'DELETE'`
-/// to `sync_events` inside a PostgreSQL transaction.
+/// `DELETE /api/v1/nodes/{node_id}` — move to the trash (`deleted_at = NOW()`) and append
+/// `'DELETE'` to `sync_events` inside a PostgreSQL transaction.
 async fn delete_node(
     State(state): State<AppState>,
     Path(node_id): Path<Uuid>,
@@ -1107,7 +1142,7 @@ fn decode_b64(input: &str, field: &'static str) -> Result<Vec<u8>, AppError> {
         .map_err(|_| AppError::BadRequest(format!("invalid base64 in {field}")))
 }
 
-fn build_node_response(node: NodeRow, chunks: Vec<ChunkRow>) -> NodeResponse {
+pub(crate) fn build_node_response(node: NodeRow, chunks: Vec<ChunkRow>) -> NodeResponse {
     NodeResponse {
         id: node.id,
         parent_id: node.parent_id,

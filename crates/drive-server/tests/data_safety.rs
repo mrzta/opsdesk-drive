@@ -115,6 +115,52 @@ impl Server {
         self.blobs.paths_for(blob).1.exists()
     }
 
+    async fn commit_in(&self, parent: Option<Uuid>, is_dir: bool, blobs: &[Uuid]) -> Uuid {
+        let node = Uuid::new_v4();
+        let mut body = commit_body(node, 1, "AAAA", blobs);
+        body["parent_id"] = json!(parent);
+        body["is_dir"] = json!(is_dir);
+        assert_eq!(self.commit_raw(body).await.0, StatusCode::OK);
+        node
+    }
+
+    async fn restore(&self, node: Uuid, contents: bool) -> (StatusCode, Value) {
+        let uri = format!("/api/v1/trash/{node}/restore?contents={contents}");
+        self.send(Method::POST, uri, Body::empty()).await
+    }
+
+    async fn purge(&self, node: Uuid) -> (StatusCode, Value) {
+        self.send(Method::DELETE, format!("/api/v1/trash/{node}"), Body::empty())
+            .await
+    }
+
+    async fn trash_ids(&self) -> Vec<Value> {
+        let (status, trash) = self
+            .send(Method::GET, "/api/v1/trash".into(), Body::empty())
+            .await;
+        assert_eq!(status, StatusCode::OK);
+        let items = trash.as_array().unwrap();
+        items.iter().map(|item| item["id"].clone()).collect()
+    }
+
+    async fn version_numbers(&self, node: Uuid) -> Vec<i64> {
+        let uri = format!("/api/v1/nodes/{node}/versions");
+        let (status, versions) = self.send(Method::GET, uri, Body::empty()).await;
+        assert_eq!(status, StatusCode::OK);
+        let versions = versions.as_array().unwrap();
+        versions.iter().map(|v| v["version"].as_i64().unwrap()).collect()
+    }
+
+    /// Make a node look like it was deleted `days` ago.
+    async fn trashed_days_ago(&self, node: Uuid, days: i32) {
+        sqlx::query("UPDATE nodes SET deleted_at = NOW() - make_interval(days => $2) WHERE id = $1")
+            .bind(node)
+            .bind(days)
+            .execute(&self.pool)
+            .await
+            .unwrap();
+    }
+
     async fn event_count(&self) -> i64 {
         sqlx::query_scalar("SELECT COUNT(*) FROM sync_events")
             .fetch_one(&self.pool)
@@ -209,6 +255,26 @@ async fn retrying_a_commit_is_harmless_but_deleted_nodes_stay_deleted(pool: PgPo
 
 #[sqlx::test]
 #[ignore = "needs PostgreSQL (set DATABASE_URL)"]
+async fn a_second_rename_at_the_same_version_is_a_conflict_not_a_retry(pool: PgPool) {
+    let s = Server::new(pool);
+    let node = Uuid::new_v4();
+    let blob = s.put_blob().await;
+    assert_eq!(s.commit(node, 1, "AAAA", &[blob]).await, StatusCode::OK);
+
+    assert_eq!(s.commit(node, 2, "BBBB", &[blob]).await, StatusCode::OK);
+    assert_eq!(s.commit(node, 2, "CCCC", &[blob]).await, StatusCode::CONFLICT);
+    // Sending the very same rename again is still a harmless retry.
+    assert_eq!(s.commit(node, 2, "BBBB", &[blob]).await, StatusCode::OK);
+    assert_eq!(s.get(node).await.1["encrypted_meta_b64"], "BBBB");
+
+    // New contents are recognised by their chunks, however the metadata was sealed.
+    let edited = s.put_blob().await;
+    assert_eq!(s.commit(node, 3, "DDDD", &[edited]).await, StatusCode::OK);
+    assert_eq!(s.commit(node, 3, "EEEE", &[edited]).await, StatusCode::OK);
+}
+
+#[sqlx::test]
+#[ignore = "needs PostgreSQL (set DATABASE_URL)"]
 async fn exactly_one_of_two_concurrent_edits_wins(pool: PgPool) {
     let s = Server::new(pool);
     for _ in 0..20 {
@@ -255,9 +321,10 @@ async fn gc_deletes_only_expired_orphans(pool: PgPool) {
 
     let stats = run_gc_once(&s.pool, &s.data_dir, HOUR).await.unwrap();
 
-    assert_eq!((stats.blobs_scanned, stats.blobs_deleted), (5, 2));
-    assert!(s.on_disk(committed) && s.on_disk(resumed) && s.on_disk(recent));
-    assert!(!s.on_disk(orphan) && !s.on_disk(deleted));
+    assert_eq!((stats.blobs_scanned, stats.blobs_deleted), (5, 1));
+    // Deleted items can still be restored from the trash.
+    assert!(s.on_disk(committed) && s.on_disk(deleted));
+    assert!(s.on_disk(resumed) && s.on_disk(recent) && !s.on_disk(orphan));
 
     // An upload whose chunk expired fails loudly instead of storing a broken file.
     assert_eq!(s.commit(Uuid::new_v4(), 1, "AAAA", &[orphan]).await, StatusCode::CONFLICT);
@@ -412,6 +479,31 @@ async fn zero_knowledge_auth_register_login_session_and_logout(pool: PgPool) {
         .await;
     assert_eq!(status, StatusCode::CONFLICT);
 
+    // Nor could a new account replace the keys while the trash still needs them.
+    let trashed = s.commit_in(None, false, &[]).await;
+    s.delete(trashed).await;
+    sqlx::query("DELETE FROM users").execute(&s.pool).await.unwrap();
+    let (status, _) = s
+        .send_auth(
+            Method::POST,
+            "/api/v1/auth/register".into(),
+            Body::from(reg.to_string()),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(s.purge(trashed).await.0, StatusCode::OK);
+    let (status, reg_resp) = s
+        .send_auth(
+            Method::POST,
+            "/api/v1/auth/register".into(),
+            Body::from(reg.to_string()),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let session_1 = reg_resp["session_token"].as_str().unwrap().to_string();
+
     // Session token works on protected endpoints without API_TOKEN.
     let (status, _) = s
         .send_auth(
@@ -485,6 +577,164 @@ async fn zero_knowledge_auth_register_login_session_and_logout(pool: PgPool) {
         )
         .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+#[sqlx::test]
+#[ignore = "needs PostgreSQL (set DATABASE_URL)"]
+async fn restoring_from_trash_brings_back_an_unchanged_reachable_node(pool: PgPool) {
+    let s = Server::new(pool);
+    let blob = s.put_blob().await;
+    let outer = s.commit_in(None, true, &[]).await;
+    let inner = s.commit_in(Some(outer), true, &[]).await;
+    let file = s.commit_in(Some(inner), false, &[blob]).await;
+    let sibling = s.commit_in(Some(inner), false, &[]).await;
+    let (_, before) = s.get(file).await;
+
+    assert_eq!(s.restore(file, false).await.0, StatusCode::NOT_FOUND);
+    for node in [sibling, file, inner, outer] {
+        s.delete(node).await;
+    }
+    assert!(!s.get(file).await.1["deleted_at"].is_null());
+    assert_eq!(s.trash_ids().await.len(), 4);
+    let events = s.event_count().await;
+
+    // The folders above it come back first, and nothing else does.
+    let (status, result) = s.restore(file, false).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(result["restored"], json!([outer, inner, file]));
+    assert_eq!(s.trash_ids().await, [json!(sibling)]);
+    let (_, after) = s.get(file).await;
+    for field in ["parent_id", "version", "encrypted_meta_b64", "chunks", "deleted_at"] {
+        assert_eq!(after[field], before[field], "{field}");
+    }
+    let uri = format!("/api/v1/sync/changes?since={events}");
+    let (_, changes) = s.send(Method::GET, uri, Body::empty()).await;
+    let changes: Vec<_> = changes["events"].as_array().unwrap().iter()
+        .map(|e| (e["action"].clone(), e["node_id"].clone()))
+        .collect();
+    assert_eq!(changes, [outer, inner, file].map(|id| (json!("UPSERT"), json!(id))));
+    // It is an ordinary node again.
+    let mut edit = commit_body(file, 2, "BBBB", &[blob]);
+    edit["parent_id"] = json!(inner);
+    assert_eq!(s.commit_raw(edit).await.0, StatusCode::OK);
+
+    // With its contents, except a file whose chunks were reclaimed in the past.
+    s.delete(file).await;
+    s.delete(inner).await;
+    std::fs::remove_file(s.blobs.paths_for(blob).1).unwrap();
+    let (_, result) = s.restore(inner, true).await;
+    assert_eq!(result, json!({ "restored": [inner, sibling], "incomplete": [file] }));
+    assert_eq!(s.restore(file, false).await.0, StatusCode::CONFLICT);
+    assert_eq!(s.trash_ids().await, [json!(file)]);
+}
+
+#[sqlx::test]
+#[ignore = "needs PostgreSQL (set DATABASE_URL)"]
+async fn deleting_for_good_spares_live_items_and_is_remembered(pool: PgPool) {
+    let s = Server::new(pool);
+    let (blob, old_blob) = (s.put_blob().await, s.put_blob().await);
+    let folder = s.commit_in(None, true, &[]).await;
+    let file = s.commit_in(Some(folder), false, &[old_blob]).await;
+    let mut edit = commit_body(file, 2, "BBBB", &[blob]);
+    edit["parent_id"] = json!(folder);
+    assert_eq!(s.commit_raw(edit).await.0, StatusCode::OK);
+    s.age(blob);
+    s.age(old_blob);
+
+    assert_eq!(s.purge(folder).await.0, StatusCode::NOT_FOUND); // not in the trash
+    s.delete(folder).await;
+    assert_eq!(s.purge(folder).await.0, StatusCode::CONFLICT); // the file in it is live
+    assert!(s.get(file).await.1["deleted_at"].is_null());
+
+    s.delete(file).await;
+    let (status, result) = s.purge(folder).await;
+    assert_eq!((status, &result["purged"]), (StatusCode::OK, &json!(2)));
+    assert!(s.trash_ids().await.is_empty());
+    assert_eq!(s.restore(file, false).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(s.purge(file).await.0, StatusCode::NOT_FOUND);
+
+    // A device that was offline can still tell that the file was deleted, and cannot bring it back.
+    let (status, gone) = s.get(file).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!gone["deleted_at"].is_null());
+    assert_eq!((&gone["encrypted_meta_b64"], &gone["chunks"]), (&json!(""), &json!([])));
+    assert_eq!(s.commit(file, 3, "CCCC", &[blob]).await, StatusCode::CONFLICT);
+
+    let stats = run_gc_once(&s.pool, &s.data_dir, HOUR).await.unwrap();
+    assert_eq!(stats.blobs_deleted, 2);
+}
+
+#[sqlx::test]
+#[ignore = "needs PostgreSQL (set DATABASE_URL)"]
+async fn replaced_versions_are_kept_and_can_be_committed_again(pool: PgPool) {
+    let s = Server::new(pool);
+    let node = Uuid::new_v4();
+    let (a, b, c) = (s.put_blob().await, s.put_blob().await, s.put_blob().await);
+    assert_eq!(s.commit(node, 1, "AAAA", &[a, b]).await, StatusCode::OK);
+    assert_eq!(s.version_numbers(node).await, [0i64; 0]);
+    let (_, first) = s.get(node).await;
+    assert_eq!(s.commit(node, 2, "BBBB", &[c]).await, StatusCode::OK);
+    // Neither a retry nor a rejected commit adds a version.
+    assert_eq!(s.commit(node, 2, "BBBB", &[c]).await, StatusCode::OK);
+    assert_eq!(s.commit(node, 2, "CCCC", &[a]).await, StatusCode::CONFLICT);
+    assert_eq!(s.version_numbers(node).await, [1]);
+
+    let uri = format!("/api/v1/nodes/{node}/versions/1");
+    assert_eq!(s.send(Method::GET, uri, Body::empty()).await, (StatusCode::OK, first));
+    assert_eq!(s.commit(node, 3, "DDDD", &[a, b]).await, StatusCode::OK);
+    assert_eq!(s.version_numbers(node).await, [2, 1]);
+
+    for uri in [
+        format!("/api/v1/nodes/{node}/versions/3"),
+        format!("/api/v1/nodes/{}/versions", Uuid::new_v4()),
+    ] {
+        assert_eq!(s.send(Method::GET, uri, Body::empty()).await.0, StatusCode::NOT_FOUND);
+    }
+}
+
+#[sqlx::test]
+#[ignore = "needs PostgreSQL (set DATABASE_URL)"]
+async fn gc_reclaims_trash_and_old_versions_only_after_30_days(pool: PgPool) {
+    let s = Server::new(pool);
+    let node = Uuid::new_v4();
+    let (old, shared, trashed) = (s.put_blob().await, s.put_blob().await, s.put_blob().await);
+    assert_eq!(s.commit(node, 1, "AAAA", &[old, shared]).await, StatusCode::OK);
+    assert_eq!(s.commit(node, 2, "BBBB", &[shared]).await, StatusCode::OK);
+    let full = s.commit_in(None, true, &[]).await;
+    let live_child = s.commit_in(Some(full), false, &[]).await;
+    let folder = s.commit_in(None, true, &[]).await;
+    let file = s.commit_in(Some(folder), false, &[trashed]).await;
+    for id in [full, folder, file] {
+        s.delete(id).await;
+    }
+    for blob in [old, shared, trashed] {
+        s.age(blob);
+    }
+    let backdate_versions = |days: i32| {
+        sqlx::query("UPDATE node_versions SET replaced_at = NOW() - make_interval(days => $1)")
+            .bind(days)
+            .execute(&s.pool)
+    };
+
+    s.trashed_days_ago(full, 31).await;
+    s.trashed_days_ago(folder, 31).await;
+    s.trashed_days_ago(file, 29).await;
+    backdate_versions(29).await.unwrap();
+    let stats = run_gc_once(&s.pool, &s.data_dir, HOUR).await.unwrap();
+    // The folders are older, but still needed by what is in them.
+    assert_eq!((stats.trash_expired, stats.versions_expired, stats.blobs_deleted), (0, 0, 0));
+    assert_eq!(s.trash_ids().await.len(), 3);
+    assert_eq!(s.version_numbers(node).await, [1]);
+
+    s.trashed_days_ago(file, 31).await;
+    backdate_versions(31).await.unwrap();
+    let stats = run_gc_once(&s.pool, &s.data_dir, HOUR).await.unwrap();
+    assert_eq!((stats.trash_expired, stats.versions_expired, stats.blobs_deleted), (2, 1, 2));
+    assert!(!s.on_disk(old) && !s.on_disk(trashed) && s.on_disk(shared));
+    assert_eq!(s.trash_ids().await, [json!(full)]);
+    assert_eq!(s.version_numbers(node).await, [0i64; 0]);
+    assert!(s.get(live_child).await.1["deleted_at"].is_null());
+    assert_eq!(s.get(node).await.1["version"], 2);
 }
 
 async fn wait_for_lock(pool: &PgPool, mode: &str, granted: bool) {

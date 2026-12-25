@@ -115,6 +115,41 @@ pub struct NodeSummary {
     pub updated_at: i64,
 }
 
+/// Deleted item returned by [`DriveClient::list_trash`]. `path` is where it was.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct TrashItem {
+    pub node_id: String,
+    pub parent_id: Option<String>,
+    pub is_dir: bool,
+    pub name: String,
+    pub path: String,
+    pub size_bytes: u64,
+    pub mime_type: String,
+    pub deleted_at: i64,
+    pub expires_at: i64,
+}
+
+/// Outcome of [`DriveClient::restore_from_trash`], as node IDs.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct TrashRestoreResult {
+    /// Includes folders above the item that had to come back with it.
+    pub restored: Vec<String>,
+    /// Contents left in the trash because the server no longer has their data.
+    pub incomplete: Vec<String>,
+}
+
+/// Replaced version of a file returned by [`DriveClient::list_versions`].
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FileVersion {
+    pub version: u64,
+    pub name: String,
+    pub size_bytes: u64,
+    pub mime_type: String,
+    pub created_at: i64,
+    pub replaced_at: i64,
+    pub expires_at: i64,
+}
+
 /// Single delta sync event returned by [`DriveClient::list_changes`].
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct MobileSyncEvent {
@@ -219,6 +254,70 @@ struct NodeResponse {
     chunks: Vec<ChunkRefDto>,
     updated_at: i64,
     deleted_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct TrashItemDto {
+    id: Uuid,
+    parent_id: Option<Uuid>,
+    is_dir: bool,
+    encrypted_meta_b64: String,
+    version: i64,
+    deleted_at: i64,
+    expires_at: i64,
+}
+
+impl TrashItemDto {
+    /// The node as far as needed to decrypt its metadata.
+    fn to_node(&self) -> NodeResponse {
+        NodeResponse {
+            id: self.id,
+            parent_id: self.parent_id,
+            is_dir: self.is_dir,
+            encrypted_meta_b64: self.encrypted_meta_b64.clone(),
+            version: self.version,
+            chunks: Vec::new(),
+            updated_at: self.deleted_at,
+            deleted_at: Some(self.deleted_at),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct RestoreResponseDto {
+    restored: Vec<Uuid>,
+    incomplete: Vec<Uuid>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct PurgeResponseDto {
+    purged: u64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct NodeVersionDto {
+    version: i64,
+    parent_id: Option<Uuid>,
+    encrypted_meta_b64: String,
+    created_at: i64,
+    replaced_at: i64,
+    expires_at: i64,
+}
+
+impl NodeVersionDto {
+    /// The node at this version, as far as needed to decrypt its metadata.
+    fn to_node(&self, node_id: Uuid) -> NodeResponse {
+        NodeResponse {
+            id: node_id,
+            parent_id: self.parent_id,
+            is_dir: false,
+            encrypted_meta_b64: self.encrypted_meta_b64.clone(),
+            version: self.version,
+            chunks: Vec::new(),
+            updated_at: self.created_at,
+            deleted_at: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -814,7 +913,131 @@ impl DriveClient {
             .collect())
     }
 
-    /// Soft-delete a node via `DELETE /api/v1/nodes/{node_id}`.
+    /// List deleted items that can still be restored, most recently deleted first.
+    pub fn list_trash(&self) -> Result<Vec<TrashItem>, DriveError> {
+        let vault = self.fetch_and_unlock_vault()?;
+        let trash: Vec<TrashItemDto> = self.get_json("trash")?;
+        let live: Vec<NodeResponse> = self.get_json("nodes")?;
+
+        let mut decoded = HashMap::with_capacity(trash.len() + live.len());
+        for node in live.into_iter().chain(trash.iter().map(TrashItemDto::to_node)) {
+            let (name, size_bytes, mime_type) = list_entry(&vault, &node);
+            decoded.insert(node.id, (node.parent_id, name, size_bytes, mime_type));
+        }
+
+        Ok(trash
+            .into_iter()
+            .map(|item| {
+                let (_, name, size_bytes, mime_type) = &decoded[&item.id];
+                TrashItem {
+                    node_id: item.id.to_string(),
+                    parent_id: item.parent_id.map(|id| id.to_string()),
+                    is_dir: item.is_dir,
+                    name: name.clone(),
+                    path: resolve_display_path(&decoded, item.id),
+                    size_bytes: *size_bytes,
+                    mime_type: mime_type.clone(),
+                    deleted_at: item.deleted_at,
+                    expires_at: item.expires_at,
+                }
+            })
+            .collect())
+    }
+
+    /// Take an item out of the trash, along with any folders above it that are in the trash.
+    /// With `include_contents`, everything in the trash below a folder comes back too.
+    pub fn restore_from_trash(
+        &self,
+        node_id: String,
+        include_contents: bool,
+    ) -> Result<TrashRestoreResult, DriveError> {
+        let parsed_id = parse_uuid(&node_id, "node_id")?;
+        let url = format!(
+            "{}/api/v1/trash/{parsed_id}/restore?contents={include_contents}",
+            self.base_url
+        );
+        let resp = self
+            .with_auth(self.http.post(&url))
+            .timeout(NODE_REQUEST_TIMEOUT)
+            .send()?;
+        let result: RestoreResponseDto = check_response(resp)?.json()?;
+        let to_strings = |ids: Vec<Uuid>| ids.iter().map(Uuid::to_string).collect();
+        Ok(TrashRestoreResult {
+            restored: to_strings(result.restored),
+            incomplete: to_strings(result.incomplete),
+        })
+    }
+
+    /// Permanently delete an item in the trash and everything below it. Returns how many items
+    /// were deleted. Fails if a folder still contains items that are not in the trash.
+    pub fn delete_forever(&self, node_id: String) -> Result<u64, DriveError> {
+        let parsed_id = parse_uuid(&node_id, "node_id")?;
+        let url = format!("{}/api/v1/trash/{parsed_id}", self.base_url);
+        let resp = self
+            .with_auth(self.http.delete(&url))
+            .timeout(NODE_REQUEST_TIMEOUT)
+            .send()?;
+        let result: PurgeResponseDto = check_response(resp)?.json()?;
+        Ok(result.purged)
+    }
+
+    /// List the versions of a file that newer ones replaced and that can still be restored,
+    /// newest first. The current version is not included.
+    pub fn list_versions(&self, node_id: String) -> Result<Vec<FileVersion>, DriveError> {
+        let parsed_id = parse_uuid(&node_id, "node_id")?;
+        let vault = self.fetch_and_unlock_vault()?;
+        let versions: Vec<NodeVersionDto> = self.get_json(&format!("nodes/{parsed_id}/versions"))?;
+        Ok(versions
+            .into_iter()
+            .map(|v| {
+                let (name, size_bytes, mime_type) = list_entry(&vault, &v.to_node(parsed_id));
+                FileVersion {
+                    version: u64::try_from(v.version).unwrap_or(1),
+                    name,
+                    size_bytes,
+                    mime_type,
+                    created_at: v.created_at,
+                    replaced_at: v.replaced_at,
+                    expires_at: v.expires_at,
+                }
+            })
+            .collect())
+    }
+
+    /// Give a file the contents it had at `version`, keeping its current name and folder. This
+    /// makes a new version, whose number is returned, so it can be undone the same way.
+    pub fn restore_version(&self, node_id: String, version: u64) -> Result<u64, DriveError> {
+        let parsed_id = parse_uuid(&node_id, "node_id")?;
+        let vault = self.fetch_and_unlock_vault()?;
+        let current: NodeResponse = self.get_json(&format!("nodes/{parsed_id}"))?;
+        if current.deleted_at.is_some() {
+            return Err(DriveError::InvalidArgument {
+                message: "this file is in the trash; restore it first".to_string(),
+            });
+        }
+        let old: NodeResponse = self.get_json(&format!("nodes/{parsed_id}/versions/{version}"))?;
+        let req = seal_restored_version(&vault, parsed_id, &current, version, old)?;
+
+        let url = format!("{}/api/v1/nodes", self.base_url);
+        let resp = self
+            .with_auth(self.http.post(&url))
+            .json(&req)
+            .timeout(NODE_REQUEST_TIMEOUT)
+            .send()?;
+        let stored: NodeResponse = check_response(resp)?.json()?;
+        // The server takes a commit of the same chunks for a retry and returns what it has.
+        if stored.encrypted_meta_b64 != req.encrypted_meta_b64 {
+            return Err(DriveError::Server {
+                status: StatusCode::CONFLICT.as_u16(),
+                message: "the file was changed at the same time; try again".to_string(),
+            });
+        }
+        u64::try_from(stored.version).map_err(|_| DriveError::Integrity {
+            message: "negative node version from server".to_string(),
+        })
+    }
+
+    /// Move a node to the trash via `DELETE /api/v1/nodes/{node_id}`.
     pub fn delete_node(&self, node_id: String) -> Result<(), DriveError> {
         let parsed_id = parse_uuid(&node_id, "node_id")?;
         let url = format!("{}/api/v1/nodes/{parsed_id}", self.base_url);
@@ -830,6 +1053,16 @@ impl DriveClient {
             Some(token) => builder.bearer_auth(token),
             None => builder,
         }
+    }
+
+    /// `GET /api/v1/{path}`.
+    fn get_json<T: serde::de::DeserializeOwned>(&self, path: &str) -> Result<T, DriveError> {
+        let url = format!("{}/api/v1/{path}", self.base_url);
+        let resp = self
+            .with_auth(self.http.get(&url))
+            .timeout(NODE_REQUEST_TIMEOUT)
+            .send()?;
+        Ok(check_response(resp)?.json()?)
     }
 
     fn get_keystore_raw(&self) -> Result<Option<KeyStoreDto>, DriveError> {
@@ -1088,6 +1321,55 @@ fn open_verified_file_metadata(
             ),
         }),
     }
+}
+
+/// The commit that gives `current` the contents of `old`, its node at `old_version`. Refuses
+/// unauthenticated details, because the commit would vouch for them.
+fn seal_restored_version(
+    vault: &UnlockedVault,
+    node_id: Uuid,
+    current: &NodeResponse,
+    old_version: u64,
+    old: NodeResponse,
+) -> Result<CommitNodeRequest, DriveError> {
+    let old_binding = node_binding(&old)?;
+    let current_binding = node_binding(current)?;
+    if (old_binding.node_id, old_binding.version) != (node_id, old_version)
+        || current_binding.node_id != node_id
+    {
+        return Err(DriveError::Integrity {
+            message: "the server returned a different file or version".to_string(),
+        });
+    }
+    let metadata = open_verified_file_metadata(vault, current)?
+        .with_contents_of(&open_verified_file_metadata(vault, &old)?, old_version);
+
+    let commit_version = current.version.checked_add(1);
+    let binding = NodeBinding {
+        version: commit_version
+            .and_then(|v| u64::try_from(v).ok())
+            .ok_or_else(|| DriveError::Integrity {
+                message: "version overflow".to_string(),
+            })?,
+        ..current_binding
+    };
+    let aad = node_metadata_aad(node_id, binding.version, NodeKind::File.as_u8());
+    let sealed = match &vault.pq_keypair {
+        Some(kp) => encrypt_metadata_pq(&kp.public, &metadata, &aad)?,
+        None => encrypt_metadata(&vault.master_key, &metadata, &aad)?,
+    };
+    Ok(CommitNodeRequest {
+        id: node_id,
+        parent_id: current.parent_id,
+        is_dir: false,
+        encrypted_meta_b64: encode_b64(&authenticate_metadata(
+            &vault.master_key,
+            &binding,
+            &sealed,
+        )),
+        version: current.version + 1,
+        chunks: old.chunks,
+    })
 }
 
 /// `(display_name, size_bytes, mime_type)` for `list_nodes`. Never fails, so that one bad entry

@@ -2,6 +2,7 @@ pub mod config;
 pub mod dto;
 pub mod error;
 pub mod gc;
+pub mod history;
 pub mod routes;
 pub mod storage;
 
@@ -9,6 +10,7 @@ use sqlx::PgPool;
 
 pub use config::Config;
 pub use gc::{run_gc_once, spawn_gc_worker, GcStats, GC_LOCK_KEY};
+pub use history::RETENTION_DAYS;
 pub use routes::{build_router, AppState};
 pub use storage::BlobStore;
 

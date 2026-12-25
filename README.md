@@ -162,7 +162,7 @@ curl -sf http://127.0.0.1:8080/healthz
   ```caddyfile
   drive.example.com {
       request_body {
-          max_size 4MB
+          max_size 256MB  # the final request of an upload lists every chunk (~95 bytes per MiB)
       }
       reverse_proxy 127.0.0.1:8080
   }

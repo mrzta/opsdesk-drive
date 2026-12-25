@@ -27,10 +27,16 @@ use crate::{
     storage::{BlobCheck, BlobStore},
 };
 
+const CHUNK_INSERT_BATCH: usize = 10_000;
+
 /// PostgreSQL advisory lock key serializing keystore writes.
 const KEYSTORE_LOCK_KEY: i64 = 0x6f70_7364_6b73;
 
 const MAX_JSON_BODY_BYTES: usize = 2 * 1024 * 1024; // 2 MiB safety cap for JSON API bodies
+
+/// Cap for node commits, which list every chunk of a file at up to ~95 bytes per 1 MiB chunk:
+/// enough for a single file of about 2.7 TiB.
+const MAX_COMMIT_BODY_BYTES: usize = 256 * 1024 * 1024;
 
 #[derive(Clone)]
 pub struct AppState {
@@ -52,7 +58,6 @@ pub fn build_router(state: AppState) -> Router {
 
     let json_routes = Router::new()
         .route("/api/v1/keystore/{id}", put(put_keystore).get(get_keystore))
-        .route("/api/v1/nodes", post(commit_node).get(list_nodes))
         .route(
             "/api/v1/nodes/{node_id}",
             get(get_node).delete(delete_node),
@@ -60,8 +65,13 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/v1/sync/changes", get(get_sync_changes))
         .layer(RequestBodyLimitLayer::new(MAX_JSON_BODY_BYTES));
 
+    let commit_routes = Router::new()
+        .route("/api/v1/nodes", post(commit_node).get(list_nodes))
+        .layer(DefaultBodyLimit::max(MAX_COMMIT_BODY_BYTES));
+
     let api_routes = Router::new()
         .merge(json_routes)
+        .merge(commit_routes)
         .merge(blob_routes)
         .layer(middleware::from_fn_with_state(
             state.clone(),
@@ -498,17 +508,21 @@ async fn commit_node(
         .execute(&mut *tx)
         .await?;
 
-    for chunk in &req.chunks {
+    // One statement per batch: a large file has millions of chunks.
+    for batch in req.chunks.chunks(CHUNK_INSERT_BATCH) {
+        let indices: Vec<i32> = batch.iter().map(|c| c.chunk_index).collect();
+        let blob_ids: Vec<Uuid> = batch.iter().map(|c| c.blob_id).collect();
+        let sizes: Vec<i64> = batch.iter().map(|c| c.size_bytes).collect();
         sqlx::query(
             r#"
             INSERT INTO file_chunks (node_id, chunk_index, blob_id, size_bytes)
-            VALUES ($1, $2, $3, $4)
+            SELECT $1, * FROM UNNEST($2::int4[], $3::uuid[], $4::int8[])
             "#,
         )
         .bind(req.id)
-        .bind(chunk.chunk_index)
-        .bind(chunk.blob_id)
-        .bind(chunk.size_bytes)
+        .bind(&indices)
+        .bind(&blob_ids)
+        .bind(&sizes)
         .execute(&mut *tx)
         .await?;
     }

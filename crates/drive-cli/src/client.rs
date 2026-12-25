@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use reqwest::{
     blocking::{Client, RequestBuilder, Response},
     header, StatusCode,
@@ -5,6 +7,10 @@ use reqwest::{
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use uuid::Uuid;
+
+/// Limit for requests whose body lists every chunk of a file: with millions of chunks these can far
+/// exceed the default 30 seconds.
+const NODE_REQUEST_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
 /// Encrypted key bundle stored under `/api/v1/keystore/{id}`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -95,7 +101,7 @@ pub enum ApiError {
     #[error("bad request (HTTP 400): {message}")]
     BadRequest { message: String },
 
-    #[error("blob exceeds server limit (HTTP 413): {message}")]
+    #[error("request exceeds a size limit of the server or a proxy (HTTP 413): {message}")]
     PayloadTooLarge { message: String },
 
     #[error("conflict (HTTP 409): {message}")]
@@ -220,14 +226,14 @@ impl DriveApiClient {
 
     pub fn commit_node(&self, req: &CommitNodeRequest) -> Result<NodeResponse, ApiError> {
         let url = format!("{}/api/v1/nodes", self.base_url);
-        let resp = self.with_auth(self.http.post(&url)).json(req).send()?;
+        let resp = self.with_auth(self.http.post(&url)).json(req).timeout(NODE_REQUEST_TIMEOUT).send()?;
         let resp = check_response(resp)?;
         Ok(resp.json()?)
     }
 
     pub fn get_node(&self, node_id: Uuid) -> Result<NodeResponse, ApiError> {
         let url = format!("{}/api/v1/nodes/{node_id}", self.base_url);
-        let resp = self.with_auth(self.http.get(&url)).send()?;
+        let resp = self.with_auth(self.http.get(&url)).timeout(NODE_REQUEST_TIMEOUT).send()?;
         let resp = check_response(resp)?;
         Ok(resp.json()?)
     }
@@ -243,7 +249,7 @@ impl DriveApiClient {
 
     pub fn list_nodes(&self) -> Result<Vec<NodeResponse>, ApiError> {
         let url = format!("{}/api/v1/nodes", self.base_url);
-        let resp = self.with_auth(self.http.get(&url)).send()?;
+        let resp = self.with_auth(self.http.get(&url)).timeout(NODE_REQUEST_TIMEOUT).send()?;
         let resp = check_response(resp)?;
         Ok(resp.json()?)
     }

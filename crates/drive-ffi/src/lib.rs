@@ -4,6 +4,7 @@ use std::{
     io::{BufReader, BufWriter, Read, Write},
     path::{Path, PathBuf},
     sync::Arc,
+    time::Duration,
 };
 
 use drive_core::{
@@ -28,6 +29,10 @@ uniffi::setup_scaffolding!();
 
 const DEFAULT_KEYSTORE_ID: &str = "default";
 const DEFAULT_FILE_VERSION: u64 = 1;
+
+/// Limit for requests whose body lists every chunk of a file: with millions of chunks these can far
+/// exceed the default 30 seconds.
+const NODE_REQUEST_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
 /// Errors exposed across the UniFFI boundary to Windows (C#), Android (Kotlin), and other hosts.
 #[derive(Debug, Error, uniffi::Error)]
@@ -398,7 +403,7 @@ impl DriveClient {
         };
 
         let url = format!("{}/api/v1/nodes", self.base_url);
-        let resp = self.with_auth(self.http.post(&url)).json(&req).send()?;
+        let resp = self.with_auth(self.http.post(&url)).json(&req).timeout(NODE_REQUEST_TIMEOUT).send()?;
         let stored: NodeResponse = check_response(resp)?.json()?;
 
         Ok(UploadResult {
@@ -419,7 +424,7 @@ impl DriveClient {
         let vault = self.fetch_and_unlock_vault()?;
 
         let url = format!("{}/api/v1/nodes/{parsed_id}", self.base_url);
-        let resp = self.with_auth(self.http.get(&url)).send()?;
+        let resp = self.with_auth(self.http.get(&url)).timeout(NODE_REQUEST_TIMEOUT).send()?;
         let mut node: NodeResponse = check_response(resp)?.json()?;
 
         if node.is_dir {
@@ -519,7 +524,7 @@ impl DriveClient {
     pub fn list_nodes(&self) -> Result<Vec<NodeSummary>, DriveError> {
         let vault = self.fetch_and_unlock_vault()?;
         let url = format!("{}/api/v1/nodes", self.base_url);
-        let resp = self.with_auth(self.http.get(&url)).send()?;
+        let resp = self.with_auth(self.http.get(&url)).timeout(NODE_REQUEST_TIMEOUT).send()?;
         let nodes: Vec<NodeResponse> = check_response(resp)?.json()?;
 
         let mut decoded: HashMap<Uuid, (Option<Uuid>, String, u64, String)> =
@@ -648,7 +653,7 @@ impl DriveClient {
 
     fn find_node(&self, node_id: Uuid) -> Result<Option<NodeResponse>, DriveError> {
         let url = format!("{}/api/v1/nodes/{node_id}", self.base_url);
-        let resp = self.with_auth(self.http.get(&url)).send()?;
+        let resp = self.with_auth(self.http.get(&url)).timeout(NODE_REQUEST_TIMEOUT).send()?;
         if resp.status() == StatusCode::NOT_FOUND {
             return Ok(None);
         }

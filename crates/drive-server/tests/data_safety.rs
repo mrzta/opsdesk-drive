@@ -318,6 +318,41 @@ async fn replaced_keys_are_always_archived(pool: PgPool) {
     assert_eq!(archived().await, [loser.to_string(), current]);
 }
 
+#[sqlx::test]
+#[ignore = "needs PostgreSQL (set DATABASE_URL)"]
+async fn commits_files_larger_than_the_2_mib_json_limit(pool: PgPool) {
+    let s = Server::new(pool);
+    // 30,000 chunks is a 29 GiB file. Empty blobs keep the test fast.
+    let blobs: Vec<Uuid> = (0..30_000).map(|_| Uuid::new_v4()).collect();
+    for id in &blobs {
+        let (shard, path) = s.blobs.paths_for(*id);
+        std::fs::create_dir_all(shard).unwrap();
+        std::fs::write(path, b"").unwrap();
+    }
+    let node = Uuid::new_v4();
+    let mut body = commit_body(node, 1, "AAAA", &blobs);
+    for chunk in body["chunks"].as_array_mut().unwrap() {
+        chunk["size_bytes"] = json!(0);
+    }
+    assert!(body.to_string().len() > 2 * 1024 * 1024);
+    assert_eq!(s.commit_raw(body).await.0, StatusCode::OK);
+
+    let (_, stored) = s.get(node).await;
+    let stored: Vec<&str> = stored["chunks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["blob_id"].as_str().unwrap())
+        .collect();
+    assert!(stored.into_iter().eq(blobs.iter().map(Uuid::to_string)));
+
+    // Other JSON endpoints keep the small limit.
+    let big = json!({ "salt_b64": "A".repeat(3 << 20), "wrapped_master_key_b64": "AAAA" });
+    let uri = "/api/v1/keystore/default";
+    let (status, _) = s.send(Method::PUT, uri.into(), Body::from(big.to_string())).await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+}
+
 async fn wait_for_lock(pool: &PgPool, mode: &str, granted: bool) {
     for _ in 0..500 {
         let found: bool = sqlx::query_scalar(

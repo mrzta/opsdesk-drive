@@ -7,6 +7,7 @@ Self-hosted, zero-knowledge, post-quantum end-to-end encrypted cloud drive built
 - **`crates/drive-core`** — Pure Rust, platform-agnostic zero-knowledge cryptography and sync core:
   - Memory-hardened `SecretKey` (`ZeroizeOnDrop` + redacted `Debug`), Argon2id (`64 MiB`, `3` iterations, `1` lane) KEK derivation, and versioned AES-256-GCM envelopes (`[0x01][12B nonce][ct + 16B tag]`) with mandatory AAD binding (`chunk_aad`, `node_metadata_aad`, `manifest_aad`).
   - Post-quantum hybrid encryption by default (**NIST FIPS 203 ML-KEM-1024 + X25519 + SHA3-256 + AES-256-GCM**) with `PQ01` envelopes and 256-byte metadata bucket padding.
+  - Authenticated file details: an `AU01` envelope adds a BLAKE3 tag keyed from the master key over the node ID, parent folder, version, kind, and sealed metadata, so the server cannot forge files or move them between folders.
   - Bounded-memory `1 MiB` streaming chunker with plaintext BLAKE3 integrity verification, encrypted file manifests, blind virtual filesystem tree, Lamport conflict reconciliation, Filen-style keyring rotation, and pure mark-and-sweep GC.
 - **`crates/drive-server`** — Async Axum + Tokio + SQLx (PostgreSQL) blind storage server with `<DATA_DIR>/blobs/<xx>/<uuid>` disk sharding, atomic `tmp/` staging, constant-time Bearer `API_TOKEN` auth, graceful shutdown, and an opt-in background blob garbage collector (`GC_INTERVAL_SECS` / `GC_GRACE_SECS`).
 - **`crates/drive-cli`** — End-to-end CLI test harness and zero-knowledge auditor (`init-key`, `upload [--resume]`, `ls`, `download`, `changes`, `verify-zk`).
@@ -78,6 +79,11 @@ cargo run -p drive-cli -- verify-zk --node-id <NODE_UUID> --data-dir ./data
 
 # Download, verify AAD + BLAKE3, and atomically rename into place
 cargo run -p drive-cli -- download --node-id <NODE_UUID> --out /tmp/restored.pdf
+
+# Files uploaded before file details were authenticated are listed as [UNVERIFIED], because they
+# cannot be told apart from files forged by the server. To keep one: download it, check it, upload
+# it again without --resume, then delete the old node.
+cargo run -p drive-cli -- download --node-id <NODE_UUID> --allow-unverified --out /tmp/old.pdf
 
 # Inspect delta sync events
 cargo run -p drive-cli -- changes --since 0

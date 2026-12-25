@@ -5,6 +5,7 @@ pub mod gc;
 pub mod keys;
 pub mod manifest;
 pub mod metadata;
+pub mod node_auth;
 pub mod pq;
 pub mod storage;
 pub mod sync;
@@ -36,6 +37,9 @@ pub use manifest::{
 pub use metadata::{
     decrypt_metadata, decrypt_metadata_pq, encrypt_metadata, encrypt_metadata_pq, pad_metadata,
     unpad_metadata, FileMetadata, METADATA_PADDING_BUCKET,
+};
+pub use node_auth::{
+    authenticate_metadata, verify_metadata, NodeBinding, SealedMetadata, AUTH_ENVELOPE_MAGIC,
 };
 pub use pq::{
     decrypt_pq_secret_key, encrypt_pq_secret_key, generate_pq_keypair, pq_decapsulate,

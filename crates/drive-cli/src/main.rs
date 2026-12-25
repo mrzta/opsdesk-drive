@@ -11,11 +11,12 @@ use std::{
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
 use drive_core::{
-    decode_b64, decrypt_chunk, decrypt_metadata, decrypt_metadata_pq, decrypt_node_metadata,
+    authenticate_metadata, decode_b64, decrypt_chunk, decrypt_metadata, decrypt_metadata_pq, decrypt_node_metadata,
     decrypt_node_metadata_pq, decrypt_pq_secret_key, derive_kek, encode_b64, encrypt_chunk,
     encrypt_metadata, encrypt_metadata_pq, encrypt_pq_secret_key, generate_key,
-    generate_pq_keypair, node_metadata_aad, read_chunk_into, unwrap_master_key, wrap_master_key,
-    EncryptedMasterKey, FileMetadata, NodeKind, NodeMetadata, PqKeyPair, PqPublicKey, SecretKey,
+    generate_pq_keypair, node_metadata_aad, read_chunk_into, unwrap_master_key, verify_metadata,
+    wrap_master_key, EncryptedMasterKey, FileMetadata, NodeBinding, NodeKind, NodeMetadata, PqKeyPair, PqPublicKey, SealedMetadata,
+    SecretKey,
     CHUNK_SIZE, ENVELOPE_VERSION_AES256_GCM, PQ_CIPHER_SUITE, PQ_ENVELOPE_MAGIC, SALT_LEN,
 };
 use uuid::Uuid;
@@ -111,6 +112,11 @@ enum Command {
         /// Destination file path.
         #[arg(long)]
         out: PathBuf,
+
+        /// Download even if the file details are not authenticated. Use only for files uploaded
+        /// by an older version, and check the result: the server could have forged them.
+        #[arg(long)]
+        allow_unverified: bool,
     },
 
     /// Fetch and display delta sync events from `GET /api/v1/sync/changes`.
@@ -176,9 +182,13 @@ fn main() -> Result<()> {
             let password = resolve_password(cli.password)?;
             cmd_ls(&api, &password)
         }
-        Command::Download { node_id, out } => {
+        Command::Download {
+            node_id,
+            out,
+            allow_unverified,
+        } => {
             let password = resolve_password(cli.password)?;
-            cmd_download(&api, &password, node_id, &out)
+            cmd_download(&api, &password, node_id, &out, allow_unverified)
         }
         Command::Changes { since, limit } => cmd_changes(&api, since, limit),
         Command::VerifyZk {
@@ -336,10 +346,17 @@ fn cmd_upload(
     };
 
     let aad = node_metadata_aad(node_id, version, NodeKind::File.as_u8());
-    let encrypted_meta = match &vault.pq_keypair {
+    let sealed_meta = match &vault.pq_keypair {
         Some(kp) => encrypt_metadata_pq(&kp.public, &metadata, &aad)?,
         None => encrypt_metadata(&vault.master_key, &metadata, &aad)?,
     };
+    let binding = NodeBinding {
+        node_id,
+        parent_id,
+        version,
+        kind: NodeKind::File,
+    };
+    let encrypted_meta = authenticate_metadata(&vault.master_key, &binding, &sealed_meta);
 
     let req = CommitNodeRequest {
         id: node_id,
@@ -390,7 +407,14 @@ fn plan_resume(
             session = Some(session_after_delete(session.as_deref(), deleted_at));
             continue;
         }
-        let (_, _, stored_name) = decrypt_node_summary(vault, &node)?;
+        let (_, _, stored_name, verified) = decrypt_node_summary(vault, &node)?;
+        if !verified {
+            bail!(
+                "this content is stored as node {node_id} without authenticated details, probably \
+                 by an older version; upload without --resume to store a verified copy, then \
+                 delete the old one"
+            );
+        }
         if stored_name != file_name {
             bail!(
                 "identical content is already stored as '{stored_name}' (node {node_id}); \
@@ -412,9 +436,14 @@ fn cmd_ls(api: &DriveApiClient, password: &str) -> Result<()> {
 
     let mut decoded: HashMap<Uuid, (Option<Uuid>, &'static str, u64, String)> =
         HashMap::with_capacity(nodes.len());
+    let mut unverified = 0;
 
     for node in &nodes {
-        let (kind_str, size_bytes, name) = decrypt_node_summary(&vault, node)?;
+        let (kind_str, size_bytes, mut name, verified) = decrypt_node_summary(&vault, node)?;
+        if !verified {
+            unverified += 1;
+            name.insert_str(0, "[UNVERIFIED] ");
+        }
         decoded.insert(node.id, (node.parent_id, kind_str, size_bytes, name));
     }
 
@@ -425,25 +454,66 @@ fn cmd_ls(api: &DriveApiClient, password: &str) -> Result<()> {
         let full_path = resolve_display_path(&decoded, node.id);
         println!("{} | {} | {} | {}", node.id, kind_str, size_bytes, full_path);
     }
+    if unverified > 0 {
+        eprintln!(
+            "warning: {unverified} node(s) marked [UNVERIFIED] were uploaded by an older version \
+             or forged by the server; do not trust their names or contents"
+        );
+    }
     Ok(())
 }
 
+/// Fields of `node` that its metadata tag must match.
+fn node_binding(node: &NodeResponse) -> Result<NodeBinding> {
+    Ok(NodeBinding {
+        node_id: node.id,
+        parent_id: node.parent_id,
+        version: u64::try_from(node.version).context("invalid negative node version")?,
+        kind: if node.is_dir {
+            NodeKind::Directory
+        } else {
+            NodeKind::File
+        },
+    })
+}
+
+/// Decrypt a file's details, refusing unauthenticated ones unless `allow_unverified`.
+fn open_file_metadata(
+    vault: &UnlockedVault,
+    node: &NodeResponse,
+    allow_unverified: bool,
+) -> Result<FileMetadata> {
+    let binding = node_binding(node)?;
+    let raw = decode_b64(&node.encrypted_meta_b64)?;
+    let sealed = match verify_metadata(&vault.master_key, &binding, &raw)? {
+        SealedMetadata::Verified(sealed) => sealed,
+        SealedMetadata::Unverified(sealed) if allow_unverified => sealed,
+        SealedMetadata::Unverified(_) => bail!(
+            "node {} has no authenticated details: it was uploaded by an older version or forged \
+             by the server; pass --allow-unverified to download it anyway",
+            node.id
+        ),
+    };
+    decrypt_node_file_metadata(vault, node.id, binding.version, sealed)
+}
+
+/// Returns `(kind, size_bytes, name, verified)`.
 fn decrypt_node_summary(
     vault: &UnlockedVault,
     node: &NodeResponse,
-) -> Result<(&'static str, u64, String)> {
-    let version = u64::try_from(node.version).context("invalid negative node version")?;
-    let raw_meta = decode_b64(&node.encrypted_meta_b64)?;
-    let kind = if node.is_dir {
-        NodeKind::Directory
-    } else {
-        NodeKind::File
+) -> Result<(&'static str, u64, String, bool)> {
+    let binding = node_binding(node)?;
+    let NodeBinding { version, kind, .. } = binding;
+    let raw = decode_b64(&node.encrypted_meta_b64)?;
+    let (raw_meta, verified) = match verify_metadata(&vault.master_key, &binding, &raw)? {
+        SealedMetadata::Verified(sealed) => (sealed, true),
+        SealedMetadata::Unverified(sealed) => (sealed, false),
     };
 
     if !node.is_dir
-        && let Ok(file_meta) = decrypt_node_file_metadata(vault, node.id, version, &raw_meta)
+        && let Ok(file_meta) = decrypt_node_file_metadata(vault, node.id, version, raw_meta)
     {
-        return Ok(("file", file_meta.size_bytes, file_meta.name));
+        return Ok(("file", file_meta.size_bytes, file_meta.name, verified));
     }
 
     let node_meta: NodeMetadata = if raw_meta.starts_with(PQ_ENVELOPE_MAGIC) {
@@ -451,14 +521,14 @@ fn decrypt_node_summary(
             .pq_keypair
             .as_ref()
             .context("node metadata is PQ-sealed, but keystore has no PQ secret key")?;
-        decrypt_node_metadata_pq(&kp.secret, node.id, version, kind, &raw_meta)?
+        decrypt_node_metadata_pq(&kp.secret, node.id, version, kind, raw_meta)?
     } else {
-        decrypt_node_metadata(&vault.master_key, node.id, version, kind, &raw_meta)?
+        decrypt_node_metadata(&vault.master_key, node.id, version, kind, raw_meta)?
     };
 
     match node_meta {
-        NodeMetadata::File(f) => Ok(("file", f.size_bytes, f.name)),
-        NodeMetadata::Directory(d) => Ok(("dir", 0, d.name)),
+        NodeMetadata::File(f) => Ok(("file", f.size_bytes, f.name, verified)),
+        NodeMetadata::Directory(d) => Ok(("dir", 0, d.name, verified)),
     }
 }
 
@@ -485,7 +555,13 @@ fn resolve_display_path(
     format!("/{}", parts.join("/"))
 }
 
-fn cmd_download(api: &DriveApiClient, password: &str, node_id: Uuid, out: &Path) -> Result<()> {
+fn cmd_download(
+    api: &DriveApiClient,
+    password: &str,
+    node_id: Uuid,
+    out: &Path,
+    allow_unverified: bool,
+) -> Result<()> {
     let vault = fetch_and_unlock_vault(api, password)?;
     let mut node = api.get_node(node_id)?;
 
@@ -494,8 +570,7 @@ fn cmd_download(api: &DriveApiClient, password: &str, node_id: Uuid, out: &Path)
     }
 
     let version = u64::try_from(node.version).context("invalid negative node version")?;
-    let raw_meta = decode_b64(&node.encrypted_meta_b64)?;
-    let metadata = decrypt_node_file_metadata(&vault, node.id, version, &raw_meta)?;
+    let metadata = open_file_metadata(&vault, &node, allow_unverified)?;
 
     node.chunks.sort_by_key(|c| c.chunk_index);
 
@@ -595,8 +670,8 @@ fn cmd_verify_zk(
         Some(name.to_string())
     } else if let Some(pw) = password.filter(|p| !p.is_empty()) {
         let vault = fetch_and_unlock_vault(api, pw)?;
-        let version = u64::try_from(node.version).context("invalid negative node version")?;
-        let meta = decrypt_node_file_metadata(&vault, node.id, version, &raw_meta)?;
+        // Only the name is used, to scan for leaks, so unverified details are fine here.
+        let meta = open_file_metadata(&vault, &node, true)?;
         Some(meta.name)
     } else {
         None
@@ -923,7 +998,7 @@ mod tests {
         .unwrap();
         assert!(matches!(
             cli.command,
-            Command::Download { node_id, ref out } if node_id == nid && out == Path::new("/tmp/out.bin")
+            Command::Download { node_id, ref out, allow_unverified: false } if node_id == nid && out == Path::new("/tmp/out.bin")
         ));
 
         let cli = Cli::try_parse_from([
@@ -1030,5 +1105,59 @@ mod tests {
         );
         assert!(issues.iter().any(|m| m.contains("PDF magic header")));
         assert!(issues.iter().any(|m| m.contains("secret-budget-2026.pdf")));
+    }
+
+    /// What a malicious server can do: seal metadata to the public key it stores.
+    fn forged_node(public: &PqPublicKey) -> NodeResponse {
+        let id = Uuid::new_v4();
+        let metadata = FileMetadata {
+            name: "invoice.txt".to_string(),
+            size_bytes: 0,
+            mime_type: "text/plain".to_string(),
+            file_key: generate_key(),
+            blake3_hash: blake3::hash(b"").to_hex().to_string(),
+        };
+        let aad = node_metadata_aad(id, 1, NodeKind::File.as_u8());
+        NodeResponse {
+            id,
+            parent_id: None,
+            is_dir: false,
+            encrypted_meta_b64: encode_b64(&encrypt_metadata_pq(public, &metadata, &aad).unwrap()),
+            version: 1,
+            chunks: Vec::new(),
+            updated_at: 0,
+            deleted_at: None,
+        }
+    }
+
+    #[test]
+    fn metadata_forged_with_the_public_key_is_never_trusted() {
+        let pq_keypair = generate_pq_keypair();
+        let mut node = forged_node(&pq_keypair.public);
+        let vault = UnlockedVault {
+            master_key: generate_key(),
+            pq_keypair: Some(pq_keypair),
+        };
+
+        // Listed, but flagged; downloaded only on explicit request.
+        assert!(!decrypt_node_summary(&vault, &node).unwrap().3);
+        assert!(open_file_metadata(&vault, &node, false).is_err());
+        assert_eq!(open_file_metadata(&vault, &node, true).unwrap().name, "invoice.txt");
+
+        // The same bytes tagged with the master key are accepted, but only in the same folder.
+        let sealed = decode_b64(&node.encrypted_meta_b64).unwrap();
+        let binding = node_binding(&node).unwrap();
+        node.encrypted_meta_b64 =
+            encode_b64(&authenticate_metadata(&vault.master_key, &binding, &sealed));
+        assert!(decrypt_node_summary(&vault, &node).unwrap().3);
+        assert!(open_file_metadata(&vault, &node, false).is_ok());
+        node.parent_id = Some(Uuid::new_v4());
+        assert!(open_file_metadata(&vault, &node, false).is_err());
+
+        // A tag made with any other key is rejected.
+        node.parent_id = None;
+        node.encrypted_meta_b64 =
+            encode_b64(&authenticate_metadata(&generate_key(), &binding, &sealed));
+        assert!(decrypt_node_summary(&vault, &node).is_err());
     }
 }

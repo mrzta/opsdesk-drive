@@ -7,11 +7,12 @@ use std::{
 };
 
 use drive_core::{
-    decode_b64, decrypt_chunk, decrypt_metadata, decrypt_metadata_pq, decrypt_node_metadata,
+    authenticate_metadata, decode_b64, decrypt_chunk, decrypt_metadata, decrypt_metadata_pq, decrypt_node_metadata,
     decrypt_node_metadata_pq, decrypt_pq_secret_key, derive_kek, encode_b64, encrypt_chunk,
     encrypt_metadata, encrypt_metadata_pq, encrypt_pq_secret_key, generate_key,
-    generate_pq_keypair, node_metadata_aad, read_chunk_into, unwrap_master_key, wrap_master_key,
-    EncryptedMasterKey, FileMetadata, NodeKind, NodeMetadata, PqKeyPair, PqPublicKey, SecretKey,
+    generate_pq_keypair, node_metadata_aad, read_chunk_into, unwrap_master_key, verify_metadata,
+    wrap_master_key, EncryptedMasterKey, FileMetadata, NodeBinding, NodeKind, NodeMetadata, PqKeyPair, PqPublicKey, SealedMetadata,
+    SecretKey,
     CHUNK_SIZE, PQ_CIPHER_SUITE, PQ_ENVELOPE_MAGIC, SALT_LEN,
 };
 use reqwest::{
@@ -373,10 +374,17 @@ impl DriveClient {
         };
 
         let aad = node_metadata_aad(node_id, version, NodeKind::File.as_u8());
-        let encrypted_meta = match &vault.pq_keypair {
+        let sealed_meta = match &vault.pq_keypair {
             Some(kp) => encrypt_metadata_pq(&kp.public, &metadata, &aad)?,
             None => encrypt_metadata(&vault.master_key, &metadata, &aad)?,
         };
+        let binding = NodeBinding {
+            node_id,
+            parent_id: parsed_parent,
+            version,
+            kind: NodeKind::File,
+        };
+        let encrypted_meta = authenticate_metadata(&vault.master_key, &binding, &sealed_meta);
 
         let req = CommitNodeRequest {
             id: node_id,
@@ -423,8 +431,7 @@ impl DriveClient {
         let version = u64::try_from(node.version).map_err(|_| DriveError::Integrity {
             message: "negative node version from server".to_string(),
         })?;
-        let raw_meta = decode_b64(&node.encrypted_meta_b64)?;
-        let metadata = decrypt_node_file_metadata(&vault, node.id, version, &raw_meta)?;
+        let metadata = open_verified_file_metadata(&vault, &node)?;
 
         node.chunks.sort_by_key(|c| c.chunk_index);
 
@@ -519,7 +526,10 @@ impl DriveClient {
             HashMap::with_capacity(nodes.len());
 
         for node in &nodes {
-            let (name, size_bytes, mime_type) = decrypt_node_summary(&vault, node)?;
+            let (mut name, size_bytes, mime_type, verified) = decrypt_node_summary(&vault, node)?;
+            if !verified {
+                name.insert_str(0, "[UNVERIFIED] ");
+            }
             decoded.insert(node.id, (node.parent_id, name, size_bytes, mime_type));
         }
 
@@ -618,7 +628,15 @@ impl DriveClient {
                 session = Some(session_after_delete(session.as_deref(), deleted_at));
                 continue;
             }
-            let (stored_name, _, _) = decrypt_node_summary(vault, &node)?;
+            let (stored_name, _, _, verified) = decrypt_node_summary(vault, &node)?;
+            if !verified {
+                return Err(DriveError::Integrity {
+                    message: "this content is stored without authenticated details, probably by \
+                              an older version; turn resume off to store a verified copy, then \
+                              delete the [UNVERIFIED] one"
+                        .to_string(),
+                });
+            }
             if stored_name != file_name {
                 return Err(DriveError::InvalidArgument {
                     message: format!(
@@ -738,24 +756,66 @@ fn decrypt_node_file_metadata(
     }
 }
 
+/// Fields of `node` that its metadata tag must match.
+fn node_binding(node: &NodeResponse) -> Result<NodeBinding, DriveError> {
+    Ok(NodeBinding {
+        node_id: node.id,
+        parent_id: node.parent_id,
+        version: u64::try_from(node.version).map_err(|_| DriveError::Integrity {
+            message: "negative node version from server".to_string(),
+        })?,
+        kind: if node.is_dir {
+            NodeKind::Directory
+        } else {
+            NodeKind::File
+        },
+    })
+}
+
+/// Decrypt a file's details, refusing any that are not authenticated.
+fn open_verified_file_metadata(
+    vault: &UnlockedVault,
+    node: &NodeResponse,
+) -> Result<FileMetadata, DriveError> {
+    let binding = node_binding(node)?;
+    let raw = decode_b64(&node.encrypted_meta_b64)?;
+    match verify_metadata(&vault.master_key, &binding, &raw)? {
+        SealedMetadata::Verified(sealed) => {
+            decrypt_node_file_metadata(vault, node.id, binding.version, sealed)
+        }
+        SealedMetadata::Unverified(_) => Err(DriveError::Integrity {
+            message: format!(
+                "this file has no authenticated details: it was uploaded by an older version or \
+                 forged by the server. If you trust it, run: drive-cli download --node-id {} \
+                 --allow-unverified --out <file>",
+                node.id
+            ),
+        }),
+    }
+}
+
+/// Returns `(name, size_bytes, mime_type, verified)`.
 fn decrypt_node_summary(
     vault: &UnlockedVault,
     node: &NodeResponse,
-) -> Result<(String, u64, String), DriveError> {
-    let version = u64::try_from(node.version).map_err(|_| DriveError::Integrity {
-        message: "negative node version from server".to_string(),
-    })?;
-    let raw_meta = decode_b64(&node.encrypted_meta_b64)?;
-    let kind = if node.is_dir {
-        NodeKind::Directory
-    } else {
-        NodeKind::File
+) -> Result<(String, u64, String, bool), DriveError> {
+    let binding = node_binding(node)?;
+    let NodeBinding { version, kind, .. } = binding;
+    let raw = decode_b64(&node.encrypted_meta_b64)?;
+    let (raw_meta, verified) = match verify_metadata(&vault.master_key, &binding, &raw)? {
+        SealedMetadata::Verified(sealed) => (sealed, true),
+        SealedMetadata::Unverified(sealed) => (sealed, false),
     };
 
     if !node.is_dir
-        && let Ok(file_meta) = decrypt_node_file_metadata(vault, node.id, version, &raw_meta)
+        && let Ok(file_meta) = decrypt_node_file_metadata(vault, node.id, version, raw_meta)
     {
-        return Ok((file_meta.name, file_meta.size_bytes, file_meta.mime_type));
+        return Ok((
+            file_meta.name,
+            file_meta.size_bytes,
+            file_meta.mime_type,
+            verified,
+        ));
     }
 
     let node_meta: NodeMetadata = if raw_meta.starts_with(PQ_ENVELOPE_MAGIC) {
@@ -766,14 +826,14 @@ fn decrypt_node_summary(
                 message: "node metadata is PQ-sealed, but keystore has no PQ secret key"
                     .to_string(),
             })?;
-        decrypt_node_metadata_pq(&kp.secret, node.id, version, kind, &raw_meta)?
+        decrypt_node_metadata_pq(&kp.secret, node.id, version, kind, raw_meta)?
     } else {
-        decrypt_node_metadata(&vault.master_key, node.id, version, kind, &raw_meta)?
+        decrypt_node_metadata(&vault.master_key, node.id, version, kind, raw_meta)?
     };
 
     match node_meta {
-        NodeMetadata::File(f) => Ok((f.name, f.size_bytes, f.mime_type)),
-        NodeMetadata::Directory(d) => Ok((d.name, 0, "inode/directory".to_string())),
+        NodeMetadata::File(f) => Ok((f.name, f.size_bytes, f.mime_type, verified)),
+        NodeMetadata::Directory(d) => Ok((d.name, 0, "inode/directory".to_string(), verified)),
     }
 }
 
@@ -1016,5 +1076,61 @@ mod tests {
             map_http_error(StatusCode::INTERNAL_SERVER_ERROR, "boom"),
             DriveError::Server { status: 500, ref message } if message == "boom"
         ));
+    }
+
+    /// What a malicious server can do: seal metadata to the public key it stores.
+    fn forged_node(public: &PqPublicKey) -> NodeResponse {
+        let id = Uuid::new_v4();
+        let metadata = FileMetadata {
+            name: "invoice.txt".to_string(),
+            size_bytes: 0,
+            mime_type: "text/plain".to_string(),
+            file_key: generate_key(),
+            blake3_hash: blake3::hash(b"").to_hex().to_string(),
+        };
+        let aad = node_metadata_aad(id, 1, NodeKind::File.as_u8());
+        NodeResponse {
+            id,
+            parent_id: None,
+            is_dir: false,
+            encrypted_meta_b64: encode_b64(&encrypt_metadata_pq(public, &metadata, &aad).unwrap()),
+            version: 1,
+            chunks: Vec::new(),
+            updated_at: 0,
+            deleted_at: None,
+        }
+    }
+
+    #[test]
+    fn metadata_forged_with_the_public_key_is_never_trusted() {
+        let pq_keypair = generate_pq_keypair();
+        let mut node = forged_node(&pq_keypair.public);
+        let vault = UnlockedVault {
+            master_key: generate_key(),
+            pq_keypair: Some(pq_keypair),
+        };
+
+        // Listed, but flagged; never downloaded.
+        assert!(!decrypt_node_summary(&vault, &node).unwrap().3);
+        assert!(matches!(
+            open_verified_file_metadata(&vault, &node),
+            Err(DriveError::Integrity { .. })
+        ));
+
+        // The same bytes tagged with the master key are accepted, but only in the same folder.
+        let sealed = decode_b64(&node.encrypted_meta_b64).unwrap();
+        let binding = node_binding(&node).unwrap();
+        node.encrypted_meta_b64 =
+            encode_b64(&authenticate_metadata(&vault.master_key, &binding, &sealed));
+        assert!(decrypt_node_summary(&vault, &node).unwrap().3);
+        assert!(open_verified_file_metadata(&vault, &node).is_ok());
+        node.parent_id = Some(Uuid::new_v4());
+        assert!(open_verified_file_metadata(&vault, &node).is_err());
+
+        // A tag made with any other key is rejected.
+        node.parent_id = None;
+        node.encrypted_meta_b64 =
+            encode_b64(&authenticate_metadata(&generate_key(), &binding, &sealed));
+        assert!(decrypt_node_summary(&vault, &node).is_err());
     }
 }

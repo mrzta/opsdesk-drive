@@ -196,3 +196,11 @@ docker compose exec -T postgres psql -U drive -d opsdesk_drive -Atc "
 ### Commit Rules
 
 `POST /api/v1/nodes` returns `409 Conflict` and changes nothing unless every chunk is on disk with the declared size, and the node is either new or live at exactly `version - 1`. Deleted nodes cannot be overwritten. Repeating an already stored commit returns the stored node.
+
+---
+
+## License
+
+**Proprietary — Free for Personal, Non-Commercial Use Only (All Rights Reserved).**
+
+This repository is publicly viewable for transparency and security auditing, **not** open source. Redistribution, modification, commercial/organizational use, code extraction, and AI/ML training are strictly prohibited without prior written permission. See [LICENSE](./LICENSE) for the full agreement.

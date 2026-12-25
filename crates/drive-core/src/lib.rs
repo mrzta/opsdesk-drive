@@ -1,6 +1,7 @@
 pub mod crypto;
 pub mod error;
 pub mod metadata;
+pub mod pq;
 pub mod protocol;
 
 pub use crypto::{
@@ -9,7 +10,14 @@ pub use crypto::{
     MIN_SALT_LEN, NONCE_LEN, SALT_LEN, TAG_LEN,
 };
 pub use error::CoreError;
-pub use metadata::{decrypt_metadata, encrypt_metadata, FileMetadata};
+pub use metadata::{
+    decrypt_metadata, decrypt_metadata_pq, encrypt_metadata, encrypt_metadata_pq, FileMetadata,
+};
+pub use pq::{
+    decrypt_pq_secret_key, encrypt_pq_secret_key, generate_pq_keypair, pq_decapsulate,
+    pq_encapsulate, pq_open, pq_seal, PqKeyPair, PqPublicKey, PqSecretKey, PQ_CIPHERTEXT_LEN,
+    PQ_CIPHER_SUITE, PQ_ENVELOPE_MAGIC, PQ_PUBLIC_KEY_LEN, PQ_SECRET_KEY_LEN,
+};
 
 #[cfg(test)]
 mod tests {
@@ -140,6 +148,69 @@ mod tests {
 
         assert!(matches!(
             decrypt_metadata(&encrypted, &other_key),
+            Err(CoreError::DecryptionFailed)
+        ));
+    }
+
+    #[test]
+    fn pq_hybrid_kem_and_metadata_seal_round_trip() {
+        let kp = generate_pq_keypair();
+        let other_kp = generate_pq_keypair();
+
+        // Public key serialization round-trip & deterministic derivation from 64-byte FIPS 203 seed.
+        let pk_bytes = kp.public.to_bytes();
+        assert_eq!(pk_bytes.len(), PQ_PUBLIC_KEY_LEN);
+        let parsed_pk = PqPublicKey::from_bytes(&pk_bytes).unwrap();
+        assert_eq!(parsed_pk, kp.public);
+        assert_eq!(kp.secret.public_key(), kp.public);
+
+        // Encrypt & decrypt PQ secret key with Argon2id KEK.
+        let salt = generate_salt();
+        let kek = derive_kek("quantum-safe-passphrase", &salt).unwrap();
+        let wrapped_sk = encrypt_pq_secret_key(&kp.secret, &kek).unwrap();
+        let unwrapped_sk = decrypt_pq_secret_key(&wrapped_sk, &kek).unwrap();
+        assert_eq!(unwrapped_sk.public_key(), kp.public);
+
+        // Hybrid ML-KEM-1024 + X25519 encapsulation / decapsulation.
+        let (ct, ss_enc) = pq_encapsulate(&kp.public).unwrap();
+        assert_eq!(ct.len(), PQ_CIPHERTEXT_LEN);
+        let ss_dec = pq_decapsulate(&unwrapped_sk, &ct).unwrap();
+        assert_eq!(ss_enc, ss_dec);
+
+        // Different recipient decapsulates to a different shared secret (ML-KEM implicit rejection + X25519).
+        let ss_wrong = pq_decapsulate(&other_kp.secret, &ct).unwrap();
+        assert_ne!(ss_enc, ss_wrong);
+
+        // PQ-sealed FileMetadata round-trip (default wire format).
+        let meta = FileMetadata {
+            name: "post-quantum-vault-backup.tar.zst".to_string(),
+            size_bytes: 9_876_543,
+            mime_type: "application/zstd".to_string(),
+            file_key: generate_file_key(),
+        };
+        let sealed = encrypt_metadata_pq(&meta, &kp.public).unwrap();
+        assert_eq!(&sealed[..4], PQ_ENVELOPE_MAGIC);
+        assert!(
+            !sealed
+                .windows(meta.name.len())
+                .any(|w| w == meta.name.as_bytes()),
+            "plaintext filename leaked into PQ-sealed metadata"
+        );
+
+        let opened = decrypt_metadata_pq(&sealed, &unwrapped_sk).unwrap();
+        assert_eq!(opened, meta);
+
+        // Wrong PQ secret key cannot open the envelope.
+        assert!(matches!(
+            decrypt_metadata_pq(&sealed, &other_kp.secret),
+            Err(CoreError::DecryptionFailed)
+        ));
+
+        // Tampering with the ML-KEM ciphertext breaks decapsulation and AEAD authentication.
+        let mut tampered = sealed.clone();
+        tampered[4 + 42] ^= 0x80;
+        assert!(matches!(
+            decrypt_metadata_pq(&tampered, &unwrapped_sk),
             Err(CoreError::DecryptionFailed)
         ));
     }

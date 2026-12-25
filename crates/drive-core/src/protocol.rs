@@ -2,11 +2,14 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 /// Opaque zero-knowledge key envelope stored on the server so any client with the user's
-/// password can re-derive the KEK and unlock the `master_key`.
+/// password can re-derive the KEK and unlock the `master_key` and hybrid PQ identity keypair.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VaultKeyBundle {
+    pub cipher_suite: String,
     pub salt: Vec<u8>,
     pub encrypted_master_key: Vec<u8>,
+    pub pq_public_key: Vec<u8>,
+    pub encrypted_pq_secret_key: Vec<u8>,
 }
 
 /// Ordered chunk reference supplied when committing a file node.

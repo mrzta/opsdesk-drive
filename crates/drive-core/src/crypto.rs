@@ -172,7 +172,7 @@ fn random_key() -> [u8; KEY_LEN] {
     key
 }
 
-fn fill_os_random(dest: &mut [u8]) {
+pub(crate) fn fill_os_random(dest: &mut [u8]) {
     SysRng
         .try_fill_bytes(dest)
         .expect("OS cryptographic random number generator failed");

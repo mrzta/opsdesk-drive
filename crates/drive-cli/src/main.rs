@@ -6,12 +6,13 @@ use std::{
 
 use clap::{Parser, Subcommand};
 use drive_core::{
-    decrypt_chunk, decrypt_master_key, decrypt_metadata, derive_kek, encrypt_chunk,
-    encrypt_master_key, encrypt_metadata, generate_file_key, generate_master_key, generate_salt,
+    decrypt_chunk, decrypt_master_key, decrypt_metadata_pq, decrypt_pq_secret_key, derive_kek,
+    encrypt_chunk, encrypt_master_key, encrypt_metadata_pq, encrypt_pq_secret_key,
+    generate_file_key, generate_master_key, generate_pq_keypair, generate_salt,
     protocol::{
         ChunkRef, CommitNodeRequest, CommitNodeResponse, NodeResponse, VaultKeyBundle,
     },
-    read_next_chunk, FileMetadata, KEY_LEN,
+    read_next_chunk, FileMetadata, PqKeyPair, PqPublicKey, PQ_CIPHER_SUITE,
 };
 use reqwest::{Client, StatusCode};
 use thiserror::Error;
@@ -39,7 +40,10 @@ enum CliError {
 }
 
 #[derive(Parser)]
-#[command(name = "drive-cli", about = "Zero-knowledge encrypted drive CLI client")]
+#[command(
+    name = "drive-cli",
+    about = "Post-quantum (ML-KEM-1024 + X25519 + AES-256-GCM) zero-knowledge drive CLI client"
+)]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -47,7 +51,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Encrypt and upload a file to the blind storage server.
+    /// Encrypt (post-quantum hybrid ML-KEM-1024 + X25519 + AES-256-GCM) and upload a file.
     Upload {
         /// Base URL of the drive server (e.g. http://127.0.0.1:8080).
         #[arg(long)]
@@ -61,7 +65,7 @@ enum Command {
         file_path: PathBuf,
     },
 
-    /// Fetch, decrypt, and reconstruct a file from the blind storage server.
+    /// Fetch, post-quantum decapsulate/decrypt, and reconstruct a file.
     Download {
         /// Base URL of the drive server (e.g. http://127.0.0.1:8080).
         #[arg(long)]
@@ -118,7 +122,7 @@ async fn upload(server: &str, password: &str, file_path: &Path) -> Result<(), Cl
     let size_bytes = file.metadata()?.len();
     let mime_type = guess_mime_type(file_path).to_string();
 
-    let master_key = load_or_init_master_key(&client, base_url, password).await?;
+    let pq_keypair = load_or_init_vault(&client, base_url, password).await?;
     let file_key = generate_file_key();
 
     let mut reader = BufReader::new(file);
@@ -152,7 +156,8 @@ async fn upload(server: &str, password: &str, file_path: &Path) -> Result<(), Cl
         mime_type,
         file_key,
     };
-    let encrypted_meta = encrypt_metadata(&metadata, &master_key)?;
+    // Default metadata protection: Hybrid ML-KEM-1024 + X25519 + SHA3-256 + AES-256-GCM.
+    let encrypted_meta = encrypt_metadata_pq(&metadata, &pq_keypair.public)?;
 
     let commit_req = CommitNodeRequest {
         id: None,
@@ -183,7 +188,7 @@ async fn download(
     let base_url = server.trim_end_matches('/');
     let client = Client::new();
 
-    let master_key = load_master_key(&client, base_url, password).await?;
+    let pq_keypair = load_vault(&client, base_url, password).await?;
 
     let resp = client
         .get(format!("{base_url}/api/v1/nodes/{node_id}"))
@@ -198,7 +203,7 @@ async fn download(
         )));
     }
 
-    let metadata = decrypt_metadata(&node.encrypted_meta, &master_key)?;
+    let metadata = decrypt_metadata_pq(&node.encrypted_meta, &pq_keypair.secret)?;
     node.chunks.sort_by_key(|c| c.chunk_index);
 
     if let Some(parent) = out_path.parent() {
@@ -234,36 +239,30 @@ async fn download(
     }
 
     eprintln!(
-        "Downloaded {} ({} bytes) -> {}",
+        "Downloaded {} ({} bytes, {}) -> {}",
         metadata.name,
         total_written,
+        PQ_CIPHER_SUITE,
         out_path.display()
     );
     Ok(())
 }
 
-async fn load_master_key(
-    client: &Client,
-    base_url: &str,
-    password: &str,
-) -> Result<[u8; KEY_LEN], CliError> {
+async fn load_vault(client: &Client, base_url: &str, password: &str) -> Result<PqKeyPair, CliError> {
     let resp = client
         .get(format!("{base_url}/api/v1/vault/key"))
         .send()
         .await?;
     let resp = ensure_success(resp).await?;
     let bundle: VaultKeyBundle = resp.json().await?;
-
-    let kek = derive_kek(password, &bundle.salt)?;
-    let master_key = decrypt_master_key(&bundle.encrypted_master_key, &kek)?;
-    Ok(master_key)
+    unlock_bundle(&bundle, password)
 }
 
-async fn load_or_init_master_key(
+async fn load_or_init_vault(
     client: &Client,
     base_url: &str,
     password: &str,
-) -> Result<[u8; KEY_LEN], CliError> {
+) -> Result<PqKeyPair, CliError> {
     let url = format!("{base_url}/api/v1/vault/key");
     let resp = client.get(&url).send().await?;
 
@@ -273,25 +272,50 @@ async fn load_or_init_master_key(
         let master_key = generate_master_key();
         let encrypted_master_key = encrypt_master_key(&master_key, &kek)?;
 
+        let pq_keypair = generate_pq_keypair();
+        let encrypted_pq_secret_key = encrypt_pq_secret_key(&pq_keypair.secret, &kek)?;
+
         let bundle = VaultKeyBundle {
+            cipher_suite: PQ_CIPHER_SUITE.to_string(),
             salt: salt.to_vec(),
             encrypted_master_key,
+            pq_public_key: pq_keypair.public.to_bytes(),
+            encrypted_pq_secret_key,
         };
 
         let put_resp = client.put(&url).json(&bundle).send().await?;
         if put_resp.status() == StatusCode::CONFLICT {
-            // Another client initialized the vault concurrently; fetch and unlock it.
-            return load_master_key(client, base_url, password).await;
+            return load_vault(client, base_url, password).await;
         }
         ensure_success(put_resp).await?;
-        return Ok(master_key);
+        return Ok(pq_keypair);
     }
 
     let resp = ensure_success(resp).await?;
     let bundle: VaultKeyBundle = resp.json().await?;
+    unlock_bundle(&bundle, password)
+}
+
+fn unlock_bundle(bundle: &VaultKeyBundle, password: &str) -> Result<PqKeyPair, CliError> {
+    if bundle.cipher_suite != PQ_CIPHER_SUITE {
+        return Err(CliError::Integrity(format!(
+            "unsupported vault cipher suite: {} (expected {})",
+            bundle.cipher_suite, PQ_CIPHER_SUITE
+        )));
+    }
+
     let kek = derive_kek(password, &bundle.salt)?;
-    let master_key = decrypt_master_key(&bundle.encrypted_master_key, &kek)?;
-    Ok(master_key)
+    let _master_key = decrypt_master_key(&bundle.encrypted_master_key, &kek)?;
+    let secret = decrypt_pq_secret_key(&bundle.encrypted_pq_secret_key, &kek)?;
+    let public = PqPublicKey::from_bytes(&bundle.pq_public_key)?;
+
+    if secret.public_key() != public {
+        return Err(CliError::Integrity(
+            "server pq_public_key does not match decrypted PQ secret key".into(),
+        ));
+    }
+
+    Ok(PqKeyPair { public, secret })
 }
 
 async fn ensure_success(resp: reqwest::Response) -> Result<reqwest::Response, CliError> {

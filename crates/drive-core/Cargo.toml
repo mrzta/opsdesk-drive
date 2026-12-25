@@ -7,8 +7,12 @@ license.workspace = true
 [dependencies]
 aes-gcm.workspace = true
 argon2.workspace = true
+ml-kem.workspace = true
 rand.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha3.workspace = true
 thiserror.workspace = true
 uuid.workspace = true
+x25519-dalek.workspace = true
+zeroize.workspace = true

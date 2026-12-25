@@ -3,9 +3,10 @@ use serde::{Deserialize, Serialize};
 use crate::{
     crypto::{decrypt_aes_gcm, encrypt_aes_gcm, KEY_LEN},
     error::CoreError,
+    pq::{pq_open, pq_seal, PqPublicKey, PqSecretKey},
 };
 
-/// Client-only file metadata, serialized and encrypted with `master_key` before leaving the device.
+/// Client-only file metadata, serialized and encrypted before leaving the device.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileMetadata {
     pub name: String,
@@ -14,7 +15,27 @@ pub struct FileMetadata {
     pub file_key: [u8; KEY_LEN],
 }
 
-/// Serialize `metadata` to JSON and encrypt it with `master_key` using AES-256-GCM.
+/// Serialize `metadata` to JSON and seal it with hybrid post-quantum encryption
+/// (`ML-KEM-1024 + X25519 + SHA3-256 + AES-256-GCM`) — the default wire format for nodes.
+pub fn encrypt_metadata_pq(
+    metadata: &FileMetadata,
+    recipient_pk: &PqPublicKey,
+) -> Result<Vec<u8>, CoreError> {
+    let json = serde_json::to_vec(metadata)?;
+    pq_seal(&json, recipient_pk)
+}
+
+/// Open a hybrid post-quantum sealed metadata envelope and deserialize [`FileMetadata`].
+pub fn decrypt_metadata_pq(
+    envelope: &[u8],
+    recipient_sk: &PqSecretKey,
+) -> Result<FileMetadata, CoreError> {
+    let json = pq_open(envelope, recipient_sk)?;
+    let metadata = serde_json::from_slice(&json)?;
+    Ok(metadata)
+}
+
+/// Serialize `metadata` to JSON and encrypt it symmetrically with `master_key` using AES-256-GCM.
 ///
 /// Output format: `[12-byte nonce][ciphertext + 16-byte tag]`.
 pub fn encrypt_metadata(
@@ -25,7 +46,7 @@ pub fn encrypt_metadata(
     encrypt_aes_gcm(&json, master_key)
 }
 
-/// Decrypt an encrypted metadata blob with `master_key` and deserialize [`FileMetadata`].
+/// Decrypt a symmetrically encrypted metadata blob with `master_key` and deserialize [`FileMetadata`].
 pub fn decrypt_metadata(
     encrypted: &[u8],
     master_key: &[u8; KEY_LEN],

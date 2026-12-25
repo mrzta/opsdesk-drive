@@ -90,49 +90,79 @@ async fn get_blob(
     Ok(response)
 }
 
-/// `GET /api/v1/vault/key` — fetch the zero-knowledge key envelope (`salt` + `encrypted_master_key`).
+/// `GET /api/v1/vault/key` — fetch the zero-knowledge PQ key envelope.
 async fn get_vault_key(State(state): State<AppState>) -> Result<Json<VaultKeyBundle>, AppError> {
     #[derive(FromRow)]
     struct VaultKeyRow {
+        cipher_suite: String,
         salt: Vec<u8>,
         encrypted_master_key: Vec<u8>,
+        pq_public_key: Vec<u8>,
+        encrypted_pq_secret_key: Vec<u8>,
     }
 
     let row = sqlx::query_as::<_, VaultKeyRow>(
-        "SELECT salt, encrypted_master_key FROM vault_keys WHERE id = 1",
+        r#"
+        SELECT cipher_suite, salt, encrypted_master_key, pq_public_key, encrypted_pq_secret_key
+        FROM vault_keys
+        WHERE id = 1
+        "#,
     )
     .fetch_optional(&state.pool)
     .await?;
 
     match row {
         Some(r) => Ok(Json(VaultKeyBundle {
+            cipher_suite: r.cipher_suite,
             salt: r.salt,
             encrypted_master_key: r.encrypted_master_key,
+            pq_public_key: r.pq_public_key,
+            encrypted_pq_secret_key: r.encrypted_pq_secret_key,
         })),
         None => Err(AppError::NotFound("vault key not initialized".to_string())),
     }
 }
 
-/// `PUT /api/v1/vault/key` — store the initial zero-knowledge key envelope once.
+/// `PUT /api/v1/vault/key` — store the initial zero-knowledge PQ key envelope once.
 async fn put_vault_key(
     State(state): State<AppState>,
     Json(payload): Json<VaultKeyBundle>,
 ) -> Result<(StatusCode, Json<VaultKeyBundle>), AppError> {
-    if payload.salt.is_empty() || payload.encrypted_master_key.is_empty() {
+    if payload.salt.is_empty()
+        || payload.encrypted_master_key.is_empty()
+        || payload.encrypted_pq_secret_key.is_empty()
+    {
         return Err(AppError::BadRequest(
-            "salt and encrypted_master_key must be non-empty".to_string(),
+            "salt, encrypted_master_key, and encrypted_pq_secret_key must be non-empty".to_string(),
         ));
+    }
+
+    if payload.pq_public_key.len() != drive_core::PQ_PUBLIC_KEY_LEN {
+        return Err(AppError::BadRequest(format!(
+            "pq_public_key must be {} bytes (ML-KEM-1024 + X25519)",
+            drive_core::PQ_PUBLIC_KEY_LEN
+        )));
+    }
+
+    if payload.cipher_suite != drive_core::PQ_CIPHER_SUITE {
+        return Err(AppError::BadRequest(format!(
+            "unsupported cipher_suite: expected {}",
+            drive_core::PQ_CIPHER_SUITE
+        )));
     }
 
     let result = sqlx::query(
         r#"
-        INSERT INTO vault_keys (id, salt, encrypted_master_key)
-        VALUES (1, $1, $2)
+        INSERT INTO vault_keys (id, cipher_suite, salt, encrypted_master_key, pq_public_key, encrypted_pq_secret_key)
+        VALUES (1, $1, $2, $3, $4, $5)
         ON CONFLICT (id) DO NOTHING
         "#,
     )
+    .bind(&payload.cipher_suite)
     .bind(&payload.salt)
     .bind(&payload.encrypted_master_key)
+    .bind(&payload.pq_public_key)
+    .bind(&payload.encrypted_pq_secret_key)
     .execute(&state.pool)
     .await?;
 

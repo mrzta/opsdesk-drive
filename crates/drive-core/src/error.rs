@@ -21,6 +21,21 @@ pub enum CoreError {
     #[error("invalid key length: expected {expected} bytes, got {actual}")]
     InvalidKeyLength { expected: usize, actual: usize },
 
+    #[error("invalid post-quantum public key")]
+    InvalidPqPublicKey,
+
+    #[error("invalid post-quantum secret key")]
+    InvalidPqSecretKey,
+
+    #[error("invalid post-quantum KEM ciphertext")]
+    InvalidPqCiphertext,
+
+    #[error("invalid post-quantum envelope")]
+    InvalidPqEnvelope,
+
+    #[error("non-contributory X25519 key exchange")]
+    NonContributoryKeyExchange,
+
     #[error("metadata serialization failed: {0}")]
     Serialization(#[from] serde_json::Error),
 }

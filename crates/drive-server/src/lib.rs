@@ -3,8 +3,10 @@ pub mod dto;
 pub mod error;
 pub mod gc;
 pub mod history;
+pub mod recovery;
 pub mod routes;
 pub mod storage;
+pub mod upgrade;
 
 use sqlx::PgPool;
 

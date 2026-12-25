@@ -30,16 +30,18 @@ use crate::{
     error::AppError,
     gc::GC_LOCK_KEY,
     history,
+    recovery,
     storage::{BlobCheck, BlobStore},
+    upgrade,
 };
 
 const CHUNK_INSERT_BATCH: usize = 10_000;
 
 /// PostgreSQL advisory lock key serializing keystore writes.
-const KEYSTORE_LOCK_KEY: i64 = 0x6f70_7364_6b73;
+pub(crate) const KEYSTORE_LOCK_KEY: i64 = 0x6f70_7364_6b73;
 
 /// PostgreSQL advisory lock key serializing user registration.
-const AUTH_REGISTER_LOCK_KEY: i64 = 0x6f70_7364_6175;
+pub(crate) const AUTH_REGISTER_LOCK_KEY: i64 = 0x6f70_7364_6175;
 
 const SESSION_TOKEN_PREFIX: &str = "opsd_";
 const SESSION_TTL_DAYS: i64 = 30;
@@ -74,10 +76,15 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/v1/auth/register", post(auth_register))
         .route("/api/v1/auth/challenge", post(auth_challenge))
         .route("/api/v1/auth/login", post(auth_login))
+        .route("/api/v1/auth/recovery/start", post(recovery::recovery_start))
+        .route("/api/v1/auth/recovery/finish", post(recovery::recovery_finish))
         .layer(RequestBodyLimitLayer::new(MAX_JSON_BODY_BYTES));
 
     let json_routes = Router::new()
         .route("/api/v1/auth/logout", post(auth_logout))
+        .route("/api/v1/auth/password", post(recovery::change_password))
+        .route("/api/v1/auth/recovery-key", put(recovery::set_recovery_key))
+        .route("/api/v1/auth/upgrade", post(upgrade::upgrade_vault))
         .route("/api/v1/keystore/{id}", put(put_keystore).get(get_keystore))
         .route(
             "/api/v1/nodes/{node_id}",
@@ -175,7 +182,7 @@ async fn require_api_token(
     Err(AppError::Unauthorized)
 }
 
-fn constant_time_str_eq(a: &str, b: &str) -> bool {
+pub(crate) fn constant_time_str_eq(a: &str, b: &str) -> bool {
     let a_bytes = a.as_bytes();
     let b_bytes = b.as_bytes();
     a_bytes.len() == b_bytes.len() && bool::from(a_bytes.ct_eq(b_bytes))
@@ -447,7 +454,7 @@ async fn auth_logout(State(state): State<AppState>, req: Request) -> Result<Stat
     Ok(StatusCode::NO_CONTENT)
 }
 
-fn validate_account_id(raw: &str) -> Result<String, AppError> {
+pub(crate) fn validate_account_id(raw: &str) -> Result<String, AppError> {
     let id = raw.trim().to_ascii_lowercase();
     if id.len() != 64 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(AppError::BadRequest(
@@ -457,24 +464,24 @@ fn validate_account_id(raw: &str) -> Result<String, AppError> {
     Ok(id)
 }
 
-fn fill_random(dest: &mut [u8]) {
+pub(crate) fn fill_random(dest: &mut [u8]) {
     SysRng
         .try_fill_bytes(dest)
         .expect("OS cryptographic random number generator failed");
 }
 
-fn compute_auth_verifier(auth_salt: &[u8], auth_key: &[u8]) -> [u8; 32] {
+pub(crate) fn compute_auth_verifier(auth_salt: &[u8], auth_key: &[u8]) -> [u8; 32] {
     let mut input = Vec::with_capacity(auth_salt.len() + auth_key.len());
     input.extend_from_slice(auth_salt);
     input.extend_from_slice(auth_key);
     blake3::derive_key(AUTH_VERIFIER_CONTEXT, &input)
 }
 
-fn hash_session_token(token: &str) -> [u8; 32] {
+pub(crate) fn hash_session_token(token: &str) -> [u8; 32] {
     *blake3::hash(token.as_bytes()).as_bytes()
 }
 
-async fn insert_session(
+pub(crate) async fn insert_session(
     conn: &mut PgConnection,
     user_id: Uuid,
 ) -> Result<(String, DateTime<Utc>), AppError> {
@@ -500,7 +507,7 @@ async fn insert_session(
     Ok((session_token, expires_at))
 }
 
-async fn fetch_keystore_row(conn: &mut PgConnection, id: &str) -> Result<KeyStoreDto, AppError> {
+pub(crate) async fn fetch_keystore_row(conn: &mut PgConnection, id: &str) -> Result<KeyStoreDto, AppError> {
     #[derive(FromRow)]
     struct KeyStoreRow {
         cipher_suite: String,
@@ -618,6 +625,16 @@ async fn put_keystore(
     .bind(&wrapped_pq_secret_key)
     .fetch_one(&mut *tx)
     .await?;
+
+    // A recovery key wraps the vault's own keys, so it opens nothing once those are different.
+    if archived.rows_affected() > 0 {
+        sqlx::query(
+            "DELETE FROM recovery_keys WHERE user_id IN (SELECT id FROM users WHERE keystore_id = $1)",
+        )
+        .bind(&id)
+        .execute(&mut *tx)
+        .await?;
+    }
 
     tx.commit().await?;
     if archived.rows_affected() > 0 {
@@ -1136,7 +1153,7 @@ async fn get_sync_changes(
     Ok(Json(ChangesResponse { events, latest_seq }))
 }
 
-fn decode_b64(input: &str, field: &'static str) -> Result<Vec<u8>, AppError> {
+pub(crate) fn decode_b64(input: &str, field: &'static str) -> Result<Vec<u8>, AppError> {
     B64_STANDARD
         .decode(input)
         .map_err(|_| AppError::BadRequest(format!("invalid base64 in {field}")))

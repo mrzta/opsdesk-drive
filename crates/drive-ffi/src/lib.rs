@@ -26,6 +26,8 @@ use thiserror::Error;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+pub mod account;
+
 uniffi::setup_scaffolding!();
 
 const DEFAULT_KEYSTORE_ID: &str = "default";

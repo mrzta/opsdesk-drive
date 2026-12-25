@@ -168,3 +168,57 @@ pub struct AuthResponse {
     pub expires_at: i64,
     pub keystore: KeyStoreDto,
 }
+
+/// The vault's keys wrapped under a new password, plus what signs in with that password.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RewrappedVault {
+    pub salt_b64: String,
+    pub auth_key_b64: String,
+    pub master_key_salt_b64: String,
+    pub wrapped_master_key_b64: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wrapped_pq_secret_key_b64: Option<String>,
+}
+
+/// Request payload for `PUT /api/v1/auth/recovery-key`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SetRecoveryKeyRequest {
+    /// Proves the current password.
+    pub auth_key_b64: String,
+    pub recovery_proof_b64: String,
+    pub salt_b64: String,
+    pub wrapped_master_key_b64: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wrapped_pq_secret_key_b64: Option<String>,
+}
+
+/// Request payload for `POST /api/v1/auth/recovery/start`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RecoveryStartRequest {
+    pub account_id: String,
+    pub recovery_proof_b64: String,
+}
+
+/// Response payload for `POST /api/v1/auth/recovery/start`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RecoveryBundleResponse {
+    pub salt_b64: String,
+    pub wrapped_master_key_b64: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wrapped_pq_secret_key_b64: Option<String>,
+}
+
+/// Request payload for `POST /api/v1/auth/recovery/finish`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RecoveryFinishRequest {
+    pub account_id: String,
+    pub recovery_proof_b64: String,
+    pub vault: RewrappedVault,
+}
+
+/// Request payload for `POST /api/v1/auth/password`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChangePasswordRequest {
+    pub current_auth_key_b64: String,
+    pub vault: RewrappedVault,
+}

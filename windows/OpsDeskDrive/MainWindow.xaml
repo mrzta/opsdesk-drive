@@ -65,7 +65,7 @@
                 <PasswordBox
                     x:Name="ApiTokenBox"
                     Grid.Column="1"
-                    Header="API Token (Optional)"
+                    Header="API Token"
                     PlaceholderText="Bearer token" />
 
                 <PasswordBox

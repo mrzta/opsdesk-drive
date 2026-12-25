@@ -3,18 +3,19 @@ use std::{
     fs::{self, File},
     io::{BufReader, BufWriter, Read, Write},
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
 use drive_core::{
-    authenticate_metadata, decode_b64, decrypt_chunk, decrypt_metadata, decrypt_metadata_pq, decrypt_node_metadata,
-    decrypt_node_metadata_pq, decrypt_pq_secret_key, derive_kek, encode_b64, encrypt_chunk,
-    encrypt_metadata, encrypt_metadata_pq, encrypt_pq_secret_key, generate_key,
-    generate_pq_keypair, node_metadata_aad, read_chunk_into, unwrap_master_key, verify_metadata,
-    wrap_master_key, EncryptedMasterKey, FileMetadata, NodeBinding, NodeKind, NodeMetadata, PqKeyPair, PqPublicKey, SealedMetadata,
-    SecretKey,
-    CHUNK_SIZE, PQ_CIPHER_SUITE, PQ_ENVELOPE_MAGIC, SALT_LEN,
+    authenticate_metadata, decode_b64, decrypt_chunk, decrypt_metadata, decrypt_metadata_pq,
+    decrypt_node_metadata, decrypt_node_metadata_pq, decrypt_pq_secret_key, derive_account_id,
+    derive_kek, derive_split_auth_keys, encode_b64, encrypt_chunk, encrypt_metadata,
+    encrypt_metadata_pq, encrypt_pq_secret_key, generate_key, generate_pq_keypair, generate_salt,
+    node_metadata_aad, read_chunk_into, unwrap_master_key, unwrap_master_key_with_kek,
+    verify_metadata, wrap_master_key, wrap_master_key_with_kek, EncryptedMasterKey, FileMetadata,
+    NodeBinding, NodeKind, NodeMetadata, PqKeyPair, PqPublicKey, SealedMetadata, SecretKey,
+    CHUNK_SIZE, KEY_LEN, PQ_CIPHER_SUITE, PQ_ENVELOPE_MAGIC, SALT_LEN,
 };
 use reqwest::{
     blocking::{Client, RequestBuilder, Response},
@@ -123,6 +124,60 @@ pub struct MobileSyncEvent {
     pub created_at: i64,
 }
 
+/// Server account/vault onboarding status returned by [`check_server_auth_status`].
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ServerAuthStatus {
+    pub has_users: bool,
+    pub has_keystore: bool,
+}
+
+/// Revocable session returned by [`register_account`] and [`sign_in_account`].
+/// `kek_b64` is strictly client-side (never sent to the server) so desktop apps can optionally
+/// persist an OS-protected session (e.g. Windows DPAPI) without ever storing the raw password.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct AuthSessionInfo {
+    pub session_token: String,
+    pub kek_b64: String,
+    pub expires_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct AuthStatusDto {
+    has_users: bool,
+    has_keystore: bool,
+}
+
+#[derive(Debug, Serialize)]
+struct RegisterRequestDto {
+    account_id: String,
+    salt_b64: String,
+    auth_key_b64: String,
+    keystore: KeyStoreDto,
+}
+
+#[derive(Debug, Serialize)]
+struct ChallengeRequestDto {
+    account_id: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct ChallengeResponseDto {
+    salt_b64: String,
+}
+
+#[derive(Debug, Serialize)]
+struct LoginRequestDto {
+    account_id: String,
+    auth_key_b64: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct AuthResponseDto {
+    session_token: String,
+    expires_at: i64,
+    keystore: KeyStoreDto,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct KeyStoreDto {
     cipher_suite: String,
@@ -191,6 +246,11 @@ struct UnlockedVault {
     pq_keypair: Option<PqKeyPair>,
 }
 
+enum VaultAuthMode {
+    LegacyPassword(Zeroizing<String>),
+    SessionKek(SecretKey),
+}
+
 /// Thread-safe UniFFI zero-knowledge drive client handling all file I/O, 1 MiB bounded-buffer
 /// streaming, post-quantum hybrid (`ML-KEM-1024 + X25519 + SHA3-256 + AES-256-GCM`) crypto, AAD
 /// binding, collision-free `v2` resumable uploads, and HTTP transport inside Rust.
@@ -198,28 +258,141 @@ struct UnlockedVault {
 pub struct DriveClient {
     base_url: String,
     api_token: Option<String>,
-    password: Zeroizing<String>,
+    auth_mode: VaultAuthMode,
     http: Client,
+    vault_cache: Mutex<Option<Arc<UnlockedVault>>>,
+}
+
+/// Check whether `server_url` is reachable and whether an owner account / keystore already exists.
+#[uniffi::export]
+pub fn check_server_auth_status(server_url: String) -> Result<ServerAuthStatus, DriveError> {
+    let base_url = validate_server_url(&server_url)?;
+    let http = Client::builder().timeout(Duration::from_secs(10)).build()?;
+    let url = format!("{base_url}/api/v1/auth/status");
+    let resp = http.get(&url).send()?;
+    let dto: AuthStatusDto = check_response(resp)?.json()?;
+    Ok(ServerAuthStatus {
+        has_users: dto.has_users,
+        has_keystore: dto.has_keystore,
+    })
+}
+
+/// Register the zero-knowledge owner account on `server_url` using split-key Argon2id derivation.
+///
+/// The server never sees the user's email address, password, KEK, master key, or PQ secret key:
+/// - `account_id = BLAKE3_KDF(email)` is a blind lookup identifier.
+/// - `kek` stays strictly local and wraps the generated `master_key` + `ML-KEM-1024/X25519` keys.
+/// - `auth_key` authenticates the account to the server without revealing `kek` or `password`.
+#[uniffi::export]
+pub fn register_account(
+    server_url: String,
+    email: String,
+    password: String,
+) -> Result<AuthSessionInfo, DriveError> {
+    let base_url = validate_server_url(&server_url)?;
+    let normalized_email = validate_email(&email)?;
+    if password.len() < 8 {
+        return Err(DriveError::InvalidArgument {
+            message: "password must be at least 8 characters".to_string(),
+        });
+    }
+
+    let account_id = derive_account_id(&normalized_email);
+    let salt = generate_salt();
+    let split = derive_split_auth_keys(&normalized_email, &password, &salt)?;
+    let master_key = generate_key();
+    let wrapped = wrap_master_key_with_kek(&split.kek, salt, &master_key)?;
+    let pq_kp = generate_pq_keypair();
+    let wrapped_pq_secret = encrypt_pq_secret_key(&pq_kp.secret, &split.kek)?;
+
+    let req = RegisterRequestDto {
+        account_id,
+        salt_b64: encode_b64(&salt),
+        auth_key_b64: encode_b64(split.auth_key.as_bytes()),
+        keystore: KeyStoreDto {
+            cipher_suite: PQ_CIPHER_SUITE.to_string(),
+            salt_b64: encode_b64(&wrapped.salt),
+            wrapped_master_key_b64: encode_b64(&wrapped.wrapped_key),
+            pq_public_key_b64: Some(encode_b64(&pq_kp.public.to_bytes())),
+            wrapped_pq_secret_key_b64: Some(encode_b64(&wrapped_pq_secret)),
+        },
+    };
+
+    let http = Client::builder().build()?;
+    let url = format!("{base_url}/api/v1/auth/register");
+    let resp = http.post(&url).json(&req).send()?;
+    let auth: AuthResponseDto = check_response(resp)?.json()?;
+
+    Ok(AuthSessionInfo {
+        session_token: auth.session_token,
+        kek_b64: encode_b64(split.kek.as_bytes()),
+        expires_at: auth.expires_at,
+    })
+}
+
+/// Sign in to `server_url` with `email` and `password` using zero-knowledge split-key auth.
+/// Sends only the blind `account_id` hash and `auth_key` — never plaintext email, password, or KEK.
+#[uniffi::export]
+pub fn sign_in_account(
+    server_url: String,
+    email: String,
+    password: String,
+) -> Result<AuthSessionInfo, DriveError> {
+    let base_url = validate_server_url(&server_url)?;
+    let normalized_email = validate_email(&email)?;
+    if password.is_empty() {
+        return Err(DriveError::InvalidArgument {
+            message: "password must not be empty".to_string(),
+        });
+    }
+
+    let account_id = derive_account_id(&normalized_email);
+    let http = Client::builder().build()?;
+    let challenge_url = format!("{base_url}/api/v1/auth/challenge");
+    let challenge_resp = http
+        .post(&challenge_url)
+        .json(&ChallengeRequestDto {
+            account_id: account_id.clone(),
+        })
+        .send()?;
+    let challenge: ChallengeResponseDto = check_response(challenge_resp)?.json()?;
+    let salt_vec = decode_b64(&challenge.salt_b64)?;
+    let salt: [u8; SALT_LEN] = salt_vec.try_into().map_err(|_| DriveError::Integrity {
+        message: format!("auth challenge salt must be {SALT_LEN} bytes"),
+    })?;
+
+    let split = derive_split_auth_keys(&normalized_email, &password, &salt)?;
+    let login_url = format!("{base_url}/api/v1/auth/login");
+    let login_resp = http
+        .post(&login_url)
+        .json(&LoginRequestDto {
+            account_id,
+            auth_key_b64: encode_b64(split.auth_key.as_bytes()),
+        })
+        .send()?;
+    let auth: AuthResponseDto = check_response(login_resp)?.json()?;
+
+    // Verify local KEK unwraps the returned keystore before accepting the session.
+    let _ = unlock_vault_with_kek(&auth.keystore, &split.kek)?;
+
+    Ok(AuthSessionInfo {
+        session_token: auth.session_token,
+        kek_b64: encode_b64(split.kek.as_bytes()),
+        expires_at: auth.expires_at,
+    })
 }
 
 #[uniffi::export]
 impl DriveClient {
     /// Create a new [`DriveClient`] configured for `server_url`, optional Bearer `api_token`, and
-    /// vault `password`.
+    /// vault `password` (legacy token-based mode).
     #[uniffi::constructor]
     pub fn new(
         server_url: String,
         api_token: Option<String>,
         password: String,
     ) -> Result<Arc<Self>, DriveError> {
-        let trimmed = server_url.trim().trim_end_matches('/').to_string();
-        if trimmed.is_empty()
-            || (!trimmed.starts_with("http://") && !trimmed.starts_with("https://"))
-        {
-            return Err(DriveError::InvalidArgument {
-                message: "server_url must start with http:// or https://".to_string(),
-            });
-        }
+        let trimmed = validate_server_url(&server_url)?;
         if password.is_empty() {
             return Err(DriveError::InvalidArgument {
                 message: "password must not be empty".to_string(),
@@ -230,9 +403,56 @@ impl DriveClient {
         Ok(Arc::new(Self {
             base_url: trimmed,
             api_token: api_token.filter(|t| !t.is_empty()),
-            password: Zeroizing::new(password),
+            auth_mode: VaultAuthMode::LegacyPassword(Zeroizing::new(password)),
             http,
+            vault_cache: Mutex::new(None),
         }))
+    }
+
+    /// Create a new [`DriveClient`] authenticated with a zero-knowledge session token and the
+    /// client-side derived `kek_b64` (never storing the user's raw password).
+    #[uniffi::constructor]
+    pub fn from_session(
+        server_url: String,
+        session_token: String,
+        kek_b64: String,
+    ) -> Result<Arc<Self>, DriveError> {
+        let trimmed = validate_server_url(&server_url)?;
+        if session_token.trim().is_empty() {
+            return Err(DriveError::InvalidArgument {
+                message: "session_token must not be empty".to_string(),
+            });
+        }
+        let raw_kek = Zeroizing::new(decode_b64(kek_b64.trim())?);
+        let kek_bytes: [u8; KEY_LEN] =
+            raw_kek
+                .as_slice()
+                .try_into()
+                .map_err(|_| DriveError::InvalidArgument {
+                    message: format!("kek_b64 must decode to {KEY_LEN} bytes"),
+                })?;
+
+        let http = Client::builder().build()?;
+        Ok(Arc::new(Self {
+            base_url: trimmed,
+            api_token: Some(session_token.trim().to_string()),
+            auth_mode: VaultAuthMode::SessionKek(SecretKey::from_bytes(kek_bytes)),
+            http,
+            vault_cache: Mutex::new(None),
+        }))
+    }
+
+    /// Revoke the active session token on the server and wipe cached keys from RAM.
+    pub fn sign_out(&self) -> Result<(), DriveError> {
+        if let Ok(mut guard) = self.vault_cache.lock() {
+            *guard = None;
+        }
+        let url = format!("{}/api/v1/auth/logout", self.base_url);
+        let resp = self.with_auth(self.http.post(&url)).send()?;
+        if resp.status() != StatusCode::UNAUTHORIZED {
+            check_response(resp)?;
+        }
+        Ok(())
     }
 
     /// Return the default post-quantum cipher suite identifier used by this client.
@@ -251,8 +471,18 @@ impl DriveClient {
         }
 
         let master_key = generate_key();
-        let wrapped = wrap_master_key(self.password.as_str(), &master_key)?;
-        let kek = derive_kek(self.password.as_str(), &wrapped.salt)?;
+        let (wrapped, kek) = match &self.auth_mode {
+            VaultAuthMode::LegacyPassword(pw) => {
+                let w = wrap_master_key(pw.as_str(), &master_key)?;
+                let k = derive_kek(pw.as_str(), &w.salt)?;
+                (w, k)
+            }
+            VaultAuthMode::SessionKek(k) => {
+                let salt = generate_salt();
+                let w = wrap_master_key_with_kek(k, salt, &master_key)?;
+                (w, k.clone())
+            }
+        };
 
         let pq_kp = generate_pq_keypair();
         let wrapped_pq_secret = encrypt_pq_secret_key(&pq_kp.secret, &kek)?;
@@ -268,6 +498,9 @@ impl DriveClient {
         let url = format!("{}/api/v1/keystore/{DEFAULT_KEYSTORE_ID}", self.base_url);
         let resp = self.with_auth(self.http.put(&url)).json(&dto).send()?;
         check_response(resp)?;
+        if let Ok(mut guard) = self.vault_cache.lock() {
+            *guard = None;
+        }
         Ok(())
     }
 
@@ -693,48 +926,108 @@ impl DriveClient {
         Ok(check_response(resp)?.bytes()?.to_vec())
     }
 
-    fn fetch_and_unlock_vault(&self) -> Result<UnlockedVault, DriveError> {
+    fn fetch_and_unlock_vault(&self) -> Result<Arc<UnlockedVault>, DriveError> {
+        if let Ok(guard) = self.vault_cache.lock()
+            && let Some(cached) = guard.as_ref()
+        {
+            return Ok(Arc::clone(cached));
+        }
+
         let record = self
             .get_keystore_raw()?
             .ok_or_else(|| DriveError::NotFound {
-                message: "keystore not initialized on server; call init_keystore first".to_string(),
+                message: "keystore not initialized on server; create an account or initialize the keystore first".to_string(),
             })?;
 
-        let salt_vec = decode_b64(&record.salt_b64)?;
-        let salt: [u8; SALT_LEN] = salt_vec.try_into().map_err(|_| DriveError::Integrity {
-            message: format!("keystore salt must be {SALT_LEN} bytes"),
-        })?;
-        let wrapped_key = decode_b64(&record.wrapped_master_key_b64)?;
+        let unlocked = Arc::new(match &self.auth_mode {
+            VaultAuthMode::LegacyPassword(pw) => unlock_vault_legacy(&record, pw.as_str())?,
+            VaultAuthMode::SessionKek(kek) => unlock_vault_with_kek(&record, kek)?,
+        });
 
-        let encrypted_mk = EncryptedMasterKey { salt, wrapped_key };
-        let master_key = unwrap_master_key(self.password.as_str(), &encrypted_mk)?;
-
-        let pq_keypair = match (
-            record.pq_public_key_b64.as_deref(),
-            record.wrapped_pq_secret_key_b64.as_deref(),
-        ) {
-            (Some(pk_b64), Some(sk_b64)) => {
-                let kek = derive_kek(self.password.as_str(), &salt)?;
-                let pk_bytes = decode_b64(pk_b64)?;
-                let sk_bytes = decode_b64(sk_b64)?;
-                let public = PqPublicKey::from_bytes(&pk_bytes)?;
-                let secret = decrypt_pq_secret_key(&sk_bytes, &kek)?;
-                if secret.public_key() != public {
-                    return Err(DriveError::Integrity {
-                        message: "server pq_public_key does not match decrypted PQ secret key"
-                            .to_string(),
-                    });
-                }
-                Some(PqKeyPair { public, secret })
-            }
-            _ => None,
-        };
-
-        Ok(UnlockedVault {
-            master_key,
-            pq_keypair,
-        })
+        if let Ok(mut guard) = self.vault_cache.lock() {
+            *guard = Some(Arc::clone(&unlocked));
+        }
+        Ok(unlocked)
     }
+}
+
+fn validate_server_url(server_url: &str) -> Result<String, DriveError> {
+    let trimmed = server_url.trim().trim_end_matches('/').to_string();
+    if trimmed.is_empty() || (!trimmed.starts_with("http://") && !trimmed.starts_with("https://")) {
+        return Err(DriveError::InvalidArgument {
+            message: "server_url must start with http:// or https://".to_string(),
+        });
+    }
+    Ok(trimmed)
+}
+
+fn validate_email(email: &str) -> Result<String, DriveError> {
+    let normalized = email.trim().to_ascii_lowercase();
+    if normalized.len() < 3 || normalized.len() > 254 || !normalized.contains('@') {
+        return Err(DriveError::InvalidArgument {
+            message: "enter a valid email address".to_string(),
+        });
+    }
+    Ok(normalized)
+}
+
+fn unlock_vault_legacy(record: &KeyStoreDto, password: &str) -> Result<UnlockedVault, DriveError> {
+    let salt_vec = decode_b64(&record.salt_b64)?;
+    let salt: [u8; SALT_LEN] = salt_vec.try_into().map_err(|_| DriveError::Integrity {
+        message: format!("keystore salt must be {SALT_LEN} bytes"),
+    })?;
+    let wrapped_key = decode_b64(&record.wrapped_master_key_b64)?;
+    let encrypted_mk = EncryptedMasterKey { salt, wrapped_key };
+
+    let master_key = unwrap_master_key(password, &encrypted_mk)?;
+    let kek = derive_kek(password, &salt)?;
+    unlock_pq_with_kek(record, master_key, &kek)
+}
+
+fn unlock_vault_with_kek(
+    record: &KeyStoreDto,
+    kek: &SecretKey,
+) -> Result<UnlockedVault, DriveError> {
+    let salt_vec = decode_b64(&record.salt_b64)?;
+    let salt: [u8; SALT_LEN] = salt_vec.try_into().map_err(|_| DriveError::Integrity {
+        message: format!("keystore salt must be {SALT_LEN} bytes"),
+    })?;
+    let wrapped_key = decode_b64(&record.wrapped_master_key_b64)?;
+    let encrypted_mk = EncryptedMasterKey { salt, wrapped_key };
+
+    let master_key = unwrap_master_key_with_kek(kek, &encrypted_mk)?;
+    unlock_pq_with_kek(record, master_key, kek)
+}
+
+fn unlock_pq_with_kek(
+    record: &KeyStoreDto,
+    master_key: SecretKey,
+    kek: &SecretKey,
+) -> Result<UnlockedVault, DriveError> {
+    let pq_keypair = match (
+        record.pq_public_key_b64.as_deref(),
+        record.wrapped_pq_secret_key_b64.as_deref(),
+    ) {
+        (Some(pk_b64), Some(sk_b64)) => {
+            let pk_bytes = decode_b64(pk_b64)?;
+            let sk_bytes = decode_b64(sk_b64)?;
+            let public = PqPublicKey::from_bytes(&pk_bytes)?;
+            let secret = decrypt_pq_secret_key(&sk_bytes, kek)?;
+            if secret.public_key() != public {
+                return Err(DriveError::Integrity {
+                    message: "server pq_public_key does not match decrypted PQ secret key"
+                        .to_string(),
+                });
+            }
+            Some(PqKeyPair { public, secret })
+        }
+        _ => None,
+    };
+
+    Ok(UnlockedVault {
+        master_key,
+        pq_keypair,
+    })
 }
 
 fn decrypt_node_file_metadata(

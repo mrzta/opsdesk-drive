@@ -85,3 +85,47 @@ pub struct BlobUploadResponse {
     pub blob_id: Uuid,
     pub size_bytes: u64,
 }
+
+/// Response payload for `GET /api/v1/auth/status`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuthStatusResponse {
+    pub has_users: bool,
+    pub has_keystore: bool,
+}
+
+/// Request payload for `POST /api/v1/auth/register`.
+/// `account_id` is a client-computed blind 64-hex-char hash so the server never sees an email.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RegisterRequest {
+    pub account_id: String,
+    pub salt_b64: String,
+    pub auth_key_b64: String,
+    pub keystore: KeyStoreDto,
+}
+
+/// Request payload for `POST /api/v1/auth/challenge`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChallengeRequest {
+    pub account_id: String,
+}
+
+/// Response payload for `POST /api/v1/auth/challenge`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChallengeResponse {
+    pub salt_b64: String,
+}
+
+/// Request payload for `POST /api/v1/auth/login`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LoginRequest {
+    pub account_id: String,
+    pub auth_key_b64: String,
+}
+
+/// Response payload for `POST /api/v1/auth/register` and `POST /api/v1/auth/login`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuthResponse {
+    pub session_token: String,
+    pub expires_at: i64,
+    pub keystore: KeyStoreDto,
+}

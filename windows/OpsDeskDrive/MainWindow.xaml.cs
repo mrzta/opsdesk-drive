@@ -15,6 +15,11 @@ public sealed partial class MainWindow : Window
     private readonly DriveVaultService _vault = new();
     private readonly ObservableCollection<DriveItemViewModel> _items = new();
     private readonly AppSettings _settings;
+    private readonly CancellationTokenSource _lifecycleCts = new();
+    private ReleaseUpdateInfo? _pendingUpdate;
+    private string? _downloadedInstallerPath;
+    private bool _updateOperationRunning;
+    private bool _createAccountMode;
     private bool _isBusy;
 
     public MainWindow(bool forceOnboardingForSmokeTest = false)
@@ -35,310 +40,332 @@ public sealed partial class MainWindow : Window
             // Keep default window size if resizing is unavailable.
         }
 
+        AppTitleText.Text = $"OpsDesk Drive {AutoUpdateService.GetCurrentVersionString()}";
+
         _settings = AppSettingsService.Load();
-        ServerUrlBox.Text = _settings.ServerUrl;
-        OnboardingServerUrlBox.Text = _settings.ServerUrl;
+        AuthServerUrlBox.Text = _settings.ServerUrl;
+        AuthEmailBox.Text = _settings.Email;
+        KeepSignedInCheckBox.IsChecked = _settings.KeepSignedIn;
+        UpdateServerExpanderHeader();
 
         FilesListView.ItemsSource = _items;
-        Closed += (_, _) => _vault.Dispose();
+        Closed += (_, _) =>
+        {
+            _lifecycleCts.Cancel();
+            _lifecycleCts.Dispose();
+            _vault.Dispose();
+        };
 
-        if (forceOnboardingForSmokeTest || !_settings.OnboardingCompleted)
+        ShowSignInView();
+
+        if (!forceOnboardingForSmokeTest)
         {
-            ShowOnboarding(step: 1);
-        }
-        else
-        {
-            ShowVaultView();
+            _ = InitializeSessionOnStartupAsync();
+            if (_settings.AutoCheckUpdates)
+            {
+                _ = RunAutoUpdateLoopAsync(_lifecycleCts.Token);
+            }
         }
     }
 
     public void VerifyUiReadyForSmokeTest()
     {
-        if (OnboardingView is null || VaultView is null || FilesListView is null)
+        if (SignInView is null || VaultView is null || FilesListView is null ||
+            UpdateBanner is null || UpdateActionButton is null)
         {
             throw new InvalidOperationException("MainWindow XAML tree failed to initialize.");
         }
 
-        if (OnboardingView.Visibility != Visibility.Visible)
+        if (SignInView.Visibility != Visibility.Visible)
         {
-            throw new InvalidOperationException("Expected first-run onboarding view to be visible.");
+            throw new InvalidOperationException("Expected Sign-In view to be visible on clean launch.");
         }
 
         // Fails here, not on the user's first upload, if the pickers are missing from the package.
         _ = CreateUploadPicker();
         _ = CreateSavePicker("smoke-test.txt");
+
+        // Offline verification of SemVer comparison, SHA-256 parsing, and DPAPI token protection.
+        AutoUpdateService.RunSelfCheckForSmokeTest();
     }
 
     // -------------------------------------------------------------------------
-    // Onboarding Wizard
+    // Zero-Knowledge Sign-In & Auto-Restore
     // -------------------------------------------------------------------------
 
-    private void ShowOnboarding(int step)
+    private void ShowSignInView()
     {
-        OnboardingView.Visibility = Visibility.Visible;
+        SignInView.Visibility = Visibility.Visible;
         VaultView.Visibility = Visibility.Collapsed;
-        SetOnboardingStep(step);
     }
 
-    private void ShowVaultView()
+    private void ShowVaultView(string email, string cipherSuite)
     {
-        OnboardingView.Visibility = Visibility.Collapsed;
+        AccountSubtitleText.Text = $"{email}  ·  {cipherSuite}";
+        SignInView.Visibility = Visibility.Collapsed;
         VaultView.Visibility = Visibility.Visible;
+        UpdateActionButtons();
     }
 
-    private void SetOnboardingStep(int step)
+    private void SetAuthMode(bool createAccount)
     {
-        OnboardingStep1.Visibility = step == 1 ? Visibility.Visible : Visibility.Collapsed;
-        OnboardingStep2.Visibility = step == 2 ? Visibility.Visible : Visibility.Collapsed;
-        OnboardingStep3.Visibility = step == 3 ? Visibility.Visible : Visibility.Collapsed;
-        OnboardingStatusBar.IsOpen = false;
-
-        ApplyStepBadgeStyle(Step1Badge, Step1BadgeText, active: step == 1);
-        ApplyStepBadgeStyle(Step2Badge, Step2BadgeText, active: step == 2);
-        ApplyStepBadgeStyle(Step3Badge, Step3BadgeText, active: step == 3);
+        _createAccountMode = createAccount;
+        AuthHeadingText.Text = createAccount
+            ? "Create your OpsDesk Drive account"
+            : "Sign in to OpsDesk Drive";
+        AuthSubmitButton.Content = createAccount ? "Create Account" : "Sign In";
+        AuthSwitchModeButton.Content = createAccount
+            ? "Already have an account? Sign in"
+            : "New here? Create your account";
+        AuthConfirmPasswordPanel.Visibility = createAccount ? Visibility.Visible : Visibility.Collapsed;
+        AuthStatusBar.IsOpen = false;
     }
 
-    private void ApplyStepBadgeStyle(Border badge, TextBlock label, bool active)
+    private void UpdateServerExpanderHeader()
     {
-        var bgKey = active ? "AccentFillColorDefaultBrush" : "CardStrokeColorDefaultBrush";
-        if (Application.Current.Resources.TryGetValue(bgKey, out var bg) && bg is Brush bgBrush)
+        var url = (AuthServerUrlBox.Text ?? string.Empty).Trim();
+        ServerExpander.Header = string.IsNullOrEmpty(url)
+            ? "Server Address"
+            : $"Server: {url}";
+    }
+
+    private async Task InitializeSessionOnStartupAsync()
+    {
+        var saved = _settings.KeepSignedIn ? AppSettingsService.GetSavedSession(_settings) : null;
+        if (saved is not null)
         {
-            badge.Background = bgBrush;
+            SetAuthBusy(true);
+            try
+            {
+                var suite = await _vault.RestoreSessionAsync(
+                    _settings.ServerUrl,
+                    saved.SessionToken,
+                    saved.Email,
+                    saved.KekBase64);
+                await LoadNodesInternalAsync();
+                ShowVaultView(saved.Email, suite);
+                SetStatus(InfoBarSeverity.Success, "Signed in", $"Loaded {_items.Count} encrypted item(s).");
+                return;
+            }
+            catch (Exception ex) when (DriveVaultService.IsUnauthorized(ex))
+            {
+                AppSettingsService.SetSavedSession(_settings, null);
+                AppSettingsService.Save(_settings);
+                SetAuthStatus(
+                    InfoBarSeverity.Informational,
+                    "Session expired",
+                    "Enter your password to sign in again.");
+            }
+            catch (Exception ex)
+            {
+                SetAuthStatus(
+                    InfoBarSeverity.Warning,
+                    "Could not auto-sign in",
+                    DriveVaultService.FormatError(ex));
+            }
+            finally
+            {
+                SetAuthBusy(false);
+            }
+            return;
         }
 
-        var fgKey = active ? "TextOnAccentFillColorPrimaryBrush" : "TextFillColorPrimaryBrush";
-        if (Application.Current.Resources.TryGetValue(fgKey, out var fg) && fg is Brush fgBrush)
-        {
-            label.Foreground = fgBrush;
-        }
-    }
-
-    private void OnOpenOnboardingClick(object sender, RoutedEventArgs e)
-    {
-        OnboardingServerUrlBox.Text = string.IsNullOrWhiteSpace(ServerUrlBox.Text)
-            ? _settings.ServerUrl
-            : ServerUrlBox.Text.Trim();
-        if (!string.IsNullOrWhiteSpace(ApiTokenBox.Password))
-        {
-            OnboardingApiTokenBox.Password = ApiTokenBox.Password;
-        }
-        ShowOnboarding(step: 1);
-    }
-
-    private void OnOnboardingSkipClick(object sender, RoutedEventArgs e)
-    {
-        _settings.OnboardingCompleted = true;
-        AppSettingsService.Save(_settings);
-        ShowVaultView();
-    }
-
-    private void OnOnboardingStep1NextClick(object sender, RoutedEventArgs e)
-    {
-        SetOnboardingStep(2);
-    }
-
-    private void OnOnboardingStep2BackClick(object sender, RoutedEventArgs e)
-    {
-        SetOnboardingStep(1);
-    }
-
-    private async void OnOnboardingTestConnectionClick(object sender, RoutedEventArgs e)
-    {
-        SetOnboardingBusy(true);
+        // First-time experience: detect whether the server already has an account so we show
+        // "Create Account" automatically on a fresh server and "Sign In" once an account exists.
         try
         {
-            var (ok, message) = await DriveVaultService.TestServerHealthAsync(OnboardingServerUrlBox.Text);
-            SetOnboardingStatus(
-                ok ? InfoBarSeverity.Success : InfoBarSeverity.Error,
-                ok ? "Server reachable" : "Connection failed",
-                message);
+            var status = await DriveVaultService.CheckServerAuthStatusAsync(_settings.ServerUrl);
+            SetAuthMode(createAccount: !status.HasUsers);
+        }
+        catch
+        {
+            // Server URL might need to be configured first; expand the Server Address section.
+            ServerExpander.IsExpanded = true;
+        }
+    }
+
+    private void OnToggleAuthModeClick(object sender, RoutedEventArgs e)
+    {
+        SetAuthMode(!_createAccountMode);
+    }
+
+    private async void OnCheckServerClick(object sender, RoutedEventArgs e)
+    {
+        var url = (AuthServerUrlBox.Text ?? string.Empty).Trim();
+        UpdateServerExpanderHeader();
+
+        SetAuthBusy(true);
+        try
+        {
+            var status = await DriveVaultService.CheckServerAuthStatusAsync(url);
+            _settings.ServerUrl = url;
+            AppSettingsService.Save(_settings);
+
+            SetAuthMode(createAccount: !status.HasUsers);
+            SetAuthStatus(
+                InfoBarSeverity.Success,
+                "Server connected",
+                status.HasUsers
+                    ? "Server is online. Sign in with your email and password."
+                    : "Server is online and ready — create your account to get started.");
+        }
+        catch (Exception ex)
+        {
+            SetAuthStatus(InfoBarSeverity.Error, "Cannot reach server", DriveVaultService.FormatError(ex));
         }
         finally
         {
-            SetOnboardingBusy(false);
+            SetAuthBusy(false);
         }
     }
 
-    private void OnOnboardingStep2NextClick(object sender, RoutedEventArgs e)
+    private async void OnAuthSubmitClick(object sender, RoutedEventArgs e)
     {
-        var serverUrl = (OnboardingServerUrlBox.Text ?? string.Empty).Trim();
+        var serverUrl = (AuthServerUrlBox.Text ?? string.Empty).Trim();
+        var email = (AuthEmailBox.Text ?? string.Empty).Trim();
+        var password = AuthPasswordBox.Password ?? string.Empty;
+        var keepSignedIn = KeepSignedInCheckBox.IsChecked == true;
+        UpdateServerExpanderHeader();
+
         if (!Uri.TryCreate(serverUrl, UriKind.Absolute, out var uri) ||
             (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
         {
-            SetOnboardingStatus(InfoBarSeverity.Warning, "Invalid Server URL", "Enter a valid http:// or https:// URL.");
+            ServerExpander.IsExpanded = true;
+            SetAuthStatus(InfoBarSeverity.Warning, "Invalid Server URL", "Enter a valid http:// or https:// server address.");
             return;
         }
 
-        if (string.IsNullOrWhiteSpace(OnboardingApiTokenBox.Password))
+        if (string.IsNullOrWhiteSpace(email) || !email.Contains('@'))
         {
-            SetOnboardingStatus(InfoBarSeverity.Warning, "API Token Required", "Enter the server's API_TOKEN to authenticate requests.");
+            SetAuthStatus(InfoBarSeverity.Warning, "Email Required", "Enter a valid email address.");
             return;
         }
 
-        SetOnboardingStep(3);
-    }
-
-    private void OnOnboardingStep3BackClick(object sender, RoutedEventArgs e)
-    {
-        SetOnboardingStep(2);
-    }
-
-    private void OnOnboardingModeChanged(object sender, RoutedEventArgs e)
-    {
-        if (OnboardingConfirmPasswordPanel is null || OnboardingFinishButton is null)
+        if (string.IsNullOrEmpty(password))
         {
+            SetAuthStatus(InfoBarSeverity.Warning, "Password Required", "Enter your password.");
             return;
         }
 
-        var creating = OnboardingModeCreateRadio.IsChecked == true;
-        OnboardingConfirmPasswordPanel.Visibility = creating ? Visibility.Visible : Visibility.Collapsed;
-        OnboardingFinishButton.Content = creating ? "Create Keystore & Open Vault" : "Unlock & Open Vault";
-    }
-
-    private async void OnOnboardingFinishClick(object sender, RoutedEventArgs e)
-    {
-        var serverUrl = (OnboardingServerUrlBox.Text ?? string.Empty).Trim();
-        var apiToken = OnboardingApiTokenBox.Password ?? string.Empty;
-        var password = OnboardingPasswordBox.Password ?? string.Empty;
-        var createNew = OnboardingModeCreateRadio.IsChecked == true;
-
-        if (string.IsNullOrWhiteSpace(password))
-        {
-            SetOnboardingStatus(InfoBarSeverity.Warning, "Vault Password Required", "Enter your Argon2id vault passphrase.");
-            return;
-        }
-
-        if (createNew)
+        if (_createAccountMode)
         {
             if (password.Length < 8)
             {
-                SetOnboardingStatus(InfoBarSeverity.Warning, "Weak Password", "Choose a passphrase of at least 8 characters.");
+                SetAuthStatus(InfoBarSeverity.Warning, "Password Too Short", "Use at least 8 characters for your vault password.");
                 return;
             }
 
-            if (!string.Equals(password, OnboardingConfirmPasswordBox.Password, StringComparison.Ordinal))
+            if (!string.Equals(password, AuthConfirmPasswordBox.Password, StringComparison.Ordinal))
             {
-                SetOnboardingStatus(InfoBarSeverity.Warning, "Passwords Do Not Match", "Re-enter the same vault passphrase in both fields.");
+                SetAuthStatus(InfoBarSeverity.Warning, "Passwords Do Not Match", "Re-enter the same password in both fields.");
                 return;
             }
         }
 
-        SetOnboardingBusy(true);
+        SetAuthBusy(true);
         try
         {
-            var suite = _vault.Connect(serverUrl, apiToken, password);
-            CipherSuiteText.Text = $"Cipher Suite: {suite}";
-
-            if (createNew)
-            {
-                await _vault.InitKeystoreAsync(force: false);
-            }
+            var signedIn = _createAccountMode
+                ? await _vault.RegisterAccountAsync(serverUrl, email, password)
+                : await _vault.SignInAsync(serverUrl, email, password);
 
             await LoadNodesInternalAsync();
 
             _settings.ServerUrl = serverUrl;
-            _settings.OnboardingCompleted = true;
+            _settings.Email = signedIn.Email;
+            _settings.KeepSignedIn = keepSignedIn;
+            AppSettingsService.SetSavedSession(
+                _settings,
+                keepSignedIn
+                    ? new SavedSessionCredentials
+                    {
+                        SessionToken = signedIn.SessionToken,
+                        Email = signedIn.Email,
+                        KekBase64 = signedIn.KekBase64,
+                    }
+                    : null);
             AppSettingsService.Save(_settings);
 
-            ServerUrlBox.Text = serverUrl;
-            ApiTokenBox.Password = apiToken;
-            PasswordBox.Password = password;
+            AuthPasswordBox.Password = string.Empty;
+            AuthConfirmPasswordBox.Password = string.Empty;
 
-            ShowVaultView();
+            ShowVaultView(signedIn.Email, signedIn.CipherSuite);
             SetStatus(
                 InfoBarSeverity.Success,
-                createNew ? "Vault created & unlocked" : "Vault unlocked",
-                createNew
-                    ? "Initialized post-quantum ML-KEM-1024 + X25519 keystore and opened vault."
-                    : $"Loaded {_items.Count} decrypted node(s).");
-        }
-        catch (Exception ex) when (createNew && DriveVaultService.IsKeystoreAlreadyExists(ex))
-        {
-            SetOnboardingStatus(
-                InfoBarSeverity.Warning,
-                "Vault Already Exists",
-                "A keystore already exists on this server. Switch to 'Unlock existing vault' to sign in.");
+                _createAccountMode ? "Account created" : "Signed in",
+                _createAccountMode
+                    ? "Your post-quantum zero-knowledge vault is ready."
+                    : $"Loaded {_items.Count} encrypted item(s).");
         }
         catch (Exception ex)
         {
-            SetOnboardingStatus(
+            SetAuthStatus(
                 InfoBarSeverity.Error,
-                createNew ? "Vault setup failed" : "Could not unlock vault",
+                _createAccountMode ? "Could not create account" : "Sign-in failed",
                 DriveVaultService.FormatError(ex));
         }
         finally
         {
-            SetOnboardingBusy(false);
-            UpdateActionButtons();
+            SetAuthBusy(false);
         }
     }
 
-    private void SetOnboardingBusy(bool busy)
+    private async void OnSignOutClick(object sender, RoutedEventArgs e)
     {
-        OnboardingBusyRing.IsActive = busy;
-        OnboardingBusyRing.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
-        OnboardingTestConnButton.IsEnabled = !busy;
-        OnboardingFinishButton.IsEnabled = !busy;
+        if (_isBusy)
+        {
+            return;
+        }
+
+        SetBusy(true, "Signing out...");
+        try
+        {
+            await _vault.SignOutAsync();
+            AppSettingsService.SetSavedSession(_settings, null);
+            AppSettingsService.Save(_settings);
+            _items.Clear();
+            SetAuthMode(createAccount: false);
+            ShowSignInView();
+            SetAuthStatus(InfoBarSeverity.Informational, "Signed out", "Your session was revoked and keys were cleared from memory.");
+        }
+        finally
+        {
+            SetBusy(false, null);
+        }
     }
 
-    private void SetOnboardingStatus(InfoBarSeverity severity, string title, string message)
+    private void SetAuthBusy(bool busy)
     {
-        OnboardingStatusBar.Severity = severity;
-        OnboardingStatusBar.Title = title;
-        OnboardingStatusBar.Message = message;
-        OnboardingStatusBar.IsOpen = true;
+        AuthBusyRing.IsActive = busy;
+        AuthBusyRing.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+        AuthSubmitButton.IsEnabled = !busy;
+        AuthSwitchModeButton.IsEnabled = !busy;
+        AuthCheckServerButton.IsEnabled = !busy;
+    }
+
+    private void SetAuthStatus(InfoBarSeverity severity, string title, string message)
+    {
+        AuthStatusBar.Severity = severity;
+        AuthStatusBar.Title = title;
+        AuthStatusBar.Message = message;
+        AuthStatusBar.IsOpen = true;
     }
 
     // -------------------------------------------------------------------------
     // Main Vault Actions
     // -------------------------------------------------------------------------
 
-    private async void OnConnectAndRefreshClick(object sender, RoutedEventArgs e)
+    private async void OnRefreshClick(object sender, RoutedEventArgs e)
     {
-        if (!TryConnectFromInputs())
+        if (!_vault.IsConnected)
         {
             return;
         }
 
-        await RefreshFilesAsync();
-    }
-
-    private async void OnInitKeystoreClick(object sender, RoutedEventArgs e)
-    {
-        if (!TryConnectFromInputs())
+        await RunBusyAsync("Refreshing encrypted file list...", async () =>
         {
-            return;
-        }
-
-        await RunBusyAsync("Initializing post-quantum keystore...", async () =>
-        {
-            try
-            {
-                await _vault.InitKeystoreAsync(force: false);
-                SetStatus(InfoBarSeverity.Success, "Keystore initialized", "Created ML-KEM-1024 + X25519 + Argon2id keystore on server.");
-            }
-            catch (Exception ex) when (DriveVaultService.IsKeystoreAlreadyExists(ex))
-            {
-                var confirm = new ContentDialog
-                {
-                    Title = "Keystore Already Exists",
-                    Content = "A keystore already exists on this server. Overwriting it will make previously encrypted files undecryptable unless you backed up the old key. Overwrite anyway?",
-                    PrimaryButtonText = "Overwrite",
-                    CloseButtonText = "Cancel",
-                    DefaultButton = ContentDialogButton.Close,
-                    XamlRoot = Content.XamlRoot,
-                };
-
-                if (await confirm.ShowAsync() == ContentDialogResult.Primary)
-                {
-                    await _vault.InitKeystoreAsync(force: true);
-                    SetStatus(InfoBarSeverity.Success, "Keystore overwritten", "Initialized a fresh post-quantum keystore.");
-                }
-                else
-                {
-                    SetStatus(InfoBarSeverity.Informational, "Cancelled", "Existing keystore was preserved.");
-                }
-            }
+            await LoadNodesInternalAsync();
+            SetStatus(InfoBarSeverity.Success, "Refreshed", $"Loaded {_items.Count} encrypted item(s).");
         });
     }
 
@@ -384,7 +411,7 @@ public sealed partial class MainWindow : Window
 
     private async void OnUploadClick(object sender, RoutedEventArgs e)
     {
-        if (!_vault.IsConnected && !TryConnectFromInputs())
+        if (!_vault.IsConnected)
         {
             return;
         }
@@ -402,7 +429,7 @@ public sealed partial class MainWindow : Window
             var res = await _vault.UploadFileAsync(
                 path,
                 fileName,
-                mimeType: string.Empty, // drive_ffi derives it from the file extension
+                mimeType: string.Empty,
                 parentId: null,
                 resume: resume);
 
@@ -422,19 +449,19 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        var dest = await PickPathAsync(async () => (await CreateSavePicker(selected.Name).PickSaveFileAsync())?.Path);
-        if (dest is null)
+        var destPath = await PickPathAsync(async () => (await CreateSavePicker(selected.Name).PickSaveFileAsync())?.Path);
+        if (destPath is null)
         {
             return;
         }
 
         await RunBusyAsync($"Downloading and verifying '{selected.Name}'...", async () =>
         {
-            await _vault.DownloadFileAsync(selected.NodeId, dest);
+            await _vault.DownloadFileAsync(selected.NodeId, destPath);
             SetStatus(
                 InfoBarSeverity.Success,
                 $"Downloaded {selected.Name}",
-                $"Decrypted and BLAKE3-verified -> {dest}");
+                $"Decrypted and BLAKE3-verified -> {destPath}");
         });
     }
 
@@ -447,8 +474,8 @@ public sealed partial class MainWindow : Window
 
         var confirm = new ContentDialog
         {
-            Title = "Delete Node",
-            Content = $"Soft-delete '{selected.Path}' ({selected.NodeId})? A DELETE sync event will be appended and orphaned blobs will be reclaimed after the server GC grace period.",
+            Title = "Delete Item",
+            Content = $"Delete '{selected.Path}'? It will be marked deleted and reclaimed after the server's GC grace period.",
             PrimaryButtonText = "Delete",
             CloseButtonText = "Cancel",
             DefaultButton = ContentDialogButton.Close,
@@ -463,7 +490,7 @@ public sealed partial class MainWindow : Window
         await RunBusyAsync($"Deleting '{selected.Name}'...", async () =>
         {
             await _vault.DeleteNodeAsync(selected.NodeId);
-            SetStatus(InfoBarSeverity.Success, "Deleted", $"Soft-deleted {selected.Path}");
+            SetStatus(InfoBarSeverity.Success, "Deleted", $"Deleted {selected.Path}");
             await LoadNodesInternalAsync();
         });
     }
@@ -514,37 +541,6 @@ public sealed partial class MainWindow : Window
         UpdateActionButtons();
     }
 
-    private bool TryConnectFromInputs()
-    {
-        try
-        {
-            var serverUrl = (ServerUrlBox.Text ?? string.Empty).Trim();
-            var suite = _vault.Connect(serverUrl, ApiTokenBox.Password, PasswordBox.Password);
-            CipherSuiteText.Text = $"Cipher Suite: {suite}";
-
-            if (!string.Equals(_settings.ServerUrl, serverUrl, StringComparison.Ordinal))
-            {
-                _settings.ServerUrl = serverUrl;
-                AppSettingsService.Save(_settings);
-            }
-
-            UpdateActionButtons();
-            return true;
-        }
-        catch (Exception ex)
-        {
-            SetStatus(InfoBarSeverity.Error, "Connection failed", DriveVaultService.FormatError(ex));
-            return false;
-        }
-    }
-
-    private Task RefreshFilesAsync() =>
-        RunBusyAsync("Unlocking vault and decrypting file list...", async () =>
-        {
-            await LoadNodesInternalAsync();
-            SetStatus(InfoBarSeverity.Success, "Vault unlocked", $"Loaded {_items.Count} decrypted node(s).");
-        });
-
     private async Task LoadNodesInternalAsync()
     {
         var nodes = await _vault.ListNodesAsync();
@@ -572,6 +568,13 @@ public sealed partial class MainWindow : Window
         {
             await action();
         }
+        catch (Exception ex) when (DriveVaultService.IsUnauthorized(ex))
+        {
+            AppSettingsService.SetSavedSession(_settings, null);
+            AppSettingsService.Save(_settings);
+            ShowSignInView();
+            SetAuthStatus(InfoBarSeverity.Warning, "Session expired", "Sign in again with your email and password.");
+        }
         catch (Exception ex)
         {
             SetStatus(InfoBarSeverity.Error, "Operation failed", DriveVaultService.FormatError(ex));
@@ -587,8 +590,8 @@ public sealed partial class MainWindow : Window
         _isBusy = busy;
         BusyRing.IsActive = busy;
         BusyRing.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
-        ConnectButton.IsEnabled = !busy;
-        InitKeyButton.IsEnabled = !busy;
+        RefreshButton.IsEnabled = !busy;
+        SignOutButton.IsEnabled = !busy;
         if (busy && message is not null)
         {
             SetStatus(InfoBarSeverity.Informational, "Working...", message);
@@ -611,5 +614,313 @@ public sealed partial class MainWindow : Window
         StatusBar.Severity = severity;
         StatusBar.Title = title;
         StatusBar.Message = message;
+    }
+
+    // -------------------------------------------------------------------------
+    // Automatic Release Updates
+    // -------------------------------------------------------------------------
+
+    private async Task RunAutoUpdateLoopAsync(CancellationToken ct)
+    {
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(3), ct);
+            await CheckForUpdatesInternalAsync(interactive: false, ct);
+
+            using var timer = new PeriodicTimer(TimeSpan.FromHours(6));
+            while (await timer.WaitForNextTickAsync(ct))
+            {
+                if (_settings.AutoCheckUpdates)
+                {
+                    await CheckForUpdatesInternalAsync(interactive: false, ct);
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Window closed.
+        }
+    }
+
+    private async Task CheckForUpdatesInternalAsync(bool interactive, CancellationToken ct)
+    {
+        if (_updateOperationRunning)
+        {
+            return;
+        }
+
+        _updateOperationRunning = true;
+        try
+        {
+            var token = AppSettingsService.GetGitHubToken(_settings);
+            var result = await AutoUpdateService.CheckForUpdateAsync(_settings.GitHubRepo, token, ct);
+
+            switch (result.Status)
+            {
+                case UpdateCheckStatus.UpdateAvailable when result.Release is not null:
+                    _pendingUpdate = result.Release;
+                    _downloadedInstallerPath = null;
+                    ShowUpdateBanner(
+                        InfoBarSeverity.Informational,
+                        $"Update available: OpsDesk Drive {result.Release.TagName}",
+                        $"Current version: {AutoUpdateService.GetCurrentVersionString()}. SHA-256 verified update ready.",
+                        "Install & Restart",
+                        buttonEnabled: true);
+
+                    if (_settings.AutoDownloadUpdates)
+                    {
+                        await DownloadPendingUpdateAsync(token, ct);
+                    }
+                    break;
+
+                case UpdateCheckStatus.UpToDate:
+                    if (interactive)
+                    {
+                        SetStatus(InfoBarSeverity.Success, "Up to date", result.Message);
+                    }
+                    break;
+
+                case UpdateCheckStatus.AuthRequired:
+                    if (interactive)
+                    {
+                        SetStatus(InfoBarSeverity.Warning, "GitHub token needed for private repo", result.Message);
+                    }
+                    break;
+
+                default:
+                    if (interactive)
+                    {
+                        SetStatus(InfoBarSeverity.Warning, "Update check failed", result.Message);
+                    }
+                    break;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Cancelled on close.
+        }
+        catch (Exception ex)
+        {
+            if (interactive)
+            {
+                SetStatus(InfoBarSeverity.Error, "Update check failed", ex.Message);
+            }
+        }
+        finally
+        {
+            _updateOperationRunning = false;
+        }
+    }
+
+    private async Task DownloadPendingUpdateAsync(string? token, CancellationToken ct)
+    {
+        var release = _pendingUpdate;
+        if (release is null)
+        {
+            return;
+        }
+
+        try
+        {
+            ShowUpdateBanner(
+                InfoBarSeverity.Informational,
+                $"Downloading OpsDesk Drive {release.TagName}...",
+                "Downloading installer in the background and verifying SHA-256.",
+                "Downloading...",
+                buttonEnabled: false);
+
+            var progress = new Progress<double>(p =>
+            {
+                var pct = (int)Math.Round(p * 100.0);
+                UpdateBanner.Message = $"Downloading {release.AssetName} ({pct}%) — SHA-256 will be verified before install.";
+            });
+
+            var path = await AutoUpdateService.DownloadAndVerifyInstallerAsync(release, token, progress, ct);
+            _downloadedInstallerPath = path;
+
+            ShowUpdateBanner(
+                InfoBarSeverity.Success,
+                $"OpsDesk Drive {release.TagName} is ready to install",
+                "Installer downloaded and SHA-256 verified. Click Restart & Update to apply.",
+                "Restart & Update",
+                buttonEnabled: true);
+        }
+        catch (OperationCanceledException)
+        {
+            // Cancelled on close.
+        }
+        catch (Exception ex)
+        {
+            ShowUpdateBanner(
+                InfoBarSeverity.Error,
+                $"Could not download {release.TagName}",
+                ex.Message,
+                "Retry Update",
+                buttonEnabled: true);
+        }
+    }
+
+    private async void OnInstallUpdateClick(object sender, RoutedEventArgs e)
+    {
+        if (_pendingUpdate is null)
+        {
+            return;
+        }
+
+        if (_isBusy)
+        {
+            UpdateBanner.Severity = InfoBarSeverity.Warning;
+            UpdateBanner.Message = "Wait for the current upload or download to finish before restarting to update.";
+            return;
+        }
+
+        if (_updateOperationRunning)
+        {
+            return;
+        }
+
+        _updateOperationRunning = true;
+        try
+        {
+            if (string.IsNullOrWhiteSpace(_downloadedInstallerPath) || !File.Exists(_downloadedInstallerPath))
+            {
+                var token = AppSettingsService.GetGitHubToken(_settings);
+                await DownloadPendingUpdateAsync(token, _lifecycleCts.Token);
+            }
+
+            if (string.IsNullOrWhiteSpace(_downloadedInstallerPath) || !File.Exists(_downloadedInstallerPath))
+            {
+                return;
+            }
+
+            AutoUpdateService.LaunchSilentInstaller(_downloadedInstallerPath);
+            Application.Current.Exit();
+        }
+        catch (Exception ex)
+        {
+            ShowUpdateBanner(
+                InfoBarSeverity.Error,
+                "Update installation failed",
+                ex.Message,
+                "Retry Update",
+                buttonEnabled: true);
+        }
+        finally
+        {
+            _updateOperationRunning = false;
+        }
+    }
+
+    private async void OnOpenUpdateSettingsClick(object sender, RoutedEventArgs e)
+    {
+        var autoCheckToggle = new ToggleSwitch
+        {
+            Header = "Check for updates automatically",
+            OnContent = "On (startup & every 6 hours)",
+            OffContent = "Off",
+            IsOn = _settings.AutoCheckUpdates,
+        };
+
+        var autoDownloadToggle = new ToggleSwitch
+        {
+            Header = "Pre-download & SHA-256 verify updates in background",
+            OnContent = "On",
+            OffContent = "Off",
+            IsOn = _settings.AutoDownloadUpdates,
+        };
+
+        var repoBox = new TextBox
+        {
+            Header = "GitHub Repository",
+            Text = _settings.GitHubRepo,
+            PlaceholderText = "owner/repo",
+        };
+
+        var hasSavedToken = !string.IsNullOrWhiteSpace(_settings.EncryptedGitHubTokenBase64);
+        var tokenBox = new PasswordBox
+        {
+            Header = hasSavedToken
+                ? "GitHub Read-Only Token (saved securely with Windows DPAPI)"
+                : "GitHub Read-Only Token (required for private repos)",
+            PlaceholderText = hasSavedToken
+                ? "Leave blank to keep saved token, or paste a new token"
+                : "Fine-grained PAT with Contents: Read-only",
+        };
+
+        var clearTokenCheck = new CheckBox
+        {
+            Content = "Clear saved GitHub token",
+            Visibility = hasSavedToken ? Visibility.Visible : Visibility.Collapsed,
+        };
+
+        var versionNote = new TextBlock
+        {
+            Text = $"Installed version: {AutoUpdateService.GetCurrentVersionString()}. Updates are verified against GitHub's SHA-256 release digest before running.",
+            TextWrapping = TextWrapping.Wrap,
+            FontSize = 12,
+        };
+
+        var panel = new StackPanel { Spacing = 12, MinWidth = 420 };
+        panel.Children.Add(versionNote);
+        panel.Children.Add(autoCheckToggle);
+        panel.Children.Add(autoDownloadToggle);
+        panel.Children.Add(repoBox);
+        panel.Children.Add(tokenBox);
+        panel.Children.Add(clearTokenCheck);
+
+        var dialog = new ContentDialog
+        {
+            Title = "App Updates",
+            Content = panel,
+            PrimaryButtonText = "Save & Check Now",
+            SecondaryButtonText = "Save",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Primary,
+            XamlRoot = Content.XamlRoot,
+        };
+
+        var choice = await dialog.ShowAsync();
+        if (choice == ContentDialogResult.None)
+        {
+            return;
+        }
+
+        _settings.AutoCheckUpdates = autoCheckToggle.IsOn;
+        _settings.AutoDownloadUpdates = autoDownloadToggle.IsOn;
+        if (!string.IsNullOrWhiteSpace(repoBox.Text))
+        {
+            _settings.GitHubRepo = repoBox.Text.Trim();
+        }
+
+        if (clearTokenCheck.IsChecked == true)
+        {
+            AppSettingsService.SetGitHubToken(_settings, null);
+        }
+        else if (!string.IsNullOrWhiteSpace(tokenBox.Password))
+        {
+            AppSettingsService.SetGitHubToken(_settings, tokenBox.Password);
+        }
+
+        AppSettingsService.Save(_settings);
+
+        if (choice == ContentDialogResult.Primary)
+        {
+            await CheckForUpdatesInternalAsync(interactive: true, _lifecycleCts.Token);
+        }
+    }
+
+    private void ShowUpdateBanner(
+        InfoBarSeverity severity,
+        string title,
+        string message,
+        string actionLabel,
+        bool buttonEnabled)
+    {
+        UpdateBanner.Severity = severity;
+        UpdateBanner.Title = title;
+        UpdateBanner.Message = message;
+        UpdateActionButton.Content = actionLabel;
+        UpdateActionButton.IsEnabled = buttonEnabled;
+        UpdateBanner.IsOpen = true;
     }
 }

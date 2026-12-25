@@ -1,0 +1,578 @@
+using System.Diagnostics;
+using System.Net;
+using System.Net.Http;
+using System.Net.Http.Headers;
+using System.Reflection;
+using System.Security.Cryptography;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
+namespace OpsDeskDrive.Services;
+
+public enum UpdateCheckStatus
+{
+    UpToDate,
+    UpdateAvailable,
+    AuthRequired,
+    Error,
+}
+
+public sealed record ReleaseUpdateInfo(
+    string TagName,
+    Version ParsedVersion,
+    string AssetName,
+    string AssetApiUrl,
+    string BrowserDownloadUrl,
+    long AssetSizeBytes,
+    string ExpectedSha256,
+    string HtmlUrl,
+    string ReleaseNotes);
+
+public sealed record UpdateCheckResult(
+    UpdateCheckStatus Status,
+    Version CurrentVersion,
+    ReleaseUpdateInfo? Release,
+    string Message);
+
+/// <summary>
+/// Checks GitHub Releases for newer OpsDesk Drive Windows installers, downloads the installer
+/// (supporting both public and private repos via optional read-only GitHub token), verifies
+/// SHA-256 strictly before execution, and launches Inno Setup silently with auto-relaunch.
+/// </summary>
+public static class AutoUpdateService
+{
+    private static readonly HttpClient ApiHttpClient = CreateApiClient();
+    private static readonly HttpClient DownloadNoRedirectClient = CreateDownloadClient(allowAutoRedirect: false);
+    private static readonly HttpClient DownloadFollowClient = CreateDownloadClient(allowAutoRedirect: true);
+
+    private static HttpClient CreateApiClient()
+    {
+        var client = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
+        client.DefaultRequestHeaders.UserAgent.ParseAdd($"OpsDeskDrive/{GetCurrentVersionString()}");
+        client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
+        client.DefaultRequestHeaders.Add("X-GitHub-Api-Version", "2022-11-28");
+        return client;
+    }
+
+    private static HttpClient CreateDownloadClient(bool allowAutoRedirect)
+    {
+        var handler = new HttpClientHandler
+        {
+            AllowAutoRedirect = allowAutoRedirect,
+            AutomaticDecompression = DecompressionMethods.None,
+        };
+        var client = new HttpClient(handler) { Timeout = TimeSpan.FromMinutes(15) };
+        client.DefaultRequestHeaders.UserAgent.ParseAdd($"OpsDeskDrive/{GetCurrentVersionString()}");
+        return client;
+    }
+
+    public static Version GetCurrentVersion()
+    {
+        var asm = Assembly.GetExecutingAssembly();
+        var infoVer = asm.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+        if (!string.IsNullOrWhiteSpace(infoVer) && TryParseSemVer(infoVer, out var parsedInfo))
+        {
+            return parsedInfo;
+        }
+
+        var asmVer = asm.GetName().Version;
+        if (asmVer is not null)
+        {
+            return new Version(
+                Math.Max(0, asmVer.Major),
+                Math.Max(0, asmVer.Minor),
+                Math.Max(0, asmVer.Build));
+        }
+
+        return new Version(0, 1, 0);
+    }
+
+    public static string GetCurrentVersionString()
+    {
+        var v = GetCurrentVersion();
+        return $"v{v.Major}.{v.Minor}.{v.Build}";
+    }
+
+    public static bool TryParseSemVer(string raw, out Version version)
+    {
+        version = new Version(0, 0, 0);
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return false;
+        }
+
+        // Strip leading 'v', build metadata '+...', and pre-release '-...'
+        var trimmed = raw.Trim();
+        if (trimmed.StartsWith('v') || trimmed.StartsWith('V'))
+        {
+            trimmed = trimmed[1..];
+        }
+
+        var plusIdx = trimmed.IndexOf('+');
+        if (plusIdx >= 0)
+        {
+            trimmed = trimmed[..plusIdx];
+        }
+
+        var dashIdx = trimmed.IndexOf('-');
+        if (dashIdx >= 0)
+        {
+            trimmed = trimmed[..dashIdx];
+        }
+
+        var parts = trimmed.Split('.');
+        if (parts.Length < 2 || parts.Length > 4)
+        {
+            return false;
+        }
+
+        if (!int.TryParse(parts[0], out var major) ||
+            !int.TryParse(parts[1], out var minor))
+        {
+            return false;
+        }
+
+        var patch = 0;
+        if (parts.Length >= 3 && !int.TryParse(parts[2], out patch))
+        {
+            return false;
+        }
+
+        if (major < 0 || minor < 0 || patch < 0)
+        {
+            return false;
+        }
+
+        version = new Version(major, minor, patch);
+        return true;
+    }
+
+    public static bool IsNewerVersion(string latestTag, Version currentVersion)
+    {
+        if (!TryParseSemVer(latestTag, out var latest))
+        {
+            return false;
+        }
+
+        var curNorm = new Version(
+            Math.Max(0, currentVersion.Major),
+            Math.Max(0, currentVersion.Minor),
+            Math.Max(0, currentVersion.Build));
+
+        return latest > curNorm;
+    }
+
+    public static string? ExtractSha256FromRelease(string? assetDigest, string? releaseBody, string assetName)
+    {
+        if (!string.IsNullOrWhiteSpace(assetDigest))
+        {
+            var d = assetDigest.Trim();
+            if (d.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase))
+            {
+                d = d["sha256:".Length..].Trim();
+            }
+            if (IsHexSha256(d))
+            {
+                return d.ToLowerInvariant();
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(releaseBody))
+        {
+            var escapedName = Regex.Escape(assetName);
+            var match = Regex.Match(
+                releaseBody,
+                $@"(?<hash>[0-9a-fA-F]{{64}})\s+{escapedName}",
+                RegexOptions.IgnoreCase);
+            if (match.Success)
+            {
+                return match.Groups["hash"].Value.ToLowerInvariant();
+            }
+        }
+
+        return null;
+    }
+
+    private static bool IsHexSha256(string s)
+    {
+        if (s.Length != 64)
+        {
+            return false;
+        }
+
+        foreach (var ch in s)
+        {
+            var ok = (ch >= '0' && ch <= '9') ||
+                     (ch >= 'a' && ch <= 'f') ||
+                     (ch >= 'A' && ch <= 'F');
+            if (!ok)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    public static async Task<UpdateCheckResult> CheckForUpdateAsync(
+        string repo,
+        string? githubToken,
+        CancellationToken ct = default)
+    {
+        var current = GetCurrentVersion();
+        var cleanRepo = (repo ?? string.Empty).Trim().Trim('/');
+        if (!cleanRepo.Contains('/') || cleanRepo.Split('/').Length != 2)
+        {
+            return new UpdateCheckResult(
+                UpdateCheckStatus.Error,
+                current,
+                null,
+                "Invalid GitHub repository format. Expected 'owner/repo'.");
+        }
+
+        var url = $"https://api.github.com/repos/{cleanRepo}/releases/latest";
+        using var req = new HttpRequestMessage(HttpMethod.Get, url);
+        if (!string.IsNullOrWhiteSpace(githubToken))
+        {
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", githubToken.Trim());
+        }
+
+        try
+        {
+            using var resp = await ApiHttpClient.SendAsync(req, ct);
+            if (resp.StatusCode == HttpStatusCode.Unauthorized || resp.StatusCode == HttpStatusCode.Forbidden)
+            {
+                return new UpdateCheckResult(
+                    UpdateCheckStatus.AuthRequired,
+                    current,
+                    null,
+                    "GitHub authentication failed. Add a read-only GitHub token (Contents: Read-only) in Update Settings.");
+            }
+
+            if (resp.StatusCode == HttpStatusCode.NotFound)
+            {
+                var hint = string.IsNullOrWhiteSpace(githubToken)
+                    ? "Private repository or no releases found. Add a read-only GitHub token (Contents: Read-only) in Update Settings."
+                    : "No published GitHub release found (or token lacks Contents: Read-only permission).";
+                return new UpdateCheckResult(
+                    string.IsNullOrWhiteSpace(githubToken) ? UpdateCheckStatus.AuthRequired : UpdateCheckStatus.Error,
+                    current,
+                    null,
+                    hint);
+            }
+
+            if (!resp.IsSuccessStatusCode)
+            {
+                return new UpdateCheckResult(
+                    UpdateCheckStatus.Error,
+                    current,
+                    null,
+                    $"GitHub Releases API returned HTTP {(int)resp.StatusCode}.");
+            }
+
+            await using var stream = await resp.Content.ReadAsStreamAsync(ct);
+            using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: ct);
+            var root = doc.RootElement;
+
+            var tagName = root.TryGetProperty("tag_name", out var tagEl) ? tagEl.GetString() ?? "" : "";
+            var htmlUrl = root.TryGetProperty("html_url", out var htmlEl) ? htmlEl.GetString() ?? "" : "";
+            var body = root.TryGetProperty("body", out var bodyEl) ? bodyEl.GetString() ?? "" : "";
+
+            if (!TryParseSemVer(tagName, out var latestVersion))
+            {
+                return new UpdateCheckResult(
+                    UpdateCheckStatus.Error,
+                    current,
+                    null,
+                    $"Latest release tag '{tagName}' is not a valid version.");
+            }
+
+            if (!IsNewerVersion(tagName, current))
+            {
+                return new UpdateCheckResult(
+                    UpdateCheckStatus.UpToDate,
+                    current,
+                    null,
+                    $"You are up to date (v{current.Major}.{current.Minor}.{current.Build}).");
+            }
+
+            if (!root.TryGetProperty("assets", out var assetsEl) || assetsEl.ValueKind != JsonValueKind.Array)
+            {
+                return new UpdateCheckResult(
+                    UpdateCheckStatus.Error,
+                    current,
+                    null,
+                    $"Release {tagName} has no installer assets.");
+            }
+
+            JsonElement? chosenAsset = null;
+            foreach (var asset in assetsEl.EnumerateArray())
+            {
+                var name = asset.TryGetProperty("name", out var nEl) ? nEl.GetString() ?? "" : "";
+                if (name.StartsWith("OpsDeskDrive-Setup-x64-", StringComparison.OrdinalIgnoreCase) &&
+                    name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+                {
+                    chosenAsset = asset;
+                    break;
+                }
+            }
+
+            if (chosenAsset is null)
+            {
+                return new UpdateCheckResult(
+                    UpdateCheckStatus.Error,
+                    current,
+                    null,
+                    $"Release {tagName} does not contain an OpsDeskDrive-Setup-x64-*.exe installer.");
+            }
+
+            var a = chosenAsset.Value;
+            var assetName = a.GetProperty("name").GetString()!;
+            var assetApiUrl = a.TryGetProperty("url", out var apiUrlEl) ? apiUrlEl.GetString() ?? "" : "";
+            var browserUrl = a.TryGetProperty("browser_download_url", out var dlEl) ? dlEl.GetString() ?? "" : "";
+            var sizeBytes = a.TryGetProperty("size", out var szEl) ? szEl.GetInt64() : 0L;
+            var digest = a.TryGetProperty("digest", out var digEl) ? digEl.GetString() : null;
+
+            var expectedSha256 = ExtractSha256FromRelease(digest, body, assetName);
+            if (string.IsNullOrWhiteSpace(expectedSha256))
+            {
+                return new UpdateCheckResult(
+                    UpdateCheckStatus.Error,
+                    current,
+                    null,
+                    $"Release {tagName} is missing a SHA-256 digest for {assetName}; refusing unverified update.");
+            }
+
+            var info = new ReleaseUpdateInfo(
+                tagName,
+                latestVersion,
+                assetName,
+                assetApiUrl,
+                browserUrl,
+                sizeBytes,
+                expectedSha256,
+                htmlUrl,
+                body);
+
+            return new UpdateCheckResult(
+                UpdateCheckStatus.UpdateAvailable,
+                current,
+                info,
+                $"Update available: OpsDesk Drive {tagName} (current: v{current.Major}.{current.Minor}.{current.Build}).");
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            return new UpdateCheckResult(
+                UpdateCheckStatus.Error,
+                current,
+                null,
+                $"Could not check for updates: {ex.Message}");
+        }
+    }
+
+    public static async Task<string> DownloadAndVerifyInstallerAsync(
+        ReleaseUpdateInfo release,
+        string? githubToken,
+        IProgress<double>? progress = null,
+        CancellationToken ct = default)
+    {
+        if (!IsHexSha256(release.ExpectedSha256))
+        {
+            throw new InvalidOperationException("Refusing update: release SHA-256 digest is missing or invalid.");
+        }
+
+        var safeFileName = Path.GetFileName(release.AssetName);
+        if (string.IsNullOrWhiteSpace(safeFileName) || !safeFileName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException("Invalid installer filename.");
+        }
+
+        var updateDir = Path.Combine(Path.GetTempPath(), "OpsDeskDrive-Update");
+        Directory.CreateDirectory(updateDir);
+
+        var finalPath = Path.Combine(updateDir, safeFileName);
+        if (File.Exists(finalPath) && VerifyFileSha256(finalPath, release.ExpectedSha256))
+        {
+            progress?.Report(1.0);
+            return finalPath;
+        }
+
+        var partPath = finalPath + ".part";
+        try
+        {
+            using var response = await SendAssetDownloadRequestAsync(release, githubToken, ct);
+            response.EnsureSuccessStatusCode();
+
+            var totalBytes = response.Content.Headers.ContentLength ?? release.AssetSizeBytes;
+            await using var netStream = await response.Content.ReadAsStreamAsync(ct);
+            await using var fileStream = new FileStream(partPath, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true);
+            using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+
+            var buffer = new byte[81920];
+            long downloaded = 0;
+            int read;
+            while ((read = await netStream.ReadAsync(buffer, ct)) > 0)
+            {
+                await fileStream.WriteAsync(buffer.AsMemory(0, read), ct);
+                hasher.AppendData(buffer, 0, read);
+                downloaded += read;
+
+                if (totalBytes > 0)
+                {
+                    progress?.Report(Math.Clamp((double)downloaded / totalBytes, 0.0, 1.0));
+                }
+            }
+
+            await fileStream.FlushAsync(ct);
+            fileStream.Close();
+
+            var actualBytes = hasher.GetHashAndReset();
+            var expectedBytes = Convert.FromHexString(release.ExpectedSha256);
+            if (!CryptographicOperations.FixedTimeEquals(actualBytes, expectedBytes))
+            {
+                var actualHex = Convert.ToHexString(actualBytes).ToLowerInvariant();
+                throw new InvalidOperationException(
+                    $"Installer SHA-256 mismatch! Expected {release.ExpectedSha256}, got {actualHex}.");
+            }
+
+            if (File.Exists(finalPath))
+            {
+                File.Delete(finalPath);
+            }
+            File.Move(partPath, finalPath);
+            progress?.Report(1.0);
+            return finalPath;
+        }
+        catch
+        {
+            try
+            {
+                if (File.Exists(partPath))
+                {
+                    File.Delete(partPath);
+                }
+            }
+            catch
+            {
+                // Best-effort cleanup.
+            }
+            throw;
+        }
+    }
+
+    private static async Task<HttpResponseMessage> SendAssetDownloadRequestAsync(
+        ReleaseUpdateInfo release,
+        string? githubToken,
+        CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(githubToken))
+        {
+            return await DownloadFollowClient.GetAsync(
+                release.BrowserDownloadUrl,
+                HttpCompletionOption.ResponseHeadersRead,
+                ct);
+        }
+
+        // Private GitHub Releases require requesting the Asset API URL with Accept: application/octet-stream
+        // and Bearer auth, then following the 302 redirect WITHOUT forwarding the Authorization header.
+        using var apiReq = new HttpRequestMessage(HttpMethod.Get, release.AssetApiUrl);
+        apiReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", githubToken.Trim());
+        apiReq.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/octet-stream"));
+
+        var initialResp = await DownloadNoRedirectClient.SendAsync(apiReq, HttpCompletionOption.ResponseHeadersRead, ct);
+        if (initialResp.StatusCode is HttpStatusCode.Found or HttpStatusCode.MovedPermanently
+            or HttpStatusCode.TemporaryRedirect or HttpStatusCode.PermanentRedirect or HttpStatusCode.SeeOther)
+        {
+            var redirectUri = initialResp.Headers.Location
+                ?? throw new InvalidOperationException("GitHub asset redirect did not include a Location header.");
+            initialResp.Dispose();
+
+            return await DownloadFollowClient.GetAsync(
+                redirectUri,
+                HttpCompletionOption.ResponseHeadersRead,
+                ct);
+        }
+
+        return initialResp;
+    }
+
+    private static bool VerifyFileSha256(string path, string expectedHex)
+    {
+        try
+        {
+            using var fs = File.OpenRead(path);
+            var actual = SHA256.HashData(fs);
+            var expected = Convert.FromHexString(expectedHex);
+            return CryptographicOperations.FixedTimeEquals(actual, expected);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public static void LaunchSilentInstaller(string verifiedInstallerPath)
+    {
+        if (!File.Exists(verifiedInstallerPath))
+        {
+            throw new FileNotFoundException("Verified installer not found.", verifiedInstallerPath);
+        }
+
+        var psi = new ProcessStartInfo
+        {
+            FileName = verifiedInstallerPath,
+            Arguments = "/SILENT /CLOSEAPPLICATIONS /NORESTART /SUPPRESSMSGBOXES /LaunchAfterUpdate=1",
+            UseShellExecute = true,
+        };
+
+        Process.Start(psi);
+    }
+
+    /// <summary>
+    /// Offline self-checks executed during CI `--smoke-test` to validate version parsing,
+    /// SHA-256 digest extraction, and DPAPI token protection on real Windows.
+    /// </summary>
+    public static void RunSelfCheckForSmokeTest()
+    {
+        if (!IsNewerVersion("v0.2.0", new Version(0, 1, 9)))
+        {
+            throw new InvalidOperationException("AutoUpdateService.IsNewerVersion failed for 0.2.0 > 0.1.9");
+        }
+        if (IsNewerVersion("v0.1.9", new Version(0, 1, 9)))
+        {
+            throw new InvalidOperationException("AutoUpdateService.IsNewerVersion failed for equal versions");
+        }
+        if (IsNewerVersion("v0.1.8", new Version(0, 1, 9)))
+        {
+            throw new InvalidOperationException("AutoUpdateService.IsNewerVersion failed for older version");
+        }
+
+        var sampleHash = "aa9028655a068b6ddbdc3d189f05c893882b5db9f6940655fb255240d68975e9";
+        var fromDigest = ExtractSha256FromRelease($"sha256:{sampleHash}", null, "OpsDeskDrive-Setup-x64-v0.1.9.exe");
+        if (!string.Equals(fromDigest, sampleHash, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException("AutoUpdateService digest extraction failed");
+        }
+
+        var fromBody = ExtractSha256FromRelease(null, $"### SHA-256\n```\n{sampleHash}  OpsDeskDrive-Setup-x64-v0.1.9.exe\n```", "OpsDeskDrive-Setup-x64-v0.1.9.exe");
+        if (!string.Equals(fromBody, sampleHash, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException("AutoUpdateService body SHA-256 extraction failed");
+        }
+
+        var protectedToken = DpapiSecretStore.ProtectString("ghp_smoke_test_token");
+        if (string.IsNullOrEmpty(protectedToken))
+        {
+            throw new InvalidOperationException("DpapiSecretStore.ProtectString returned null");
+        }
+        var roundTripped = DpapiSecretStore.UnprotectString(protectedToken);
+        if (!string.Equals(roundTripped, "ghp_smoke_test_token", StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException("DpapiSecretStore round-trip mismatch");
+        }
+    }
+}

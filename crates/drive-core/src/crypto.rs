@@ -131,6 +131,85 @@ pub struct EncryptedMasterKey {
     pub wrapped_key: Vec<u8>,
 }
 
+/// Independent keys derived from `(email, password, salt)` for zero-knowledge sign-in:
+/// - `kek` stays strictly client-side to wrap/unwrap the vault's master key and PQ secret key.
+/// - `auth_key` is sent to the server to prove knowledge of the password without revealing `kek`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SplitAuthKeys {
+    pub kek: SecretKey,
+    pub auth_key: SecretKey,
+}
+
+const SPLIT_KEK_CONTEXT: &str = "opsdesk-drive v1 vault-kek";
+const SPLIT_AUTH_CONTEXT: &str = "opsdesk-drive v1 server-auth";
+const ACCOUNT_ID_CONTEXT: &str = "opsdesk-drive v1 account-id";
+
+/// Derive a blind, deterministic 64-hex-char account lookup identifier from `email` so the
+/// server never stores or sees plaintext email addresses.
+pub fn derive_account_id(email: &str) -> String {
+    let normalized = email.trim().to_ascii_lowercase();
+    let hash = blake3::derive_key(ACCOUNT_ID_CONTEXT, normalized.as_bytes());
+    let mut hex = String::with_capacity(64);
+    for b in hash {
+        use std::fmt::Write as _;
+        let _ = write!(&mut hex, "{b:02x}");
+    }
+    hex
+}
+
+/// Derive domain-separated client `kek` and server `auth_key` from `(email, password, salt)`.
+///
+/// Even if the server is compromised and learns `auth_key`, it cannot derive `kek` or the
+/// user's password because both keys are derived one-way from the Argon2id output.
+pub fn derive_split_auth_keys(
+    email: &str,
+    password: &str,
+    salt: &[u8],
+) -> Result<SplitAuthKeys, CoreError> {
+    let normalized = email.trim().to_ascii_lowercase();
+    let base_key = derive_kek(password, salt)?;
+    let mut material = Zeroizing::new(Vec::with_capacity(normalized.len() + 1 + KEY_LEN));
+    material.extend_from_slice(normalized.as_bytes());
+    material.push(0x00);
+    material.extend_from_slice(base_key.as_bytes());
+
+    let kek = SecretKey::from_bytes(blake3::derive_key(SPLIT_KEK_CONTEXT, &material));
+    let auth_key = SecretKey::from_bytes(blake3::derive_key(SPLIT_AUTH_CONTEXT, &material));
+    Ok(SplitAuthKeys { kek, auth_key })
+}
+
+/// Wrap `master_key` using a pre-derived `kek` and `salt` with salt-bound AAD.
+pub fn wrap_master_key_with_kek(
+    kek: &SecretKey,
+    salt: [u8; SALT_LEN],
+    master_key: &SecretKey,
+) -> Result<EncryptedMasterKey, CoreError> {
+    let aad = master_key_aad(&salt);
+    let wrapped_key = encrypt_bytes_with_aad(kek, master_key.as_bytes(), &aad)?;
+    Ok(EncryptedMasterKey { salt, wrapped_key })
+}
+
+/// Unwrap the 32-byte `master_key` using a pre-derived `kek`.
+pub fn unwrap_master_key_with_kek(
+    kek: &SecretKey,
+    encrypted: &EncryptedMasterKey,
+) -> Result<SecretKey, CoreError> {
+    let aad = master_key_aad(&encrypted.salt);
+    let plaintext = Zeroizing::new(decrypt_bytes_with_aad(kek, &encrypted.wrapped_key, &aad)?);
+
+    let len = plaintext.len();
+    if len != KEY_LEN {
+        return Err(CoreError::InvalidKeyLength {
+            expected: KEY_LEN,
+            actual: len,
+        });
+    }
+
+    let mut key = Zeroizing::new([0u8; KEY_LEN]);
+    key.copy_from_slice(&plaintext);
+    Ok(SecretKey::from_bytes(*key))
+}
+
 /// Generate a cryptographically secure random 16-byte salt from the OS CSPRNG.
 pub fn generate_salt() -> [u8; SALT_LEN] {
     let mut salt = [0u8; SALT_LEN];

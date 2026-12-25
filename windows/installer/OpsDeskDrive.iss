@@ -34,7 +34,7 @@ SolidCompression=yes
 WizardStyle=modern
 UninstallDisplayIcon={app}\OpsDeskDrive.exe
 CloseApplications=yes
-RestartApplications=no
+RestartApplications=yes
 VersionInfoVersion={#AppVersion}
 
 [Languages]
@@ -52,3 +52,10 @@ Name: "{autodesktop}\OpsDesk Drive"; Filename: "{app}\OpsDeskDrive.exe"; Tasks: 
 
 [Run]
 Filename: "{app}\OpsDeskDrive.exe"; Description: "{cm:LaunchProgram,OpsDesk Drive}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\OpsDeskDrive.exe"; Flags: nowait postinstall; Check: LaunchAfterSilentUpdate
+
+[Code]
+function LaunchAfterSilentUpdate: Boolean;
+begin
+  Result := ExpandConstant('{param:LaunchAfterUpdate|0}') = '1';
+end;

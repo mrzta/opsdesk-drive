@@ -17,9 +17,10 @@ pub use chunker::{
     CHUNK_SIZE,
 };
 pub use crypto::{
-    chunk_aad, decode_b64, decrypt_bytes, decrypt_bytes_with_aad, derive_kek, encode_b64,
-    encrypt_bytes, encrypt_bytes_with_aad, generate_key, generate_salt, manifest_aad,
-    node_metadata_aad, unwrap_master_key, wrap_master_key, EncryptedMasterKey, SecretKey,
+    chunk_aad, decode_b64, decrypt_bytes, decrypt_bytes_with_aad, derive_account_id, derive_kek,
+    derive_split_auth_keys, encode_b64, encrypt_bytes, encrypt_bytes_with_aad, generate_key,
+    generate_salt, manifest_aad, node_metadata_aad, unwrap_master_key, unwrap_master_key_with_kek,
+    wrap_master_key, wrap_master_key_with_kek, EncryptedMasterKey, SecretKey, SplitAuthKeys,
     ARGON2_ITERATIONS, ARGON2_MEMORY_KIB, ARGON2_PARALLELISM, ENVELOPE_VERSION_AES256_GCM,
     KEY_LEN, MIN_BLOB_LEN, MIN_SALT_LEN, NONCE_LEN, SALT_LEN, TAG_LEN, VERSION_LEN,
 };
@@ -109,6 +110,39 @@ mod tests {
 
         let err = unwrap_master_key("wrong-passphrase", &wrapped).unwrap_err();
         assert!(matches!(err, CoreError::AuthenticationFailed));
+    }
+
+    #[test]
+    fn split_auth_keys_separate_kek_from_server_auth_key() {
+        let salt = generate_salt();
+        let k1 = derive_split_auth_keys("Alice@Example.com", "strong-password", &salt).unwrap();
+        let k2 = derive_split_auth_keys("  alice@example.com ", "strong-password", &salt).unwrap();
+        let k_other = derive_split_auth_keys("bob@example.com", "strong-password", &salt).unwrap();
+
+        assert_eq!(k1, k2);
+        assert_ne!(k1.kek, k1.auth_key);
+        assert_ne!(k1.kek, k_other.kek);
+        assert_ne!(k1.auth_key, k_other.auth_key);
+        assert_eq!(
+            derive_account_id("Alice@Example.com"),
+            derive_account_id("  alice@example.com ")
+        );
+        assert_ne!(
+            derive_account_id("alice@example.com"),
+            derive_account_id("bob@example.com")
+        );
+        assert_eq!(derive_account_id("alice@example.com").len(), 64);
+
+        let master_key = generate_key();
+        let wrapped = wrap_master_key_with_kek(&k1.kek, salt, &master_key).unwrap();
+        assert_eq!(
+            unwrap_master_key_with_kek(&k1.kek, &wrapped).unwrap(),
+            master_key
+        );
+        assert!(matches!(
+            unwrap_master_key_with_kek(&k1.auth_key, &wrapped),
+            Err(CoreError::AuthenticationFailed)
+        ));
     }
 
     #[test]

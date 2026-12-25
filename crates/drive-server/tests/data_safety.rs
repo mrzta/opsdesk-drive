@@ -53,14 +53,24 @@ impl Server {
     }
 
     async fn send(&self, method: Method, uri: String, body: Body) -> (StatusCode, Value) {
-        let req = Request::builder()
+        self.send_auth(method, uri, body, Some(TOKEN)).await
+    }
+
+    async fn send_auth(
+        &self,
+        method: Method,
+        uri: String,
+        body: Body,
+        bearer: Option<&str>,
+    ) -> (StatusCode, Value) {
+        let mut req = Request::builder()
             .method(method)
             .uri(uri)
-            .header("content-type", "application/json")
-            .header("authorization", format!("Bearer {TOKEN}"))
-            .body(body)
-            .unwrap();
-        let resp = self.app.clone().oneshot(req).await.unwrap();
+            .header("content-type", "application/json");
+        if let Some(tok) = bearer {
+            req = req.header("authorization", format!("Bearer {tok}"));
+        }
+        let resp = self.app.clone().oneshot(req.body(body).unwrap()).await.unwrap();
         let status = resp.status();
         let bytes = resp.into_body().collect().await.unwrap().to_bytes();
         (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
@@ -351,6 +361,130 @@ async fn commits_files_larger_than_the_2_mib_json_limit(pool: PgPool) {
     let uri = "/api/v1/keystore/default";
     let (status, _) = s.send(Method::PUT, uri.into(), Body::from(big.to_string())).await;
     assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+}
+
+#[sqlx::test]
+#[ignore = "needs PostgreSQL (set DATABASE_URL)"]
+async fn zero_knowledge_auth_register_login_session_and_logout(pool: PgPool) {
+    let s = Server::new(pool);
+
+    // Initially no users, no keystore.
+    let (status, body) = s
+        .send_auth(Method::GET, "/api/v1/auth/status".into(), Body::empty(), None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["has_users"], false);
+    assert_eq!(body["has_keystore"], false);
+
+    // Register owner account with blind 64-hex account_id, 16-byte salt, and 32-byte auth_key.
+    let account_id = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    let salt_b64 = "AAAAAAAAAAAAAAAAAAAAAA=="; // 16 bytes
+    let auth_key_b64 = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="; // 32 bytes
+    let reg = json!({
+        "account_id": account_id,
+        "salt_b64": salt_b64,
+        "auth_key_b64": auth_key_b64,
+        "keystore": {
+            "salt_b64": salt_b64,
+            "wrapped_master_key_b64": "AAAA"
+        }
+    });
+    let (status, reg_resp) = s
+        .send_auth(
+            Method::POST,
+            "/api/v1/auth/register".into(),
+            Body::from(reg.to_string()),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let session_1 = reg_resp["session_token"].as_str().unwrap().to_string();
+    assert!(session_1.starts_with("opsd_"));
+
+    // Second registration is blocked with 409 Conflict.
+    let (status, _) = s
+        .send_auth(
+            Method::POST,
+            "/api/v1/auth/register".into(),
+            Body::from(reg.to_string()),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    // Session token works on protected endpoints without API_TOKEN.
+    let (status, _) = s
+        .send_auth(
+            Method::GET,
+            "/api/v1/nodes".into(),
+            Body::empty(),
+            Some(&session_1),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    // Challenge returns the user's salt; wrong auth_key fails login; right auth_key issues session_2.
+    let (status, ch) = s
+        .send_auth(
+            Method::POST,
+            "/api/v1/auth/challenge".into(),
+            Body::from(json!({ "account_id": account_id }).to_string()),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(ch["salt_b64"], salt_b64);
+
+    let bad_login = json!({
+        "account_id": account_id,
+        "auth_key_b64": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI="
+    });
+    let (status, _) = s
+        .send_auth(
+            Method::POST,
+            "/api/v1/auth/login".into(),
+            Body::from(bad_login.to_string()),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    let good_login = json!({
+        "account_id": account_id,
+        "auth_key_b64": auth_key_b64
+    });
+    let (status, login_resp) = s
+        .send_auth(
+            Method::POST,
+            "/api/v1/auth/login".into(),
+            Body::from(good_login.to_string()),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let session_2 = login_resp["session_token"].as_str().unwrap().to_string();
+    assert_ne!(session_1, session_2);
+
+    // Logout revokes session_2; subsequent API call with session_2 returns 401.
+    let (status, _) = s
+        .send_auth(
+            Method::POST,
+            "/api/v1/auth/logout".into(),
+            Body::empty(),
+            Some(&session_2),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+
+    let (status, _) = s
+        .send_auth(
+            Method::GET,
+            "/api/v1/nodes".into(),
+            Body::empty(),
+            Some(&session_2),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
 
 async fn wait_for_lock(pool: &PgPool, mode: &str, granted: bool) {

@@ -838,6 +838,16 @@ static class _UniFFILib {
     
     
     
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
 
     static _UniFFILib() {
         _UniFFILib.uniffiCheckContractApiVersion();
@@ -865,6 +875,17 @@ static class _UniFFILib {
     public static extern
 #endif
      void uniffi_drive_ffi_fn_free_driveclient(ulong @handle,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ulong uniffi_drive_ffi_fn_constructor_driveclient_from_session(RustBuffer @serverUrl,RustBuffer @sessionToken,RustBuffer @kekB64,ref UniffiRustCallStatus _uniffi_out_err
     );
 
     #if NET8_0_OR_GREATER
@@ -952,7 +973,51 @@ static class _UniFFILib {
     [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
+     void uniffi_drive_ffi_fn_method_driveclient_sign_out(ulong @ptr,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
      RustBuffer uniffi_drive_ffi_fn_method_driveclient_upload_file(ulong @ptr,RustBuffer @localPath,RustBuffer @fileName,RustBuffer @mimeType,RustBuffer @parentId,sbyte @resume,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     RustBuffer uniffi_drive_ffi_fn_func_check_server_auth_status(RustBuffer @serverUrl,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     RustBuffer uniffi_drive_ffi_fn_func_register_account(RustBuffer @serverUrl,RustBuffer @email,RustBuffer @password,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     RustBuffer uniffi_drive_ffi_fn_func_sign_in_account(RustBuffer @serverUrl,RustBuffer @email,RustBuffer @password,ref UniffiRustCallStatus _uniffi_out_err
     );
 
     #if NET8_0_OR_GREATER
@@ -1535,6 +1600,39 @@ static class _UniFFILib {
     [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
+     ushort uniffi_drive_ffi_checksum_func_check_server_auth_status(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_func_register_account(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_func_sign_in_account(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
      ushort uniffi_drive_ffi_checksum_method_driveclient_cipher_suite(
     );
 
@@ -1601,7 +1699,29 @@ static class _UniFFILib {
     [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_sign_out(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
      ushort uniffi_drive_ffi_checksum_method_driveclient_upload_file(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_constructor_driveclient_from_session(
     );
 
     #if NET8_0_OR_GREATER
@@ -1635,6 +1755,24 @@ static class _UniFFILib {
         }
     }
     static void uniffiCheckApiChecksums() {
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_func_check_server_auth_status();
+            if (checksum != 8009) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_func_check_server_auth_status` checksum `8009`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_func_register_account();
+            if (checksum != 54145) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_func_register_account` checksum `54145`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_func_sign_in_account();
+            if (checksum != 54226) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_func_sign_in_account` checksum `54226`, library returned `{checksum}`");
+            }
+        }
         {
             var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_cipher_suite();
             if (checksum != 52873) {
@@ -1672,15 +1810,27 @@ static class _UniFFILib {
             }
         }
         {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_sign_out();
+            if (checksum != 25043) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_sign_out` checksum `25043`, library returned `{checksum}`");
+            }
+        }
+        {
             var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_upload_file();
             if (checksum != 5567) {
                 throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_upload_file` checksum `5567`, library returned `{checksum}`");
             }
         }
         {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_constructor_driveclient_from_session();
+            if (checksum != 41986) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_constructor_driveclient_from_session` checksum `41986`, library returned `{checksum}`");
+            }
+        }
+        {
             var checksum = _UniFFILib.uniffi_drive_ffi_checksum_constructor_driveclient_new();
-            if (checksum != 26849) {
-                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_constructor_driveclient_new` checksum `26849`, library returned `{checksum}`");
+            if (checksum != 5533) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_constructor_driveclient_new` checksum `5533`, library returned `{checksum}`");
             }
         }
     }
@@ -1920,6 +2070,11 @@ internal interface IDriveClient {
     /// <exception cref="DriveException"></exception>
     NodeSummary[] ListNodes();
     /// <summary>
+    /// Revoke the active session token on the server and wipe cached keys from RAM.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    void SignOut();
+    /// <summary>
     /// Stream-encrypt `local_path` in 1 MiB bounded-memory chunks with AES-256-GCM + AAD, upload
     /// encrypted blobs (skipping existing chunks via `HEAD` when `resume` is `true` using
     /// collision-free `v2` deterministic IDs), seal metadata with hybrid PQ encryption, and commit
@@ -1947,7 +2102,7 @@ internal class DriveClient : IDriveClient, IDisposable {
     }
     /// <summary>
     /// Create a new [`DriveClient`] configured for `server_url`, optional Bearer `api_token`, and
-    /// vault `password`.
+    /// vault `password` (legacy token-based mode).
     /// </summary>
     public DriveClient(string @serverUrl, string? @apiToken, string @password) :
         this(
@@ -2112,6 +2267,19 @@ internal class DriveClient : IDriveClient, IDisposable {
     
     
     /// <summary>
+    /// Revoke the active session token on the server and wipe cached keys from RAM.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public void SignOut() {
+        CallWithPointer(thisPtr =>
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_sign_out(thisPtr,  ref _status)
+));
+    }
+    
+    
+    
+    /// <summary>
     /// Stream-encrypt `local_path` in 1 MiB bounded-memory chunks with AES-256-GCM + AAD, upload
     /// encrypted blobs (skipping existing chunks via `HEAD` when `resume` is `true` using
     /// collision-free `v2` deterministic IDs), seal metadata with hybrid PQ encryption, and commit
@@ -2127,6 +2295,19 @@ internal class DriveClient : IDriveClient, IDisposable {
     
     
 
+    
+    /// <summary>
+    /// Create a new [`DriveClient`] authenticated with a zero-knowledge session token and the
+    /// client-side derived `kek_b64` (never storing the user's raw password).
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public static DriveClient FromSession(string @serverUrl, string @sessionToken, string @kekB64) {
+        return new DriveClient(
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_constructor_driveclient_from_session(FfiConverterString.INSTANCE.Lower(@serverUrl), FfiConverterString.INSTANCE.Lower(@sessionToken), FfiConverterString.INSTANCE.Lower(@kekB64), ref _status)
+));
+    }
+    
     
 }
 class FfiConverterTypeDriveClient: FfiConverter<DriveClient, ulong> {
@@ -2151,6 +2332,45 @@ class FfiConverterTypeDriveClient: FfiConverter<DriveClient, ulong> {
 
     public override void Write(DriveClient value, BigEndianStream stream) {
         stream.WriteULong(Lower(value));
+    }
+}
+
+
+
+/// <summary>
+/// Revocable session returned by [`register_account`] and [`sign_in_account`].
+/// `kek_b64` is strictly client-side (never sent to the server) so desktop apps can optionally
+/// persist an OS-protected session (e.g. Windows DPAPI) without ever storing the raw password.
+/// </summary>
+internal record AuthSessionInfo (
+    string SessionToken, 
+    string KekB64, 
+    long ExpiresAt
+) {
+}
+
+class FfiConverterTypeAuthSessionInfo: FfiConverterRustBuffer<AuthSessionInfo> {
+    public static FfiConverterTypeAuthSessionInfo INSTANCE = new FfiConverterTypeAuthSessionInfo();
+
+    public override AuthSessionInfo Read(BigEndianStream stream) {
+        return new AuthSessionInfo(
+            SessionToken: FfiConverterString.INSTANCE.Read(stream),
+            KekB64: FfiConverterString.INSTANCE.Read(stream),
+            ExpiresAt: FfiConverterInt64.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(AuthSessionInfo value) {
+        return 0
+            + FfiConverterString.INSTANCE.AllocationSize(value.SessionToken)
+            + FfiConverterString.INSTANCE.AllocationSize(value.KekB64)
+            + FfiConverterInt64.INSTANCE.AllocationSize(value.ExpiresAt);
+    }
+
+    public override void Write(AuthSessionInfo value, BigEndianStream stream) {
+            FfiConverterString.INSTANCE.Write(value.SessionToken, stream);
+            FfiConverterString.INSTANCE.Write(value.KekB64, stream);
+            FfiConverterInt64.INSTANCE.Write(value.ExpiresAt, stream);
     }
 }
 
@@ -2253,6 +2473,39 @@ class FfiConverterTypeNodeSummary: FfiConverterRustBuffer<NodeSummary> {
             FfiConverterString.INSTANCE.Write(value.MimeType, stream);
             FfiConverterUInt64.INSTANCE.Write(value.Version, stream);
             FfiConverterInt64.INSTANCE.Write(value.UpdatedAt, stream);
+    }
+}
+
+
+
+/// <summary>
+/// Server account/vault onboarding status returned by [`check_server_auth_status`].
+/// </summary>
+internal record ServerAuthStatus (
+    bool HasUsers, 
+    bool HasKeystore
+) {
+}
+
+class FfiConverterTypeServerAuthStatus: FfiConverterRustBuffer<ServerAuthStatus> {
+    public static FfiConverterTypeServerAuthStatus INSTANCE = new FfiConverterTypeServerAuthStatus();
+
+    public override ServerAuthStatus Read(BigEndianStream stream) {
+        return new ServerAuthStatus(
+            HasUsers: FfiConverterBoolean.INSTANCE.Read(stream),
+            HasKeystore: FfiConverterBoolean.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(ServerAuthStatus value) {
+        return 0
+            + FfiConverterBoolean.INSTANCE.AllocationSize(value.HasUsers)
+            + FfiConverterBoolean.INSTANCE.AllocationSize(value.HasKeystore);
+    }
+
+    public override void Write(ServerAuthStatus value, BigEndianStream stream) {
+            FfiConverterBoolean.INSTANCE.Write(value.HasUsers, stream);
+            FfiConverterBoolean.INSTANCE.Write(value.HasKeystore, stream);
     }
 }
 
@@ -2693,5 +2946,47 @@ class FfiConverterSequenceTypeNodeSummary: FfiConverterRustBuffer<NodeSummary[]>
 }
 #pragma warning restore 8625
 internal static class DriveFfiMethods {
+    /// <summary>
+    /// Check whether `server_url` is reachable and whether an owner account / keystore already exists.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public static ServerAuthStatus CheckServerAuthStatus(string @serverUrl) {
+        return FfiConverterTypeServerAuthStatus.INSTANCE.Lift(
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_func_check_server_auth_status(FfiConverterString.INSTANCE.Lower(@serverUrl), ref _status)
+));
+    }
+
+
+    /// <summary>
+    /// Register the zero-knowledge owner account on `server_url` using split-key Argon2id derivation.
+    ///
+    /// The server never sees the user's email address, password, KEK, master key, or PQ secret key:
+    /// - `account_id = BLAKE3_KDF(email)` is a blind lookup identifier.
+    /// - `kek` stays strictly local and wraps the generated `master_key` + `ML-KEM-1024/X25519` keys.
+    /// - `auth_key` authenticates the account to the server without revealing `kek` or `password`.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public static AuthSessionInfo RegisterAccount(string @serverUrl, string @email, string @password) {
+        return FfiConverterTypeAuthSessionInfo.INSTANCE.Lift(
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_func_register_account(FfiConverterString.INSTANCE.Lower(@serverUrl), FfiConverterString.INSTANCE.Lower(@email), FfiConverterString.INSTANCE.Lower(@password), ref _status)
+));
+    }
+
+
+    /// <summary>
+    /// Sign in to `server_url` with `email` and `password` using zero-knowledge split-key auth.
+    /// Sends only the blind `account_id` hash and `auth_key` — never plaintext email, password, or KEK.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public static AuthSessionInfo SignInAccount(string @serverUrl, string @email, string @password) {
+        return FfiConverterTypeAuthSessionInfo.INSTANCE.Lift(
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_func_sign_in_account(FfiConverterString.INSTANCE.Lower(@serverUrl), FfiConverterString.INSTANCE.Lower(@email), FfiConverterString.INSTANCE.Lower(@password), ref _status)
+));
+    }
+
+
 }
 

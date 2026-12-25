@@ -6,17 +6,40 @@
     Title="OpsDesk Drive — Zero-Knowledge Post-Quantum Vault">
 
     <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Auto-Update Notification Banner (shown above both Sign-In and Drive views) -->
+        <InfoBar
+            x:Name="UpdateBanner"
+            Grid.Row="0"
+            Margin="16,12,16,0"
+            IsOpen="False"
+            IsClosable="True"
+            Severity="Informational">
+            <InfoBar.ActionButton>
+                <Button
+                    x:Name="UpdateActionButton"
+                    Content="Install &amp; Restart"
+                    Style="{StaticResource AccentButtonStyle}"
+                    Click="OnInstallUpdateClick" />
+            </InfoBar.ActionButton>
+        </InfoBar>
+
         <!-- ================================================================ -->
-        <!-- First-Run Onboarding Wizard                                      -->
+        <!-- Clean Zero-Knowledge Sign-In / Create Account Screen             -->
         <!-- ================================================================ -->
         <ScrollViewer
-            x:Name="OnboardingView"
+            x:Name="SignInView"
+            Grid.Row="1"
             VerticalScrollBarVisibility="Auto"
             HorizontalScrollBarVisibility="Disabled"
-            Visibility="Collapsed">
-            <Grid Padding="28" MinHeight="640">
+            Visibility="Visible">
+            <Grid Padding="28" MinHeight="620">
                 <Border
-                    MaxWidth="660"
+                    MaxWidth="460"
                     HorizontalAlignment="Center"
                     VerticalAlignment="Center"
                     Padding="32"
@@ -24,260 +47,105 @@
                     Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                     BorderThickness="1">
-                    <StackPanel Spacing="20">
-                        <!-- Step Progress Header -->
+                    <StackPanel Spacing="18">
+                        <StackPanel Spacing="6" HorizontalAlignment="Center">
+                            <FontIcon
+                                Glyph="&#xE72E;"
+                                FontSize="32"
+                                HorizontalAlignment="Center" />
+                            <TextBlock
+                                x:Name="AuthHeadingText"
+                                Text="Sign in to OpsDesk Drive"
+                                Style="{StaticResource TitleTextBlockStyle}"
+                                HorizontalAlignment="Center" />
+                            <TextBlock
+                                x:Name="AuthSubheadingText"
+                                Text="Zero-knowledge post-quantum vault. Your password never leaves this PC."
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                TextAlignment="Center"
+                                TextWrapping="Wrap"
+                                FontSize="12" />
+                        </StackPanel>
+
+                        <TextBox
+                            x:Name="AuthEmailBox"
+                            Header="Email"
+                            PlaceholderText="you@example.com" />
+
+                        <PasswordBox
+                            x:Name="AuthPasswordBox"
+                            Header="Password"
+                            PlaceholderText="Enter your password" />
+
+                        <StackPanel
+                            x:Name="AuthConfirmPasswordPanel"
+                            Spacing="6"
+                            Visibility="Collapsed">
+                            <PasswordBox
+                                x:Name="AuthConfirmPasswordBox"
+                                Header="Confirm Password"
+                                PlaceholderText="Re-enter your password" />
+                            <TextBlock
+                                Text="Zero-knowledge: your password unlocks your local post-quantum keys and cannot be recovered by the server."
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                FontSize="11"
+                                TextWrapping="Wrap" />
+                        </StackPanel>
+
+                        <CheckBox
+                            x:Name="KeepSignedInCheckBox"
+                            Content="Keep me signed in on this PC"
+                            IsChecked="True" />
+
                         <Grid ColumnSpacing="10">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-
-                            <Border
-                                x:Name="Step1Badge"
+                            <Button
+                                x:Name="AuthSubmitButton"
                                 Grid.Column="0"
-                                Padding="10,6"
-                                CornerRadius="6"
-                                Background="{ThemeResource AccentFillColorDefaultBrush}">
-                                <TextBlock
-                                    x:Name="Step1BadgeText"
-                                    Text="1. Welcome"
-                                    HorizontalAlignment="Center"
-                                    FontSize="12"
-                                    FontWeight="SemiBold"
-                                    Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
-                            </Border>
-
-                            <Border
-                                x:Name="Step2Badge"
-                                Grid.Column="1"
-                                Padding="10,6"
-                                CornerRadius="6"
-                                Background="{ThemeResource CardStrokeColorDefaultBrush}">
-                                <TextBlock
-                                    x:Name="Step2BadgeText"
-                                    Text="2. Connect Server"
-                                    HorizontalAlignment="Center"
-                                    FontSize="12"
-                                    FontWeight="SemiBold" />
-                            </Border>
-
-                            <Border
-                                x:Name="Step3Badge"
-                                Grid.Column="2"
-                                Padding="10,6"
-                                CornerRadius="6"
-                                Background="{ThemeResource CardStrokeColorDefaultBrush}">
-                                <TextBlock
-                                    x:Name="Step3BadgeText"
-                                    Text="3. Unlock Vault"
-                                    HorizontalAlignment="Center"
-                                    FontSize="12"
-                                    FontWeight="SemiBold" />
-                            </Border>
-
+                                HorizontalAlignment="Stretch"
+                                Content="Sign In"
+                                Style="{StaticResource AccentButtonStyle}"
+                                Click="OnAuthSubmitClick" />
                             <ProgressRing
-                                x:Name="OnboardingBusyRing"
-                                Grid.Column="3"
-                                Width="22"
-                                Height="22"
+                                x:Name="AuthBusyRing"
+                                Grid.Column="1"
+                                Width="24"
+                                Height="24"
                                 IsActive="False"
                                 Visibility="Collapsed"
                                 VerticalAlignment="Center" />
                         </Grid>
 
-                        <!-- STEP 1: Welcome -->
-                        <StackPanel x:Name="OnboardingStep1" Spacing="16" Visibility="Visible">
-                            <StackPanel Spacing="6">
-                                <StackPanel Orientation="Horizontal" Spacing="10">
-                                    <FontIcon Glyph="&#xE72E;" FontSize="28" />
-                                    <TextBlock Text="Welcome to OpsDesk Drive" Style="{StaticResource TitleTextBlockStyle}" />
-                                </StackPanel>
-                                <TextBlock
-                                    Text="Your self-hosted, zero-knowledge, post-quantum encrypted cloud vault."
-                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                    TextWrapping="Wrap" />
-                            </StackPanel>
+                        <Button
+                            x:Name="AuthSwitchModeButton"
+                            HorizontalAlignment="Center"
+                            Content="New here? Create your account"
+                            Click="OnToggleAuthModeClick" />
 
+                        <Expander
+                            x:Name="ServerExpander"
+                            Header="Server Address"
+                            HorizontalAlignment="Stretch"
+                            HorizontalContentAlignment="Stretch"
+                            IsExpanded="False">
                             <StackPanel Spacing="10">
-                                <Border
-                                    Padding="14"
-                                    CornerRadius="8"
-                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                                    BorderThickness="1">
-                                    <StackPanel Spacing="4">
-                                        <TextBlock Text="Post-Quantum Hybrid Encryption by Default" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                        <TextBlock
-                                            Text="Every file is encrypted locally in Rust using ML-KEM-1024 + X25519 + SHA3-256 + AES-256-GCM before a single byte leaves your PC."
-                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                            TextWrapping="Wrap" />
-                                    </StackPanel>
-                                </Border>
-
-                                <Border
-                                    Padding="14"
-                                    CornerRadius="8"
-                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                                    BorderThickness="1">
-                                    <StackPanel Spacing="4">
-                                        <TextBlock Text="Authenticated Anti-Forgery Metadata (AU01)" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                        <TextBlock
-                                            Text="Filenames, sizes, and folder bindings are cryptographically authenticated with your master key so the server can never read or forge files."
-                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                            TextWrapping="Wrap" />
-                                    </StackPanel>
-                                </Border>
-
-                                <Border
-                                    Padding="14"
-                                    CornerRadius="8"
-                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                                    BorderThickness="1">
-                                    <StackPanel Spacing="4">
-                                        <TextBlock Text="Resumable 1 MiB Chunks &amp; BLAKE3 Verification" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                        <TextBlock
-                                            Text="Large files stream in bounded memory with automatic resume and full BLAKE3 integrity verification on every download."
-                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                            TextWrapping="Wrap" />
-                                    </StackPanel>
-                                </Border>
+                                <TextBox
+                                    x:Name="AuthServerUrlBox"
+                                    Header="Self-Hosted Server URL"
+                                    PlaceholderText="http://192.168.0.131:18080"
+                                    Text="http://127.0.0.1:8080" />
+                                <Button
+                                    x:Name="AuthCheckServerButton"
+                                    Content="Check Server"
+                                    Click="OnCheckServerClick" />
                             </StackPanel>
-
-                            <Grid ColumnSpacing="10" Margin="0,6,0,0">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-
-                                <Button
-                                    Grid.Column="1"
-                                    Content="Skip for Now"
-                                    Click="OnOnboardingSkipClick" />
-                                <Button
-                                    Grid.Column="2"
-                                    Content="Get Started"
-                                    Style="{StaticResource AccentButtonStyle}"
-                                    Click="OnOnboardingStep1NextClick" />
-                            </Grid>
-                        </StackPanel>
-
-                        <!-- STEP 2: Server Connection -->
-                        <StackPanel x:Name="OnboardingStep2" Spacing="16" Visibility="Collapsed">
-                            <StackPanel Spacing="4">
-                                <TextBlock Text="Connect to Your OpsDesk Server" Style="{StaticResource SubtitleTextBlockStyle}" />
-                                <TextBlock
-                                    Text="Enter your self-hosted drive-server address and its API Bearer token."
-                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                    TextWrapping="Wrap" />
-                            </StackPanel>
-
-                            <TextBox
-                                x:Name="OnboardingServerUrlBox"
-                                Header="Server URL"
-                                PlaceholderText="https://drive.example.com or http://127.0.0.1:8080"
-                                Text="http://127.0.0.1:8080" />
-
-                            <PasswordBox
-                                x:Name="OnboardingApiTokenBox"
-                                Header="API Token (Required)"
-                                PlaceholderText="Paste API_TOKEN from your server .env" />
-
-                            <StackPanel Orientation="Horizontal" Spacing="10">
-                                <Button
-                                    x:Name="OnboardingTestConnButton"
-                                    Content="Test Connection"
-                                    Click="OnOnboardingTestConnectionClick" />
-                                <TextBlock
-                                    Text="Checks GET /healthz on your server."
-                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                    VerticalAlignment="Center"
-                                    FontSize="12" />
-                            </StackPanel>
-
-                            <Grid ColumnSpacing="10" Margin="0,6,0,0">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-
-                                <Button
-                                    Grid.Column="0"
-                                    Content="Back"
-                                    Click="OnOnboardingStep2BackClick" />
-                                <Button
-                                    Grid.Column="2"
-                                    Content="Continue"
-                                    Style="{StaticResource AccentButtonStyle}"
-                                    Click="OnOnboardingStep2NextClick" />
-                            </Grid>
-                        </StackPanel>
-
-                        <!-- STEP 3: Create or Unlock Vault -->
-                        <StackPanel x:Name="OnboardingStep3" Spacing="16" Visibility="Collapsed">
-                            <StackPanel Spacing="4">
-                                <TextBlock Text="Set Up or Unlock Your Vault" Style="{StaticResource SubtitleTextBlockStyle}" />
-                                <TextBlock
-                                    Text="Your vault password derives your Key Encryption Key locally via Argon2id and is never sent to the server."
-                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                    TextWrapping="Wrap" />
-                            </StackPanel>
-
-                            <StackPanel Orientation="Horizontal" Spacing="20">
-                                <RadioButton
-                                    x:Name="OnboardingModeUnlockRadio"
-                                    GroupName="VaultSetupMode"
-                                    Content="Unlock existing vault"
-                                    IsChecked="True"
-                                    Checked="OnOnboardingModeChanged" />
-                                <RadioButton
-                                    x:Name="OnboardingModeCreateRadio"
-                                    GroupName="VaultSetupMode"
-                                    Content="Create new vault (first-time setup)"
-                                    Checked="OnOnboardingModeChanged" />
-                            </StackPanel>
-
-                            <PasswordBox
-                                x:Name="OnboardingPasswordBox"
-                                Header="Vault Password"
-                                PlaceholderText="Enter a strong Argon2id passphrase" />
-
-                            <StackPanel x:Name="OnboardingConfirmPasswordPanel" Spacing="6" Visibility="Collapsed">
-                                <PasswordBox
-                                    x:Name="OnboardingConfirmPasswordBox"
-                                    Header="Confirm Vault Password"
-                                    PlaceholderText="Re-enter your vault passphrase" />
-                                <TextBlock
-                                    Text="Important: because OpsDesk Drive is zero-knowledge, lost passwords cannot be recovered by the server."
-                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                    FontSize="12"
-                                    TextWrapping="Wrap" />
-                            </StackPanel>
-
-                            <Grid ColumnSpacing="10" Margin="0,6,0,0">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-
-                                <Button
-                                    Grid.Column="0"
-                                    Content="Back"
-                                    Click="OnOnboardingStep3BackClick" />
-                                <Button
-                                    x:Name="OnboardingFinishButton"
-                                    Grid.Column="2"
-                                    Content="Unlock &amp; Open Vault"
-                                    Style="{StaticResource AccentButtonStyle}"
-                                    Click="OnOnboardingFinishClick" />
-                            </Grid>
-                        </StackPanel>
+                        </Expander>
 
                         <InfoBar
-                            x:Name="OnboardingStatusBar"
+                            x:Name="AuthStatusBar"
                             IsOpen="False"
                             IsClosable="True"
                             Severity="Informational" />
@@ -287,11 +155,10 @@
         </ScrollViewer>
 
         <!-- ================================================================ -->
-        <!-- Main Encrypted Vault Browser                                     -->
+        <!-- Main Encrypted Drive Browser                                     -->
         <!-- ================================================================ -->
-        <Grid x:Name="VaultView" Padding="20" RowSpacing="14" Visibility="Visible">
+        <Grid x:Name="VaultView" Grid.Row="1" Padding="20" RowSpacing="14" Visibility="Collapsed">
             <Grid.RowDefinitions>
-                <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
@@ -299,28 +166,42 @@
             </Grid.RowDefinitions>
 
             <!-- Header -->
-            <Grid Grid.Row="0" ColumnSpacing="12">
+            <Grid Grid.Row="0" ColumnSpacing="10">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <StackPanel Spacing="2">
-                    <TextBlock Text="OpsDesk Drive" Style="{StaticResource TitleTextBlockStyle}" />
+                    <TextBlock x:Name="AppTitleText" Text="OpsDesk Drive" Style="{StaticResource TitleTextBlockStyle}" />
                     <TextBlock
-                        x:Name="CipherSuiteText"
+                        x:Name="AccountSubtitleText"
                         Text="Post-Quantum Zero-Knowledge Vault (ML-KEM-1024 + X25519 + AES-256-GCM)"
                         Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                         FontSize="12" />
                 </StackPanel>
                 <Button
+                    x:Name="RefreshButton"
                     Grid.Column="1"
-                    Content="Setup Wizard"
+                    Content="Refresh"
                     VerticalAlignment="Center"
-                    Click="OnOpenOnboardingClick" />
+                    Click="OnRefreshClick" />
+                <Button
+                    Grid.Column="2"
+                    Content="Updates"
+                    VerticalAlignment="Center"
+                    Click="OnOpenUpdateSettingsClick" />
+                <Button
+                    x:Name="SignOutButton"
+                    Grid.Column="3"
+                    Content="Sign Out"
+                    VerticalAlignment="Center"
+                    Click="OnSignOutClick" />
                 <ProgressRing
                     x:Name="BusyRing"
-                    Grid.Column="2"
+                    Grid.Column="4"
                     Width="26"
                     Height="26"
                     IsActive="False"
@@ -328,61 +209,8 @@
                     VerticalAlignment="Center" />
             </Grid>
 
-            <!-- Connection & Vault Unlock Bar -->
-            <Border
-                Grid.Row="1"
-                Padding="14"
-                CornerRadius="8"
-                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                BorderThickness="1">
-                <Grid ColumnSpacing="10" RowSpacing="10">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="2*" />
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-
-                    <TextBox
-                        x:Name="ServerUrlBox"
-                        Grid.Column="0"
-                        Header="Server URL"
-                        PlaceholderText="http://127.0.0.1:8080"
-                        Text="http://127.0.0.1:8080" />
-
-                    <PasswordBox
-                        x:Name="ApiTokenBox"
-                        Grid.Column="1"
-                        Header="API Token"
-                        PlaceholderText="Bearer token" />
-
-                    <PasswordBox
-                        x:Name="PasswordBox"
-                        Grid.Column="2"
-                        Header="Vault Password"
-                        PlaceholderText="Argon2id passphrase" />
-
-                    <Button
-                        x:Name="ConnectButton"
-                        Grid.Column="3"
-                        Content="Unlock &amp; Refresh"
-                        Style="{StaticResource AccentButtonStyle}"
-                        VerticalAlignment="Bottom"
-                        Click="OnConnectAndRefreshClick" />
-
-                    <Button
-                        x:Name="InitKeyButton"
-                        Grid.Column="4"
-                        Content="Init Keystore"
-                        VerticalAlignment="Bottom"
-                        Click="OnInitKeystoreClick" />
-                </Grid>
-            </Border>
-
             <!-- Actions Toolbar -->
-            <Grid Grid.Row="2" ColumnSpacing="10">
+            <Grid Grid.Row="1" ColumnSpacing="10">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
@@ -433,7 +261,7 @@
 
             <!-- Encrypted File Browser -->
             <Border
-                Grid.Row="3"
+                Grid.Row="2"
                 CornerRadius="8"
                 Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                 BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
@@ -496,7 +324,7 @@
                     <TextBlock
                         x:Name="EmptyStateText"
                         Grid.Row="1"
-                        Text="Enter your server URL, API token, and vault password, then click Unlock &amp; Refresh."
+                        Text="Your vault is empty. Click Upload File... to encrypt and upload your first file."
                         Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                         HorizontalAlignment="Center"
                         VerticalAlignment="Center" />
@@ -506,7 +334,7 @@
             <!-- Status Bar -->
             <InfoBar
                 x:Name="StatusBar"
-                Grid.Row="4"
+                Grid.Row="3"
                 IsOpen="True"
                 IsClosable="False"
                 Severity="Informational"

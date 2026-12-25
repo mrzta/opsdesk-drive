@@ -1,16 +1,32 @@
+using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.Json;
 
 namespace OpsDeskDrive.Services;
 
+public sealed class SavedSessionCredentials
+{
+    public string SessionToken { get; set; } = string.Empty;
+    public string Email { get; set; } = string.Empty;
+    public string KekBase64 { get; set; } = string.Empty;
+}
+
 public sealed class AppSettings
 {
     public string ServerUrl { get; set; } = "http://127.0.0.1:8080";
-    public bool OnboardingCompleted { get; set; }
+    public string Email { get; set; } = string.Empty;
+    public bool KeepSignedIn { get; set; } = true;
+    public string? EncryptedSessionBase64 { get; set; }
+    public bool AutoCheckUpdates { get; set; } = true;
+    public bool AutoDownloadUpdates { get; set; } = true;
+    public string GitHubRepo { get; set; } = "mrzta/opsdesk-drive";
+    public string? EncryptedGitHubTokenBase64 { get; set; }
 }
 
 /// <summary>
-/// Persists non-secret client preferences (Server URL and onboarding state) under
-/// %LocalAppData%\OpsDeskDrive\settings.json. Never stores vault passwords on disk.
+/// Persists client preferences under %LocalAppData%\OpsDeskDrive\settings.json.
+/// Saved sign-in sessions and optional GitHub update tokens are encrypted per-Windows-user
+/// with Windows DPAPI (CryptProtectData, CurrentUser scope) and never written in plaintext.
 /// </summary>
 public static class AppSettingsService
 {
@@ -47,6 +63,11 @@ public static class AppSettingsService
                 parsed.ServerUrl = "http://127.0.0.1:8080";
             }
 
+            if (string.IsNullOrWhiteSpace(parsed.GitHubRepo))
+            {
+                parsed.GitHubRepo = "mrzta/opsdesk-drive";
+            }
+
             return parsed;
         }
         catch
@@ -68,4 +89,202 @@ public static class AppSettingsService
             // Non-fatal: app can still run if local settings directory is read-only.
         }
     }
+
+    public static SavedSessionCredentials? GetSavedSession(AppSettings settings)
+    {
+        if (string.IsNullOrWhiteSpace(settings.EncryptedSessionBase64))
+        {
+            return null;
+        }
+
+        var json = DpapiSecretStore.UnprotectString(settings.EncryptedSessionBase64);
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return null;
+        }
+
+        try
+        {
+            var creds = JsonSerializer.Deserialize<SavedSessionCredentials>(json);
+            if (creds is null ||
+                string.IsNullOrWhiteSpace(creds.SessionToken) ||
+                string.IsNullOrWhiteSpace(creds.Email) ||
+                string.IsNullOrWhiteSpace(creds.KekBase64))
+            {
+                return null;
+            }
+            return creds;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    public static void SetSavedSession(AppSettings settings, SavedSessionCredentials? creds)
+    {
+        if (creds is null)
+        {
+            settings.EncryptedSessionBase64 = null;
+            return;
+        }
+
+        var json = JsonSerializer.Serialize(creds);
+        settings.EncryptedSessionBase64 = DpapiSecretStore.ProtectString(json);
+    }
+
+    public static string? GetGitHubToken(AppSettings settings)
+    {
+        if (string.IsNullOrWhiteSpace(settings.EncryptedGitHubTokenBase64))
+        {
+            return null;
+        }
+
+        return DpapiSecretStore.UnprotectString(settings.EncryptedGitHubTokenBase64);
+    }
+
+    public static void SetGitHubToken(AppSettings settings, string? token)
+    {
+        if (string.IsNullOrWhiteSpace(token))
+        {
+            settings.EncryptedGitHubTokenBase64 = null;
+            return;
+        }
+
+        settings.EncryptedGitHubTokenBase64 = DpapiSecretStore.ProtectString(token.Trim());
+    }
+}
+
+/// <summary>
+/// Minimal Win32 DPAPI wrapper (CurrentUser scope) so saved sessions and optional GitHub
+/// release tokens are protected by the user's Windows account and never written in plaintext.
+/// </summary>
+public static class DpapiSecretStore
+{
+    private const uint CryptProtectUiForbidden = 0x01;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct DataBlob
+    {
+        public int cbData;
+        public IntPtr pbData;
+    }
+
+    public static string? ProtectString(string plaintext)
+    {
+        var inputBytes = Encoding.UTF8.GetBytes(plaintext);
+        var inHandle = GCHandle.Alloc(inputBytes, GCHandleType.Pinned);
+        var outBlob = default(DataBlob);
+        try
+        {
+            var inBlob = new DataBlob
+            {
+                cbData = inputBytes.Length,
+                pbData = inHandle.AddrOfPinnedObject(),
+            };
+
+            if (!CryptProtectData(
+                    ref inBlob,
+                    "OpsDeskDrive",
+                    IntPtr.Zero,
+                    IntPtr.Zero,
+                    IntPtr.Zero,
+                    CryptProtectUiForbidden,
+                    out outBlob))
+            {
+                return null;
+            }
+
+            var protectedBytes = new byte[outBlob.cbData];
+            Marshal.Copy(outBlob.pbData, protectedBytes, 0, outBlob.cbData);
+            return Convert.ToBase64String(protectedBytes);
+        }
+        finally
+        {
+            Array.Clear(inputBytes, 0, inputBytes.Length);
+            inHandle.Free();
+            if (outBlob.pbData != IntPtr.Zero)
+            {
+                LocalFree(outBlob.pbData);
+            }
+        }
+    }
+
+    public static string? UnprotectString(string base64Ciphertext)
+    {
+        byte[] cipherBytes;
+        try
+        {
+            cipherBytes = Convert.FromBase64String(base64Ciphertext);
+        }
+        catch
+        {
+            return null;
+        }
+
+        var inHandle = GCHandle.Alloc(cipherBytes, GCHandleType.Pinned);
+        var outBlob = default(DataBlob);
+        try
+        {
+            var inBlob = new DataBlob
+            {
+                cbData = cipherBytes.Length,
+                pbData = inHandle.AddrOfPinnedObject(),
+            };
+
+            if (!CryptUnprotectData(
+                    ref inBlob,
+                    IntPtr.Zero,
+                    IntPtr.Zero,
+                    IntPtr.Zero,
+                    IntPtr.Zero,
+                    CryptProtectUiForbidden,
+                    out outBlob))
+            {
+                return null;
+            }
+
+            var plainBytes = new byte[outBlob.cbData];
+            try
+            {
+                Marshal.Copy(outBlob.pbData, plainBytes, 0, outBlob.cbData);
+                return Encoding.UTF8.GetString(plainBytes);
+            }
+            finally
+            {
+                Array.Clear(plainBytes, 0, plainBytes.Length);
+            }
+        }
+        finally
+        {
+            inHandle.Free();
+            if (outBlob.pbData != IntPtr.Zero)
+            {
+                LocalFree(outBlob.pbData);
+            }
+        }
+    }
+
+    [DllImport("crypt32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern bool CryptProtectData(
+        ref DataBlob pDataIn,
+        string? szDataDescr,
+        IntPtr pOptionalEntropy,
+        IntPtr pvReserved,
+        IntPtr pPromptStruct,
+        uint dwFlags,
+        out DataBlob pDataOut);
+
+    [DllImport("crypt32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern bool CryptUnprotectData(
+        ref DataBlob pDataIn,
+        IntPtr ppszDataDescr,
+        IntPtr pOptionalEntropy,
+        IntPtr pvReserved,
+        IntPtr pPromptStruct,
+        uint dwFlags,
+        out DataBlob pDataOut);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr LocalFree(IntPtr hMem);
 }

@@ -2,10 +2,11 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
+use zeroize::Zeroizing;
 
 use crate::{
     chunker::{blake3_hex, EncryptedStream},
-    crypto::{decrypt_bytes, encrypt_bytes, KEY_LEN},
+    crypto::{decrypt_bytes_with_aad, encrypt_bytes_with_aad, manifest_aad, SecretKey},
     error::CoreError,
 };
 
@@ -64,30 +65,36 @@ pub fn build_manifest(
     (manifest, blobs)
 }
 
-/// Serialize `manifest` to JSON and encrypt it with `file_key` using AES-256-GCM.
+/// Validate, serialize, and encrypt `manifest` with `file_key` using versioned AES-256-GCM bound
+/// to AAD `(node_id || version)`.
 pub fn encrypt_manifest(
-    file_key: &[u8; KEY_LEN],
+    file_key: &SecretKey,
+    node_id: Uuid,
+    version: u64,
     manifest: &FileManifest,
 ) -> Result<Vec<u8>, CoreError> {
     validate_manifest(manifest)?;
-    let json = serde_json::to_vec(manifest)?;
-    encrypt_bytes(file_key, &json)
+    let json = Zeroizing::new(serde_json::to_vec(manifest)?);
+    let aad = manifest_aad(node_id, version);
+    encrypt_bytes_with_aad(file_key, &json, &aad)
 }
 
-/// Decrypt an encrypted manifest blob with `file_key` and deserialize [`FileManifest`].
+/// Decrypt an encrypted manifest blob with `file_key`, verifying AAD `(node_id || version)` and
+/// manifest structural invariants.
 pub fn decrypt_manifest(
-    file_key: &[u8; KEY_LEN],
+    file_key: &SecretKey,
+    node_id: Uuid,
+    version: u64,
     encrypted: &[u8],
 ) -> Result<FileManifest, CoreError> {
-    let json = decrypt_bytes(file_key, encrypted)?;
+    let aad = manifest_aad(node_id, version);
+    let json = Zeroizing::new(decrypt_bytes_with_aad(file_key, encrypted, &aad)?);
     let manifest: FileManifest = serde_json::from_slice(&json)?;
     validate_manifest(&manifest)?;
     Ok(manifest)
 }
 
 /// Return references to manifest chunk entries whose `blob_id` is not present in `existing_blobs`.
-///
-/// Used by resumable upload flows to determine which chunks still need to be uploaded.
 pub fn missing_chunks<'a>(
     manifest: &'a FileManifest,
     existing_blobs: &HashSet<Uuid>,

@@ -1,13 +1,18 @@
+use std::fmt;
+
 use ml_kem::{
     Ciphertext, Decapsulate, DecapsulationKey, Encapsulate, EncapsulationKey, KeyExport,
     MlKem1024, Seed, TryKeyInit,
 };
 use sha3::{Digest, Sha3_256};
 use x25519_dalek::{EphemeralSecret, PublicKey as X25519PublicKey, StaticSecret};
-use zeroize::Zeroize;
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use crate::{
-    crypto::{decrypt_bytes, encrypt_bytes, fill_os_random, KEY_LEN, NONCE_LEN, TAG_LEN},
+    crypto::{
+        decrypt_bytes_with_aad, encrypt_bytes_with_aad, fill_os_random, SecretKey, KEY_LEN,
+        MIN_BLOB_LEN,
+    },
     error::CoreError,
 };
 
@@ -42,6 +47,7 @@ pub const PQ_SECRET_KEY_LEN: usize = ML_KEM_1024_SEED_LEN + X25519_KEY_LEN;
 pub const PQ_CIPHERTEXT_LEN: usize = ML_KEM_1024_CT_LEN + X25519_KEY_LEN;
 
 const COMBINER_DOMAIN_SEP: &[u8] = b"opsdesk-drive-pq-v1-mlkem1024-x25519";
+const PQ_SECRET_WRAP_AAD: &[u8] = b"opsdesk-pq-secret-key-v1";
 
 /// Hybrid post-quantum public key (`ML-KEM-1024` encapsulation key + `X25519` public key).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -82,24 +88,23 @@ impl PqPublicKey {
 
 /// Hybrid post-quantum secret key (`ML-KEM-1024` 64-byte FIPS 203 seed + `X25519` static secret).
 ///
-/// Automatically zeroized on drop.
-#[derive(Clone)]
+/// Automatically zeroized on drop and redacted in `Debug` output.
+#[derive(Clone, Zeroize, ZeroizeOnDrop)]
 pub struct PqSecretKey {
     ml_kem_seed: [u8; ML_KEM_1024_SEED_LEN],
     x25519_sk: [u8; X25519_KEY_LEN],
 }
 
-impl Drop for PqSecretKey {
-    fn drop(&mut self) {
-        self.ml_kem_seed.zeroize();
-        self.x25519_sk.zeroize();
+impl fmt::Debug for PqSecretKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("PqSecretKey([REDACTED])")
     }
 }
 
 impl PqSecretKey {
-    /// Serialize to compact 96-byte representation: `[ML-KEM-1024 seed (64 B)][X25519 sk (32 B)]`.
-    pub fn to_bytes(&self) -> [u8; PQ_SECRET_KEY_LEN] {
-        let mut out = [0u8; PQ_SECRET_KEY_LEN];
+    /// Serialize to compact 96-byte representation wrapped in [`Zeroizing`].
+    pub fn to_bytes(&self) -> Zeroizing<[u8; PQ_SECRET_KEY_LEN]> {
+        let mut out = Zeroizing::new([0u8; PQ_SECRET_KEY_LEN]);
         out[..ML_KEM_1024_SEED_LEN].copy_from_slice(&self.ml_kem_seed);
         out[ML_KEM_1024_SEED_LEN..].copy_from_slice(&self.x25519_sk);
         out
@@ -141,50 +146,52 @@ pub struct PqKeyPair {
     pub secret: PqSecretKey,
 }
 
+impl fmt::Debug for PqKeyPair {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PqKeyPair")
+            .field("public", &self.public)
+            .field("secret", &"[REDACTED]")
+            .finish()
+    }
+}
+
 /// Generate a fresh hybrid post-quantum keypair (`ML-KEM-1024` + `X25519`) from OS entropy.
 pub fn generate_pq_keypair() -> PqKeyPair {
-    let mut ml_kem_seed = [0u8; ML_KEM_1024_SEED_LEN];
-    fill_os_random(&mut ml_kem_seed);
+    let mut ml_kem_seed = Zeroizing::new([0u8; ML_KEM_1024_SEED_LEN]);
+    fill_os_random(ml_kem_seed.as_mut());
 
     let x25519_secret = StaticSecret::random();
     let x25519_sk = x25519_secret.to_bytes();
 
     let secret = PqSecretKey {
-        ml_kem_seed,
+        ml_kem_seed: *ml_kem_seed,
         x25519_sk,
     };
-    ml_kem_seed.zeroize();
 
     let public = secret.public_key();
     PqKeyPair { public, secret }
 }
 
-/// Encrypt a [`PqSecretKey`] with an Argon2id-derived `kek` using AES-256-GCM.
+/// Encrypt a [`PqSecretKey`] with an Argon2id-derived `kek` using versioned AES-256-GCM + AAD.
 pub fn encrypt_pq_secret_key(
     secret: &PqSecretKey,
-    kek: &[u8; KEY_LEN],
+    kek: &SecretKey,
 ) -> Result<Vec<u8>, CoreError> {
-    let mut raw = secret.to_bytes();
-    let res = encrypt_bytes(kek, &raw);
-    raw.zeroize();
-    res
+    let raw = secret.to_bytes();
+    encrypt_bytes_with_aad(kek, raw.as_ref(), PQ_SECRET_WRAP_AAD)
 }
 
 /// Decrypt an encrypted [`PqSecretKey`] using an Argon2id-derived `kek`.
 pub fn decrypt_pq_secret_key(
     encrypted: &[u8],
-    kek: &[u8; KEY_LEN],
+    kek: &SecretKey,
 ) -> Result<PqSecretKey, CoreError> {
-    let mut raw = decrypt_bytes(kek, encrypted)?;
-    let res = PqSecretKey::from_bytes(&raw);
-    raw.zeroize();
-    res
+    let raw = Zeroizing::new(decrypt_bytes_with_aad(kek, encrypted, PQ_SECRET_WRAP_AAD)?);
+    PqSecretKey::from_bytes(&raw)
 }
 
 /// Hybrid post-quantum key encapsulation (`ML-KEM-1024` + `X25519` + `SHA3-256`).
-pub fn pq_encapsulate(
-    recipient_pk: &PqPublicKey,
-) -> Result<(Vec<u8>, [u8; KEY_LEN]), CoreError> {
+pub fn pq_encapsulate(recipient_pk: &PqPublicKey) -> Result<(Vec<u8>, SecretKey), CoreError> {
     let ek = EncapsulationKey::<MlKem1024>::new_from_slice(&recipient_pk.ml_kem_ek)
         .map_err(|_| CoreError::InvalidPqPublicKey)?;
     let (ml_kem_ct, ml_kem_ss) = ek.encapsulate();
@@ -216,7 +223,7 @@ pub fn pq_encapsulate(
 pub fn pq_decapsulate(
     recipient_sk: &PqSecretKey,
     pq_ct: &[u8],
-) -> Result<[u8; KEY_LEN], CoreError> {
+) -> Result<SecretKey, CoreError> {
     if pq_ct.len() != PQ_CIPHERTEXT_LEN {
         return Err(CoreError::InvalidPqCiphertext);
     }
@@ -249,26 +256,35 @@ pub fn pq_decapsulate(
     ))
 }
 
-/// Seal `plaintext` to `recipient_pk` using hybrid post-quantum encryption by default.
+/// Seal `plaintext` to `recipient_pk` with Associated Authenticated Data (`aad`) using hybrid
+/// post-quantum encryption by default.
 ///
 /// Wire format:
-/// `[b"PQ01" (4 B)][ML-KEM-1024 ct (1568 B)][X25519 eph_pk (32 B)][nonce (12 B)][ciphertext + 16 B tag]`
-pub fn pq_seal(plaintext: &[u8], recipient_pk: &PqPublicKey) -> Result<Vec<u8>, CoreError> {
-    let (pq_ct, mut shared_key) = pq_encapsulate(recipient_pk)?;
-    let aead_payload = encrypt_bytes(&shared_key, plaintext);
-    shared_key.zeroize();
-    let aead_payload = aead_payload?;
+/// `[b"PQ01" (4 B)][ML-KEM-1024 ct (1568 B)][X25519 eph_pk (32 B)][versioned AES-256-GCM blob]`
+pub fn pq_seal_with_aad(
+    plaintext: &[u8],
+    recipient_pk: &PqPublicKey,
+    aad: &[u8],
+) -> Result<Vec<u8>, CoreError> {
+    let (pq_ct, shared_key) = pq_encapsulate(recipient_pk)?;
+    let bound_aad = build_pq_aad(&pq_ct, aad);
+    let aead_payload = encrypt_bytes_with_aad(&shared_key, plaintext, &bound_aad)?;
 
-    let mut envelope = Vec::with_capacity(PQ_ENVELOPE_MAGIC.len() + pq_ct.len() + aead_payload.len());
+    let mut envelope =
+        Vec::with_capacity(PQ_ENVELOPE_MAGIC.len() + pq_ct.len() + aead_payload.len());
     envelope.extend_from_slice(PQ_ENVELOPE_MAGIC);
     envelope.extend_from_slice(&pq_ct);
     envelope.extend_from_slice(&aead_payload);
     Ok(envelope)
 }
 
-/// Open a hybrid post-quantum envelope sealed by [`pq_seal`].
-pub fn pq_open(envelope: &[u8], recipient_sk: &PqSecretKey) -> Result<Vec<u8>, CoreError> {
-    let min_len = PQ_ENVELOPE_MAGIC.len() + PQ_CIPHERTEXT_LEN + NONCE_LEN + TAG_LEN;
+/// Open a hybrid post-quantum envelope sealed by [`pq_seal_with_aad`] and verify `aad`.
+pub fn pq_open_with_aad(
+    envelope: &[u8],
+    recipient_sk: &PqSecretKey,
+    aad: &[u8],
+) -> Result<Vec<u8>, CoreError> {
+    let min_len = PQ_ENVELOPE_MAGIC.len() + PQ_CIPHERTEXT_LEN + MIN_BLOB_LEN;
     if envelope.len() < min_len {
         return Err(CoreError::InvalidPqEnvelope);
     }
@@ -279,10 +295,27 @@ pub fn pq_open(envelope: &[u8], recipient_sk: &PqSecretKey) -> Result<Vec<u8>, C
     }
 
     let (pq_ct, aead_payload) = rest.split_at(PQ_CIPHERTEXT_LEN);
-    let mut shared_key = pq_decapsulate(recipient_sk, pq_ct)?;
-    let plaintext = decrypt_bytes(&shared_key, aead_payload);
-    shared_key.zeroize();
-    plaintext
+    let shared_key = pq_decapsulate(recipient_sk, pq_ct)?;
+    let bound_aad = build_pq_aad(pq_ct, aad);
+    decrypt_bytes_with_aad(&shared_key, aead_payload, &bound_aad)
+}
+
+/// Seal `plaintext` to `recipient_pk` with empty AAD.
+pub fn pq_seal(plaintext: &[u8], recipient_pk: &PqPublicKey) -> Result<Vec<u8>, CoreError> {
+    pq_seal_with_aad(plaintext, recipient_pk, &[])
+}
+
+/// Open a hybrid post-quantum envelope sealed with empty AAD.
+pub fn pq_open(envelope: &[u8], recipient_sk: &PqSecretKey) -> Result<Vec<u8>, CoreError> {
+    pq_open_with_aad(envelope, recipient_sk, &[])
+}
+
+fn build_pq_aad(pq_ct: &[u8], caller_aad: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(PQ_ENVELOPE_MAGIC.len() + pq_ct.len() + caller_aad.len());
+    out.extend_from_slice(PQ_ENVELOPE_MAGIC);
+    out.extend_from_slice(pq_ct);
+    out.extend_from_slice(caller_aad);
+    out
 }
 
 /// X-Wing-style IND-CCA2 hybrid KEM combiner using SHA3-256.
@@ -292,7 +325,7 @@ fn combine_shared_secrets(
     ml_kem_ct: &[u8],
     x25519_eph_pk: &[u8; X25519_KEY_LEN],
     x25519_recip_pk: &[u8; X25519_KEY_LEN],
-) -> [u8; KEY_LEN] {
+) -> SecretKey {
     let mut hasher = Sha3_256::new();
     hasher.update(COMBINER_DOMAIN_SEP);
     hasher.update(ml_kem_ss);
@@ -302,7 +335,7 @@ fn combine_shared_secrets(
     hasher.update(x25519_recip_pk);
     let digest = hasher.finalize();
 
-    let mut out = [0u8; KEY_LEN];
+    let mut out = Zeroizing::new([0u8; KEY_LEN]);
     out.copy_from_slice(digest.as_slice());
-    out
+    SecretKey::from_bytes(*out)
 }

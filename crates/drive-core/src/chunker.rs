@@ -1,7 +1,10 @@
 use std::io::{self, Read, Write};
 
+use uuid::Uuid;
+use zeroize::Zeroizing;
+
 use crate::{
-    crypto::{decrypt_bytes, encrypt_bytes, KEY_LEN},
+    crypto::{chunk_aad, decrypt_bytes_with_aad, encrypt_bytes_with_aad, SecretKey},
     error::CoreError,
 };
 
@@ -33,15 +36,14 @@ pub struct EncryptedStream {
     pub size_bytes: u64,
 }
 
-/// Read up to [`CHUNK_SIZE`] bytes from `reader`, retrying short reads until either
-/// a full 1 MiB chunk is accumulated or EOF is reached.
+/// Fill `buf` up to `buf.len()` bytes from `reader`, retrying on `Interrupted` and short reads
+/// until either the buffer is completely filled or EOF is reached.
 ///
-/// Returns `Ok(None)` when at EOF with zero bytes read.
-pub fn read_next_chunk<R: Read>(reader: &mut R) -> io::Result<Option<Vec<u8>>> {
-    let mut buf = vec![0u8; CHUNK_SIZE];
+/// Returns the number of bytes read (`0` indicates EOF).
+pub fn read_chunk_into<R: Read>(reader: &mut R, buf: &mut [u8]) -> io::Result<usize> {
     let mut filled = 0;
 
-    while filled < CHUNK_SIZE {
+    while filled < buf.len() {
         match reader.read(&mut buf[filled..]) {
             Ok(0) => break,
             Ok(n) => filled += n,
@@ -50,22 +52,33 @@ pub fn read_next_chunk<R: Read>(reader: &mut R) -> io::Result<Option<Vec<u8>>> {
         }
     }
 
-    if filled == 0 {
-        return Ok(None);
-    }
-
-    buf.truncate(filled);
-    Ok(Some(buf))
+    Ok(filled)
 }
 
-/// Encrypt a single plaintext chunk using `file_key` and a fresh random 12-byte nonce.
-pub fn encrypt_chunk(file_key: &[u8; KEY_LEN], plaintext: &[u8]) -> Result<Vec<u8>, CoreError> {
-    encrypt_bytes(file_key, plaintext)
+/// Encrypt a single plaintext chunk using `file_key` with AAD bound to
+/// `(node_id || chunk_index || file_version)`.
+pub fn encrypt_chunk(
+    file_key: &SecretKey,
+    node_id: Uuid,
+    chunk_index: u32,
+    file_version: u64,
+    plaintext: &[u8],
+) -> Result<Vec<u8>, CoreError> {
+    let aad = chunk_aad(node_id, chunk_index, file_version);
+    encrypt_bytes_with_aad(file_key, plaintext, &aad)
 }
 
-/// Decrypt a single chunk encrypted by [`encrypt_chunk`].
-pub fn decrypt_chunk(file_key: &[u8; KEY_LEN], encrypted: &[u8]) -> Result<Vec<u8>, CoreError> {
-    decrypt_bytes(file_key, encrypted)
+/// Decrypt a single chunk encrypted by [`encrypt_chunk`], verifying AAD binding to
+/// `(node_id || chunk_index || file_version)`.
+pub fn decrypt_chunk(
+    file_key: &SecretKey,
+    node_id: Uuid,
+    chunk_index: u32,
+    file_version: u64,
+    encrypted: &[u8],
+) -> Result<Vec<u8>, CoreError> {
+    let aad = chunk_aad(node_id, chunk_index, file_version);
+    decrypt_bytes_with_aad(file_key, encrypted, &aad)
 }
 
 /// Compute the lowercase hex BLAKE3 digest of an in-memory byte slice.
@@ -73,41 +86,56 @@ pub fn blake3_hex(data: &[u8]) -> String {
     blake3::hash(data).to_hex().to_string()
 }
 
-/// Streaming chunk encryptor operating on any [`Read`] source without buffering the entire input.
+/// Bounded-memory streaming chunk encryptor operating on any [`Read`] source.
 ///
-/// Splits input into fixed 1 MiB chunks, encrypts each with `file_key` + fresh 12-byte nonce,
-/// and incrementally hashes the plaintext with BLAKE3.
+/// Allocates a single reusable `1 MiB` [`Zeroizing`] plaintext buffer so arbitrarily large streams
+/// are encrypted in constant O(1 MiB) memory and wiped on drop.
 pub struct ChunkEncryptor<R: Read> {
     reader: R,
-    file_key: [u8; KEY_LEN],
+    file_key: SecretKey,
+    node_id: Uuid,
+    file_version: u64,
+    buf: Zeroizing<Vec<u8>>,
     hasher: blake3::Hasher,
     next_index: u32,
     size_bytes: u64,
 }
 
 impl<R: Read> ChunkEncryptor<R> {
-    pub fn new(reader: R, file_key: [u8; KEY_LEN]) -> Self {
+    pub fn new(reader: R, file_key: SecretKey, node_id: Uuid, file_version: u64) -> Self {
         Self {
             reader,
             file_key,
+            node_id,
+            file_version,
+            buf: Zeroizing::new(vec![0u8; CHUNK_SIZE]),
             hasher: blake3::Hasher::new(),
             next_index: 0,
             size_bytes: 0,
         }
     }
 
-    /// Read and encrypt the next 1 MiB chunk, updating the running plaintext BLAKE3 hash.
+    /// Read and encrypt the next 1 MiB chunk into the reusable buffer, updating the running
+    /// plaintext BLAKE3 hash.
     pub fn next_chunk(&mut self) -> Result<Option<EncryptedChunk>, CoreError> {
-        let Some(plaintext) = read_next_chunk(&mut self.reader)? else {
+        let filled = read_chunk_into(&mut self.reader, self.buf.as_mut_slice())?;
+        if filled == 0 {
             return Ok(None);
-        };
+        }
 
-        self.hasher.update(&plaintext);
-        let plaintext_len = plaintext.len();
-        self.size_bytes += plaintext_len as u64;
+        let plaintext = &self.buf[..filled];
+        self.hasher.update(plaintext);
+        self.size_bytes += filled as u64;
 
-        let ciphertext = encrypt_chunk(&self.file_key, &plaintext)?;
         let chunk_index = self.next_index;
+        let ciphertext = encrypt_chunk(
+            &self.file_key,
+            self.node_id,
+            chunk_index,
+            self.file_version,
+            plaintext,
+        )?;
+
         self.next_index = self
             .next_index
             .checked_add(1)
@@ -115,7 +143,7 @@ impl<R: Read> ChunkEncryptor<R> {
 
         Ok(Some(EncryptedChunk {
             chunk_index,
-            plaintext_len,
+            plaintext_len: filled,
             ciphertext,
         }))
     }
@@ -130,20 +158,40 @@ impl<R: Read> ChunkEncryptor<R> {
     }
 }
 
+/// Stream-encrypt a [`Read`] source using a single reusable 1 MiB buffer, invoking `on_chunk` for
+/// each encrypted chunk without buffering the full file in RAM.
+pub fn encrypt_stream_each<R, F>(
+    reader: R,
+    file_key: &SecretKey,
+    node_id: Uuid,
+    file_version: u64,
+    mut on_chunk: F,
+) -> Result<ChunkStreamSummary, CoreError>
+where
+    R: Read,
+    F: FnMut(EncryptedChunk) -> Result<(), CoreError>,
+{
+    let mut encryptor = ChunkEncryptor::new(reader, file_key.clone(), node_id, file_version);
+    while let Some(chunk) = encryptor.next_chunk()? {
+        on_chunk(chunk)?;
+    }
+    Ok(encryptor.finish())
+}
+
 /// Encrypt a [`Read`] stream into an ordered sequence of `(chunk_index, encrypted_bytes)` while
 /// computing the plaintext BLAKE3 hash and total byte count.
 pub fn encrypt_stream<R: Read>(
     reader: R,
-    file_key: &[u8; KEY_LEN],
+    file_key: &SecretKey,
+    node_id: Uuid,
+    file_version: u64,
 ) -> Result<EncryptedStream, CoreError> {
-    let mut encryptor = ChunkEncryptor::new(reader, *file_key);
     let mut chunks = Vec::new();
-
-    while let Some(chunk) = encryptor.next_chunk()? {
+    let summary = encrypt_stream_each(reader, file_key, node_id, file_version, |chunk| {
         chunks.push((chunk.chunk_index, chunk.ciphertext));
-    }
+        Ok(())
+    })?;
 
-    let summary = encryptor.finish();
     Ok(EncryptedStream {
         chunks,
         blake3_hash: summary.blake3_hash,
@@ -151,14 +199,16 @@ pub fn encrypt_stream<R: Read>(
     })
 }
 
-/// Decrypt an ordered iterator of encrypted chunks into `writer` while verifying that the
-/// reconstructed plaintext BLAKE3 digest matches `expected_blake3_hash`.
+/// Decrypt an ordered iterator of encrypted chunks into `writer` one chunk at a time, verifying
+/// per-chunk AAD `(node_id || chunk_index || file_version)` and full plaintext BLAKE3 integrity.
 ///
-/// Returns the total plaintext byte count written on success, or [`CoreError::IntegrityMismatch`]
-/// if the computed BLAKE3 digest does not match `expected_blake3_hash`.
+/// Each decrypted chunk buffer is zeroized immediately after writing so plaintext does not linger
+/// in memory.
 pub fn decrypt_stream<I, B, W>(
     chunks: I,
-    file_key: &[u8; KEY_LEN],
+    file_key: &SecretKey,
+    node_id: Uuid,
+    file_version: u64,
     expected_blake3_hash: &str,
     writer: &mut W,
 ) -> Result<u64, CoreError>
@@ -170,8 +220,15 @@ where
     let mut hasher = blake3::Hasher::new();
     let mut total_bytes: u64 = 0;
 
-    for chunk in chunks {
-        let plaintext = decrypt_chunk(file_key, chunk.as_ref())?;
+    for (idx, chunk) in chunks.into_iter().enumerate() {
+        let chunk_index = u32::try_from(idx).map_err(|_| CoreError::AuthenticationFailed)?;
+        let plaintext = Zeroizing::new(decrypt_chunk(
+            file_key,
+            node_id,
+            chunk_index,
+            file_version,
+            chunk.as_ref(),
+        )?);
         hasher.update(&plaintext);
         writer.write_all(&plaintext)?;
         total_bytes += plaintext.len() as u64;

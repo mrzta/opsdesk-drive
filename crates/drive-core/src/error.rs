@@ -2,7 +2,7 @@ use thiserror::Error;
 use uuid::Uuid;
 
 /// Typed errors produced by `drive-core` cryptographic, chunking, manifest, tree, keyring,
-/// storage, and I/O operations.
+/// storage, GC, and I/O operations.
 #[derive(Debug, Error)]
 pub enum CoreError {
     #[error("invalid salt length: expected at least {min} bytes, got {actual}")]
@@ -14,11 +14,17 @@ pub enum CoreError {
     #[error("encryption failed")]
     EncryptionFailed,
 
-    #[error("decryption failed (wrong key or tampered ciphertext)")]
-    DecryptionFailed,
+    #[error("authentication failed (wrong key, mismatched AAD, or tampered ciphertext)")]
+    AuthenticationFailed,
+
+    #[error("unsupported cipher envelope version: 0x{0:02x}")]
+    UnsupportedCipherVersion(u8),
 
     #[error("invalid blob format: expected at least {min} bytes, got {actual}")]
     InvalidBlobFormat { min: usize, actual: usize },
+
+    #[error("invalid metadata padding")]
+    InvalidPadding,
 
     #[error("invalid key length: expected {expected} bytes, got {actual}")]
     InvalidKeyLength { expected: usize, actual: usize },

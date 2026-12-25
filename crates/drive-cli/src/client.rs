@@ -1,0 +1,295 @@
+use reqwest::{
+    blocking::{Client, RequestBuilder, Response},
+    header, StatusCode,
+};
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+use uuid::Uuid;
+
+/// Encrypted key bundle stored under `/api/v1/keystore/{id}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeyStoreDto {
+    pub cipher_suite: String,
+    pub salt_b64: String,
+    pub wrapped_master_key_b64: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pq_public_key_b64: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wrapped_pq_secret_key_b64: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<i64>,
+}
+
+/// Ordered chunk reference associated with a file node.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChunkRefDto {
+    pub chunk_index: i32,
+    pub blob_id: Uuid,
+    pub size_bytes: i64,
+}
+
+/// Request payload for `POST /api/v1/nodes`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommitNodeRequest {
+    pub id: Uuid,
+    #[serde(default)]
+    pub parent_id: Option<Uuid>,
+    #[serde(default)]
+    pub is_dir: bool,
+    pub encrypted_meta_b64: String,
+    pub version: i64,
+    #[serde(default)]
+    pub chunks: Vec<ChunkRefDto>,
+}
+
+/// Response payload for `POST /api/v1/nodes` and `GET /api/v1/nodes/{node_id}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NodeResponse {
+    pub id: Uuid,
+    pub parent_id: Option<Uuid>,
+    pub is_dir: bool,
+    pub encrypted_meta_b64: String,
+    pub version: i64,
+    pub chunks: Vec<ChunkRefDto>,
+    pub updated_at: i64,
+    pub deleted_at: Option<i64>,
+}
+
+/// Single event entry returned by `GET /api/v1/sync/changes`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SyncEventDto {
+    pub seq_id: i64,
+    pub node_id: Uuid,
+    pub action: String,
+    pub created_at: i64,
+}
+
+/// Response payload for `GET /api/v1/sync/changes?since=<seq_id>&limit=<n>`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChangesResponse {
+    pub events: Vec<SyncEventDto>,
+    pub latest_seq: i64,
+}
+
+/// Response payload for `PUT /api/v1/blobs/{blob_id}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlobUploadResponse {
+    pub blob_id: Uuid,
+    pub size_bytes: u64,
+}
+
+#[derive(Debug, Deserialize)]
+struct ErrorEnvelope {
+    error: String,
+}
+
+/// Structured HTTP client error mapped cleanly from `drive-server` status codes and JSON errors.
+#[derive(Debug, Error)]
+pub enum ApiError {
+    #[error("authentication failed (HTTP 401): {message}")]
+    Unauthorized { message: String },
+
+    #[error("resource not found (HTTP 404): {message}")]
+    NotFound { message: String },
+
+    #[error("bad request (HTTP 400): {message}")]
+    BadRequest { message: String },
+
+    #[error("blob exceeds server limit (HTTP 413): {message}")]
+    PayloadTooLarge { message: String },
+
+    #[error("server error (HTTP {status}): {message}")]
+    Server { status: u16, message: String },
+
+    #[error("unexpected HTTP status {status}: {message}")]
+    UnexpectedStatus { status: u16, message: String },
+
+    #[error("HTTP transport error: {0}")]
+    Transport(#[from] reqwest::Error),
+}
+
+/// Map an HTTP error status and raw response body into a typed [`ApiError`].
+pub fn map_http_error(status: StatusCode, raw_body: &str) -> ApiError {
+    let message = serde_json::from_str::<ErrorEnvelope>(raw_body)
+        .map(|env| env.error)
+        .unwrap_or_else(|_| {
+            let trimmed = raw_body.trim();
+            if trimmed.is_empty() {
+                status
+                    .canonical_reason()
+                    .unwrap_or("unknown error")
+                    .to_string()
+            } else {
+                trimmed.to_string()
+            }
+        });
+
+    match status {
+        StatusCode::UNAUTHORIZED => ApiError::Unauthorized { message },
+        StatusCode::NOT_FOUND => ApiError::NotFound { message },
+        StatusCode::BAD_REQUEST => ApiError::BadRequest { message },
+        StatusCode::PAYLOAD_TOO_LARGE => ApiError::PayloadTooLarge { message },
+        s if s.is_server_error() => ApiError::Server {
+            status: s.as_u16(),
+            message,
+        },
+        s => ApiError::UnexpectedStatus {
+            status: s.as_u16(),
+            message,
+        },
+    }
+}
+
+/// Blocking HTTP client for talking to `drive-server`.
+pub struct DriveApiClient {
+    base_url: String,
+    api_token: Option<String>,
+    http: Client,
+}
+
+impl DriveApiClient {
+    pub fn new(server_url: &str, api_token: Option<String>) -> Result<Self, ApiError> {
+        let http = Client::builder().build()?;
+        Ok(Self {
+            base_url: server_url.trim().trim_end_matches('/').to_string(),
+            api_token: api_token.filter(|t| !t.is_empty()),
+            http,
+        })
+    }
+
+    pub fn get_keystore(&self, id: &str) -> Result<Option<KeyStoreDto>, ApiError> {
+        let url = format!("{}/api/v1/keystore/{id}", self.base_url);
+        let resp = self.with_auth(self.http.get(&url)).send()?;
+        if resp.status() == StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        let resp = check_response(resp)?;
+        Ok(Some(resp.json()?))
+    }
+
+    pub fn put_keystore(&self, id: &str, dto: &KeyStoreDto) -> Result<KeyStoreDto, ApiError> {
+        let url = format!("{}/api/v1/keystore/{id}", self.base_url);
+        let resp = self.with_auth(self.http.put(&url)).json(dto).send()?;
+        let resp = check_response(resp)?;
+        Ok(resp.json()?)
+    }
+
+    /// Check if `blob_id` already exists on the server via `HEAD /api/v1/blobs/{blob_id}`.
+    /// Returns `Ok(Some(content_length))` when present or `Ok(None)` on `404`.
+    pub fn head_blob(&self, blob_id: Uuid) -> Result<Option<u64>, ApiError> {
+        let url = format!("{}/api/v1/blobs/{blob_id}", self.base_url);
+        let resp = self.with_auth(self.http.head(&url)).send()?;
+        if resp.status() == StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        let resp = check_response(resp)?;
+        let len = resp
+            .headers()
+            .get(header::CONTENT_LENGTH)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.parse::<u64>().ok())
+            .unwrap_or(0);
+        Ok(Some(len))
+    }
+
+    pub fn put_blob(
+        &self,
+        blob_id: Uuid,
+        ciphertext: Vec<u8>,
+    ) -> Result<BlobUploadResponse, ApiError> {
+        let url = format!("{}/api/v1/blobs/{blob_id}", self.base_url);
+        let resp = self
+            .with_auth(self.http.put(&url))
+            .header(header::CONTENT_TYPE, "application/octet-stream")
+            .body(ciphertext)
+            .send()?;
+        let resp = check_response(resp)?;
+        Ok(resp.json()?)
+    }
+
+    pub fn get_blob(&self, blob_id: Uuid) -> Result<Vec<u8>, ApiError> {
+        let url = format!("{}/api/v1/blobs/{blob_id}", self.base_url);
+        let resp = self.with_auth(self.http.get(&url)).send()?;
+        let resp = check_response(resp)?;
+        Ok(resp.bytes()?.to_vec())
+    }
+
+    pub fn commit_node(&self, req: &CommitNodeRequest) -> Result<NodeResponse, ApiError> {
+        let url = format!("{}/api/v1/nodes", self.base_url);
+        let resp = self.with_auth(self.http.post(&url)).json(req).send()?;
+        let resp = check_response(resp)?;
+        Ok(resp.json()?)
+    }
+
+    pub fn get_node(&self, node_id: Uuid) -> Result<NodeResponse, ApiError> {
+        let url = format!("{}/api/v1/nodes/{node_id}", self.base_url);
+        let resp = self.with_auth(self.http.get(&url)).send()?;
+        let resp = check_response(resp)?;
+        Ok(resp.json()?)
+    }
+
+    pub fn get_sync_changes(
+        &self,
+        since: i64,
+        limit: Option<i64>,
+    ) -> Result<ChangesResponse, ApiError> {
+        let mut url = format!("{}/api/v1/sync/changes?since={since}", self.base_url);
+        if let Some(lim) = limit {
+            url.push_str(&format!("&limit={lim}"));
+        }
+        let resp = self.with_auth(self.http.get(&url)).send()?;
+        let resp = check_response(resp)?;
+        Ok(resp.json()?)
+    }
+
+    fn with_auth(&self, builder: RequestBuilder) -> RequestBuilder {
+        match self.api_token.as_deref() {
+            Some(token) => builder.bearer_auth(token),
+            None => builder,
+        }
+    }
+}
+
+fn check_response(resp: Response) -> Result<Response, ApiError> {
+    let status = resp.status();
+    if status.is_success() {
+        return Ok(resp);
+    }
+    let body = resp.text().unwrap_or_default();
+    Err(map_http_error(status, &body))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn maps_http_statuses_and_json_errors_cleanly() {
+        let err = map_http_error(StatusCode::UNAUTHORIZED, r#"{"error":"unauthorized"}"#);
+        assert!(matches!(err, ApiError::Unauthorized { ref message } if message == "unauthorized"));
+
+        let err = map_http_error(StatusCode::NOT_FOUND, r#"{"error":"node not found"}"#);
+        assert!(matches!(err, ApiError::NotFound { ref message } if message == "node not found"));
+
+        let err = map_http_error(StatusCode::BAD_REQUEST, r#"{"error":"invalid blob_id"}"#);
+        assert!(matches!(err, ApiError::BadRequest { ref message } if message == "invalid blob_id"));
+
+        let err = map_http_error(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            r#"{"error":"blob exceeds maximum size"}"#,
+        );
+        assert!(
+            matches!(err, ApiError::PayloadTooLarge { ref message } if message.contains("maximum size"))
+        );
+
+        let err = map_http_error(StatusCode::INTERNAL_SERVER_ERROR, "plain gateway timeout");
+        assert!(
+            matches!(err, ApiError::Server { status: 500, ref message } if message == "plain gateway timeout")
+        );
+
+        let err = map_http_error(StatusCode::CONFLICT, "");
+        assert!(
+            matches!(err, ApiError::UnexpectedStatus { status: 409, ref message } if message == "Conflict")
+        );
+    }
+}

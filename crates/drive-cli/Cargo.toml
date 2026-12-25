@@ -1,0 +1,17 @@
+[package]
+name = "drive-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow = "1"
+base64.workspace = true
+blake3.workspace = true
+clap = { version = "4", features = ["derive", "env"] }
+drive-core = { path = "../drive-core" }
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "rustls", "json"] }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+uuid.workspace = true

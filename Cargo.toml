@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/drive-core",
     "crates/drive-server",
+    "crates/drive-cli",
 ]
 
 [workspace.package]

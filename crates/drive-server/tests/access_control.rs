@@ -34,6 +34,10 @@ async fn every_api_route_requires_the_exact_token() {
     let id = Uuid::new_v4();
     let blob = format!("/api/v1/blobs/{id}");
     let node = format!("/api/v1/nodes/{id}");
+    let versions = format!("{node}/versions");
+    let version = format!("{node}/versions/1");
+    let trashed = format!("/api/v1/trash/{id}");
+    let restore = format!("{trashed}/restore");
     let routes = [
         (Method::GET, "/api/v1/keystore/default"),
         (Method::PUT, "/api/v1/keystore/default"),
@@ -41,6 +45,11 @@ async fn every_api_route_requires_the_exact_token() {
         (Method::POST, "/api/v1/nodes"),
         (Method::GET, node.as_str()),
         (Method::DELETE, node.as_str()),
+        (Method::GET, versions.as_str()),
+        (Method::GET, version.as_str()),
+        (Method::GET, "/api/v1/trash"),
+        (Method::DELETE, trashed.as_str()),
+        (Method::POST, restore.as_str()),
         (Method::GET, "/api/v1/sync/changes"),
         (Method::GET, blob.as_str()),
         (Method::HEAD, blob.as_str()),

@@ -63,6 +63,45 @@ pub struct NodeResponse {
     pub deleted_at: Option<i64>,
 }
 
+/// Entry of `GET /api/v1/trash`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TrashItemDto {
+    pub id: Uuid,
+    pub parent_id: Option<Uuid>,
+    pub is_dir: bool,
+    pub encrypted_meta_b64: String,
+    pub version: i64,
+    pub deleted_at: i64,
+    /// When the item may be deleted for good.
+    pub expires_at: i64,
+}
+
+/// Response payload for `POST /api/v1/trash/{node_id}/restore`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RestoreResponse {
+    pub restored: Vec<Uuid>,
+    /// Items below the requested one left in the trash because their contents are gone.
+    pub incomplete: Vec<Uuid>,
+}
+
+/// Response payload for `DELETE /api/v1/trash/{node_id}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PurgeResponse {
+    pub purged: u64,
+}
+
+/// Entry of `GET /api/v1/nodes/{node_id}/versions`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NodeVersionDto {
+    pub version: i64,
+    pub parent_id: Option<Uuid>,
+    pub encrypted_meta_b64: String,
+    pub created_at: i64,
+    pub replaced_at: i64,
+    /// When the version may be deleted for good.
+    pub expires_at: i64,
+}
+
 /// Single event entry returned by `GET /api/v1/sync/changes`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SyncEventDto {

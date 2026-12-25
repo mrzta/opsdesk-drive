@@ -10,7 +10,7 @@ Self-hosted, zero-knowledge, post-quantum end-to-end encrypted cloud drive built
   - Authenticated file details: an `AU01` envelope adds a BLAKE3 tag keyed from the master key over the node ID, parent folder, version, kind, and sealed metadata, so the server cannot forge files or move them between folders.
   - Bounded-memory `1 MiB` streaming chunker with plaintext BLAKE3 integrity verification, encrypted file manifests, blind virtual filesystem tree, Lamport conflict reconciliation, Filen-style keyring rotation, and pure mark-and-sweep GC.
 - **`crates/drive-server`** — Async Axum + Tokio + SQLx (PostgreSQL) blind storage server with `<DATA_DIR>/blobs/<xx>/<uuid>` disk sharding, atomic `tmp/` staging, mandatory constant-time Bearer `API_TOKEN` auth, no cross-origin (CORS) access, graceful shutdown, and an opt-in background blob garbage collector (`GC_INTERVAL_SECS` / `GC_GRACE_SECS`).
-- **`crates/drive-cli`** — End-to-end CLI test harness and zero-knowledge auditor (`init-key`, `backup-key`, `restore-key`, `upload [--resume]`, `ls`, `download`, `changes`, `verify-zk`).
+- **`crates/drive-cli`** — End-to-end CLI test harness and zero-knowledge auditor (`init-key`, `backup-key`, `restore-key`, `upload [--resume]`, `ls`, `download`, `trash`, `restore`, `purge`, `versions`, `restore-version`, `changes`, `verify-zk`).
 - **`crates/drive-ffi`** — UniFFI (`v0.32.2`, proc-macro mode) `cdylib` + `lib` bridge exposing `DriveClient` to Windows (C# / WinUI 3 via `uniffi-bindgen-cs v0.12.1+v0.32.2`) and future mobile clients — keeping all crypto, 1 MiB chunking, `v2` resume, and HTTP inside Rust.
 - **`windows/OpsDeskDrive`** — Native Windows 10/11 **WinUI 3** (.NET 11 / Windows App SDK 2.7.2) desktop client backed by `drive_ffi.dll` (`OpsDesk.Drive.Ffi`).
 
@@ -36,7 +36,7 @@ The server's database tests need PostgreSQL and a user that may create databases
 
 ```bash
 DATABASE_URL="postgres://drive:drive@127.0.0.1:5432/opsdesk_drive" \
-  cargo test -p drive-server --test data_safety -- --ignored
+  cargo test -p drive-server -p drive-ffi -- --ignored
 ```
 
 ### 3. Run the Automated End-to-End Integration Suite
@@ -88,6 +88,15 @@ cargo run -p drive-cli -- download --node-id <NODE_UUID> --out /tmp/restored.pdf
 # cannot be told apart from files forged by the server. To keep one: download it, check it, upload
 # it again without --resume, then delete the old node.
 cargo run -p drive-cli -- download --node-id <NODE_UUID> --allow-unverified --out /tmp/old.pdf
+
+# List deleted items, restore one (--contents also restores what is in a folder), or delete one for good
+cargo run -p drive-cli -- trash
+cargo run -p drive-cli -- restore --node-id <NODE_UUID>
+cargo run -p drive-cli -- purge --node-id <NODE_UUID>
+
+# List earlier versions of a file and bring one back as a new version
+cargo run -p drive-cli -- versions --node-id <NODE_UUID>
+cargo run -p drive-cli -- restore-version --node-id <NODE_UUID> --version 1
 
 # Inspect delta sync events
 cargo run -p drive-cli -- changes --since 0
@@ -170,9 +179,17 @@ curl -sf http://127.0.0.1:8080/healthz
 
 ### Background Garbage Collection
 
-`drive-server` runs a background sweep every `GC_INTERVAL_SECS` (default `3600` seconds; set `0` to disable). It queries PostgreSQL for all `blob_id`s referenced by active (non-deleted) `nodes`, protects any blob or staging `.tmp` file newer than `GC_GRACE_SECS` (default `604800` seconds, 7 days), and deletes only confirmed orphans while logging reclaimed bytes. References are re-checked under a PostgreSQL advisory lock shared with commits, so a sweep cannot delete a chunk that is being committed.
+`drive-server` runs a background sweep every `GC_INTERVAL_SECS` (default `3600` seconds; set `0` to disable). It first drops trash and replaced file versions older than 30 days. It then queries PostgreSQL for all `blob_id`s referenced by files (including those in the trash) and kept versions, protects any blob or staging `.tmp` file newer than `GC_GRACE_SECS` (default `604800` seconds, 7 days), and deletes only confirmed orphans while logging reclaimed bytes. References are re-checked under a PostgreSQL advisory lock shared with commits, so a sweep cannot delete a chunk that is being committed.
 
 Chunks are unreferenced until their upload completes, so keep `GC_GRACE_SECS` longer than your slowest upload. If chunks do expire, the commit is rejected with `409` and nothing is saved; upload again with `--resume` to send only the missing chunks.
+
+### Trash and Versions
+
+Deleted items and replaced versions of files stay restorable for 30 days, and use disk space until then. They expire during the garbage collection sweep, so with `GC_INTERVAL_SECS=0` they are kept forever.
+
+- **Restoring from the trash** (`POST /api/v1/trash/{id}/restore`) keeps the node's ID and version, and also restores any folders above it that are in the trash. `?contents=true` restores everything in the trash below a folder. Each restored node gets an `UPSERT` sync event: a client that saw it deleted must treat it as live again.
+- **Deleting for good** (`DELETE /api/v1/trash/{id}`) includes everything below a folder, and is refused with `409` while something in it is not in the trash. The server keeps only the fact that the node was deleted, so `GET /api/v1/nodes/{id}` still returns `deleted_at` to devices that were offline.
+- **Restoring a version** is done by the client, because metadata is only valid under its own version number: it seals new metadata for the old chunks and commits that as the next version. `content_version` in the metadata records which version the chunks were encrypted under. Clients older than this field cannot download such files.
 
 ### Backing Up Your Keys
 

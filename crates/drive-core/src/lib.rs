@@ -266,6 +266,7 @@ mod tests {
             mime_type: "application/pdf".to_string(),
             file_key: generate_key(),
             blake3_hash: blake3_hex(b"sample-file-content"),
+            content_version: None,
         };
 
         // Ensure Debug redacts file_key
@@ -396,6 +397,7 @@ mod tests {
             mime_type: "image/jpeg".to_string(),
             file_key: generate_key(),
             blake3_hash: blake3_hex(b"jpeg-bytes"),
+            content_version: None,
         });
         let archive_meta = NodeMetadata::Directory(DirectoryMetadata {
             name: "Archive".to_string(),
@@ -546,6 +548,7 @@ mod tests {
             mime_type: "text/plain".to_string(),
             file_key: generate_key(),
             blake3_hash: blake3_hex(b"hello legacy"),
+            content_version: None,
         };
         let enc_old = encrypt_metadata(&old_key, &old_meta, &aad).unwrap();
 

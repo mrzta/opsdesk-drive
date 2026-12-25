@@ -1,5 +1,6 @@
 mod backup;
 mod client;
+mod history;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -139,6 +140,45 @@ enum Command {
         allow_unverified: bool,
     },
 
+    /// List deleted items that can still be restored.
+    Trash,
+
+    /// Take an item out of the trash, along with any folders above it that are in the trash.
+    Restore {
+        /// UUID of the node to restore.
+        #[arg(long)]
+        node_id: Uuid,
+
+        /// Also restore everything in the trash below this folder.
+        #[arg(long)]
+        contents: bool,
+    },
+
+    /// Permanently delete an item in the trash and everything below it. This cannot be undone.
+    Purge {
+        /// UUID of the node to delete for good.
+        #[arg(long)]
+        node_id: Uuid,
+    },
+
+    /// List the replaced versions of a file that can still be restored.
+    Versions {
+        /// UUID of the file.
+        #[arg(long)]
+        node_id: Uuid,
+    },
+
+    /// Give a file the contents of an earlier version, as a new version. Name and folder stay.
+    RestoreVersion {
+        /// UUID of the file.
+        #[arg(long)]
+        node_id: Uuid,
+
+        /// Version number shown by `versions`.
+        #[arg(long)]
+        version: u64,
+    },
+
     /// Fetch and display delta sync events from `GET /api/v1/sync/changes`.
     Changes {
         /// Cursor sequence ID (returns events strictly greater than this value).
@@ -217,6 +257,20 @@ fn main() -> Result<()> {
         } => {
             let password = resolve_password(cli.password)?;
             cmd_download(&api, &password, node_id, &out, allow_unverified)
+        }
+        Command::Trash => {
+            let password = resolve_password(cli.password)?;
+            history::cmd_trash(&api, &password)
+        }
+        Command::Restore { node_id, contents } => history::cmd_restore(&api, node_id, contents),
+        Command::Purge { node_id } => history::cmd_purge(&api, node_id),
+        Command::Versions { node_id } => {
+            let password = resolve_password(cli.password)?;
+            history::cmd_versions(&api, &password, node_id)
+        }
+        Command::RestoreVersion { node_id, version } => {
+            let password = resolve_password(cli.password)?;
+            history::cmd_restore_version(&api, &password, node_id, version)
         }
         Command::Changes { since, limit } => cmd_changes(&api, since, limit),
         Command::VerifyZk {
@@ -375,6 +429,7 @@ fn cmd_upload(
         mime_type,
         file_key,
         blake3_hash: blake3_hash.clone(),
+        content_version: None,
     };
 
     let aad = node_metadata_aad(node_id, version, NodeKind::File.as_u8());
@@ -652,6 +707,7 @@ fn cmd_download(
         let mut hasher = blake3::Hasher::new();
         let mut total_written: u64 = 0;
 
+        let chunk_version = metadata.chunk_version(version);
         for (expected_idx, chunk) in node.chunks.iter().enumerate() {
             let chunk_index = u32::try_from(chunk.chunk_index)
                 .context("negative chunk_index from server")?;
@@ -663,7 +719,7 @@ fn cmd_download(
 
             let encrypted = api.get_blob(chunk.blob_id)?;
             let plaintext =
-                decrypt_chunk(&metadata.file_key, node.id, chunk_index, version, &encrypted)?;
+                decrypt_chunk(&metadata.file_key, node.id, chunk_index, chunk_version, &encrypted)?;
             hasher.update(&plaintext);
             writer.write_all(&plaintext)?;
             total_written += plaintext.len() as u64;
@@ -1183,6 +1239,7 @@ mod tests {
             mime_type: "text/plain".to_string(),
             file_key: generate_key(),
             blake3_hash: blake3::hash(b"").to_hex().to_string(),
+            content_version: None,
         };
         let aad = node_metadata_aad(id, 1, NodeKind::File.as_u8());
         NodeResponse {

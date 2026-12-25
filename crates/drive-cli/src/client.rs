@@ -4,7 +4,7 @@ use reqwest::{
     blocking::{Client, RequestBuilder, Response},
     header, StatusCode,
 };
-use serde::{Deserialize, Serialize};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -59,6 +59,42 @@ pub struct NodeResponse {
     pub chunks: Vec<ChunkRefDto>,
     pub updated_at: i64,
     pub deleted_at: Option<i64>,
+}
+
+/// Entry of `GET /api/v1/trash`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TrashItemDto {
+    pub id: Uuid,
+    pub parent_id: Option<Uuid>,
+    pub is_dir: bool,
+    pub encrypted_meta_b64: String,
+    pub version: i64,
+    pub deleted_at: i64,
+    pub expires_at: i64,
+}
+
+/// Response payload for `POST /api/v1/trash/{node_id}/restore`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RestoreResponse {
+    pub restored: Vec<Uuid>,
+    pub incomplete: Vec<Uuid>,
+}
+
+/// Response payload for `DELETE /api/v1/trash/{node_id}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PurgeResponse {
+    pub purged: u64,
+}
+
+/// Entry of `GET /api/v1/nodes/{node_id}/versions`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NodeVersionDto {
+    pub version: i64,
+    pub parent_id: Option<Uuid>,
+    pub encrypted_meta_b64: String,
+    pub created_at: i64,
+    pub replaced_at: i64,
+    pub expires_at: i64,
 }
 
 /// Single event entry returned by `GET /api/v1/sync/changes`.
@@ -252,6 +288,37 @@ impl DriveApiClient {
         let resp = self.with_auth(self.http.get(&url)).timeout(NODE_REQUEST_TIMEOUT).send()?;
         let resp = check_response(resp)?;
         Ok(resp.json()?)
+    }
+
+    pub fn list_trash(&self) -> Result<Vec<TrashItemDto>, ApiError> {
+        self.send_node_request(self.http.get(self.url("trash")))
+    }
+
+    pub fn restore_node(&self, node_id: Uuid, contents: bool) -> Result<RestoreResponse, ApiError> {
+        let url = self.url(&format!("trash/{node_id}/restore?contents={contents}"));
+        self.send_node_request(self.http.post(url))
+    }
+
+    pub fn purge_node(&self, node_id: Uuid) -> Result<PurgeResponse, ApiError> {
+        self.send_node_request(self.http.delete(self.url(&format!("trash/{node_id}"))))
+    }
+
+    pub fn list_versions(&self, node_id: Uuid) -> Result<Vec<NodeVersionDto>, ApiError> {
+        self.send_node_request(self.http.get(self.url(&format!("nodes/{node_id}/versions"))))
+    }
+
+    pub fn get_version(&self, node_id: Uuid, version: u64) -> Result<NodeResponse, ApiError> {
+        let url = self.url(&format!("nodes/{node_id}/versions/{version}"));
+        self.send_node_request(self.http.get(url))
+    }
+
+    fn url(&self, path: &str) -> String {
+        format!("{}/api/v1/{path}", self.base_url)
+    }
+
+    fn send_node_request<T: DeserializeOwned>(&self, req: RequestBuilder) -> Result<T, ApiError> {
+        let resp = self.with_auth(req).timeout(NODE_REQUEST_TIMEOUT).send()?;
+        Ok(check_response(resp)?.json()?)
     }
 
     pub fn get_sync_changes(

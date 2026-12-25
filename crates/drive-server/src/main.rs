@@ -1,3 +1,4 @@
+use axum::serve::ListenerExt;
 use drive_server::{build_router, run_migrations, spawn_gc_worker, AppState, BlobStore, Config};
 use sqlx::postgres::PgPoolOptions;
 use tokio::{net::TcpListener, signal, sync::watch};
@@ -44,7 +45,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let app = build_router(state);
 
-    let listener = TcpListener::bind(cfg.bind_addr).await?;
+    // Without TCP_NODELAY, the end of each response can wait ~40 ms for the client's delayed ACK,
+    // which adds up to a severe slowdown when downloading a file chunk by chunk.
+    let listener = TcpListener::bind(cfg.bind_addr).await?.tap_io(|stream| {
+        if let Err(err) = stream.set_nodelay(true) {
+            tracing::debug!(error = %err, "failed to set TCP_NODELAY");
+        }
+    });
     tracing::info!(
         addr = %cfg.bind_addr,
         data_dir = %cfg.data_dir.display(),

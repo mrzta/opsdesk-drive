@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to create/update (e.g. v0.1.2)"
+        description: "Release tag to create/update (e.g. v0.1.4)"
         required: true
-        default: "v0.1.2"
+        default: "v0.1.4"
 
 permissions:
   contents: write
@@ -82,12 +82,100 @@ jobs:
             -p:Platform=x64 `
             --self-contained true `
             -o dist\opsdesk-drive-windows-x64
-          if (-not (Test-Path "dist\opsdesk-drive-windows-x64\OpsDeskDrive.exe")) {
-            throw "OpsDeskDrive.exe missing from publish output"
+
+          # Bundle app-local Visual C++ x64 CRT DLLs so the installer runs on clean Windows machines
+          $crtNames = @(
+            "vcruntime140.dll",
+            "vcruntime140_1.dll",
+            "msvcp140.dll",
+            "msvcp140_1.dll",
+            "msvcp140_2.dll",
+            "concrt140.dll"
+          )
+          $vsRedist = Get-ChildItem -Path "C:\Program Files\Microsoft Visual Studio" -Directory -Recurse -Filter "Microsoft.VC14*.CRT" -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -like "*\x64\*" } |
+            Sort-Object FullName -Descending |
+            Select-Object -First 1
+
+          foreach ($crt in $crtNames) {
+            $dest = Join-Path "dist\opsdesk-drive-windows-x64" $crt
+            if (-not (Test-Path $dest)) {
+              $src = $null
+              if ($vsRedist -and (Test-Path (Join-Path $vsRedist.FullName $crt))) {
+                $src = Join-Path $vsRedist.FullName $crt
+              } elseif (Test-Path (Join-Path "C:\Windows\System32" $crt)) {
+                $src = Join-Path "C:\Windows\System32" $crt
+              }
+              if ($src) {
+                Copy-Item -Force $src $dest
+                Write-Host "Bundled CRT: $src"
+              }
+            }
           }
-          if (-not (Test-Path "dist\opsdesk-drive-windows-x64\drive_ffi.dll")) {
-            throw "drive_ffi.dll missing from publish output"
+
+      - name: Verify published WinUI 3 assets & run launch smoke test
+        shell: pwsh
+        run: |
+          $pubDir = (Resolve-Path "dist\opsdesk-drive-windows-x64").Path
+          Write-Host "=== .pri and .xbf files in publish dir ==="
+          Get-ChildItem -Path $pubDir -Recurse -Include *.pri,*.xbf | Select-Object FullName, Length | Format-Table -AutoSize
+
+          $requiredFiles = @(
+            "OpsDeskDrive.exe",
+            "drive_ffi.dll",
+            "Microsoft.WindowsAppRuntime.dll",
+            "vcruntime140.dll",
+            "App.xbf",
+            "MainWindow.xbf"
+          )
+          foreach ($f in $requiredFiles) {
+            if (-not (Test-Path (Join-Path $pubDir $f))) {
+              throw "Required publish asset missing: $f"
+            }
           }
+
+          if (-not ((Test-Path (Join-Path $pubDir "resources.pri")) -or (Test-Path (Join-Path $pubDir "OpsDeskDrive.pri")))) {
+            throw "Required PRI index missing (neither resources.pri nor OpsDeskDrive.pri found)"
+          }
+
+          $smokeOut = Join-Path (Resolve-Path "dist").Path "smoke.txt"
+          if (Test-Path $smokeOut) { Remove-Item -Force $smokeOut }
+
+          Write-Host "Launching OpsDeskDrive.exe --smoke-test..."
+          $proc = Start-Process -FilePath (Join-Path $pubDir "OpsDeskDrive.exe") `
+            -ArgumentList "--smoke-test", "--smoke-test-out=$smokeOut" `
+            -WorkingDirectory $pubDir `
+            -PassThru
+
+          if (-not $proc.WaitForExit(30000)) {
+            $proc.Kill()
+            throw "OpsDeskDrive.exe --smoke-test timed out after 30s"
+          }
+
+          $crashLog = Join-Path $env:LOCALAPPDATA "OpsDeskDrive\crash.log"
+          if (Test-Path $crashLog) {
+            Write-Host "=== crash.log ==="
+            Get-Content $crashLog
+          }
+          if (Test-Path $smokeOut) {
+            Write-Host "=== smoke.txt ==="
+            Get-Content $smokeOut
+          }
+
+          if ($proc.ExitCode -ne 0) {
+            Write-Host "=== Recent Application Event Log Errors ==="
+            Get-WinEvent -LogName Application -MaxEvents 15 -ErrorAction SilentlyContinue |
+              Where-Object { $_.LevelDisplayName -eq "Error" } |
+              Select-Object TimeCreated, ProviderName, Message |
+              Format-List
+            throw "OpsDeskDrive.exe --smoke-test failed with exit code $($proc.ExitCode)"
+          }
+
+          $smokeText = if (Test-Path $smokeOut) { Get-Content $smokeOut -Raw } else { "" }
+          if ($smokeText -notmatch "SMOKE_TEST_OK") {
+            throw "Smoke test did not report SMOKE_TEST_OK (got: '$smokeText')"
+          }
+          Write-Host "Launch smoke test PASSED: $smokeText"
 
       - name: Build Windows installer (Inno Setup)
         id: installer
@@ -160,6 +248,11 @@ jobs:
               "## OpsDesk Drive $env:RELEASE_TAG (Windows x64 Installer)",
               "",
               "Native **WinUI 3 (.NET 11 / Windows App SDK 2.7.2)** zero-knowledge post-quantum desktop client (``ML-KEM-1024 + X25519 + SHA3-256 + AES-256-GCM`` with ``AU01`` authenticated file metadata).",
+              "",
+              "### What's New",
+              "- Fixed self-contained WinUI 3 packaging (``EnableMsixTooling`` / ``resources.pri`` / ``.xbf`` + bundled VC++ CRT) with automated CI launch smoke test.",
+              "- Added a 3-step first-run onboarding wizard (Welcome -> Server Connection + ``/healthz`` test -> Create or Unlock Vault).",
+              "- Includes mandatory ``API_TOKEN`` / no-CORS hardening, ``AU01`` authenticated metadata, and server/client data-safety fixes.",
               "",
               "### Installation",
               "Download and run **``$env:INSTALLER_NAME``** — all required runtimes and native crypto libraries are bundled inside the installer.",

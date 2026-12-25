@@ -1,3 +1,4 @@
+using System.Net.Http;
 using OpsDesk.Drive.Ffi;
 using OpsDeskDrive.Models;
 
@@ -5,11 +6,17 @@ namespace OpsDeskDrive.Services;
 
 /// <summary>
 /// Thin async wrapper around the UniFFI-generated <see cref="DriveClient"/>.
-/// Performs zero cryptography in C#: all PQ KEM, AES-256-GCM AAD, 1 MiB streaming chunking,
-/// v2 resume derivation, BLAKE3 verification, and HTTP calls execute inside `drive_ffi.dll`.
+/// Performs zero cryptography in C#: all PQ KEM, AES-256-GCM AAD, AU01 metadata auth,
+/// 1 MiB streaming chunking, v2 resume derivation, BLAKE3 verification, and HTTP calls
+/// execute inside `drive_ffi.dll`.
 /// </summary>
 public sealed class DriveVaultService : IDisposable
 {
+    private static readonly HttpClient HealthHttpClient = new()
+    {
+        Timeout = TimeSpan.FromSeconds(8),
+    };
+
     private readonly object _gate = new();
     private DriveClient? _client;
 
@@ -21,6 +28,37 @@ public sealed class DriveVaultService : IDisposable
             {
                 return _client is not null;
             }
+        }
+    }
+
+    public static string ProbeNativeLibrary()
+    {
+        using var probe = new DriveClient("http://127.0.0.1:1", "smoke-token", "smoke-password");
+        return probe.CipherSuite();
+    }
+
+    public static async Task<(bool Ok, string Message)> TestServerHealthAsync(string serverUrl)
+    {
+        var trimmed = (serverUrl ?? string.Empty).Trim().TrimEnd('/');
+        if (!Uri.TryCreate(trimmed, UriKind.Absolute, out var uri) ||
+            (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+        {
+            return (false, "Enter a valid http:// or https:// server URL.");
+        }
+
+        try
+        {
+            using var resp = await HealthHttpClient.GetAsync($"{trimmed}/healthz");
+            if (resp.IsSuccessStatusCode)
+            {
+                return (true, $"Connected! Server responded HTTP {(int)resp.StatusCode} on /healthz.");
+            }
+
+            return (false, $"Server responded HTTP {(int)resp.StatusCode} ({resp.ReasonPhrase}) on /healthz.");
+        }
+        catch (Exception ex)
+        {
+            return (false, $"Could not reach {trimmed}/healthz: {ex.Message}");
         }
     }
 

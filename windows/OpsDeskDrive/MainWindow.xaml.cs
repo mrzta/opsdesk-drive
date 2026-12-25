@@ -1,9 +1,11 @@
 using System.Collections.ObjectModel;
+using Microsoft.UI.Composition.SystemBackdrops;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using OpsDeskDrive.Models;
 using OpsDeskDrive.Services;
+using Windows.Graphics;
 using Windows.Storage.Pickers;
 using WinRT.Interop;
 
@@ -13,15 +15,280 @@ public sealed partial class MainWindow : Window
 {
     private readonly DriveVaultService _vault = new();
     private readonly ObservableCollection<DriveItemViewModel> _items = new();
+    private readonly AppSettings _settings;
     private bool _isBusy;
 
-    public MainWindow()
+    public MainWindow(bool forceOnboardingForSmokeTest = false)
     {
         InitializeComponent();
-        SystemBackdrop = new MicaBackdrop();
+
+        if (MicaController.IsSupported())
+        {
+            SystemBackdrop = new MicaBackdrop();
+        }
+
+        try
+        {
+            AppWindow.Resize(new SizeInt32(1140, 760));
+        }
+        catch
+        {
+            // Keep default window size if resizing is unavailable.
+        }
+
+        _settings = AppSettingsService.Load();
+        ServerUrlBox.Text = _settings.ServerUrl;
+        OnboardingServerUrlBox.Text = _settings.ServerUrl;
+
         FilesListView.ItemsSource = _items;
         Closed += (_, _) => _vault.Dispose();
+
+        if (forceOnboardingForSmokeTest || !_settings.OnboardingCompleted)
+        {
+            ShowOnboarding(step: 1);
+        }
+        else
+        {
+            ShowVaultView();
+        }
     }
+
+    public void VerifyUiReadyForSmokeTest()
+    {
+        if (OnboardingView is null || VaultView is null || FilesListView is null)
+        {
+            throw new InvalidOperationException("MainWindow XAML tree failed to initialize.");
+        }
+
+        if (OnboardingView.Visibility != Visibility.Visible)
+        {
+            throw new InvalidOperationException("Expected first-run onboarding view to be visible.");
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Onboarding Wizard
+    // -------------------------------------------------------------------------
+
+    private void ShowOnboarding(int step)
+    {
+        OnboardingView.Visibility = Visibility.Visible;
+        VaultView.Visibility = Visibility.Collapsed;
+        SetOnboardingStep(step);
+    }
+
+    private void ShowVaultView()
+    {
+        OnboardingView.Visibility = Visibility.Collapsed;
+        VaultView.Visibility = Visibility.Visible;
+    }
+
+    private void SetOnboardingStep(int step)
+    {
+        OnboardingStep1.Visibility = step == 1 ? Visibility.Visible : Visibility.Collapsed;
+        OnboardingStep2.Visibility = step == 2 ? Visibility.Visible : Visibility.Collapsed;
+        OnboardingStep3.Visibility = step == 3 ? Visibility.Visible : Visibility.Collapsed;
+        OnboardingStatusBar.IsOpen = false;
+
+        ApplyStepBadgeStyle(Step1Badge, Step1BadgeText, active: step == 1);
+        ApplyStepBadgeStyle(Step2Badge, Step2BadgeText, active: step == 2);
+        ApplyStepBadgeStyle(Step3Badge, Step3BadgeText, active: step == 3);
+    }
+
+    private void ApplyStepBadgeStyle(Border badge, TextBlock label, bool active)
+    {
+        var bgKey = active ? "AccentFillColorDefaultBrush" : "CardStrokeColorDefaultBrush";
+        if (Application.Current.Resources.TryGetValue(bgKey, out var bg) && bg is Brush bgBrush)
+        {
+            badge.Background = bgBrush;
+        }
+
+        var fgKey = active ? "TextOnAccentFillColorPrimaryBrush" : "TextFillColorPrimaryBrush";
+        if (Application.Current.Resources.TryGetValue(fgKey, out var fg) && fg is Brush fgBrush)
+        {
+            label.Foreground = fgBrush;
+        }
+    }
+
+    private void OnOpenOnboardingClick(object sender, RoutedEventArgs e)
+    {
+        OnboardingServerUrlBox.Text = string.IsNullOrWhiteSpace(ServerUrlBox.Text)
+            ? _settings.ServerUrl
+            : ServerUrlBox.Text.Trim();
+        if (!string.IsNullOrWhiteSpace(ApiTokenBox.Password))
+        {
+            OnboardingApiTokenBox.Password = ApiTokenBox.Password;
+        }
+        ShowOnboarding(step: 1);
+    }
+
+    private void OnOnboardingSkipClick(object sender, RoutedEventArgs e)
+    {
+        _settings.OnboardingCompleted = true;
+        AppSettingsService.Save(_settings);
+        ShowVaultView();
+    }
+
+    private void OnOnboardingStep1NextClick(object sender, RoutedEventArgs e)
+    {
+        SetOnboardingStep(2);
+    }
+
+    private void OnOnboardingStep2BackClick(object sender, RoutedEventArgs e)
+    {
+        SetOnboardingStep(1);
+    }
+
+    private async void OnOnboardingTestConnectionClick(object sender, RoutedEventArgs e)
+    {
+        SetOnboardingBusy(true);
+        try
+        {
+            var (ok, message) = await DriveVaultService.TestServerHealthAsync(OnboardingServerUrlBox.Text);
+            SetOnboardingStatus(
+                ok ? InfoBarSeverity.Success : InfoBarSeverity.Error,
+                ok ? "Server reachable" : "Connection failed",
+                message);
+        }
+        finally
+        {
+            SetOnboardingBusy(false);
+        }
+    }
+
+    private void OnOnboardingStep2NextClick(object sender, RoutedEventArgs e)
+    {
+        var serverUrl = (OnboardingServerUrlBox.Text ?? string.Empty).Trim();
+        if (!Uri.TryCreate(serverUrl, UriKind.Absolute, out var uri) ||
+            (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+        {
+            SetOnboardingStatus(InfoBarSeverity.Warning, "Invalid Server URL", "Enter a valid http:// or https:// URL.");
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(OnboardingApiTokenBox.Password))
+        {
+            SetOnboardingStatus(InfoBarSeverity.Warning, "API Token Required", "Enter the server's API_TOKEN to authenticate requests.");
+            return;
+        }
+
+        SetOnboardingStep(3);
+    }
+
+    private void OnOnboardingStep3BackClick(object sender, RoutedEventArgs e)
+    {
+        SetOnboardingStep(2);
+    }
+
+    private void OnOnboardingModeChanged(object sender, RoutedEventArgs e)
+    {
+        if (OnboardingConfirmPasswordPanel is null || OnboardingFinishButton is null)
+        {
+            return;
+        }
+
+        var creating = OnboardingModeCreateRadio.IsChecked == true;
+        OnboardingConfirmPasswordPanel.Visibility = creating ? Visibility.Visible : Visibility.Collapsed;
+        OnboardingFinishButton.Content = creating ? "Create Keystore & Open Vault" : "Unlock & Open Vault";
+    }
+
+    private async void OnOnboardingFinishClick(object sender, RoutedEventArgs e)
+    {
+        var serverUrl = (OnboardingServerUrlBox.Text ?? string.Empty).Trim();
+        var apiToken = OnboardingApiTokenBox.Password ?? string.Empty;
+        var password = OnboardingPasswordBox.Password ?? string.Empty;
+        var createNew = OnboardingModeCreateRadio.IsChecked == true;
+
+        if (string.IsNullOrWhiteSpace(password))
+        {
+            SetOnboardingStatus(InfoBarSeverity.Warning, "Vault Password Required", "Enter your Argon2id vault passphrase.");
+            return;
+        }
+
+        if (createNew)
+        {
+            if (password.Length < 8)
+            {
+                SetOnboardingStatus(InfoBarSeverity.Warning, "Weak Password", "Choose a passphrase of at least 8 characters.");
+                return;
+            }
+
+            if (!string.Equals(password, OnboardingConfirmPasswordBox.Password, StringComparison.Ordinal))
+            {
+                SetOnboardingStatus(InfoBarSeverity.Warning, "Passwords Do Not Match", "Re-enter the same vault passphrase in both fields.");
+                return;
+            }
+        }
+
+        SetOnboardingBusy(true);
+        try
+        {
+            var suite = _vault.Connect(serverUrl, apiToken, password);
+            CipherSuiteText.Text = $"Cipher Suite: {suite}";
+
+            if (createNew)
+            {
+                await _vault.InitKeystoreAsync(force: false);
+            }
+
+            await LoadNodesInternalAsync();
+
+            _settings.ServerUrl = serverUrl;
+            _settings.OnboardingCompleted = true;
+            AppSettingsService.Save(_settings);
+
+            ServerUrlBox.Text = serverUrl;
+            ApiTokenBox.Password = apiToken;
+            PasswordBox.Password = password;
+
+            ShowVaultView();
+            SetStatus(
+                InfoBarSeverity.Success,
+                createNew ? "Vault created & unlocked" : "Vault unlocked",
+                createNew
+                    ? "Initialized post-quantum ML-KEM-1024 + X25519 keystore and opened vault."
+                    : $"Loaded {_items.Count} decrypted node(s).");
+        }
+        catch (Exception ex) when (createNew && DriveVaultService.IsKeystoreAlreadyExists(ex))
+        {
+            SetOnboardingStatus(
+                InfoBarSeverity.Warning,
+                "Vault Already Exists",
+                "A keystore already exists on this server. Switch to 'Unlock existing vault' to sign in.");
+        }
+        catch (Exception ex)
+        {
+            SetOnboardingStatus(
+                InfoBarSeverity.Error,
+                createNew ? "Vault setup failed" : "Could not unlock vault",
+                DriveVaultService.FormatError(ex));
+        }
+        finally
+        {
+            SetOnboardingBusy(false);
+            UpdateActionButtons();
+        }
+    }
+
+    private void SetOnboardingBusy(bool busy)
+    {
+        OnboardingBusyRing.IsActive = busy;
+        OnboardingBusyRing.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+        OnboardingTestConnButton.IsEnabled = !busy;
+        OnboardingFinishButton.IsEnabled = !busy;
+    }
+
+    private void SetOnboardingStatus(InfoBarSeverity severity, string title, string message)
+    {
+        OnboardingStatusBar.Severity = severity;
+        OnboardingStatusBar.Title = title;
+        OnboardingStatusBar.Message = message;
+        OnboardingStatusBar.IsOpen = true;
+    }
+
+    // -------------------------------------------------------------------------
+    // Main Vault Actions
+    // -------------------------------------------------------------------------
 
     private async void OnConnectAndRefreshClick(object sender, RoutedEventArgs e)
     {
@@ -228,8 +495,16 @@ public sealed partial class MainWindow : Window
     {
         try
         {
-            var suite = _vault.Connect(ServerUrlBox.Text, ApiTokenBox.Password, PasswordBox.Password);
+            var serverUrl = (ServerUrlBox.Text ?? string.Empty).Trim();
+            var suite = _vault.Connect(serverUrl, ApiTokenBox.Password, PasswordBox.Password);
             CipherSuiteText.Text = $"Cipher Suite: {suite}";
+
+            if (!string.Equals(_settings.ServerUrl, serverUrl, StringComparison.Ordinal))
+            {
+                _settings.ServerUrl = serverUrl;
+                AppSettingsService.Save(_settings);
+            }
+
             UpdateActionButtons();
             return true;
         }

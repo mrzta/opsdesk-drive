@@ -7,16 +7,16 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to create/update (e.g. v0.1.0)"
+        description: "Release tag to create/update (e.g. v0.1.2)"
         required: true
-        default: "v0.1.0"
+        default: "v0.1.2"
 
 permissions:
   contents: write
 
 jobs:
   build-and-release-windows:
-    name: Build & Release OpsDesk Drive (Windows x64)
+    name: Build & Release OpsDesk Drive Installer (Windows x64)
     runs-on: windows-latest
 
     steps:
@@ -33,8 +33,14 @@ jobs:
             $tag = "${{ github.ref_name }}"
           }
           if (-not $tag) { throw "Release tag could not be determined" }
-          Write-Host "Release tag: $tag"
+          if ($tag -match '^v?(\d+\.\d+\.\d+)') {
+            $appVersion = $Matches[1]
+          } else {
+            $appVersion = "0.1.0"
+          }
+          Write-Host "Release tag: $tag (AppVersion: $appVersion)"
           "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "app_version=$appVersion" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
 
       - name: Setup Rust toolchain (x86_64-pc-windows-msvc)
         uses: dtolnay/rust-toolchain@stable
@@ -83,60 +89,88 @@ jobs:
             throw "drive_ffi.dll missing from publish output"
           }
 
-      - name: Package release archive & SHA-256 checksums
+      - name: Build Windows installer (Inno Setup)
+        id: installer
         shell: pwsh
         env:
           RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+          APP_VERSION: ${{ steps.meta.outputs.app_version }}
         run: |
-          New-Item -ItemType Directory -Force -Path dist\release | Out-Null
-          $zipPath = "dist\release\opsdesk-drive-windows-x64-$env:RELEASE_TAG.zip"
-          $dllCopy = "dist\release\drive_ffi-windows-x64-$env:RELEASE_TAG.dll"
-          Compress-Archive -Path "dist\opsdesk-drive-windows-x64\*" -DestinationPath $zipPath -Force
-          Copy-Item -Force "target\x86_64-pc-windows-msvc\release\drive_ffi.dll" $dllCopy
+          $isccCandidates = @(
+            (Get-Command iscc -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -ErrorAction SilentlyContinue),
+            "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
+            "C:\Program Files\Inno Setup 6\ISCC.exe"
+          ) | Where-Object { $_ -and (Test-Path $_) }
 
-          $checksumLines = @()
-          foreach ($file in @($zipPath, $dllCopy)) {
-            $hash = (Get-FileHash -Algorithm SHA256 -Path $file).Hash.ToLowerInvariant()
-            $name = Split-Path -Leaf $file
-            $checksumLines += "$hash  $name"
+          $iscc = $isccCandidates | Select-Object -First 1
+          if (-not $iscc) {
+            Write-Host "Inno Setup not found; installing via Chocolatey..."
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw "Failed to install Inno Setup" }
+            $iscc = @(
+              "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
+              "C:\Program Files\Inno Setup 6\ISCC.exe"
+            ) | Where-Object { Test-Path $_ } | Select-Object -First 1
           }
-          $checksumPath = "dist\release\SHA256SUMS.txt"
-          $checksumLines | Set-Content -Path $checksumPath -Encoding ascii
-          Get-Content $checksumPath
+          if (-not $iscc) { throw "ISCC.exe not found after installation" }
+
+          New-Item -ItemType Directory -Force -Path dist\release | Out-Null
+          $sourceDir = (Resolve-Path "dist\opsdesk-drive-windows-x64").Path
+          $outputDir = (Resolve-Path "dist\release").Path
+          $baseName = "OpsDeskDrive-Setup-x64-$env:RELEASE_TAG"
+
+          & $iscc `
+            "/DAppVersion=$env:APP_VERSION" `
+            "/DSourceDir=$sourceDir" `
+            "/DOutputDir=$outputDir" `
+            "/DOutputBaseFilename=$baseName" `
+            "windows\installer\OpsDeskDrive.iss"
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup compilation failed" }
+
+          $installerPath = Join-Path $outputDir "$baseName.exe"
+          if (-not (Test-Path $installerPath)) {
+            throw "Installer not found at $installerPath"
+          }
+          $sha256 = (Get-FileHash -Algorithm SHA256 -Path $installerPath).Hash.ToLowerInvariant()
+          Write-Host "Built installer: $installerPath"
+          Write-Host "SHA-256: $sha256"
+          "path=$installerPath" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "name=$baseName.exe" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "sha256=$sha256" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
 
       - name: Create or update GitHub Release
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+          INSTALLER_PATH: ${{ steps.installer.outputs.path }}
+          INSTALLER_NAME: ${{ steps.installer.outputs.name }}
+          INSTALLER_SHA256: ${{ steps.installer.outputs.sha256 }}
         run: |
-          $assets = @(
-            "dist\release\opsdesk-drive-windows-x64-$env:RELEASE_TAG.zip",
-            "dist\release\drive_ffi-windows-x64-$env:RELEASE_TAG.dll",
-            "dist\release\SHA256SUMS.txt"
-          )
-
           $ErrorActionPreference = "Continue"
           gh release view $env:RELEASE_TAG *> $null
           $exists = ($LASTEXITCODE -eq 0)
           $ErrorActionPreference = "Stop"
 
           if ($exists) {
-            gh release upload $env:RELEASE_TAG @assets --clobber
+            gh release upload $env:RELEASE_TAG $env:INSTALLER_PATH --clobber
             if ($LASTEXITCODE -ne 0) { throw "gh release upload failed" }
           } else {
             $notes = @(
-              "## OpsDesk Drive $env:RELEASE_TAG (Windows x64)",
+              "## OpsDesk Drive $env:RELEASE_TAG (Windows x64 Installer)",
               "",
-              "Native **WinUI 3 (.NET 11 / Windows App SDK 2.7.2)** zero-knowledge post-quantum desktop client backed by Rust ``drive_ffi.dll`` (``ML-KEM-1024 + X25519 + SHA3-256 + AES-256-GCM``).",
+              "Native **WinUI 3 (.NET 11 / Windows App SDK 2.7.2)** zero-knowledge post-quantum desktop client (``ML-KEM-1024 + X25519 + SHA3-256 + AES-256-GCM`` with ``AU01`` authenticated file metadata).",
               "",
-              "### Included Assets",
-              "- ``opsdesk-drive-windows-x64-$env:RELEASE_TAG.zip`` — Portable self-contained Windows x64 bundle (unzip and run ``OpsDeskDrive.exe``)",
-              "- ``drive_ffi-windows-x64-$env:RELEASE_TAG.dll`` — Standalone native Rust UniFFI DLL",
-              "- ``SHA256SUMS.txt`` — SHA-256 verification checksums"
+              "### Installation",
+              "Download and run **``$env:INSTALLER_NAME``** — all required runtimes and native crypto libraries are bundled inside the installer.",
+              "",
+              "### SHA-256",
+              "``````",
+              "$env:INSTALLER_SHA256  $env:INSTALLER_NAME",
+              "``````"
             ) -join "`n"
 
-            gh release create $env:RELEASE_TAG @assets `
+            gh release create $env:RELEASE_TAG $env:INSTALLER_PATH `
               --title "OpsDesk Drive $env:RELEASE_TAG (Windows x64)" `
               --notes $notes
             if ($LASTEXITCODE -ne 0) { throw "gh release create failed" }

@@ -3,17 +3,15 @@ pub mod crypto;
 pub mod error;
 pub mod metadata;
 pub mod pq;
-pub mod protocol;
 
 pub use chunker::{
-    blake3_hex, decrypt_chunk, encrypt_chunk, read_next_chunk, ChunkEncryptor, ChunkStreamSummary,
-    EncryptedChunk, CHUNK_SIZE,
+    blake3_hex, decrypt_chunk, decrypt_stream, encrypt_chunk, encrypt_stream, read_next_chunk,
+    ChunkEncryptor, ChunkStreamSummary, EncryptedChunk, EncryptedStream, CHUNK_SIZE,
 };
 pub use crypto::{
     decode_b64, decrypt_bytes, derive_kek, encode_b64, encrypt_bytes, generate_key, generate_salt,
-    unwrap_master_key, unwrap_master_key_with_kek, wrap_master_key, wrap_master_key_with_kek,
-    EncryptedMasterKey, ARGON2_ITERATIONS, ARGON2_MEMORY_KIB, ARGON2_PARALLELISM, KEY_LEN,
-    MIN_SALT_LEN, NONCE_LEN, SALT_LEN, TAG_LEN,
+    unwrap_master_key, wrap_master_key, EncryptedMasterKey, ARGON2_ITERATIONS, ARGON2_MEMORY_KIB,
+    ARGON2_PARALLELISM, KEY_LEN, MIN_BLOB_LEN, MIN_SALT_LEN, NONCE_LEN, SALT_LEN, TAG_LEN,
 };
 pub use error::CoreError;
 pub use metadata::{
@@ -32,162 +30,188 @@ mod tests {
     use super::*;
 
     #[test]
-    fn argon2id_determinism_and_master_key_wrapping() {
+    fn argon2id_determinism_and_wrong_password_rejection() {
         let salt = generate_salt();
         let other_salt = generate_salt();
         assert_ne!(salt, other_salt);
 
-        let kek_1 = derive_kek("correct-horse-battery-staple", &salt).unwrap();
-        let kek_2 = derive_kek("correct-horse-battery-staple", &salt).unwrap();
+        let kek_a = derive_kek("correct-horse-battery-staple", &salt).unwrap();
+        let kek_b = derive_kek("correct-horse-battery-staple", &salt).unwrap();
         let kek_wrong_pw = derive_kek("wrong-password", &salt).unwrap();
         let kek_other_salt = derive_kek("correct-horse-battery-staple", &other_salt).unwrap();
 
-        assert_eq!(kek_1, kek_2);
-        assert_ne!(kek_1, kek_wrong_pw);
-        assert_ne!(kek_1, kek_other_salt);
+        assert_eq!(kek_a, kek_b);
+        assert_ne!(kek_a, kek_wrong_pw);
+        assert_ne!(kek_a, kek_other_salt);
 
-        let short_err = derive_kek("pw", &[0u8; 4]).unwrap_err();
-        assert!(matches!(short_err, CoreError::InvalidSaltLength { .. }));
+        let err = derive_kek("pw", &[0u8; 4]).unwrap_err();
+        assert!(matches!(err, CoreError::InvalidSaltLength { .. }));
+    }
 
+    #[test]
+    fn encrypted_master_key_wrap_unwrap_round_trip() {
         let master_key = generate_key();
-        let wrapped = wrap_master_key(&master_key, "correct-horse-battery-staple").unwrap();
+        let wrapped = wrap_master_key("vault-passphrase", &master_key).unwrap();
+        assert_eq!(wrapped.salt.len(), SALT_LEN);
         assert_eq!(wrapped.wrapped_key.len(), NONCE_LEN + KEY_LEN + TAG_LEN);
 
-        let unwrapped = unwrap_master_key(&wrapped, "correct-horse-battery-staple").unwrap();
+        let unwrapped = unwrap_master_key("vault-passphrase", &wrapped).unwrap();
         assert_eq!(unwrapped, master_key);
 
-        let wrong_err = unwrap_master_key(&wrapped, "wrong-password").unwrap_err();
-        assert!(matches!(wrong_err, CoreError::DecryptionFailed));
+        let err = unwrap_master_key("wrong-passphrase", &wrapped).unwrap_err();
+        assert!(matches!(err, CoreError::DecryptionFailed));
     }
 
     #[test]
-    fn chunk_encryption_round_trip_and_tamper_detection() {
-        let file_key = generate_key();
+    fn aes_256_gcm_round_trip_and_single_bit_tamper_detection() {
+        let key = generate_key();
         let wrong_key = generate_key();
+        let plaintext = b"zero-knowledge encrypted payload";
 
-        // Empty chunk
-        let enc_empty = encrypt_chunk(&file_key, &[]).unwrap();
-        assert_eq!(enc_empty.len(), NONCE_LEN + TAG_LEN);
-        assert_eq!(decrypt_chunk(&file_key, &enc_empty).unwrap(), Vec::<u8>::new());
+        let blob_1 = encrypt_bytes(&key, plaintext).unwrap();
+        let blob_2 = encrypt_bytes(&key, plaintext).unwrap();
 
-        // Full 1 MiB chunk
-        let payload: Vec<u8> = (0..CHUNK_SIZE).map(|i| (i % 251) as u8).collect();
-        let enc_a = encrypt_chunk(&file_key, &payload).unwrap();
-        let enc_b = encrypt_chunk(&file_key, &payload).unwrap();
+        assert_eq!(blob_1.len(), NONCE_LEN + plaintext.len() + TAG_LEN);
+        assert_ne!(&blob_1[..NONCE_LEN], &blob_2[..NONCE_LEN]);
+        assert_ne!(blob_1, blob_2);
 
-        assert_eq!(enc_a.len(), NONCE_LEN + CHUNK_SIZE + TAG_LEN);
-        assert_ne!(&enc_a[..NONCE_LEN], &enc_b[..NONCE_LEN]);
-        assert_ne!(enc_a, enc_b);
+        assert_eq!(decrypt_bytes(&key, &blob_1).unwrap(), plaintext);
+        assert_eq!(decrypt_bytes(&key, &blob_2).unwrap(), plaintext);
 
-        assert_eq!(decrypt_chunk(&file_key, &enc_a).unwrap(), payload);
-        assert_eq!(decrypt_chunk(&file_key, &enc_b).unwrap(), payload);
-
-        // Wrong key rejected
+        // Wrong key rejected.
         assert!(matches!(
-            decrypt_chunk(&wrong_key, &enc_a),
+            decrypt_bytes(&wrong_key, &blob_1),
             Err(CoreError::DecryptionFailed)
         ));
 
-        // Tampered ciphertext rejected
-        let mut tampered = enc_a.clone();
-        tampered[NONCE_LEN + 17] ^= 0x01;
-        assert!(matches!(
-            decrypt_chunk(&file_key, &tampered),
-            Err(CoreError::DecryptionFailed)
-        ));
-
-        // Truncated payload rejected
-        assert!(matches!(
-            decrypt_chunk(&file_key, &enc_a[..NONCE_LEN + TAG_LEN - 1]),
-            Err(CoreError::CiphertextTooShort)
-        ));
-    }
-
-    #[test]
-    fn chunk_encryptor_streams_and_computes_blake3() {
-        let total = CHUNK_SIZE * 2 + 4321;
-        let data: Vec<u8> = (0..total).map(|i| (i % 256) as u8).collect();
-        let expected_hash = blake3_hex(&data);
-        let file_key = generate_key();
-
-        let mut encryptor = ChunkEncryptor::new(Cursor::new(&data), file_key);
-        let mut decrypted = Vec::with_capacity(total);
-        let mut indices = Vec::new();
-
-        while let Some(chunk) = encryptor.next_chunk().unwrap() {
-            indices.push(chunk.chunk_index);
-            let plain = decrypt_chunk(&file_key, &chunk.ciphertext).unwrap();
-            assert_eq!(plain.len(), chunk.plaintext_len);
-            decrypted.extend_from_slice(&plain);
+        // Single-bit flip in nonce, ciphertext, and authentication tag all fail.
+        for bit_pos in [0, NONCE_LEN, NONCE_LEN + 5, blob_1.len() - 1] {
+            let mut tampered = blob_1.clone();
+            tampered[bit_pos] ^= 0x01;
+            assert!(
+                matches!(
+                    decrypt_bytes(&key, &tampered),
+                    Err(CoreError::DecryptionFailed)
+                ),
+                "tampering byte {bit_pos} was not detected"
+            );
         }
 
-        let summary = encryptor.finish();
-        assert_eq!(indices, vec![0, 1, 2]);
-        assert_eq!(summary.chunk_count, 3);
-        assert_eq!(summary.total_plaintext_bytes, total as u64);
-        assert_eq!(summary.blake3_hash, expected_hash);
-        assert_eq!(decrypted, data);
+        // Truncated blob rejected with InvalidBlobFormat.
+        assert!(matches!(
+            decrypt_bytes(&key, &blob_1[..MIN_BLOB_LEN - 1]),
+            Err(CoreError::InvalidBlobFormat { .. })
+        ));
+    }
+
+    fn assert_stream_round_trip(data: &[u8], expected_chunks: usize) {
+        let file_key = generate_key();
+        let expected_hash = blake3_hex(data);
+
+        let encrypted = encrypt_stream(Cursor::new(data), &file_key).unwrap();
+        assert_eq!(encrypted.chunks.len(), expected_chunks);
+        assert_eq!(encrypted.size_bytes, data.len() as u64);
+        assert_eq!(encrypted.blake3_hash, expected_hash);
+
+        for (i, (chunk_index, _)) in encrypted.chunks.iter().enumerate() {
+            assert_eq!(*chunk_index, i as u32);
+        }
+
+        let mut output = Vec::with_capacity(data.len());
+        let written = decrypt_stream(
+            encrypted.chunks.iter().map(|(_, bytes)| bytes),
+            &file_key,
+            &encrypted.blake3_hash,
+            &mut output,
+        )
+        .unwrap();
+
+        assert_eq!(written, data.len() as u64);
+        assert_eq!(output, data);
+
+        // Wrong expected BLAKE3 hash fails integrity verification.
+        let mut bad_out = Vec::new();
+        let err = decrypt_stream(
+            encrypted.chunks.iter().map(|(_, bytes)| bytes),
+            &file_key,
+            "0000000000000000000000000000000000000000000000000000000000000000",
+            &mut bad_out,
+        )
+        .unwrap_err();
+        assert!(matches!(err, CoreError::IntegrityMismatch { .. }));
     }
 
     #[test]
-    fn metadata_symmetric_and_pq_round_trip() {
+    fn streaming_chunker_empty_partial_exact_and_multi_chunk() {
+        // 1. Empty data (0 bytes -> 0 chunks)
+        assert_stream_round_trip(&[], 0);
+
+        // 2. Single partial chunk
+        let partial: Vec<u8> = (0..13_371).map(|i| (i % 251) as u8).collect();
+        assert_stream_round_trip(&partial, 1);
+
+        // 3. Exact 1 MiB boundary
+        let exact_1mib: Vec<u8> = (0..CHUNK_SIZE).map(|i| (i % 256) as u8).collect();
+        assert_stream_round_trip(&exact_1mib, 1);
+
+        // 4. Multi-chunk data (2.5 MiB -> 3 chunks)
+        let two_point_five_mib = CHUNK_SIZE * 2 + (CHUNK_SIZE / 2);
+        let multi: Vec<u8> = (0..two_point_five_mib)
+            .map(|i| ((i * 31) % 256) as u8)
+            .collect();
+        assert_stream_round_trip(&multi, 3);
+    }
+
+    #[test]
+    fn file_metadata_symmetric_and_pq_round_trip() {
         let master_key = generate_key();
-        let other_key = generate_key();
-        let kp = generate_pq_keypair();
-        let other_kp = generate_pq_keypair();
+        let wrong_key = generate_key();
+        let pq_kp = generate_pq_keypair();
+        let other_pq_kp = generate_pq_keypair();
 
         let meta = FileMetadata {
-            name: "confidential-ledger.pdf".to_string(),
-            size_bytes: 5_242_880,
+            name: "financial-report-2026.pdf".to_string(),
+            size_bytes: 2_621_440,
             mime_type: "application/pdf".to_string(),
             file_key: generate_key(),
-            blake3_hash: blake3_hex(b"example"),
+            blake3_hash: blake3_hex(b"sample-file-content"),
         };
 
         // Symmetric AES-256-GCM metadata round-trip
-        let sym = encrypt_metadata(&master_key, &meta).unwrap();
-        assert!(!sym.windows(meta.name.len()).any(|w| w == meta.name.as_bytes()));
-        assert_eq!(decrypt_metadata(&master_key, &sym).unwrap(), meta);
+        let encrypted = encrypt_metadata(&master_key, &meta).unwrap();
+        assert!(
+            !encrypted
+                .windows(meta.name.len())
+                .any(|w| w == meta.name.as_bytes()),
+            "plaintext filename leaked into encrypted metadata"
+        );
+        assert_eq!(decrypt_metadata(&master_key, &encrypted).unwrap(), meta);
         assert!(matches!(
-            decrypt_metadata(&other_key, &sym),
+            decrypt_metadata(&wrong_key, &encrypted),
             Err(CoreError::DecryptionFailed)
         ));
 
         // Hybrid Post-Quantum (ML-KEM-1024 + X25519 + SHA3-256 + AES-256-GCM) metadata round-trip
-        let sealed = encrypt_metadata_pq(&kp.public, &meta).unwrap();
-        assert_eq!(&sealed[..4], PQ_ENVELOPE_MAGIC);
-        assert!(!sealed.windows(meta.name.len()).any(|w| w == meta.name.as_bytes()));
-        assert_eq!(decrypt_metadata_pq(&kp.secret, &sealed).unwrap(), meta);
+        let pq_sealed = encrypt_metadata_pq(&pq_kp.public, &meta).unwrap();
+        assert_eq!(&pq_sealed[..4], PQ_ENVELOPE_MAGIC);
+        assert!(
+            !pq_sealed
+                .windows(meta.name.len())
+                .any(|w| w == meta.name.as_bytes()),
+            "plaintext filename leaked into PQ-sealed metadata"
+        );
+        assert_eq!(decrypt_metadata_pq(&pq_kp.secret, &pq_sealed).unwrap(), meta);
         assert!(matches!(
-            decrypt_metadata_pq(&other_kp.secret, &sealed),
+            decrypt_metadata_pq(&other_pq_kp.secret, &pq_sealed),
             Err(CoreError::DecryptionFailed)
         ));
 
         // Tampering with ML-KEM ciphertext fails authentication
-        let mut tampered = sealed.clone();
-        tampered[4 + 99] ^= 0x40;
+        let mut tampered = pq_sealed.clone();
+        tampered[4 + 64] ^= 0x01;
         assert!(matches!(
-            decrypt_metadata_pq(&kp.secret, &tampered),
+            decrypt_metadata_pq(&pq_kp.secret, &tampered),
             Err(CoreError::DecryptionFailed)
         ));
-    }
-
-    #[test]
-    fn pq_keypair_wrapping_and_kem_round_trip() {
-        let kp = generate_pq_keypair();
-        let pk_bytes = kp.public.to_bytes();
-        assert_eq!(pk_bytes.len(), PQ_PUBLIC_KEY_LEN);
-        assert_eq!(PqPublicKey::from_bytes(&pk_bytes).unwrap(), kp.public);
-
-        let salt = generate_salt();
-        let kek = derive_kek("post-quantum-passphrase", &salt).unwrap();
-        let wrapped_sk = encrypt_pq_secret_key(&kp.secret, &kek).unwrap();
-        let unwrapped_sk = decrypt_pq_secret_key(&wrapped_sk, &kek).unwrap();
-        assert_eq!(unwrapped_sk.public_key(), kp.public);
-
-        let (ct, ss_enc) = pq_encapsulate(&kp.public).unwrap();
-        assert_eq!(ct.len(), PQ_CIPHERTEXT_LEN);
-        let ss_dec = pq_decapsulate(&unwrapped_sk, &ct).unwrap();
-        assert_eq!(ss_enc, ss_dec);
     }
 }

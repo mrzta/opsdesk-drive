@@ -1,6 +1,6 @@
 use thiserror::Error;
 
-/// Errors produced by `drive-core` cryptographic, chunking, and encoding primitives.
+/// Typed errors produced by `drive-core` cryptographic, chunking, metadata, and I/O operations.
 #[derive(Debug, Error)]
 pub enum CoreError {
     #[error("invalid salt length: expected at least {min} bytes, got {actual}")]
@@ -15,11 +15,14 @@ pub enum CoreError {
     #[error("decryption failed (wrong key or tampered ciphertext)")]
     DecryptionFailed,
 
-    #[error("invalid ciphertext: payload shorter than nonce + authentication tag")]
-    CiphertextTooShort,
+    #[error("invalid blob format: expected at least {min} bytes, got {actual}")]
+    InvalidBlobFormat { min: usize, actual: usize },
 
     #[error("invalid key length: expected {expected} bytes, got {actual}")]
     InvalidKeyLength { expected: usize, actual: usize },
+
+    #[error("BLAKE3 integrity mismatch: expected {expected}, got {actual}")]
+    IntegrityMismatch { expected: String, actual: String },
 
     #[error("invalid post-quantum public key")]
     InvalidPqPublicKey,

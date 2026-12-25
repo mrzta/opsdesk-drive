@@ -1,4 +1,4 @@
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 
 use crate::{
     crypto::{decrypt_bytes, encrypt_bytes, KEY_LEN},
@@ -8,26 +8,35 @@ use crate::{
 /// Fixed plaintext chunk size: 1 MiB.
 pub const CHUNK_SIZE: usize = 1024 * 1024;
 
-/// A single encrypted chunk produced by streaming a file through [`ChunkEncryptor`].
-#[derive(Debug, Clone)]
+/// A single encrypted chunk produced by streaming a reader through [`ChunkEncryptor`].
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EncryptedChunk {
-    pub chunk_index: i32,
+    pub chunk_index: u32,
     pub plaintext_len: usize,
     pub ciphertext: Vec<u8>,
 }
 
-/// Summary returned after finishing a [`ChunkEncryptor`] stream.
+/// Summary produced once a plaintext stream has been chunked and encrypted.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChunkStreamSummary {
-    pub total_plaintext_bytes: u64,
-    pub chunk_count: i32,
+    pub size_bytes: u64,
+    pub chunk_count: u32,
     pub blake3_hash: String,
 }
 
-/// Read up to [`CHUNK_SIZE`] bytes from `reader`, looping on short reads until either
+/// Output of [`encrypt_stream`]: ordered `(chunk_index, encrypted_bytes)` pairs plus
+/// plaintext BLAKE3 digest and total byte count.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EncryptedStream {
+    pub chunks: Vec<(u32, Vec<u8>)>,
+    pub blake3_hash: String,
+    pub size_bytes: u64,
+}
+
+/// Read up to [`CHUNK_SIZE`] bytes from `reader`, retrying short reads until either
 /// a full 1 MiB chunk is accumulated or EOF is reached.
 ///
-/// Returns `Ok(None)` when already at EOF with zero bytes read.
+/// Returns `Ok(None)` when at EOF with zero bytes read.
 pub fn read_next_chunk<R: Read>(reader: &mut R) -> io::Result<Option<Vec<u8>>> {
     let mut buf = vec![0u8; CHUNK_SIZE];
     let mut filled = 0;
@@ -49,7 +58,7 @@ pub fn read_next_chunk<R: Read>(reader: &mut R) -> io::Result<Option<Vec<u8>>> {
     Ok(Some(buf))
 }
 
-/// Encrypt a single plaintext chunk with `file_key` and a fresh random 12-byte nonce.
+/// Encrypt a single plaintext chunk using `file_key` and a fresh random 12-byte nonce.
 pub fn encrypt_chunk(file_key: &[u8; KEY_LEN], plaintext: &[u8]) -> Result<Vec<u8>, CoreError> {
     encrypt_bytes(file_key, plaintext)
 }
@@ -64,14 +73,16 @@ pub fn blake3_hex(data: &[u8]) -> String {
     blake3::hash(data).to_hex().to_string()
 }
 
-/// Streaming chunker that splits a [`Read`] source into fixed 1 MiB chunks, encrypts each chunk
-/// with a per-file key and fresh nonce, and incrementally computes a plaintext BLAKE3 digest.
+/// Streaming chunk encryptor operating on any [`Read`] source without buffering the entire input.
+///
+/// Splits input into fixed 1 MiB chunks, encrypts each with `file_key` + fresh 12-byte nonce,
+/// and incrementally hashes the plaintext with BLAKE3.
 pub struct ChunkEncryptor<R: Read> {
     reader: R,
     file_key: [u8; KEY_LEN],
     hasher: blake3::Hasher,
-    next_index: i32,
-    total_plaintext_bytes: u64,
+    next_index: u32,
+    size_bytes: u64,
 }
 
 impl<R: Read> ChunkEncryptor<R> {
@@ -81,7 +92,7 @@ impl<R: Read> ChunkEncryptor<R> {
             file_key,
             hasher: blake3::Hasher::new(),
             next_index: 0,
-            total_plaintext_bytes: 0,
+            size_bytes: 0,
         }
     }
 
@@ -93,14 +104,14 @@ impl<R: Read> ChunkEncryptor<R> {
 
         self.hasher.update(&plaintext);
         let plaintext_len = plaintext.len();
-        self.total_plaintext_bytes += plaintext_len as u64;
+        self.size_bytes += plaintext_len as u64;
 
         let ciphertext = encrypt_chunk(&self.file_key, &plaintext)?;
         let chunk_index = self.next_index;
         self.next_index = self
             .next_index
             .checked_add(1)
-            .ok_or_else(|| CoreError::EncryptionFailed)?;
+            .ok_or(CoreError::EncryptionFailed)?;
 
         Ok(Some(EncryptedChunk {
             chunk_index,
@@ -109,12 +120,72 @@ impl<R: Read> ChunkEncryptor<R> {
         }))
     }
 
-    /// Finalize the stream and return total plaintext bytes, chunk count, and hex BLAKE3 digest.
+    /// Finalize the stream and return total plaintext bytes, chunk count, and hex BLAKE3 hash.
     pub fn finish(self) -> ChunkStreamSummary {
         ChunkStreamSummary {
-            total_plaintext_bytes: self.total_plaintext_bytes,
+            size_bytes: self.size_bytes,
             chunk_count: self.next_index,
             blake3_hash: self.hasher.finalize().to_hex().to_string(),
         }
     }
+}
+
+/// Encrypt a [`Read`] stream into an ordered sequence of `(chunk_index, encrypted_bytes)` while
+/// computing the plaintext BLAKE3 hash and total byte count.
+pub fn encrypt_stream<R: Read>(
+    reader: R,
+    file_key: &[u8; KEY_LEN],
+) -> Result<EncryptedStream, CoreError> {
+    let mut encryptor = ChunkEncryptor::new(reader, *file_key);
+    let mut chunks = Vec::new();
+
+    while let Some(chunk) = encryptor.next_chunk()? {
+        chunks.push((chunk.chunk_index, chunk.ciphertext));
+    }
+
+    let summary = encryptor.finish();
+    Ok(EncryptedStream {
+        chunks,
+        blake3_hash: summary.blake3_hash,
+        size_bytes: summary.size_bytes,
+    })
+}
+
+/// Decrypt an ordered iterator of encrypted chunks into `writer` while verifying that the
+/// reconstructed plaintext BLAKE3 digest matches `expected_blake3_hash`.
+///
+/// Returns the total plaintext byte count written on success, or [`CoreError::IntegrityMismatch`]
+/// if the computed BLAKE3 digest does not match `expected_blake3_hash`.
+pub fn decrypt_stream<I, B, W>(
+    chunks: I,
+    file_key: &[u8; KEY_LEN],
+    expected_blake3_hash: &str,
+    writer: &mut W,
+) -> Result<u64, CoreError>
+where
+    I: IntoIterator<Item = B>,
+    B: AsRef<[u8]>,
+    W: Write,
+{
+    let mut hasher = blake3::Hasher::new();
+    let mut total_bytes: u64 = 0;
+
+    for chunk in chunks {
+        let plaintext = decrypt_chunk(file_key, chunk.as_ref())?;
+        hasher.update(&plaintext);
+        writer.write_all(&plaintext)?;
+        total_bytes += plaintext.len() as u64;
+    }
+
+    writer.flush()?;
+
+    let actual_hash = hasher.finalize().to_hex().to_string();
+    if actual_hash != expected_blake3_hash {
+        return Err(CoreError::IntegrityMismatch {
+            expected: expected_blake3_hash.to_string(),
+            actual: actual_hash,
+        });
+    }
+
+    Ok(total_bytes)
 }

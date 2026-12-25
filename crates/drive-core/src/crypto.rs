@@ -25,6 +25,9 @@ pub const NONCE_LEN: usize = 12;
 /// AES-256-GCM authentication tag length in bytes.
 pub const TAG_LEN: usize = 16;
 
+/// Minimum valid encrypted blob size (`NONCE_LEN + TAG_LEN`).
+pub const MIN_BLOB_LEN: usize = NONCE_LEN + TAG_LEN;
+
 /// Argon2id memory cost: 64 MiB (65,536 KiB).
 pub const ARGON2_MEMORY_KIB: u32 = 64 * 1024;
 
@@ -34,21 +37,21 @@ pub const ARGON2_ITERATIONS: u32 = 3;
 /// Argon2id parallelism: 1 lane.
 pub const ARGON2_PARALLELISM: u32 = 1;
 
-/// Wrapped master key paired with the Argon2id salt needed to re-derive its KEK.
+/// Master key wrapped under an Argon2id-derived KEK alongside its random salt.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EncryptedMasterKey {
     pub salt: [u8; SALT_LEN],
     pub wrapped_key: Vec<u8>,
 }
 
-/// Generate a cryptographically secure random 16-byte salt using the OS CSPRNG.
+/// Generate a cryptographically secure random 16-byte salt from the OS CSPRNG.
 pub fn generate_salt() -> [u8; SALT_LEN] {
     let mut salt = [0u8; SALT_LEN];
     fill_os_random(&mut salt);
     salt
 }
 
-/// Generate a cryptographically secure random 32-byte key using the OS CSPRNG.
+/// Generate a cryptographically secure random 32-byte key from the OS CSPRNG.
 pub fn generate_key() -> [u8; KEY_LEN] {
     let mut key = [0u8; KEY_LEN];
     fill_os_random(&mut key);
@@ -84,7 +87,7 @@ pub fn derive_kek(password: &str, salt: &[u8]) -> Result<[u8; KEY_LEN], CoreErro
 
 /// Encrypt `plaintext` with `key` using **AES-256-GCM** and a fresh random 12-byte nonce.
 ///
-/// Output format: `[12-byte nonce][ciphertext + 16-byte auth tag]`.
+/// Output layout: `[12-byte nonce][ciphertext + 16-byte tag]`.
 pub fn encrypt_bytes(key: &[u8; KEY_LEN], plaintext: &[u8]) -> Result<Vec<u8>, CoreError> {
     let cipher = Aes256Gcm::new_from_slice(key).map_err(|_| CoreError::EncryptionFailed)?;
 
@@ -102,19 +105,25 @@ pub fn encrypt_bytes(key: &[u8; KEY_LEN], plaintext: &[u8]) -> Result<Vec<u8>, C
     Ok(out)
 }
 
-/// Decrypt a blob produced by [`encrypt_bytes`].
+/// Decrypt a blob formatted as `[12-byte nonce][ciphertext + 16-byte tag]` using **AES-256-GCM**.
 ///
-/// Validates minimum length (`NONCE_LEN + TAG_LEN`) and returns [`CoreError::DecryptionFailed`]
-/// if the key is wrong or the nonce/ciphertext/tag has been tampered with.
+/// Validates minimum blob length and returns [`CoreError::DecryptionFailed`] on wrong key or
+/// tampered nonce/ciphertext/tag.
 pub fn decrypt_bytes(key: &[u8; KEY_LEN], blob: &[u8]) -> Result<Vec<u8>, CoreError> {
-    if blob.len() < NONCE_LEN + TAG_LEN {
-        return Err(CoreError::CiphertextTooShort);
+    if blob.len() < MIN_BLOB_LEN {
+        return Err(CoreError::InvalidBlobFormat {
+            min: MIN_BLOB_LEN,
+            actual: blob.len(),
+        });
     }
 
     let (nonce_slice, ciphertext) = blob.split_at(NONCE_LEN);
     let nonce_bytes: [u8; NONCE_LEN] = nonce_slice
         .try_into()
-        .map_err(|_| CoreError::CiphertextTooShort)?;
+        .map_err(|_| CoreError::InvalidBlobFormat {
+            min: MIN_BLOB_LEN,
+            actual: blob.len(),
+        })?;
     let nonce = Nonce::from(nonce_bytes);
     let cipher = Aes256Gcm::new_from_slice(key).map_err(|_| CoreError::DecryptionFailed)?;
 
@@ -123,43 +132,16 @@ pub fn decrypt_bytes(key: &[u8; KEY_LEN], blob: &[u8]) -> Result<Vec<u8>, CoreEr
         .map_err(|_| CoreError::DecryptionFailed)
 }
 
-/// Wrap a 32-byte `master_key` using a pre-derived `kek`.
-pub fn wrap_master_key_with_kek(
-    master_key: &[u8; KEY_LEN],
-    kek: &[u8; KEY_LEN],
-) -> Result<Vec<u8>, CoreError> {
-    encrypt_bytes(kek, master_key)
-}
-
-/// Unwrap a 32-byte `master_key` using a pre-derived `kek`.
-pub fn unwrap_master_key_with_kek(
-    wrapped_key: &[u8],
-    kek: &[u8; KEY_LEN],
-) -> Result<[u8; KEY_LEN], CoreError> {
-    let mut plaintext = decrypt_bytes(kek, wrapped_key)?;
-    let len = plaintext.len();
-    if len != KEY_LEN {
-        plaintext.zeroize();
-        return Err(CoreError::InvalidKeyLength {
-            expected: KEY_LEN,
-            actual: len,
-        });
-    }
-    let mut key = [0u8; KEY_LEN];
-    key.copy_from_slice(&plaintext);
-    plaintext.zeroize();
-    Ok(key)
-}
-
-/// Generate a fresh salt, derive `kek` via Argon2id, and wrap `master_key`.
+/// Generate a random salt, derive `kek` via Argon2id, and wrap `master_key`.
 pub fn wrap_master_key(
-    master_key: &[u8; KEY_LEN],
     password: &str,
+    master_key: &[u8; KEY_LEN],
 ) -> Result<EncryptedMasterKey, CoreError> {
     let salt = generate_salt();
     let mut kek = derive_kek(password, &salt)?;
-    let wrapped_key = wrap_master_key_with_kek(master_key, &kek);
+    let wrapped_key = encrypt_bytes(&kek, master_key);
     kek.zeroize();
+
     Ok(EncryptedMasterKey {
         salt,
         wrapped_key: wrapped_key?,
@@ -168,21 +150,35 @@ pub fn wrap_master_key(
 
 /// Re-derive `kek` from `password` + `encrypted.salt` and unwrap the 32-byte `master_key`.
 pub fn unwrap_master_key(
-    encrypted: &EncryptedMasterKey,
     password: &str,
+    encrypted: &EncryptedMasterKey,
 ) -> Result<[u8; KEY_LEN], CoreError> {
     let mut kek = derive_kek(password, &encrypted.salt)?;
-    let result = unwrap_master_key_with_kek(&encrypted.wrapped_key, &kek);
+    let decrypted = decrypt_bytes(&kek, &encrypted.wrapped_key);
     kek.zeroize();
-    result
+
+    let mut plaintext = decrypted?;
+    let len = plaintext.len();
+    if len != KEY_LEN {
+        plaintext.zeroize();
+        return Err(CoreError::InvalidKeyLength {
+            expected: KEY_LEN,
+            actual: len,
+        });
+    }
+
+    let mut key = [0u8; KEY_LEN];
+    key.copy_from_slice(&plaintext);
+    plaintext.zeroize();
+    Ok(key)
 }
 
-/// Standard base64 encode helper shared across protocol serialization.
+/// Standard base64 encode helper.
 pub fn encode_b64(bytes: &[u8]) -> String {
     B64_STANDARD.encode(bytes)
 }
 
-/// Standard base64 decode helper shared across protocol deserialization.
+/// Standard base64 decode helper.
 pub fn decode_b64(input: &str) -> Result<Vec<u8>, CoreError> {
     Ok(B64_STANDARD.decode(input)?)
 }

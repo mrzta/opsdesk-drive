@@ -2,17 +2,23 @@ name: Release Windows App
 
 on:
   push:
+    branches:
+      - main
     tags:
       - "v*"
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to create/update (e.g. v0.1.4)"
+        description: "Release tag to create/update (e.g. v0.1.9)"
         required: true
-        default: "v0.1.4"
+        default: "v0.1.9"
 
 permissions:
   contents: write
+
+concurrency:
+  group: release-windows
+  cancel-in-progress: false
 
 jobs:
   build-and-release-windows:
@@ -22,25 +28,54 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
-      - name: Determine release tag
+      - name: Determine release tag and changelog
         id: meta
         shell: pwsh
         run: |
+          git fetch --tags --force
+          $allTags = @(git tag -l 'v*.*.*')
+          $parsedTags = @()
+          foreach ($t in $allTags) {
+            if ($t -match '^v(\d+)\.(\d+)\.(\d+)$') {
+              $parsedTags += [PSCustomObject]@{
+                Tag = $t
+                Ver = [Version]"$($Matches[1]).$($Matches[2]).$($Matches[3])"
+              }
+            }
+          }
+          $sortedTags = @($parsedTags | Sort-Object Ver -Descending)
+
           if ("${{ github.event_name }}" -eq "workflow_dispatch") {
             $tag = "${{ inputs.tag }}"
-          } else {
+            $prevTag = ($sortedTags | Where-Object { $_.Tag -ne $tag } | Select-Object -First 1).Tag
+          } elseif ("${{ github.ref_type }}" -eq "tag") {
             $tag = "${{ github.ref_name }}"
+            $prevTag = ($sortedTags | Where-Object { $_.Tag -ne $tag } | Select-Object -First 1).Tag
+          } else {
+            if ($sortedTags.Count -gt 0) {
+              $latest = $sortedTags[0]
+              $prevTag = $latest.Tag
+              $tag = "v$($latest.Ver.Major).$($latest.Ver.Minor).$($latest.Ver.Build + 1)"
+            } else {
+              $prevTag = ""
+              $tag = "v0.1.0"
+            }
           }
+
           if (-not $tag) { throw "Release tag could not be determined" }
           if ($tag -match '^v?(\d+\.\d+\.\d+)') {
             $appVersion = $Matches[1]
           } else {
             $appVersion = "0.1.0"
           }
-          Write-Host "Release tag: $tag (AppVersion: $appVersion)"
+
+          Write-Host "Release tag: $tag (AppVersion: $appVersion, previous tag: $prevTag)"
           "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "app_version=$appVersion" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "prev_tag=$prevTag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
 
       - name: Setup Rust toolchain (x86_64-pc-windows-msvc)
         uses: dtolnay/rust-toolchain@stable
@@ -240,6 +275,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+          PREV_TAG: ${{ steps.meta.outputs.prev_tag }}
           INSTALLER_PATH: ${{ steps.installer.outputs.path }}
           INSTALLER_NAME: ${{ steps.installer.outputs.name }}
           INSTALLER_SHA256: ${{ steps.installer.outputs.sha256 }}
@@ -253,15 +289,23 @@ jobs:
             gh release upload $env:RELEASE_TAG $env:INSTALLER_PATH --clobber
             if ($LASTEXITCODE -ne 0) { throw "gh release upload failed" }
           } else {
-            $notes = @(
+            if ($env:PREV_TAG) {
+              $changes = @(git log "$env:PREV_TAG..HEAD" --no-merges --pretty=format:"- %s (%h)")
+            } else {
+              $changes = @(git log -n 10 --no-merges --pretty=format:"- %s (%h)")
+            }
+            if ($changes.Count -eq 0) {
+              $shortSha = git rev-parse --short HEAD
+              $changes = @("- Build from commit $shortSha")
+            }
+
+            $notesLines = @(
               "## OpsDesk Drive $env:RELEASE_TAG (Windows x64 Installer)",
               "",
               "Native **WinUI 3 (.NET 11 / Windows App SDK 2.7.2)** zero-knowledge post-quantum desktop client (``ML-KEM-1024 + X25519 + SHA3-256 + AES-256-GCM`` with ``AU01`` authenticated file metadata).",
               "",
-              "### What's New",
-              "- Fixed self-contained WinUI 3 packaging (``EnableMsixTooling`` / ``resources.pri`` / ``.xbf`` + bundled VC++ CRT) with automated CI launch smoke test.",
-              "- Added a 3-step first-run onboarding wizard (Welcome -> Server Connection + ``/healthz`` test -> Create or Unlock Vault).",
-              "- Includes mandatory ``API_TOKEN`` / no-CORS hardening, ``AU01`` authenticated metadata, and server/client data-safety fixes.",
+              "### What's New"
+            ) + $changes + @(
               "",
               "### Installation",
               "Download and run **``$env:INSTALLER_NAME``** — all required runtimes and native crypto libraries are bundled inside the installer.",
@@ -270,10 +314,13 @@ jobs:
               "``````",
               "$env:INSTALLER_SHA256  $env:INSTALLER_NAME",
               "``````"
-            ) -join "`n"
+            )
+            $notesFile = "dist\release\RELEASE_NOTES.md"
+            $notesLines | Set-Content -Path $notesFile -Encoding utf8
 
             gh release create $env:RELEASE_TAG $env:INSTALLER_PATH `
+              --target "${{ github.sha }}" `
               --title "OpsDesk Drive $env:RELEASE_TAG (Windows x64)" `
-              --notes $notes
+              --notes-file $notesFile
             if ($LASTEXITCODE -ne 0) { throw "gh release create failed" }
           }

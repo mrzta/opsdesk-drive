@@ -6,6 +6,23 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+
+# Verify .NET 11 SDK (11.0.1+) is installed before building
+if (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) {
+    throw ".NET 11 SDK (11.0.1+) is required but 'dotnet' was not found in PATH."
+}
+$DotnetVersionRaw = (& dotnet --version).Trim()
+if ($DotnetVersionRaw -match '^(\d+)\.') {
+    $DotnetMajor = [int]$Matches[1]
+    if ($DotnetMajor -lt 11) {
+        Write-Warning "Detected .NET SDK $DotnetVersionRaw, which is older than 11.x. OpsDeskDrive targets net11.0-windows10.0.19041.0 and requires .NET 11 SDK (11.0.1+)."
+    } else {
+        Write-Host "Using .NET SDK $DotnetVersionRaw" -ForegroundColor DarkGray
+    }
+} else {
+    Write-Warning "Could not parse 'dotnet --version' output: '$DotnetVersionRaw'. Ensure .NET 11 SDK (11.0.1+) is installed."
+}
+
 $RepoRoot = Resolve-Path (Join-Path $PSScriptRoot "..")
 Push-Location $RepoRoot
 
@@ -47,12 +64,12 @@ try {
     New-Item -ItemType Directory -Force -Path $NativeDir | Out-Null
     Copy-Item -Force $DllPath (Join-Path $NativeDir "drive_ffi.dll")
 
-    Write-Host "==> [4/4] Building WinUI 3 desktop app (OpsDeskDrive.csproj)" -ForegroundColor Cyan
+    Write-Host "==> [4/4] Building WinUI 3 desktop app (OpsDeskDrive.csproj, net11.0)" -ForegroundColor Cyan
     & dotnet build (Join-Path $RepoRoot "windows\OpsDeskDrive\OpsDeskDrive.csproj") -c $Configuration -r win-x64 -p:Platform=x64
     if ($LASTEXITCODE -ne 0) { throw "dotnet build failed" }
 
     Write-Host "`nBuild succeeded! Run:" -ForegroundColor Green
-    Write-Host "  windows\OpsDeskDrive\bin\x64\$Configuration\net8.0-windows10.0.19041.0\win-x64\OpsDeskDrive.exe"
+    Write-Host "  windows\OpsDeskDrive\bin\x64\$Configuration\net11.0-windows10.0.19041.0\win-x64\OpsDeskDrive.exe"
 }
 finally {
     Pop-Location

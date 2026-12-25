@@ -11,7 +11,7 @@ Self-hosted, zero-knowledge, post-quantum end-to-end encrypted cloud drive built
 - **`crates/drive-server`** — Async Axum + Tokio + SQLx (PostgreSQL) blind storage server with `<DATA_DIR>/blobs/<xx>/<uuid>` disk sharding, atomic `tmp/` staging, constant-time Bearer `API_TOKEN` auth, graceful shutdown, and an opt-in background blob garbage collector (`GC_INTERVAL_SECS` / `GC_GRACE_SECS`).
 - **`crates/drive-cli`** — End-to-end CLI test harness and zero-knowledge auditor (`init-key`, `upload [--resume]`, `ls`, `download`, `changes`, `verify-zk`).
 - **`crates/drive-ffi`** — UniFFI (`v0.32.2`, proc-macro mode) `cdylib` + `lib` bridge exposing `DriveClient` to Windows (C# / WinUI 3 via `uniffi-bindgen-cs v0.12.1+v0.32.2`) and future mobile clients — keeping all crypto, 1 MiB chunking, `v2` resume, and HTTP inside Rust.
-- **`windows/OpsDeskDrive`** — Native Windows 10/11 **WinUI 3** (.NET 8) desktop client backed by `drive_ffi.dll` (`OpsDesk.Drive.Ffi`).
+- **`windows/OpsDeskDrive`** — Native Windows 10/11 **WinUI 3** (.NET 11 / Windows App SDK 2.7.2) desktop client backed by `drive_ffi.dll` (`OpsDesk.Drive.Ffi`).
 
 ---
 
@@ -99,7 +99,7 @@ cargo check -p drive-core --target aarch64-linux-android
 
 ### 7. Windows Desktop Client (`drive_ffi.dll` + WinUI 3)
 
-On a Windows 10/11 machine with **Rust (`x86_64-pc-windows-msvc`)**, **Visual Studio 2022 Build Tools (C++ & Windows App SDK)**, and **.NET 8 SDK**:
+On a Windows 10/11 machine with **Rust (`x86_64-pc-windows-msvc`)**, **Visual Studio 2022 Build Tools (C++ & Windows App SDK 2.7.2)**, and **.NET 11 SDK (`11.0.1+`)**:
 
 ```powershell
 # Builds drive_ffi.dll, regenerates OpsDesk.Drive.Ffi C# bindings, copies DLL, and builds WinUI 3 app

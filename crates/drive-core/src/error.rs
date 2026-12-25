@@ -1,6 +1,8 @@
 use thiserror::Error;
+use uuid::Uuid;
 
-/// Typed errors produced by `drive-core` cryptographic, chunking, metadata, and I/O operations.
+/// Typed errors produced by `drive-core` cryptographic, chunking, manifest, tree, keyring,
+/// storage, and I/O operations.
 #[derive(Debug, Error)]
 pub enum CoreError {
     #[error("invalid salt length: expected at least {min} bytes, got {actual}")]
@@ -24,6 +26,24 @@ pub enum CoreError {
     #[error("BLAKE3 integrity mismatch: expected {expected}, got {actual}")]
     IntegrityMismatch { expected: String, actual: String },
 
+    #[error("invalid file manifest: {0}")]
+    InvalidManifest(String),
+
+    #[error("node not found: {0}")]
+    NodeNotFound(Uuid),
+
+    #[error("cycle detected in virtual filesystem tree at node {0}")]
+    CycleDetected(Uuid),
+
+    #[error("key not found in keyring: {0}")]
+    KeyNotFound(Uuid),
+
+    #[error("blob not found: {0}")]
+    BlobNotFound(Uuid),
+
+    #[error("storage backend error: {0}")]
+    Storage(String),
+
     #[error("invalid post-quantum public key")]
     InvalidPqPublicKey,
 
@@ -42,7 +62,7 @@ pub enum CoreError {
     #[error("invalid base64 encoding: {0}")]
     Base64(#[from] base64::DecodeError),
 
-    #[error("metadata serialization failed: {0}")]
+    #[error("serialization failed: {0}")]
     Serialization(#[from] serde_json::Error),
 
     #[error("I/O error: {0}")]

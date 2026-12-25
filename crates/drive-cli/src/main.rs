@@ -1,6 +1,7 @@
 mod backup;
 mod client;
 mod history;
+mod shares;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -184,6 +185,28 @@ enum Command {
         version: u64,
     },
 
+    /// Create a public, zero-knowledge link for an encrypted file.
+    Share {
+        /// UUID of the file node.
+        #[arg(long)]
+        node_id: Uuid,
+
+        /// Absolute Unix timestamp when the link expires.
+        #[arg(long, conflicts_with = "expires_in")]
+        expires_at: Option<i64>,
+
+        /// Relative lifetime in seconds from now.
+        #[arg(long)]
+        expires_in: Option<u64>,
+    },
+
+    /// Revoke a public share link.
+    RevokeShare {
+        /// UUID returned by `share`.
+        #[arg(long)]
+        share_id: Uuid,
+    },
+
     /// Fetch and display delta sync events from `GET /api/v1/sync/changes`.
     Changes {
         /// Cursor sequence ID (returns events strictly greater than this value).
@@ -278,6 +301,15 @@ fn main() -> Result<()> {
             let password = resolve_password(cli.password)?;
             history::cmd_restore_version(&api, &password, node_id, version)
         }
+        Command::Share {
+            node_id,
+            expires_at,
+            expires_in,
+        } => {
+            let password = resolve_password(cli.password)?;
+            cmd_share(&api, &password, node_id, expires_at, expires_in)
+        }
+        Command::RevokeShare { share_id } => cmd_revoke_share(&api, share_id),
         Command::Changes { since, limit } => cmd_changes(&api, since, limit),
         Command::VerifyZk {
             node_id,
@@ -546,6 +578,55 @@ fn plan_resume(
 /// Session salt for re-uploading content whose previous node was deleted (matches `drive-ffi`).
 fn session_after_delete(session: Option<&str>, deleted_at: i64) -> String {
     format!("{}|after-delete-{deleted_at}", session.unwrap_or(""))
+}
+
+fn cmd_share(
+    api: &DriveApiClient,
+    password: &str,
+    node_id: Uuid,
+    expires_at: Option<i64>,
+    expires_in: Option<u64>,
+) -> Result<()> {
+    let expires_at = match expires_in {
+        None => expires_at,
+        Some(seconds) => {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .context("system clock is before UNIX epoch")?
+                .as_secs();
+            let total = now
+                .checked_add(seconds)
+                .and_then(|value| i64::try_from(value).ok())
+                .context("expires-in is too large")?;
+            Some(total)
+        }
+    };
+
+    let vault = fetch_and_unlock_vault(api, password)?;
+    let node = api.get_node(node_id)?;
+    if node.is_dir {
+        bail!("node {node_id} is a directory, not a file");
+    }
+    let node_version =
+        u64::try_from(node.version).context("invalid negative node version")?;
+    let metadata = open_file_metadata(&vault, &node, false)?;
+    let sealed = drive_core::seal_share(&metadata, node_version)?;
+    let created = api.create_share(&crate::shares::CreateShareRequest {
+        node_id,
+        encrypted_payload_b64: sealed.encrypted_payload_b64,
+        expires_at,
+    })?;
+    println!("{}/s/{}#{}", api.base_url(), created.id, sealed.link_key);
+    if let Some(expires) = created.expires_at {
+        println!("expires_at: {expires}");
+    }
+    Ok(())
+}
+
+fn cmd_revoke_share(api: &DriveApiClient, share_id: Uuid) -> Result<()> {
+    api.revoke_share(share_id)?;
+    println!("revoked: {share_id}");
+    Ok(())
 }
 
 fn cmd_ls(api: &DriveApiClient, password: &str) -> Result<()> {

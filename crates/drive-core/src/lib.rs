@@ -8,6 +8,7 @@ pub mod metadata;
 pub mod node_auth;
 pub mod pq;
 pub mod recovery;
+pub mod share;
 pub mod storage;
 pub mod sync;
 pub mod tree;
@@ -54,6 +55,7 @@ pub use recovery::{
     recovery_key_proof, unwrap_recovery_bundle, wrap_recovery_bundle, RecoveryBundle,
     RecoveryKey, RECOVERY_KEY_LEN, RECOVERY_PROOF_LEN,
 };
+pub use share::{seal_share, SealedShare};
 pub use storage::{BlobStore, InMemoryBlobStore};
 pub use sync::{
     compact_events, compute_diff, format_conflict_filename, lamport_merge, lamport_tick,

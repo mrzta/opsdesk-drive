@@ -129,7 +129,13 @@ pub async fn run_gc_once(
 
     // Items in the trash still have their file_chunks.
     let referenced_ids: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT blob_id FROM file_chunks UNION SELECT blob_id FROM node_version_chunks",
+        r#"
+        SELECT blob_id FROM file_chunks
+        UNION
+        SELECT blob_id FROM node_version_chunks
+        UNION
+        SELECT b.blob_id FROM share_blobs b JOIN active_shares s ON s.id = b.share_id
+        "#,
     )
     .fetch_all(pool)
     .await?;
@@ -183,6 +189,9 @@ async fn reclaim_batch(
         SELECT blob_id FROM file_chunks WHERE blob_id = ANY($1)
         UNION
         SELECT blob_id FROM node_version_chunks WHERE blob_id = ANY($1)
+        UNION
+        SELECT b.blob_id FROM share_blobs b JOIN active_shares s ON s.id = b.share_id
+        WHERE b.blob_id = ANY($1)
         "#,
     )
     .bind(&ids)

@@ -6,6 +6,8 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
+mod shares;
+pub use shares::ShareResult;
 
 use drive_core::{
     authenticate_metadata, decode_b64, decrypt_chunk, decrypt_metadata, decrypt_metadata_pq,
@@ -1045,6 +1047,57 @@ impl DriveClient {
     pub fn delete_node(&self, node_id: String) -> Result<(), DriveError> {
         let parsed_id = parse_uuid(&node_id, "node_id")?;
         let url = format!("{}/api/v1/nodes/{parsed_id}", self.base_url);
+        let resp = self.with_auth(self.http.delete(&url)).send()?;
+        check_response(resp)?;
+        Ok(())
+    }
+
+    /// Create a zero-knowledge public link for a file.
+    pub fn share_file(
+        &self,
+        node_id: String,
+        expires_at: Option<i64>,
+    ) -> Result<ShareResult, DriveError> {
+        let parsed_id = parse_uuid(&node_id, "node_id")?;
+        let vault = self.fetch_and_unlock_vault()?;
+        let url = format!("{}/api/v1/nodes/{parsed_id}", self.base_url);
+        let resp = self.with_auth(self.http.get(&url)).send()?;
+        let node: NodeResponse = check_response(resp)?.json()?;
+        if node.is_dir {
+            return Err(DriveError::InvalidArgument {
+                message: format!("node {parsed_id} is a directory, not a file"),
+            });
+        }
+        let node_version =
+            u64::try_from(node.version).map_err(|_| DriveError::Integrity {
+                message: "negative node version from server".to_string(),
+            })?;
+        let metadata = open_verified_file_metadata(&vault, &node)?;
+        let sealed = drive_core::seal_share(&metadata, node_version)?;
+
+        let request = crate::shares::ShareCreateRequestDto {
+            node_id: parsed_id,
+            encrypted_payload_b64: sealed.encrypted_payload_b64,
+            expires_at,
+        };
+        let url = format!("{}/api/v1/shares", self.base_url);
+        let resp = self
+            .with_auth(self.http.post(&url))
+            .json(&request)
+            .send()?;
+        let created: crate::shares::ShareCreateResponseDto = check_response(resp)?.json()?;
+        let link = format!("{}/s/{}#{}", self.base_url, created.id, sealed.link_key);
+        Ok(ShareResult {
+            share_id: created.id.to_string(),
+            url: link,
+            expires_at: created.expires_at,
+        })
+    }
+
+    /// Revoke a previously created public share.
+    pub fn revoke_share(&self, share_id: String) -> Result<(), DriveError> {
+        let parsed_id = parse_uuid(&share_id, "share_id")?;
+        let url = format!("{}/api/v1/shares/{parsed_id}", self.base_url);
         let resp = self.with_auth(self.http.delete(&url)).send()?;
         check_response(resp)?;
         Ok(())

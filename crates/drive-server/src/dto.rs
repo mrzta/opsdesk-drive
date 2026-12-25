@@ -232,3 +232,17 @@ pub struct ChangePasswordRequest {
     pub current_auth_key_b64: String,
     pub vault: RewrappedVault,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreateShareRequest {
+    pub node_id: Uuid,
+    pub encrypted_payload_b64: String,
+    #[serde(default)]
+    pub expires_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ShareResponse {
+    pub id: Uuid,
+    pub expires_at: Option<i64>,
+}

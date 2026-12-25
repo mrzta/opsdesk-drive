@@ -212,6 +212,10 @@ impl DriveApiClient {
         })
     }
 
+    pub fn base_url(&self) -> &str {
+        &self.base_url
+    }
+
     pub fn get_keystore(&self, id: &str) -> Result<Option<KeyStoreDto>, ApiError> {
         let url = format!("{}/api/v1/keystore/{id}", self.base_url);
         let resp = self.with_auth(self.http.get(&url)).send()?;
@@ -349,6 +353,23 @@ impl DriveApiClient {
         let resp = self.with_auth(self.http.get(&url)).send()?;
         let resp = check_response(resp)?;
         Ok(resp.json()?)
+    }
+
+    pub fn create_share(
+        &self,
+        req: &crate::shares::CreateShareRequest,
+    ) -> Result<crate::shares::CreateShareResponse, ApiError> {
+        let url = format!("{}/api/v1/shares", self.base_url);
+        let resp = self.with_auth(self.http.post(&url)).json(req).send()?;
+        let resp = check_response(resp)?;
+        Ok(resp.json()?)
+    }
+
+    pub fn revoke_share(&self, share_id: Uuid) -> Result<(), ApiError> {
+        let url = format!("{}/api/v1/shares/{share_id}", self.base_url);
+        let resp = self.with_auth(self.http.delete(&url)).send()?;
+        check_response(resp)?;
+        Ok(())
     }
 
     fn with_auth(&self, builder: RequestBuilder) -> RequestBuilder {

@@ -116,6 +116,7 @@ pub fn build_router(state: AppState) -> Router {
         .merge(json_routes)
         .merge(commit_routes)
         .merge(blob_routes)
+        .merge(crate::shares::protected_routes())
         .layer(middleware::from_fn_with_state(
             state.clone(),
             require_api_token,
@@ -125,6 +126,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/healthz", get(healthz))
         .merge(public_auth_routes)
         .merge(api_routes)
+        .merge(crate::shares::public_routes())
         .layer(TraceLayer::new_for_http())
         .with_state(state)
 }

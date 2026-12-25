@@ -5,6 +5,7 @@ pub mod gc;
 pub mod history;
 pub mod recovery;
 pub mod routes;
+pub mod shares;
 pub mod storage;
 pub mod upgrade;
 pub mod usage;

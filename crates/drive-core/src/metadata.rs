@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    crypto::{decrypt_aes_gcm, encrypt_aes_gcm, KEY_LEN},
+    crypto::{decrypt_bytes, encrypt_bytes, KEY_LEN},
     error::CoreError,
     pq::{pq_open, pq_seal, PqPublicKey, PqSecretKey},
 };
@@ -13,13 +13,14 @@ pub struct FileMetadata {
     pub size_bytes: u64,
     pub mime_type: String,
     pub file_key: [u8; KEY_LEN],
+    pub blake3_hash: String,
 }
 
 /// Serialize `metadata` to JSON and seal it with hybrid post-quantum encryption
 /// (`ML-KEM-1024 + X25519 + SHA3-256 + AES-256-GCM`) — the default wire format for nodes.
 pub fn encrypt_metadata_pq(
-    metadata: &FileMetadata,
     recipient_pk: &PqPublicKey,
+    metadata: &FileMetadata,
 ) -> Result<Vec<u8>, CoreError> {
     let json = serde_json::to_vec(metadata)?;
     pq_seal(&json, recipient_pk)
@@ -27,8 +28,8 @@ pub fn encrypt_metadata_pq(
 
 /// Open a hybrid post-quantum sealed metadata envelope and deserialize [`FileMetadata`].
 pub fn decrypt_metadata_pq(
-    envelope: &[u8],
     recipient_sk: &PqSecretKey,
+    envelope: &[u8],
 ) -> Result<FileMetadata, CoreError> {
     let json = pq_open(envelope, recipient_sk)?;
     let metadata = serde_json::from_slice(&json)?;
@@ -39,19 +40,19 @@ pub fn decrypt_metadata_pq(
 ///
 /// Output format: `[12-byte nonce][ciphertext + 16-byte tag]`.
 pub fn encrypt_metadata(
-    metadata: &FileMetadata,
     master_key: &[u8; KEY_LEN],
+    metadata: &FileMetadata,
 ) -> Result<Vec<u8>, CoreError> {
     let json = serde_json::to_vec(metadata)?;
-    encrypt_aes_gcm(&json, master_key)
+    encrypt_bytes(master_key, &json)
 }
 
 /// Decrypt a symmetrically encrypted metadata blob with `master_key` and deserialize [`FileMetadata`].
 pub fn decrypt_metadata(
-    encrypted: &[u8],
     master_key: &[u8; KEY_LEN],
+    encrypted: &[u8],
 ) -> Result<FileMetadata, CoreError> {
-    let json = decrypt_aes_gcm(encrypted, master_key)?;
+    let json = decrypt_bytes(master_key, encrypted)?;
     let metadata = serde_json::from_slice(&json)?;
     Ok(metadata)
 }

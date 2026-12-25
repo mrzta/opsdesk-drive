@@ -7,14 +7,14 @@ use x25519_dalek::{EphemeralSecret, PublicKey as X25519PublicKey, StaticSecret};
 use zeroize::Zeroize;
 
 use crate::{
-    crypto::{decrypt_aes_gcm, encrypt_aes_gcm, fill_os_random, KEY_LEN, NONCE_LEN, TAG_LEN},
+    crypto::{decrypt_bytes, encrypt_bytes, fill_os_random, KEY_LEN, NONCE_LEN, TAG_LEN},
     error::CoreError,
 };
 
 /// Default post-quantum hybrid cipher suite identifier.
 ///
 /// Combines NIST FIPS 203 **ML-KEM-1024** (Security Category 5) with classical **X25519**,
-/// combined via **SHA3-256** (X-Wing style IND-CCA2 combiner) and **AES-256-GCM** AEAD.
+/// combined via **SHA3-256** (X-Wing-style IND-CCA2 combiner) and **AES-256-GCM** AEAD.
 pub const PQ_CIPHER_SUITE: &str = "ML-KEM-1024+X25519+SHA3-256+AES-256-GCM";
 
 /// 4-byte wire header prefix identifying a version-1 hybrid post-quantum sealed envelope.
@@ -66,7 +66,6 @@ impl PqPublicKey {
         }
 
         let (ek_bytes, x_bytes) = bytes.split_at(ML_KEM_1024_EK_LEN);
-        // Validate ML-KEM-1024 encapsulation key encoding per FIPS 203.
         EncapsulationKey::<MlKem1024>::new_from_slice(ek_bytes)
             .map_err(|_| CoreError::InvalidPqPublicKey)?;
 
@@ -166,7 +165,7 @@ pub fn encrypt_pq_secret_key(
     kek: &[u8; KEY_LEN],
 ) -> Result<Vec<u8>, CoreError> {
     let mut raw = secret.to_bytes();
-    let res = encrypt_aes_gcm(&raw, kek);
+    let res = encrypt_bytes(kek, &raw);
     raw.zeroize();
     res
 }
@@ -176,16 +175,13 @@ pub fn decrypt_pq_secret_key(
     encrypted: &[u8],
     kek: &[u8; KEY_LEN],
 ) -> Result<PqSecretKey, CoreError> {
-    let mut raw = decrypt_aes_gcm(encrypted, kek)?;
+    let mut raw = decrypt_bytes(kek, encrypted)?;
     let res = PqSecretKey::from_bytes(&raw);
     raw.zeroize();
     res
 }
 
 /// Hybrid post-quantum key encapsulation (`ML-KEM-1024` + `X25519` + `SHA3-256`).
-///
-/// Returns `(pq_ciphertext, shared_key)` where `pq_ciphertext` is 1600 bytes and
-/// `shared_key` is a 32-byte (256-bit) key safe for AES-256-GCM.
 pub fn pq_encapsulate(
     recipient_pk: &PqPublicKey,
 ) -> Result<(Vec<u8>, [u8; KEY_LEN]), CoreError> {
@@ -259,7 +255,7 @@ pub fn pq_decapsulate(
 /// `[b"PQ01" (4 B)][ML-KEM-1024 ct (1568 B)][X25519 eph_pk (32 B)][nonce (12 B)][ciphertext + 16 B tag]`
 pub fn pq_seal(plaintext: &[u8], recipient_pk: &PqPublicKey) -> Result<Vec<u8>, CoreError> {
     let (pq_ct, mut shared_key) = pq_encapsulate(recipient_pk)?;
-    let aead_payload = encrypt_aes_gcm(plaintext, &shared_key);
+    let aead_payload = encrypt_bytes(&shared_key, plaintext);
     shared_key.zeroize();
     let aead_payload = aead_payload?;
 
@@ -284,13 +280,12 @@ pub fn pq_open(envelope: &[u8], recipient_sk: &PqSecretKey) -> Result<Vec<u8>, C
 
     let (pq_ct, aead_payload) = rest.split_at(PQ_CIPHERTEXT_LEN);
     let mut shared_key = pq_decapsulate(recipient_sk, pq_ct)?;
-    let plaintext = decrypt_aes_gcm(aead_payload, &shared_key);
+    let plaintext = decrypt_bytes(&shared_key, aead_payload);
     shared_key.zeroize();
     plaintext
 }
 
-/// X-Wing-style IND-CCA2 hybrid KEM combiner using SHA3-256:
-/// binds both shared secrets, both ciphertexts/ephemeral PKs, and the recipient X25519 public key.
+/// X-Wing-style IND-CCA2 hybrid KEM combiner using SHA3-256.
 fn combine_shared_secrets(
     ml_kem_ss: &[u8],
     x25519_ss: &[u8; X25519_KEY_LEN],

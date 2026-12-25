@@ -22,5 +22,16 @@ CREATE TABLE IF NOT EXISTS sync_events (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+CREATE TABLE IF NOT EXISTS key_store (
+    id TEXT PRIMARY KEY,
+    cipher_suite TEXT NOT NULL DEFAULT 'ML-KEM-1024+X25519+SHA3-256+AES-256-GCM',
+    salt BYTEA NOT NULL,
+    wrapped_master_key BYTEA NOT NULL,
+    pq_public_key BYTEA NOT NULL,
+    wrapped_pq_secret_key BYTEA NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 CREATE INDEX IF NOT EXISTS idx_nodes_parent_id ON nodes(parent_id);
 CREATE INDEX IF NOT EXISTS idx_sync_events_seq_id ON sync_events(seq_id);
+CREATE INDEX IF NOT EXISTS idx_file_chunks_blob_id ON file_chunks(blob_id);

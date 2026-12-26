@@ -256,8 +256,12 @@ async fn awkward_names_and_reinstalls(pool: PgPool) {
 #[sqlx::test(migrations = "../drive-server/migrations")]
 #[ignore = "needs PostgreSQL (set DATABASE_URL)"]
 async fn works_with_an_account(pool: PgPool) {
-    with_server(pool, |Setup { url, .. }| {
-        // The server allows an account on an empty vault, replacing its unused key.
+    let keys = pool.clone();
+    with_server(pool, move |Setup { url, .. }| {
+        // An account needs a server without a vault.
+        tokio::runtime::Handle::current()
+            .block_on(sqlx::query("DELETE FROM key_store").execute(&keys))
+            .unwrap();
         let (mail, pw) = ("me@example.com", "long enough");
         let made = drive_ffi::register_account(url.clone(), mail.into(), pw.into()).unwrap();
         let first = Vault::from_session(&url, &made.session_token, &made.kek_b64).unwrap();

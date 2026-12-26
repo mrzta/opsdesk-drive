@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 mod shares;
-pub use shares::ShareResult;
+pub use shares::{ShareResult, ShareSummary};
 
 use drive_core::{
     authenticate_metadata, decode_b64, decrypt_chunk, decrypt_metadata, decrypt_metadata_pq,
@@ -175,11 +175,21 @@ pub struct ServerAuthStatus {
 /// Revocable session returned by [`register_account`] and [`sign_in_account`].
 /// `kek_b64` is strictly client-side (never sent to the server) so desktop apps can optionally
 /// persist an OS-protected session (e.g. Windows DPAPI) without ever storing the raw password.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Clone, PartialEq, Eq, uniffi::Record)]
 pub struct AuthSessionInfo {
     pub session_token: String,
     pub kek_b64: String,
     pub expires_at: i64,
+}
+
+impl std::fmt::Debug for AuthSessionInfo {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AuthSessionInfo")
+            .field("session_token", &"[REDACTED]")
+            .field("kek_b64", &"[REDACTED]")
+            .field("expires_at", &self.expires_at)
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -372,7 +382,10 @@ pub struct DriveClient {
 #[uniffi::export]
 pub fn check_server_auth_status(server_url: String) -> Result<ServerAuthStatus, DriveError> {
     let base_url = validate_server_url(&server_url)?;
-    let http = Client::builder().timeout(Duration::from_secs(10)).build()?;
+    let http = Client::builder()
+        .timeout(Duration::from_secs(10))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()?;
     let url = format!("{base_url}/api/v1/auth/status");
     let resp = http.get(&url).send()?;
     let dto: AuthStatusDto = check_response(resp)?.json()?;
@@ -423,10 +436,14 @@ pub fn register_account(
         },
     };
 
-    let http = Client::builder().build()?;
+    let http = Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()?;
     let url = format!("{base_url}/api/v1/auth/register");
     let resp = http.post(&url).json(&req).send()?;
     let auth: AuthResponseDto = check_response(resp)?.json()?;
+
+    let _ = unlock_vault_with_kek(&auth.keystore, &split.kek)?;
 
     Ok(AuthSessionInfo {
         session_token: auth.session_token,
@@ -452,7 +469,9 @@ pub fn sign_in_account(
     }
 
     let account_id = derive_account_id(&normalized_email);
-    let http = Client::builder().build()?;
+    let http = Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()?;
     let challenge_url = format!("{base_url}/api/v1/auth/challenge");
     let challenge_resp = http
         .post(&challenge_url)
@@ -476,6 +495,13 @@ pub fn sign_in_account(
         })
         .send()?;
     let auth: AuthResponseDto = check_response(login_resp)?.json()?;
+
+    let returned_salt = decode_b64(&auth.keystore.salt_b64)?;
+    if returned_salt.as_slice() != salt.as_slice() {
+        return Err(DriveError::Integrity {
+            message: "auth challenge salt does not match the returned key bundle salt".to_string(),
+        });
+    }
 
     // Verify local KEK unwraps the returned keystore before accepting the session.
     let _ = unlock_vault_with_kek(&auth.keystore, &split.kek)?;
@@ -504,7 +530,9 @@ impl DriveClient {
             });
         }
 
-        let http = Client::builder().build()?;
+        let http = Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()?;
         Ok(Arc::new(Self {
             base_url: trimmed,
             api_token: api_token.filter(|t| !t.is_empty()),
@@ -537,7 +565,9 @@ impl DriveClient {
                     message: format!("kek_b64 must decode to {KEY_LEN} bytes"),
                 })?;
 
-        let http = Client::builder().build()?;
+        let http = Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()?;
         Ok(Arc::new(Self {
             base_url: trimmed,
             api_token: Some(session_token.trim().to_string()),
@@ -1102,6 +1132,23 @@ impl DriveClient {
         check_response(resp)?;
         Ok(())
     }
+
+    /// List active public shares.
+    pub fn list_shares(&self) -> Result<Vec<ShareSummary>, DriveError> {
+        let url = format!("{}/api/v1/shares", self.base_url);
+        let resp = self.with_auth(self.http.get(&url)).send()?;
+        let entries: Vec<crate::shares::ShareListEntryDto> =
+            check_response(resp)?.json()?;
+        Ok(entries
+            .into_iter()
+            .map(|entry| ShareSummary {
+                share_id: entry.id.to_string(),
+                node_id: entry.node_id.to_string(),
+                created: entry.created,
+                expires: entry.expires,
+            })
+            .collect())
+    }
 }
 
 impl DriveClient {
@@ -1295,6 +1342,17 @@ fn unlock_pq_with_kek(
     master_key: SecretKey,
     kek: &SecretKey,
 ) -> Result<UnlockedVault, DriveError> {
+    let pq_required =
+        record.cipher_suite.contains("ML-KEM") || record.cipher_suite.contains("PQ");
+    if pq_required
+        && (record.pq_public_key_b64.is_none()
+            || record.wrapped_pq_secret_key_b64.is_none())
+    {
+        return Err(DriveError::Integrity {
+            message: "key bundle cipher suite requires post-quantum keys".to_string(),
+        });
+    }
+
     let pq_keypair = match (
         record.pq_public_key_b64.as_deref(),
         record.wrapped_pq_secret_key_b64.as_deref(),
@@ -1661,6 +1719,31 @@ fn guess_mime_type(path: &Path) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn auth_session_debug_redacts_secrets() {
+        let session = AuthSessionInfo {
+            session_token: "opsd_secret-session".into(),
+            kek_b64: "secret-kek".into(),
+            expires_at: 123,
+        };
+        let debug = format!("{session:?}");
+        assert!(!debug.contains("opsd_secret-session"));
+        assert!(!debug.contains("secret-kek"));
+        assert!(debug.contains("[REDACTED]"));
+    }
+
+    #[test]
+    fn pq_cipher_suite_requires_both_pq_keys() {
+        let record = KeyStoreDto {
+            cipher_suite: PQ_CIPHER_SUITE.into(),
+            salt_b64: encode_b64(&[0u8; SALT_LEN]),
+            wrapped_master_key_b64: "AAAA".into(),
+            pq_public_key_b64: None,
+            wrapped_pq_secret_key_b64: None,
+        };
+        assert!(unlock_pq_with_kek(&record, generate_key(), &derive_kek("password", &[0u8; SALT_LEN]).unwrap()).is_err());
+    }
 
     #[test]
     fn validates_client_config_and_reports_pq_suite() {

@@ -228,6 +228,28 @@ async fn stale_or_skipped_versions_never_overwrite(pool: PgPool) {
 
 #[sqlx::test]
 #[ignore = "needs PostgreSQL (set DATABASE_URL)"]
+async fn referenced_blobs_cannot_be_replaced(pool: PgPool) {
+    let s = Server::new(pool);
+    let live = s.put_blob().await;
+    let node = Uuid::new_v4();
+    assert_eq!(s.commit(node, 1, "AAAA", &[live]).await, StatusCode::OK);
+
+    let (status, _) = s
+        .send(Method::PUT, format!("/api/v1/blobs/{live}"), Body::from("replacement"))
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    let old = s.put_blob().await;
+    assert_eq!(s.commit(node, 2, "BBBB", &[old]).await, StatusCode::OK);
+    assert_eq!(s.commit(node, 3, "CCCC", &[live]).await, StatusCode::OK);
+    let (status, _) = s
+        .send(Method::PUT, format!("/api/v1/blobs/{old}"), Body::from("replacement"))
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+}
+
+#[sqlx::test]
+#[ignore = "needs PostgreSQL (set DATABASE_URL)"]
 async fn retrying_a_commit_is_harmless_but_deleted_nodes_stay_deleted(pool: PgPool) {
     let s = Server::new(pool);
     let node = Uuid::new_v4();
@@ -493,12 +515,22 @@ async fn zero_knowledge_auth_register_login_session_and_logout(pool: PgPool) {
         .await;
     assert_eq!(status, StatusCode::CONFLICT);
     assert_eq!(s.purge(trashed).await.0, StatusCode::OK);
-    let (status, reg_resp) = s
+    // An empty-server replacement of an existing bundle requires the server API token.
+    let (status, _) = s
         .send_auth(
             Method::POST,
             "/api/v1/auth/register".into(),
             Body::from(reg.to_string()),
             None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, reg_resp) = s
+        .send_auth(
+            Method::POST,
+            "/api/v1/auth/register".into(),
+            Body::from(reg.to_string()),
+            Some(TOKEN),
         )
         .await;
     assert_eq!(status, StatusCode::CREATED);

@@ -3,6 +3,7 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:models="using:OpsDeskDrive.Models"
+    xmlns:views="using:OpsDeskDrive.Views"
     Title="OpsDesk Drive">
 
     <Grid>
@@ -106,6 +107,18 @@
                             Click="OnToggleAuthModeClick" />
 
                         <HyperlinkButton
+                            x:Name="ForgotPasswordButton"
+                            HorizontalAlignment="Center"
+                            Content="Forgot password?"
+                            Click="OnForgotPasswordClick" />
+
+                        <HyperlinkButton
+                            x:Name="OlderVaultButton"
+                            HorizontalAlignment="Center"
+                            Content="I have an older vault"
+                            Click="OnOlderVaultClick" />
+
+                        <HyperlinkButton
                             x:Name="ServerLink"
                             HorizontalAlignment="Center"
                             Content="Server"
@@ -149,6 +162,8 @@
                 <NavigationView.MenuItems>
                     <NavigationViewItem x:Name="SettingsNavItem" Content="Settings" Tag="Settings" />
                     <NavigationViewItem Content="Files" Tag="Files" />
+                    <NavigationViewItem Content="Trash" Tag="Trash" />
+                    <NavigationViewItem Content="Shared links" Tag="SharedLinks" />
                 </NavigationView.MenuItems>
 
                 <Grid>
@@ -172,6 +187,20 @@
                                             x:Name="AccountText"
                                             Text="Not signed in"
                                             Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                        <Grid ColumnSpacing="8" Margin="0,8,0,0">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <Button
+                                                Grid.Column="0"
+                                                Content="Change password"
+                                                Click="OnChangePasswordClick" />
+                                            <Button
+                                                Grid.Column="1"
+                                                Content="New recovery key"
+                                                Click="OnNewRecoveryKeyClick" />
+                                        </Grid>
                                     </StackPanel>
                                 </Border>
 
@@ -251,6 +280,8 @@
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
                             <Button
@@ -284,9 +315,21 @@
                                 Grid.Column="4"
                                 Content="Refresh"
                                 Click="OnRefreshClick" />
+                            <Button
+                                x:Name="VersionsButton"
+                                Grid.Column="5"
+                                Content="Version history"
+                                IsEnabled="False"
+                                Click="OnVersionHistoryClick" />
+                            <Button
+                                x:Name="ShareButton"
+                                Grid.Column="6"
+                                Content="Share link"
+                                IsEnabled="False"
+                                Click="OnShareLinkClick" />
                             <ProgressRing
                                 x:Name="BusyRing"
-                                Grid.Column="5"
+                                Grid.Column="7"
                                 Width="26"
                                 Height="26"
                                 IsActive="False"
@@ -363,6 +406,17 @@
                             IsEnabled="False"
                             Click="OnChangesClick" />
                     </Grid>
+
+                    <Grid
+                        x:Name="TrashPage"
+                        Padding="20"
+                        Visibility="Collapsed">
+                        <views:TrashView x:Name="TrashPageControl" />
+                    </Grid>
+                    <views:SharedLinksPage
+                        x:Name="SharedLinksPage"
+                        Padding="0"
+                        Visibility="Collapsed" />
                 </Grid>
             </NavigationView>
         </Grid>

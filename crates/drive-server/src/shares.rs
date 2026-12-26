@@ -3,7 +3,7 @@ use axum::{
     extract::{Path, State},
     http::{header, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::get,
     Json, Router,
 };
 use base64::{
@@ -58,6 +58,22 @@ struct ShareChunkRow {
     size_bytes: i64,
 }
 
+#[derive(Serialize)]
+pub struct ActiveShareResponse {
+    pub id: Uuid,
+    pub node_id: Uuid,
+    pub created: i64,
+    pub expires: Option<i64>,
+}
+
+#[derive(FromRow)]
+struct ActiveShareListRow {
+    id: Uuid,
+    node_id: Uuid,
+    created_at: DateTime<Utc>,
+    expires_at: Option<DateTime<Utc>>,
+}
+
 pub fn public_routes() -> Router<AppState> {
     Router::new()
         .route("/s/{share_id}", get(share_page))
@@ -70,8 +86,33 @@ pub fn public_routes() -> Router<AppState> {
 
 pub fn protected_routes() -> Router<AppState> {
     Router::new()
-        .route("/api/v1/shares", post(create_share))
+        .route("/api/v1/shares", get(list_shares).post(create_share))
         .route("/api/v1/shares/{share_id}", axum::routing::delete(revoke_share))
+}
+
+async fn list_shares(
+    State(state): State<AppState>,
+) -> Result<Json<Vec<ActiveShareResponse>>, AppError> {
+    let rows: Vec<ActiveShareListRow> = sqlx::query_as(
+        r#"
+        SELECT id, node_id, created_at, expires_at
+        FROM active_shares
+        ORDER BY created_at DESC
+        "#,
+    )
+    .fetch_all(&state.pool)
+    .await?;
+
+    Ok(Json(
+        rows.into_iter()
+            .map(|row| ActiveShareResponse {
+                id: row.id,
+                node_id: row.node_id,
+                created: row.created_at.timestamp(),
+                expires: row.expires_at.map(|dt| dt.timestamp()),
+            })
+            .collect(),
+    ))
 }
 
 async fn share_page(Path(share_id): Path<Uuid>) -> Response {

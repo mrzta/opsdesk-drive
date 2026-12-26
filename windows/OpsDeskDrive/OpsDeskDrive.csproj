@@ -25,6 +25,7 @@
     <!-- The server the app offers. Change it here, or for one build with -p:DefaultServerUrl=...
          or the repository variable DEFAULT_SERVER_URL on GitHub. -->
     <DefaultServerUrl Condition="'$(DefaultServerUrl)' == ''">https://us.dev-ops.uk</DefaultServerUrl>
+    <ApplicationIcon>Assets\OpsDeskDrive.ico</ApplicationIcon>
   </PropertyGroup>
 
   <ItemGroup>
@@ -34,6 +35,12 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.7.2" />
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.28000.3231" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="Assets\OpsDeskDrive.ico">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
   </ItemGroup>
 
   <!-- Native Rust UniFFI library built by scripts/build-windows.ps1 or CI -->

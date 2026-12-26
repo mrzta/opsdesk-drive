@@ -1,0 +1,19 @@
+<ContentDialog
+    x:Class="OpsDeskDrive.Views.UpgradeVaultDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="I have an older vault"
+    PrimaryButtonText="Upgrade"
+    CloseButtonText="Cancel"
+    DefaultButton="Primary">
+    <StackPanel Spacing="12" MinWidth="420">
+        <TextBlock
+            Text="Use the server API token and password for the older vault to create an account."
+            TextWrapping="Wrap" />
+        <TextBox x:Name="ApiTokenBox" Header="API token" />
+        <PasswordBox x:Name="VaultPasswordBox" Header="Older vault password" />
+        <TextBox x:Name="EmailBox" Header="Email" PlaceholderText="you@example.com" />
+        <PasswordBox x:Name="NewPasswordBox" Header="New password" />
+        <PasswordBox x:Name="ConfirmPasswordBox" Header="Confirm new password" />
+    </StackPanel>
+</ContentDialog>

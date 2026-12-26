@@ -848,6 +848,32 @@ static class _UniFFILib {
     
     
     
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
 
     static _UniFFILib() {
         _UniFFILib.uniffiCheckContractApiVersion();
@@ -918,6 +944,17 @@ static class _UniFFILib {
     [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
+     ulong uniffi_drive_ffi_fn_method_driveclient_delete_forever(ulong @ptr,RustBuffer @nodeId,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
      void uniffi_drive_ffi_fn_method_driveclient_delete_node(ulong @ptr,RustBuffer @nodeId,ref UniffiRustCallStatus _uniffi_out_err
     );
 
@@ -973,6 +1010,83 @@ static class _UniFFILib {
     [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
+     RustBuffer uniffi_drive_ffi_fn_method_driveclient_list_shares(ulong @ptr,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     RustBuffer uniffi_drive_ffi_fn_method_driveclient_list_trash(ulong @ptr,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     RustBuffer uniffi_drive_ffi_fn_method_driveclient_list_versions(ulong @ptr,RustBuffer @nodeId,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     RustBuffer uniffi_drive_ffi_fn_method_driveclient_restore_from_trash(ulong @ptr,RustBuffer @nodeId,sbyte @includeContents,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ulong uniffi_drive_ffi_fn_method_driveclient_restore_version(ulong @ptr,RustBuffer @nodeId,ulong @version,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     void uniffi_drive_ffi_fn_method_driveclient_revoke_share(ulong @ptr,RustBuffer @shareId,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     RustBuffer uniffi_drive_ffi_fn_method_driveclient_share_file(ulong @ptr,RustBuffer @nodeId,RustBuffer @expiresAt,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
      void uniffi_drive_ffi_fn_method_driveclient_sign_out(ulong @ptr,ref UniffiRustCallStatus _uniffi_out_err
     );
 
@@ -985,6 +1099,17 @@ static class _UniFFILib {
     public static extern
 #endif
      RustBuffer uniffi_drive_ffi_fn_method_driveclient_upload_file(ulong @ptr,RustBuffer @localPath,RustBuffer @fileName,RustBuffer @mimeType,RustBuffer @parentId,sbyte @resume,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     RustBuffer uniffi_drive_ffi_fn_method_driveclient_get_usage(ulong @ptr,ref UniffiRustCallStatus _uniffi_out_err
     );
 
     #if NET8_0_OR_GREATER
@@ -1018,6 +1143,50 @@ static class _UniFFILib {
     public static extern
 #endif
      RustBuffer uniffi_drive_ffi_fn_func_sign_in_account(RustBuffer @serverUrl,RustBuffer @email,RustBuffer @password,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     RustBuffer uniffi_drive_ffi_fn_func_change_password(RustBuffer @serverUrl,RustBuffer @sessionToken,RustBuffer @email,RustBuffer @currentPassword,RustBuffer @newPassword,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     RustBuffer uniffi_drive_ffi_fn_func_create_recovery_key(RustBuffer @serverUrl,RustBuffer @sessionToken,RustBuffer @email,RustBuffer @password,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     RustBuffer uniffi_drive_ffi_fn_func_recover_account(RustBuffer @serverUrl,RustBuffer @email,RustBuffer @recoveryKey,RustBuffer @newPassword,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     RustBuffer uniffi_drive_ffi_fn_func_upgrade_vault(RustBuffer @serverUrl,RustBuffer @apiToken,RustBuffer @vaultPassword,RustBuffer @email,RustBuffer @newPassword,ref UniffiRustCallStatus _uniffi_out_err
     );
 
     #if NET8_0_OR_GREATER
@@ -1633,7 +1802,62 @@ static class _UniFFILib {
     [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
+     ushort uniffi_drive_ffi_checksum_func_change_password(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_func_create_recovery_key(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_func_recover_account(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_func_upgrade_vault(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
      ushort uniffi_drive_ffi_checksum_method_driveclient_cipher_suite(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_delete_forever(
     );
 
     #if NET8_0_OR_GREATER
@@ -1699,6 +1923,83 @@ static class _UniFFILib {
     [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_list_shares(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_list_trash(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_list_versions(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_restore_from_trash(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_restore_version(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_revoke_share(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_share_file(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
      ushort uniffi_drive_ffi_checksum_method_driveclient_sign_out(
     );
 
@@ -1711,6 +2012,17 @@ static class _UniFFILib {
     public static extern
 #endif
      ushort uniffi_drive_ffi_checksum_method_driveclient_upload_file(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_get_usage(
     );
 
     #if NET8_0_OR_GREATER
@@ -1774,15 +2086,45 @@ static class _UniFFILib {
             }
         }
         {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_func_change_password();
+            if (checksum != 7982) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_func_change_password` checksum `7982`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_func_create_recovery_key();
+            if (checksum != 10020) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_func_create_recovery_key` checksum `10020`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_func_recover_account();
+            if (checksum != 63538) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_func_recover_account` checksum `63538`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_func_upgrade_vault();
+            if (checksum != 12226) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_func_upgrade_vault` checksum `12226`, library returned `{checksum}`");
+            }
+        }
+        {
             var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_cipher_suite();
             if (checksum != 52873) {
                 throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_cipher_suite` checksum `52873`, library returned `{checksum}`");
             }
         }
         {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_delete_forever();
+            if (checksum != 64896) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_delete_forever` checksum `64896`, library returned `{checksum}`");
+            }
+        }
+        {
             var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_delete_node();
-            if (checksum != 21535) {
-                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_delete_node` checksum `21535`, library returned `{checksum}`");
+            if (checksum != 12871) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_delete_node` checksum `12871`, library returned `{checksum}`");
             }
         }
         {
@@ -1810,6 +2152,48 @@ static class _UniFFILib {
             }
         }
         {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_list_shares();
+            if (checksum != 32300) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_list_shares` checksum `32300`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_list_trash();
+            if (checksum != 56153) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_list_trash` checksum `56153`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_list_versions();
+            if (checksum != 36619) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_list_versions` checksum `36619`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_restore_from_trash();
+            if (checksum != 37002) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_restore_from_trash` checksum `37002`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_restore_version();
+            if (checksum != 49734) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_restore_version` checksum `49734`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_revoke_share();
+            if (checksum != 64947) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_revoke_share` checksum `64947`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_share_file();
+            if (checksum != 35551) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_share_file` checksum `35551`, library returned `{checksum}`");
+            }
+        }
+        {
             var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_sign_out();
             if (checksum != 25043) {
                 throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_sign_out` checksum `25043`, library returned `{checksum}`");
@@ -1819,6 +2203,12 @@ static class _UniFFILib {
             var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_upload_file();
             if (checksum != 5567) {
                 throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_upload_file` checksum `5567`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_get_usage();
+            if (checksum != 54575) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_get_usage` checksum `54575`, library returned `{checksum}`");
             }
         }
         {
@@ -2039,7 +2429,13 @@ internal interface IDriveClient {
     /// </summary>
     string CipherSuite();
     /// <summary>
-    /// Soft-delete a node via `DELETE /api/v1/nodes/{node_id}`.
+    /// Permanently delete an item in the trash and everything below it. Returns how many items
+    /// were deleted. Fails if a folder still contains items that are not in the trash.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    ulong DeleteForever(string @nodeId);
+    /// <summary>
+    /// Move a node to the trash via `DELETE /api/v1/nodes/{node_id}`.
     /// </summary>
     /// <exception cref="DriveException"></exception>
     void DeleteNode(string @nodeId);
@@ -2070,6 +2466,44 @@ internal interface IDriveClient {
     /// <exception cref="DriveException"></exception>
     NodeSummary[] ListNodes();
     /// <summary>
+    /// List active public shares.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    ShareSummary[] ListShares();
+    /// <summary>
+    /// List deleted items that can still be restored, most recently deleted first.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    TrashItem[] ListTrash();
+    /// <summary>
+    /// List the versions of a file that newer ones replaced and that can still be restored,
+    /// newest first. The current version is not included.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    FileVersion[] ListVersions(string @nodeId);
+    /// <summary>
+    /// Take an item out of the trash, along with any folders above it that are in the trash.
+    /// With `include_contents`, everything in the trash below a folder comes back too.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    TrashRestoreResult RestoreFromTrash(string @nodeId, bool @includeContents);
+    /// <summary>
+    /// Give a file the contents it had at `version`, keeping its current name and folder. This
+    /// makes a new version, whose number is returned, so it can be undone the same way.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    ulong RestoreVersion(string @nodeId, ulong @version);
+    /// <summary>
+    /// Revoke a previously created public share.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    void RevokeShare(string @shareId);
+    /// <summary>
+    /// Create a zero-knowledge public link for a file.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    ShareResult ShareFile(string @nodeId, long? @expiresAt);
+    /// <summary>
     /// Revoke the active session token on the server and wipe cached keys from RAM.
     /// </summary>
     /// <exception cref="DriveException"></exception>
@@ -2082,6 +2516,11 @@ internal interface IDriveClient {
     /// </summary>
     /// <exception cref="DriveException"></exception>
     UploadResult UploadFile(string @localPath, string @fileName, string @mimeType, string? @parentId, bool @resume);
+    /// <summary>
+    /// Fetch storage usage from `GET /api/v1/usage`.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    UsageSummary GetUsage();
 }
 /// <summary>
 /// Thread-safe UniFFI zero-knowledge drive client handling all file I/O, 1 MiB bounded-buffer
@@ -2198,7 +2637,20 @@ internal class DriveClient : IDriveClient, IDisposable {
     
     
     /// <summary>
-    /// Soft-delete a node via `DELETE /api/v1/nodes/{node_id}`.
+    /// Permanently delete an item in the trash and everything below it. Returns how many items
+    /// were deleted. Fails if a folder still contains items that are not in the trash.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public ulong DeleteForever(string @nodeId) {
+        return CallWithPointer(thisPtr => FfiConverterUInt64.INSTANCE.Lift(
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_delete_forever(thisPtr, FfiConverterString.INSTANCE.Lower(@nodeId), ref _status)
+)));
+    }
+    
+    
+    /// <summary>
+    /// Move a node to the trash via `DELETE /api/v1/nodes/{node_id}`.
     /// </summary>
     /// <exception cref="DriveException"></exception>
     public void DeleteNode(string @nodeId) {
@@ -2267,6 +2719,94 @@ internal class DriveClient : IDriveClient, IDisposable {
     
     
     /// <summary>
+    /// List active public shares.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public ShareSummary[] ListShares() {
+        return CallWithPointer(thisPtr => FfiConverterSequenceTypeShareSummary.INSTANCE.Lift(
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_list_shares(thisPtr,  ref _status)
+)));
+    }
+    
+    
+    /// <summary>
+    /// List deleted items that can still be restored, most recently deleted first.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public TrashItem[] ListTrash() {
+        return CallWithPointer(thisPtr => FfiConverterSequenceTypeTrashItem.INSTANCE.Lift(
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_list_trash(thisPtr,  ref _status)
+)));
+    }
+    
+    
+    /// <summary>
+    /// List the versions of a file that newer ones replaced and that can still be restored,
+    /// newest first. The current version is not included.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public FileVersion[] ListVersions(string @nodeId) {
+        return CallWithPointer(thisPtr => FfiConverterSequenceTypeFileVersion.INSTANCE.Lift(
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_list_versions(thisPtr, FfiConverterString.INSTANCE.Lower(@nodeId), ref _status)
+)));
+    }
+    
+    
+    /// <summary>
+    /// Take an item out of the trash, along with any folders above it that are in the trash.
+    /// With `include_contents`, everything in the trash below a folder comes back too.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public TrashRestoreResult RestoreFromTrash(string @nodeId, bool @includeContents) {
+        return CallWithPointer(thisPtr => FfiConverterTypeTrashRestoreResult.INSTANCE.Lift(
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_restore_from_trash(thisPtr, FfiConverterString.INSTANCE.Lower(@nodeId), FfiConverterBoolean.INSTANCE.Lower(@includeContents), ref _status)
+)));
+    }
+    
+    
+    /// <summary>
+    /// Give a file the contents it had at `version`, keeping its current name and folder. This
+    /// makes a new version, whose number is returned, so it can be undone the same way.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public ulong RestoreVersion(string @nodeId, ulong @version) {
+        return CallWithPointer(thisPtr => FfiConverterUInt64.INSTANCE.Lift(
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_restore_version(thisPtr, FfiConverterString.INSTANCE.Lower(@nodeId), FfiConverterUInt64.INSTANCE.Lower(@version), ref _status)
+)));
+    }
+    
+    
+    /// <summary>
+    /// Revoke a previously created public share.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public void RevokeShare(string @shareId) {
+        CallWithPointer(thisPtr =>
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_revoke_share(thisPtr, FfiConverterString.INSTANCE.Lower(@shareId), ref _status)
+));
+    }
+    
+    
+    
+    /// <summary>
+    /// Create a zero-knowledge public link for a file.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public ShareResult ShareFile(string @nodeId, long? @expiresAt) {
+        return CallWithPointer(thisPtr => FfiConverterTypeShareResult.INSTANCE.Lift(
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_share_file(thisPtr, FfiConverterString.INSTANCE.Lower(@nodeId), FfiConverterOptionalInt64.INSTANCE.Lower(@expiresAt), ref _status)
+)));
+    }
+    
+    
+    /// <summary>
     /// Revoke the active session token on the server and wipe cached keys from RAM.
     /// </summary>
     /// <exception cref="DriveException"></exception>
@@ -2290,6 +2830,18 @@ internal class DriveClient : IDriveClient, IDisposable {
         return CallWithPointer(thisPtr => FfiConverterTypeUploadResult.INSTANCE.Lift(
     _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
     _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_upload_file(thisPtr, FfiConverterString.INSTANCE.Lower(@localPath), FfiConverterString.INSTANCE.Lower(@fileName), FfiConverterString.INSTANCE.Lower(@mimeType), FfiConverterOptionalString.INSTANCE.Lower(@parentId), FfiConverterBoolean.INSTANCE.Lower(@resume), ref _status)
+)));
+    }
+    
+    
+    /// <summary>
+    /// Fetch storage usage from `GET /api/v1/usage`.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public UsageSummary GetUsage() {
+        return CallWithPointer(thisPtr => FfiConverterTypeUsageSummary.INSTANCE.Lift(
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_get_usage(thisPtr,  ref _status)
 )));
     }
     
@@ -2370,6 +2922,59 @@ class FfiConverterTypeAuthSessionInfo: FfiConverterRustBuffer<AuthSessionInfo> {
     public override void Write(AuthSessionInfo value, BigEndianStream stream) {
             FfiConverterString.INSTANCE.Write(value.SessionToken, stream);
             FfiConverterString.INSTANCE.Write(value.KekB64, stream);
+            FfiConverterInt64.INSTANCE.Write(value.ExpiresAt, stream);
+    }
+}
+
+
+
+/// <summary>
+/// Replaced version of a file returned by [`DriveClient::list_versions`].
+/// </summary>
+internal record FileVersion (
+    ulong Version, 
+    string Name, 
+    ulong SizeBytes, 
+    string MimeType, 
+    long CreatedAt, 
+    long ReplacedAt, 
+    long ExpiresAt
+) {
+}
+
+class FfiConverterTypeFileVersion: FfiConverterRustBuffer<FileVersion> {
+    public static FfiConverterTypeFileVersion INSTANCE = new FfiConverterTypeFileVersion();
+
+    public override FileVersion Read(BigEndianStream stream) {
+        return new FileVersion(
+            Version: FfiConverterUInt64.INSTANCE.Read(stream),
+            Name: FfiConverterString.INSTANCE.Read(stream),
+            SizeBytes: FfiConverterUInt64.INSTANCE.Read(stream),
+            MimeType: FfiConverterString.INSTANCE.Read(stream),
+            CreatedAt: FfiConverterInt64.INSTANCE.Read(stream),
+            ReplacedAt: FfiConverterInt64.INSTANCE.Read(stream),
+            ExpiresAt: FfiConverterInt64.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(FileVersion value) {
+        return 0
+            + FfiConverterUInt64.INSTANCE.AllocationSize(value.Version)
+            + FfiConverterString.INSTANCE.AllocationSize(value.Name)
+            + FfiConverterUInt64.INSTANCE.AllocationSize(value.SizeBytes)
+            + FfiConverterString.INSTANCE.AllocationSize(value.MimeType)
+            + FfiConverterInt64.INSTANCE.AllocationSize(value.CreatedAt)
+            + FfiConverterInt64.INSTANCE.AllocationSize(value.ReplacedAt)
+            + FfiConverterInt64.INSTANCE.AllocationSize(value.ExpiresAt);
+    }
+
+    public override void Write(FileVersion value, BigEndianStream stream) {
+            FfiConverterUInt64.INSTANCE.Write(value.Version, stream);
+            FfiConverterString.INSTANCE.Write(value.Name, stream);
+            FfiConverterUInt64.INSTANCE.Write(value.SizeBytes, stream);
+            FfiConverterString.INSTANCE.Write(value.MimeType, stream);
+            FfiConverterInt64.INSTANCE.Write(value.CreatedAt, stream);
+            FfiConverterInt64.INSTANCE.Write(value.ReplacedAt, stream);
             FfiConverterInt64.INSTANCE.Write(value.ExpiresAt, stream);
     }
 }
@@ -2511,6 +3116,184 @@ class FfiConverterTypeServerAuthStatus: FfiConverterRustBuffer<ServerAuthStatus>
 
 
 
+internal record ShareResult (
+    string ShareId, 
+    string Url, 
+    long? ExpiresAt
+) {
+}
+
+class FfiConverterTypeShareResult: FfiConverterRustBuffer<ShareResult> {
+    public static FfiConverterTypeShareResult INSTANCE = new FfiConverterTypeShareResult();
+
+    public override ShareResult Read(BigEndianStream stream) {
+        return new ShareResult(
+            ShareId: FfiConverterString.INSTANCE.Read(stream),
+            Url: FfiConverterString.INSTANCE.Read(stream),
+            ExpiresAt: FfiConverterOptionalInt64.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(ShareResult value) {
+        return 0
+            + FfiConverterString.INSTANCE.AllocationSize(value.ShareId)
+            + FfiConverterString.INSTANCE.AllocationSize(value.Url)
+            + FfiConverterOptionalInt64.INSTANCE.AllocationSize(value.ExpiresAt);
+    }
+
+    public override void Write(ShareResult value, BigEndianStream stream) {
+            FfiConverterString.INSTANCE.Write(value.ShareId, stream);
+            FfiConverterString.INSTANCE.Write(value.Url, stream);
+            FfiConverterOptionalInt64.INSTANCE.Write(value.ExpiresAt, stream);
+    }
+}
+
+
+
+internal record ShareSummary (
+    string ShareId, 
+    string NodeId, 
+    long Created, 
+    long? Expires
+) {
+}
+
+class FfiConverterTypeShareSummary: FfiConverterRustBuffer<ShareSummary> {
+    public static FfiConverterTypeShareSummary INSTANCE = new FfiConverterTypeShareSummary();
+
+    public override ShareSummary Read(BigEndianStream stream) {
+        return new ShareSummary(
+            ShareId: FfiConverterString.INSTANCE.Read(stream),
+            NodeId: FfiConverterString.INSTANCE.Read(stream),
+            Created: FfiConverterInt64.INSTANCE.Read(stream),
+            Expires: FfiConverterOptionalInt64.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(ShareSummary value) {
+        return 0
+            + FfiConverterString.INSTANCE.AllocationSize(value.ShareId)
+            + FfiConverterString.INSTANCE.AllocationSize(value.NodeId)
+            + FfiConverterInt64.INSTANCE.AllocationSize(value.Created)
+            + FfiConverterOptionalInt64.INSTANCE.AllocationSize(value.Expires);
+    }
+
+    public override void Write(ShareSummary value, BigEndianStream stream) {
+            FfiConverterString.INSTANCE.Write(value.ShareId, stream);
+            FfiConverterString.INSTANCE.Write(value.NodeId, stream);
+            FfiConverterInt64.INSTANCE.Write(value.Created, stream);
+            FfiConverterOptionalInt64.INSTANCE.Write(value.Expires, stream);
+    }
+}
+
+
+
+/// <summary>
+/// Deleted item returned by [`DriveClient::list_trash`]. `path` is where it was.
+/// </summary>
+internal record TrashItem (
+    string NodeId, 
+    string? ParentId, 
+    bool IsDir, 
+    string Name, 
+    string Path, 
+    ulong SizeBytes, 
+    string MimeType, 
+    long DeletedAt, 
+    long ExpiresAt
+) {
+}
+
+class FfiConverterTypeTrashItem: FfiConverterRustBuffer<TrashItem> {
+    public static FfiConverterTypeTrashItem INSTANCE = new FfiConverterTypeTrashItem();
+
+    public override TrashItem Read(BigEndianStream stream) {
+        return new TrashItem(
+            NodeId: FfiConverterString.INSTANCE.Read(stream),
+            ParentId: FfiConverterOptionalString.INSTANCE.Read(stream),
+            IsDir: FfiConverterBoolean.INSTANCE.Read(stream),
+            Name: FfiConverterString.INSTANCE.Read(stream),
+            Path: FfiConverterString.INSTANCE.Read(stream),
+            SizeBytes: FfiConverterUInt64.INSTANCE.Read(stream),
+            MimeType: FfiConverterString.INSTANCE.Read(stream),
+            DeletedAt: FfiConverterInt64.INSTANCE.Read(stream),
+            ExpiresAt: FfiConverterInt64.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(TrashItem value) {
+        return 0
+            + FfiConverterString.INSTANCE.AllocationSize(value.NodeId)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.ParentId)
+            + FfiConverterBoolean.INSTANCE.AllocationSize(value.IsDir)
+            + FfiConverterString.INSTANCE.AllocationSize(value.Name)
+            + FfiConverterString.INSTANCE.AllocationSize(value.Path)
+            + FfiConverterUInt64.INSTANCE.AllocationSize(value.SizeBytes)
+            + FfiConverterString.INSTANCE.AllocationSize(value.MimeType)
+            + FfiConverterInt64.INSTANCE.AllocationSize(value.DeletedAt)
+            + FfiConverterInt64.INSTANCE.AllocationSize(value.ExpiresAt);
+    }
+
+    public override void Write(TrashItem value, BigEndianStream stream) {
+            FfiConverterString.INSTANCE.Write(value.NodeId, stream);
+            FfiConverterOptionalString.INSTANCE.Write(value.ParentId, stream);
+            FfiConverterBoolean.INSTANCE.Write(value.IsDir, stream);
+            FfiConverterString.INSTANCE.Write(value.Name, stream);
+            FfiConverterString.INSTANCE.Write(value.Path, stream);
+            FfiConverterUInt64.INSTANCE.Write(value.SizeBytes, stream);
+            FfiConverterString.INSTANCE.Write(value.MimeType, stream);
+            FfiConverterInt64.INSTANCE.Write(value.DeletedAt, stream);
+            FfiConverterInt64.INSTANCE.Write(value.ExpiresAt, stream);
+    }
+}
+
+
+
+/// <summary>
+/// Outcome of [`DriveClient::restore_from_trash`], as node IDs.
+/// </summary>
+/// <param name="Restored">
+/// Includes folders above the item that had to come back with it.
+/// </param>
+/// <param name="Incomplete">
+/// Contents left in the trash because the server no longer has their data.
+/// </param>
+internal record TrashRestoreResult (
+    /// <summary>
+    /// Includes folders above the item that had to come back with it.
+    /// </summary>
+    string[] Restored, 
+    /// <summary>
+    /// Contents left in the trash because the server no longer has their data.
+    /// </summary>
+    string[] Incomplete
+) {
+}
+
+class FfiConverterTypeTrashRestoreResult: FfiConverterRustBuffer<TrashRestoreResult> {
+    public static FfiConverterTypeTrashRestoreResult INSTANCE = new FfiConverterTypeTrashRestoreResult();
+
+    public override TrashRestoreResult Read(BigEndianStream stream) {
+        return new TrashRestoreResult(
+            Restored: FfiConverterSequenceString.INSTANCE.Read(stream),
+            Incomplete: FfiConverterSequenceString.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(TrashRestoreResult value) {
+        return 0
+            + FfiConverterSequenceString.INSTANCE.AllocationSize(value.Restored)
+            + FfiConverterSequenceString.INSTANCE.AllocationSize(value.Incomplete);
+    }
+
+    public override void Write(TrashRestoreResult value, BigEndianStream stream) {
+            FfiConverterSequenceString.INSTANCE.Write(value.Restored, stream);
+            FfiConverterSequenceString.INSTANCE.Write(value.Incomplete, stream);
+    }
+}
+
+
+
 /// <summary>
 /// Summary returned after uploading an encrypted file.
 /// </summary>
@@ -2555,6 +3338,48 @@ class FfiConverterTypeUploadResult: FfiConverterRustBuffer<UploadResult> {
             FfiConverterUInt32.INSTANCE.Write(value.ResumedSkippedChunks, stream);
             FfiConverterUInt64.INSTANCE.Write(value.SizeBytes, stream);
             FfiConverterString.INSTANCE.Write(value.Blake3Hash, stream);
+    }
+}
+
+
+
+internal record UsageSummary (
+    ulong UsedBytes, 
+    ulong ReclaimableBytes, 
+    ulong FileCount, 
+    ulong FolderCount, 
+    ulong FreeBytes
+) {
+}
+
+class FfiConverterTypeUsageSummary: FfiConverterRustBuffer<UsageSummary> {
+    public static FfiConverterTypeUsageSummary INSTANCE = new FfiConverterTypeUsageSummary();
+
+    public override UsageSummary Read(BigEndianStream stream) {
+        return new UsageSummary(
+            UsedBytes: FfiConverterUInt64.INSTANCE.Read(stream),
+            ReclaimableBytes: FfiConverterUInt64.INSTANCE.Read(stream),
+            FileCount: FfiConverterUInt64.INSTANCE.Read(stream),
+            FolderCount: FfiConverterUInt64.INSTANCE.Read(stream),
+            FreeBytes: FfiConverterUInt64.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(UsageSummary value) {
+        return 0
+            + FfiConverterUInt64.INSTANCE.AllocationSize(value.UsedBytes)
+            + FfiConverterUInt64.INSTANCE.AllocationSize(value.ReclaimableBytes)
+            + FfiConverterUInt64.INSTANCE.AllocationSize(value.FileCount)
+            + FfiConverterUInt64.INSTANCE.AllocationSize(value.FolderCount)
+            + FfiConverterUInt64.INSTANCE.AllocationSize(value.FreeBytes);
+    }
+
+    public override void Write(UsageSummary value, BigEndianStream stream) {
+            FfiConverterUInt64.INSTANCE.Write(value.UsedBytes, stream);
+            FfiConverterUInt64.INSTANCE.Write(value.ReclaimableBytes, stream);
+            FfiConverterUInt64.INSTANCE.Write(value.FileCount, stream);
+            FfiConverterUInt64.INSTANCE.Write(value.FolderCount, stream);
+            FfiConverterUInt64.INSTANCE.Write(value.FreeBytes, stream);
     }
 }
 
@@ -2825,6 +3650,37 @@ class FfiConverterTypeDriveError : FfiConverterRustBuffer<DriveException>, CallS
 
 
 
+class FfiConverterOptionalInt64: FfiConverterRustBuffer<long?> {
+    public static FfiConverterOptionalInt64 INSTANCE = new FfiConverterOptionalInt64();
+
+    public override long? Read(BigEndianStream stream) {
+        if (stream.ReadByte() == 0) {
+            return null;
+        }
+        return FfiConverterInt64.INSTANCE.Read(stream);
+    }
+
+    public override int AllocationSize(long? value) {
+        if (value == null) {
+            return 1;
+        } else {
+            return 1 + FfiConverterInt64.INSTANCE.AllocationSize((long)value);
+        }
+    }
+
+    public override void Write(long? value, BigEndianStream stream) {
+        if (value == null) {
+            stream.WriteByte(0);
+        } else {
+            stream.WriteByte(1);
+            FfiConverterInt64.INSTANCE.Write((long)value, stream);
+        }
+    }
+}
+
+
+
+
 class FfiConverterOptionalString: FfiConverterRustBuffer<string?> {
     public static FfiConverterOptionalString INSTANCE = new FfiConverterOptionalString();
 
@@ -2850,6 +3706,98 @@ class FfiConverterOptionalString: FfiConverterRustBuffer<string?> {
             stream.WriteByte(1);
             FfiConverterString.INSTANCE.Write((string)value, stream);
         }
+    }
+}
+
+
+
+
+class FfiConverterSequenceString: FfiConverterRustBuffer<string[]> {
+    public static FfiConverterSequenceString INSTANCE = new FfiConverterSequenceString();
+
+    public override string[]  Read(BigEndianStream stream) {
+        var length = stream.ReadInt();
+        if (length == 0) {
+            return [];
+        }
+
+        var result = new string[length];
+        var readFn = FfiConverterString.INSTANCE.Read;
+        for (int i = 0; i < length; i++) {
+            result[i] = readFn(stream);
+        }
+        return result;
+    }
+
+    public override int AllocationSize(string[]  value) {
+        var sizeForLength = 4;
+
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            return sizeForLength;
+        }
+
+        var allocationSizeFn = FfiConverterString.INSTANCE.AllocationSize;
+        var sizeForItems = value.Sum(item => allocationSizeFn(item));
+        return sizeForLength + sizeForItems;
+    }
+
+    public override void Write(string[] value, BigEndianStream stream) {
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            stream.WriteInt(0);
+            return;
+        }
+
+        stream.WriteInt(value.Length);
+        var writerFn = FfiConverterString.INSTANCE.Write;
+        value.ForEach(item => writerFn(item, stream));
+    }
+}
+
+
+
+
+class FfiConverterSequenceTypeFileVersion: FfiConverterRustBuffer<FileVersion[]> {
+    public static FfiConverterSequenceTypeFileVersion INSTANCE = new FfiConverterSequenceTypeFileVersion();
+
+    public override FileVersion[]  Read(BigEndianStream stream) {
+        var length = stream.ReadInt();
+        if (length == 0) {
+            return [];
+        }
+
+        var result = new FileVersion[length];
+        var readFn = FfiConverterTypeFileVersion.INSTANCE.Read;
+        for (int i = 0; i < length; i++) {
+            result[i] = readFn(stream);
+        }
+        return result;
+    }
+
+    public override int AllocationSize(FileVersion[]  value) {
+        var sizeForLength = 4;
+
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            return sizeForLength;
+        }
+
+        var allocationSizeFn = FfiConverterTypeFileVersion.INSTANCE.AllocationSize;
+        var sizeForItems = value.Sum(item => allocationSizeFn(item));
+        return sizeForLength + sizeForItems;
+    }
+
+    public override void Write(FileVersion[] value, BigEndianStream stream) {
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            stream.WriteInt(0);
+            return;
+        }
+
+        stream.WriteInt(value.Length);
+        var writerFn = FfiConverterTypeFileVersion.INSTANCE.Write;
+        value.ForEach(item => writerFn(item, stream));
     }
 }
 
@@ -2944,6 +3892,98 @@ class FfiConverterSequenceTypeNodeSummary: FfiConverterRustBuffer<NodeSummary[]>
         value.ForEach(item => writerFn(item, stream));
     }
 }
+
+
+
+
+class FfiConverterSequenceTypeShareSummary: FfiConverterRustBuffer<ShareSummary[]> {
+    public static FfiConverterSequenceTypeShareSummary INSTANCE = new FfiConverterSequenceTypeShareSummary();
+
+    public override ShareSummary[]  Read(BigEndianStream stream) {
+        var length = stream.ReadInt();
+        if (length == 0) {
+            return [];
+        }
+
+        var result = new ShareSummary[length];
+        var readFn = FfiConverterTypeShareSummary.INSTANCE.Read;
+        for (int i = 0; i < length; i++) {
+            result[i] = readFn(stream);
+        }
+        return result;
+    }
+
+    public override int AllocationSize(ShareSummary[]  value) {
+        var sizeForLength = 4;
+
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            return sizeForLength;
+        }
+
+        var allocationSizeFn = FfiConverterTypeShareSummary.INSTANCE.AllocationSize;
+        var sizeForItems = value.Sum(item => allocationSizeFn(item));
+        return sizeForLength + sizeForItems;
+    }
+
+    public override void Write(ShareSummary[] value, BigEndianStream stream) {
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            stream.WriteInt(0);
+            return;
+        }
+
+        stream.WriteInt(value.Length);
+        var writerFn = FfiConverterTypeShareSummary.INSTANCE.Write;
+        value.ForEach(item => writerFn(item, stream));
+    }
+}
+
+
+
+
+class FfiConverterSequenceTypeTrashItem: FfiConverterRustBuffer<TrashItem[]> {
+    public static FfiConverterSequenceTypeTrashItem INSTANCE = new FfiConverterSequenceTypeTrashItem();
+
+    public override TrashItem[]  Read(BigEndianStream stream) {
+        var length = stream.ReadInt();
+        if (length == 0) {
+            return [];
+        }
+
+        var result = new TrashItem[length];
+        var readFn = FfiConverterTypeTrashItem.INSTANCE.Read;
+        for (int i = 0; i < length; i++) {
+            result[i] = readFn(stream);
+        }
+        return result;
+    }
+
+    public override int AllocationSize(TrashItem[]  value) {
+        var sizeForLength = 4;
+
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            return sizeForLength;
+        }
+
+        var allocationSizeFn = FfiConverterTypeTrashItem.INSTANCE.AllocationSize;
+        var sizeForItems = value.Sum(item => allocationSizeFn(item));
+        return sizeForLength + sizeForItems;
+    }
+
+    public override void Write(TrashItem[] value, BigEndianStream stream) {
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            stream.WriteInt(0);
+            return;
+        }
+
+        stream.WriteInt(value.Length);
+        var writerFn = FfiConverterTypeTrashItem.INSTANCE.Write;
+        value.ForEach(item => writerFn(item, stream));
+    }
+}
 #pragma warning restore 8625
 internal static class DriveFfiMethods {
     /// <summary>
@@ -2984,6 +4024,56 @@ internal static class DriveFfiMethods {
         return FfiConverterTypeAuthSessionInfo.INSTANCE.Lift(
     _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
     _UniFFILib.uniffi_drive_ffi_fn_func_sign_in_account(FfiConverterString.INSTANCE.Lower(@serverUrl), FfiConverterString.INSTANCE.Lower(@email), FfiConverterString.INSTANCE.Lower(@password), ref _status)
+));
+    }
+
+
+    /// <summary>
+    /// Change the password. Signs out every other device; `session_token` stays valid, but its unlock
+    /// key changes to the returned one.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public static AuthSessionInfo ChangePassword(string @serverUrl, string @sessionToken, string @email, string @currentPassword, string @newPassword) {
+        return FfiConverterTypeAuthSessionInfo.INSTANCE.Lift(
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_func_change_password(FfiConverterString.INSTANCE.Lower(@serverUrl), FfiConverterString.INSTANCE.Lower(@sessionToken), FfiConverterString.INSTANCE.Lower(@email), FfiConverterString.INSTANCE.Lower(@currentPassword), FfiConverterString.INSTANCE.Lower(@newPassword), ref _status)
+));
+    }
+
+
+    /// <summary>
+    /// Create a recovery key for the signed-in account and return it to be written down. It replaces an
+    /// earlier one and is shown only now: neither this device nor the server keeps it.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public static string CreateRecoveryKey(string @serverUrl, string @sessionToken, string @email, string @password) {
+        return FfiConverterString.INSTANCE.Lift(
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_func_create_recovery_key(FfiConverterString.INSTANCE.Lower(@serverUrl), FfiConverterString.INSTANCE.Lower(@sessionToken), FfiConverterString.INSTANCE.Lower(@email), FfiConverterString.INSTANCE.Lower(@password), ref _status)
+));
+    }
+
+
+    /// <summary>
+    /// Set a new password with the recovery key and sign in. Signs out every other device.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public static AuthSessionInfo RecoverAccount(string @serverUrl, string @email, string @recoveryKey, string @newPassword) {
+        return FfiConverterTypeAuthSessionInfo.INSTANCE.Lift(
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_func_recover_account(FfiConverterString.INSTANCE.Lower(@serverUrl), FfiConverterString.INSTANCE.Lower(@email), FfiConverterString.INSTANCE.Lower(@recoveryKey), FfiConverterString.INSTANCE.Lower(@newPassword), ref _status)
+));
+    }
+
+
+    /// <summary>
+    /// Give a vault made before accounts existed an owner account, keeping its keys and files.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public static AuthSessionInfo UpgradeVault(string @serverUrl, string @apiToken, string @vaultPassword, string @email, string @newPassword) {
+        return FfiConverterTypeAuthSessionInfo.INSTANCE.Lift(
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_func_upgrade_vault(FfiConverterString.INSTANCE.Lower(@serverUrl), FfiConverterString.INSTANCE.Lower(@apiToken), FfiConverterString.INSTANCE.Lower(@vaultPassword), FfiConverterString.INSTANCE.Lower(@email), FfiConverterString.INSTANCE.Lower(@newPassword), ref _status)
 ));
     }
 

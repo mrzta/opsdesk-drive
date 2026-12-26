@@ -29,14 +29,23 @@ pub(crate) async fn get_usage(
     )
     .fetch_one(&state.pool)
     .await?;
-    let disk = rustix::fs::statvfs(state.blobs.dir())
-        .map_err(|err| StorageError::Io(std::io::Error::from(err)))?;
-
     Ok(Json(UsageResponse {
         used_bytes: used as u64,
         reclaimable_bytes: reclaimable as u64,
         file_count: files as u64,
         folder_count: folders as u64,
-        free_bytes: disk.f_bavail.saturating_mul(disk.f_frsize),
+        free_bytes: free_bytes(state.blobs.dir())?,
     }))
+}
+
+#[cfg(unix)]
+fn free_bytes(dir: &std::path::Path) -> Result<u64, StorageError> {
+    let disk = rustix::fs::statvfs(dir).map_err(|err| StorageError::Io(err.into()))?;
+    Ok(disk.f_bavail.saturating_mul(disk.f_frsize))
+}
+
+/// The server only runs on Windows for tests.
+#[cfg(not(unix))]
+fn free_bytes(_: &std::path::Path) -> Result<u64, StorageError> {
+    Ok(0)
 }

@@ -197,7 +197,9 @@ impl Vault {
             base_url.starts_with("http://") || base_url.starts_with("https://"),
             "the server address must start with http:// or https://"
         );
-        let http = Client::builder().build()?;
+        let http = Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()?;
         let keys: KeyStoreDto = check(
             http.get(format!("{base_url}/api/v1/keystore/default"))
                 .bearer_auth(token)

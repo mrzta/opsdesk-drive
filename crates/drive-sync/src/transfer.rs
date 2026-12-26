@@ -131,7 +131,10 @@ mod tests {
                 .unwrap();
         });
 
-        let client = Client::new();
+        let client = Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap();
         let response =
             send_with_retry(|| Ok(client.get(format!("http://{address}/")).send()?)).unwrap();
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);

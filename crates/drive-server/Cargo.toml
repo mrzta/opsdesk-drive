@@ -11,7 +11,6 @@ blake3.workspace = true
 chrono = { version = "0.4", features = ["serde"] }
 futures-util = "0.3"
 rand.workspace = true
-rustix = { version = "1", features = ["fs"] }
 serde.workspace = true
 serde_json.workspace = true
 sqlx = { version = "0.9", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls", "uuid", "chrono", "migrate", "macros"] }
@@ -23,6 +22,9 @@ tower-http = { version = "0.7", features = ["trace", "limit"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 uuid.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs"] }
 
 [dev-dependencies]
 http-body-util = "0.1"

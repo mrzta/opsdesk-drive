@@ -204,7 +204,9 @@ pub struct DriveApiClient {
 
 impl DriveApiClient {
     pub fn new(server_url: &str, api_token: Option<String>) -> Result<Self, ApiError> {
-        let http = Client::builder().build()?;
+        let http = Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()?;
         Ok(Self {
             base_url: server_url.trim().trim_end_matches('/').to_string(),
             api_token: api_token.filter(|t| !t.is_empty()),

@@ -215,7 +215,10 @@ pub fn upgrade_vault(
 }
 
 fn client() -> Result<Client, DriveError> {
-    Ok(Client::builder().timeout(REQUEST_TIMEOUT).build()?)
+    Ok(Client::builder()
+        .timeout(REQUEST_TIMEOUT)
+        .redirect(reqwest::redirect::Policy::none())
+        .build()?)
 }
 
 fn check_new_password(password: &str) -> Result<(), DriveError> {

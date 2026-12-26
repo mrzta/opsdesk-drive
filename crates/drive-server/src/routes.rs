@@ -1,7 +1,7 @@
 use axum::{
     body::Body,
     extract::{DefaultBodyLimit, Path, Query, Request, State},
-    http::{header, HeaderValue, StatusCode},
+    http::{header, HeaderMap, HeaderValue, StatusCode},
     middleware::{self, Next},
     response::Response,
     routing::{delete, get, post, put},
@@ -174,9 +174,14 @@ async fn require_api_token(
 
     if token.starts_with(SESSION_TOKEN_PREFIX) {
         let token_hash = hash_session_token(token);
-        let expires_at: Option<DateTime<Utc>> = sqlx::query_scalar(
+        #[derive(sqlx::FromRow)]
+        struct RenewRow {
+            created_at: DateTime<Utc>,
+            expires_at: DateTime<Utc>,
+        }
+        let session: Option<RenewRow> = sqlx::query_as(
             r#"
-            SELECT expires_at
+            SELECT created_at, expires_at
             FROM sessions
             WHERE token_hash = $1
               AND revoked_at IS NULL
@@ -187,10 +192,11 @@ async fn require_api_token(
         .fetch_optional(&state.pool)
         .await?;
 
-        if let Some(expires_at) = expires_at {
+        if let Some(session) = session {
             // A device in use stays signed in. Renewing daily avoids a write per request.
-            let renewed = Utc::now() + Duration::days(SESSION_TTL_DAYS);
-            if renewed - expires_at > Duration::days(1) {
+            let renewed = (Utc::now() + Duration::days(SESSION_TTL_DAYS))
+                .min(session.created_at + Duration::days(180));
+            if renewed - session.expires_at > Duration::days(1) {
                 sqlx::query("UPDATE sessions SET expires_at = $1 WHERE token_hash = $2")
                     .bind(renewed)
                     .bind(token_hash.as_slice())
@@ -246,6 +252,7 @@ async fn registration_closed() -> AppError {
 /// replace a keystore that already protects files, including any in the trash.
 async fn auth_register(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(req): Json<RegisterRequest>,
 ) -> Result<(StatusCode, Json<AuthResponse>), AppError> {
     let account_id = validate_account_id(&req.account_id)?;
@@ -312,6 +319,18 @@ async fn auth_register(
             "this server already has an initialized vault with files (possibly in the trash); back up and migrate before registering a new account"
                 .to_string(),
         ));
+    }
+    if has_keystore {
+        let provided = headers
+            .get(header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.strip_prefix("Bearer "));
+        let authorized = provided
+            .map(|token| constant_time_str_eq(token, &state.api_token))
+            .unwrap_or(false);
+        if !authorized {
+            return Err(AppError::Unauthorized);
+        }
     }
 
     // Archive any empty legacy keystore before replacing it so no key bundle is ever lost.
@@ -717,6 +736,25 @@ async fn put_blob(
     body: Body,
 ) -> Result<(StatusCode, Json<BlobUploadResponse>), AppError> {
     let blob_id = BlobStore::parse_blob_id(&raw_blob_id)?;
+    let referenced: bool = sqlx::query_scalar(
+        r#"
+        SELECT EXISTS (
+            SELECT 1 FROM file_chunks WHERE blob_id = $1
+            UNION ALL
+            SELECT 1 FROM node_version_chunks WHERE blob_id = $1
+            UNION ALL
+            SELECT 1 FROM share_blobs WHERE blob_id = $1
+        )
+        "#,
+    )
+    .bind(blob_id)
+    .fetch_one(&state.pool)
+    .await?;
+    if referenced {
+        return Err(AppError::Conflict(
+            "blob is referenced by stored data and cannot be replaced".to_string(),
+        ));
+    }
     let outcome = state.blobs.put(blob_id, body.into_data_stream()).await?;
 
     let status = if outcome.existed_before {

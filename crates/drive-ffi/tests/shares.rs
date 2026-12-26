@@ -54,8 +54,12 @@ async fn a_link_opens_the_file_until_it_is_revoked_or_the_file_is_deleted(pool: 
         assert!(open_page(&wrong)["contents"].is_null());
 
         let status = || http.get(&manifest_url).send().unwrap().status();
+        let active = client.list_shares().unwrap();
+        assert_eq!(active.len(), 1);
+        assert_eq!(active[0].node_id, id);
         client.delete_node(id.clone()).unwrap();
         assert_eq!(status(), StatusCode::NOT_FOUND);
+        assert_eq!(client.list_shares().unwrap().len(), 0);
         client.restore_from_trash(id.clone(), false).unwrap();
         assert_eq!(status(), StatusCode::OK);
         client.revoke_share(share.share_id).unwrap();

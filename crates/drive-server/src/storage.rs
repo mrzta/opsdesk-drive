@@ -128,8 +128,11 @@ impl BlobStore {
             let existed_before = fs::try_exists(&final_path).await.unwrap_or(false);
             fs::rename(&tmp_path, &final_path).await?;
             // The new names are only certain to survive a power cut once their folders are saved.
-            fs::File::open(&shard_dir).await?.sync_all().await?;
-            fs::File::open(&self.blobs_dir).await?.sync_all().await?;
+            // Windows cannot open folders this way.
+            #[cfg(unix)]
+            for dir in [&shard_dir, &self.blobs_dir] {
+                fs::File::open(dir).await?.sync_all().await?;
+            }
 
             Ok(PutOutcome {
                 size_bytes: total_bytes,

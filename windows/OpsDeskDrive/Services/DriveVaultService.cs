@@ -6,6 +6,15 @@ namespace OpsDeskDrive.Services;
 public sealed record AuthStatusViewModel(bool HasUsers, bool HasKeystore);
 
 public sealed record SignedInResult(string SessionToken, string Email, string KekBase64, string CipherSuite);
+public sealed record FileVersionViewModel(ulong Version, ulong SizeBytes, long ReplacedAtUnix);
+
+public sealed record ShareResultViewModel(string ShareId, string Url, long? ExpiresAt);
+
+public sealed record SharedLinkViewModel(
+    string ShareId,
+    string NodeId,
+    long Created,
+    long? Expires);
 
 /// <summary>
 /// Thin async wrapper around the UniFFI-generated <see cref="DriveClient"/> and zero-knowledge
@@ -18,6 +27,7 @@ public sealed class DriveVaultService : IDisposable
     private readonly object _gate = new();
     private DriveClient? _client;
     private string? _signedInEmail;
+    private string? _sessionToken;
 
     public bool IsConnected
     {
@@ -37,6 +47,17 @@ public sealed class DriveVaultService : IDisposable
             lock (_gate)
             {
                 return _signedInEmail;
+            }
+        }
+    }
+
+    public string? SessionToken
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _sessionToken;
             }
         }
     }
@@ -74,6 +95,88 @@ public sealed class DriveVaultService : IDisposable
             return new SignedInResult(session.SessionToken, normalizedEmail, session.KekB64, suite);
         });
 
+    public Task<string> CreateRecoveryKeyAsync(
+        string serverUrl,
+        string sessionToken,
+        string email,
+        string password) =>
+        Task.Run(() =>
+            DriveFfiMethods.CreateRecoveryKey(
+                serverUrl.Trim(),
+                sessionToken,
+                email.Trim().ToLowerInvariant(),
+                password));
+
+    public Task<SignedInResult> RecoverAccountAsync(
+        string serverUrl,
+        string email,
+        string recoveryKey,
+        string newPassword) =>
+        Task.Run(() =>
+        {
+            var trimmedUrl = serverUrl.Trim();
+            var normalizedEmail = email.Trim().ToLowerInvariant();
+            var session = DriveFfiMethods.RecoverAccount(
+                trimmedUrl,
+                normalizedEmail,
+                recoveryKey,
+                newPassword);
+            var suite = AttachSessionClient(
+                trimmedUrl,
+                session.SessionToken,
+                normalizedEmail,
+                session.KekB64);
+            return new SignedInResult(session.SessionToken, normalizedEmail, session.KekB64, suite);
+        });
+
+    public Task<SignedInResult> ChangePasswordAsync(
+        string serverUrl,
+        string sessionToken,
+        string email,
+        string currentPassword,
+        string newPassword) =>
+        Task.Run(() =>
+        {
+            var trimmedUrl = serverUrl.Trim();
+            var normalizedEmail = email.Trim().ToLowerInvariant();
+            var session = DriveFfiMethods.ChangePassword(
+                trimmedUrl,
+                sessionToken,
+                normalizedEmail,
+                currentPassword,
+                newPassword);
+            var suite = AttachSessionClient(
+                trimmedUrl,
+                session.SessionToken,
+                normalizedEmail,
+                session.KekB64);
+            return new SignedInResult(session.SessionToken, normalizedEmail, session.KekB64, suite);
+        });
+
+    public Task<SignedInResult> UpgradeVaultAsync(
+        string serverUrl,
+        string apiToken,
+        string vaultPassword,
+        string email,
+        string newPassword) =>
+        Task.Run(() =>
+        {
+            var trimmedUrl = serverUrl.Trim();
+            var normalizedEmail = email.Trim().ToLowerInvariant();
+            var session = DriveFfiMethods.UpgradeVault(
+                trimmedUrl,
+                apiToken,
+                vaultPassword,
+                normalizedEmail,
+                newPassword);
+            var suite = AttachSessionClient(
+                trimmedUrl,
+                session.SessionToken,
+                normalizedEmail,
+                session.KekB64);
+            return new SignedInResult(session.SessionToken, normalizedEmail, session.KekB64, suite);
+        });
+
     public Task<string> RestoreSessionAsync(string serverUrl, string sessionToken, string email, string kekBase64) =>
         Task.Run(() => AttachSessionClient(serverUrl.Trim(), sessionToken, email, kekBase64));
 
@@ -86,6 +189,8 @@ public sealed class DriveVaultService : IDisposable
                 current = _client;
                 _client = null;
                 _signedInEmail = null;
+                _sessionToken = null;
+                _sessionToken = null;
             }
 
             if (current is not null)
@@ -116,6 +221,7 @@ public sealed class DriveVaultService : IDisposable
             previous = _client;
             _client = nextClient;
             _signedInEmail = email;
+            _sessionToken = sessionToken;
         }
         previous?.Dispose();
 
@@ -170,10 +276,60 @@ public sealed class DriveVaultService : IDisposable
         return Task.Run(() => client.DownloadFile(nodeId, destPath));
     }
 
+    public Task<ShareResultViewModel> ShareFileAsync(string nodeId, long? expiresAt)
+    {
+        var client = RequireClient();
+        return Task.Run(() =>
+        {
+            var result = client.ShareFile(nodeId, expiresAt);
+            return new ShareResultViewModel(result.ShareId, result.Url, result.ExpiresAt);
+        });
+    }
+
+    public Task<IReadOnlyList<SharedLinkViewModel>> ListSharesAsync()
+    {
+        var client = RequireClient();
+        return Task.Run<IReadOnlyList<SharedLinkViewModel>>(() =>
+        {
+            var shares = client.ListShares();
+            return shares
+                .Select(s => new SharedLinkViewModel(
+                    s.ShareId,
+                    s.NodeId,
+                    s.Created,
+                    s.Expires))
+                .ToList();
+        });
+    }
+
+    public Task RevokeShareAsync(string shareId)
+    {
+        var client = RequireClient();
+        return Task.Run(() => client.RevokeShare(shareId));
+    }
+
     public Task DeleteNodeAsync(string nodeId)
     {
         var client = RequireClient();
         return Task.Run(() => client.DeleteNode(nodeId));
+    }
+
+    internal Task<IReadOnlyList<TrashItem>> ListTrashAsync()
+    {
+        var client = RequireClient();
+        return Task.Run<IReadOnlyList<TrashItem>>(() => client.ListTrash());
+    }
+
+    internal Task<TrashRestoreResult> RestoreFromTrashAsync(string nodeId, bool includeContents)
+    {
+        var client = RequireClient();
+        return Task.Run(() => client.RestoreFromTrash(nodeId, includeContents));
+    }
+
+    public Task<ulong> DeleteForeverAsync(string nodeId)
+    {
+        var client = RequireClient();
+        return Task.Run(() => client.DeleteForever(nodeId));
     }
 
     public Task<IReadOnlyList<SyncEventViewModel>> ListChangesAsync(long sinceSeq = 0, uint limit = 100)
@@ -186,6 +342,24 @@ public sealed class DriveVaultService : IDisposable
                 .Select(e => new SyncEventViewModel(e.SeqId, e.NodeId, e.Action, e.CreatedAt))
                 .ToList();
         });
+    }
+
+    public Task<IReadOnlyList<FileVersionViewModel>> ListVersionsAsync(string nodeId)
+    {
+        var client = RequireClient();
+        return Task.Run<IReadOnlyList<FileVersionViewModel>>(() =>
+        {
+            var versions = client.ListVersions(nodeId);
+            return versions
+                .Select(v => new FileVersionViewModel(v.Version, v.SizeBytes, v.ReplacedAt))
+                .ToList();
+        });
+    }
+
+    public Task<ulong> RestoreVersionAsync(string nodeId, ulong version)
+    {
+        var client = RequireClient();
+        return Task.Run(() => client.RestoreVersion(nodeId, version));
     }
 
     public static bool IsUnauthorized(Exception ex) => ex is DriveException.Unauthorized;
@@ -221,6 +395,7 @@ public sealed class DriveVaultService : IDisposable
             current = _client;
             _client = null;
             _signedInEmail = null;
+            _sessionToken = null;
         }
         current?.Dispose();
     }

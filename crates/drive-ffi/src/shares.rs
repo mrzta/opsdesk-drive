@@ -22,3 +22,19 @@ pub struct ShareResult {
     pub url: String,
     pub expires_at: Option<i64>,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ShareListEntryDto {
+    pub id: Uuid,
+    pub node_id: Uuid,
+    pub created: i64,
+    pub expires: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ShareSummary {
+    pub share_id: String,
+    pub node_id: String,
+    pub created: i64,
+    pub expires: Option<i64>,
+}

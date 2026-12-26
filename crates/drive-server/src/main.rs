@@ -1,5 +1,5 @@
 use axum::serve::ListenerExt;
-use drive_server::{limits::SignInLimiter, Access, build_router_with, run_migrations, spawn_gc_worker, AppState, BlobStore, Config};
+use drive_server::{limits::SignInLimiter, live::Live, Access, build_router_with, run_migrations, spawn_gc_worker, AppState, BlobStore, Config};
 use sqlx::postgres::PgPoolOptions;
 use tokio::{net::TcpListener, signal, sync::watch};
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
@@ -43,11 +43,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         blobs,
         api_token: cfg.api_token.clone(),
     };
+    let live = Live::default();
     let app = build_router_with(
         state,
         Access {
             registration_closed: cfg.registration_closed,
             limiter: SignInLimiter::new(cfg.trust_proxy),
+            live: live.clone(),
         },
     );
 
@@ -69,7 +71,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let app = app.into_make_service_with_connect_info::<std::net::SocketAddr>();
     axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
+        .with_graceful_shutdown(async move {
+            shutdown_signal().await;
+            live.stop();
+        })
         .await?;
 
     let _ = shutdown_tx.send(true);

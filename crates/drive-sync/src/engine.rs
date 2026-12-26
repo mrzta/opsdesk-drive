@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
-    names::{conflict_name, free_name, is_ignored},
+    names::{conflict_name, fold, free_name, is_ignored, renamed_to, safe_name},
     vault::{ChangedDuringUpload, Conflict, Existence, Node, Vault},
 };
 
@@ -330,8 +330,8 @@ impl<F: LocalFolder> Run<'_, F> {
             self.report.again = true;
             return;
         }
-        // Keep the stored name if only its Windows form is unchanged.
-        let stored_name = if name == tag.name { &node.name } else { &name };
+        // Keep the stored name if only its Windows form, or that form's case, is what we see.
+        let stored_name = &renamed_to(&node.name, &tag.name, &name);
         if item.edited {
             let result = self.upload(item, node.id, parent, node.version + 1, stored_name);
             if result.as_ref().is_err_and(|err| err.is::<Conflict>()) {
@@ -390,11 +390,13 @@ impl<F: LocalFolder> Run<'_, F> {
             return None;
         }
         let parent = self.parent_of(&item.path)?;
-        deleted.iter().copied().find(|id| {
-            self.remote
-                .get(id)
-                .is_some_and(|n| !n.is_dir() && n.parent == parent && n.name == name)
-        })
+        // The local name may be the Windows form of the stored one, which `add_version` keeps.
+        deleted
+            .iter()
+            .filter_map(|id| self.remote.get(id))
+            .filter(|n| !n.is_dir() && n.parent == parent && safe_name(&n.name) == name)
+            .min_by_key(|n| n.name != name)
+            .map(|n| n.id)
     }
 
     fn add_version(&mut self, item: &LocalItem, id: Uuid) -> bool {
@@ -450,12 +452,17 @@ impl<F: LocalFolder> Run<'_, F> {
         parent: Option<Uuid>,
         name: &str,
     ) -> Option<Node> {
-        let node = self.remote.values().find(|node| {
-            node.parent == parent
-                && node.name == name
-                && node.is_dir() == item.is_dir
-                && !self.local.contains_key(&node.id)
-        })?;
+        // An exact match first, then a stored name that Windows has to show as this one.
+        let node = self
+            .remote
+            .values()
+            .filter(|node| {
+                node.parent == parent
+                    && safe_name(&node.name) == name
+                    && node.is_dir() == item.is_dir
+                    && !self.local.contains_key(&node.id)
+            })
+            .min_by_key(|node| node.name != name)?;
         (item.is_dir || self.has_contents_of(&item.path, node)).then(|| node.clone())
     }
 
@@ -537,14 +544,14 @@ impl<F: LocalFolder> Run<'_, F> {
         }
     }
 
-    /// Lowercase names used by the items directly inside `dir`.
+    /// [`fold`]ed names used by the items directly inside `dir`.
     fn names_in(&self, dir: &Path) -> HashSet<String> {
         self.folder
             .scan()
             .unwrap_or_default()
             .iter()
             .filter(|item| item.path.parent() == Some(dir))
-            .map(|item| file_name(&item.path).to_lowercase())
+            .map(|item| fold(&file_name(&item.path)))
             .collect()
     }
 
@@ -558,7 +565,7 @@ impl<F: LocalFolder> Run<'_, F> {
         for item in self.folder.scan().unwrap_or_default() {
             let dir = item.path.parent().unwrap_or(Path::new("")).to_path_buf();
             let names = taken.entry(dir).or_default();
-            names.insert(file_name(&item.path).to_lowercase());
+            names.insert(fold(&file_name(&item.path)));
         }
 
         let mut queue = vec![(None, PathBuf::new())];
@@ -579,7 +586,7 @@ impl<F: LocalFolder> Run<'_, F> {
                         if self.attempt("add", &path, result).is_none() {
                             continue;
                         }
-                        names.insert(name.to_lowercase());
+                        names.insert(fold(&name));
                         path
                     }
                     Some(item) => {
@@ -613,10 +620,10 @@ impl<F: LocalFolder> Run<'_, F> {
         let in_place = item.path.parent().unwrap_or(Path::new("")) == dir;
         // The local name can carry a number, so compare against the name it would get afresh.
         if in_place {
-            names.remove(&current.to_lowercase());
+            names.remove(&fold(&current));
         }
         let name = free_name(&node.name, names);
-        names.insert(name.to_lowercase());
+        names.insert(fold(&name));
         let path = dir.join(&name);
         let new_tag = Tag::new(node, &name);
         let result = (|| {

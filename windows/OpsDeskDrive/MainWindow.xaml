@@ -164,6 +164,7 @@
                     <NavigationViewItem Content="Files" Tag="Files" />
                     <NavigationViewItem Content="Trash" Tag="Trash" />
                     <NavigationViewItem Content="Shared links" Tag="SharedLinks" />
+                    <NavigationViewItem Content="Devices" Tag="Devices" />
                 </NavigationView.MenuItems>
 
                 <Grid>
@@ -226,10 +227,6 @@
                                                 Text="OpsDesk Drive"
                                                 Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                                 TextWrapping="Wrap" />
-                                            <TextBlock
-                                                x:Name="SyncStatusText"
-                                                Text="Sync status: Connecting"
-                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                         </StackPanel>
                                         <Button
                                             Grid.Column="1"
@@ -239,6 +236,8 @@
                                             Click="OnOpenFolderClick" />
                                     </Grid>
                                 </Border>
+
+                                <views:SyncStatusCard />
 
                                 <Grid ColumnSpacing="12">
                                     <Button
@@ -417,6 +416,7 @@
                         x:Name="SharedLinksPage"
                         Padding="0"
                         Visibility="Collapsed" />
+                    <views:DevicesPage x:Name="DevicesPageControl" Visibility="Collapsed" />
                 </Grid>
             </NavigationView>
         </Grid>

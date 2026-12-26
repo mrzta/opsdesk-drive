@@ -41,12 +41,15 @@ use super::{
 const CLASS: PCWSTR = w!("OpsDeskDriveSync");
 const WM_TRAY: u32 = WM_APP + 1;
 const WM_STATUS: u32 = WM_APP + 2;
+/// A request from another copy of the program, with `SYNC`, `PAUSE` or `RESUME` as its parameter.
+const WM_REQUEST: u32 = WM_APP + 3;
 
 const OPEN: usize = 1;
 const SYNC: usize = 2;
 const PAUSE: usize = 3;
 const SETTINGS: usize = 4;
 const QUIT: usize = 5;
+const RESUME: usize = 6;
 
 struct Tray {
     shared: Arc<Shared>,
@@ -229,6 +232,20 @@ impl Window {
         Ok(())
     }
 
+    /// Do what another copy asked for. Anything else is ignored.
+    fn request(self, request: usize) {
+        let events = TRAY.with_borrow(|tray| tray.as_ref().map(|t| t.events.clone()));
+        let event = match request {
+            SYNC => Event::SyncNow,
+            PAUSE => Event::SetPaused(true),
+            RESUME => Event::SetPaused(false),
+            _ => return,
+        };
+        if let Some(events) = events {
+            let _ = events.send(event);
+        }
+    }
+
     fn open_folder(self) {
         let folder = TRAY.with_borrow(|tray| tray.as_ref().and_then(|t| t.shared.get().folder));
         if let Some(folder) = folder {
@@ -249,16 +266,22 @@ pub fn tell_running(message: RunningCopy) -> bool {
     let Ok(hwnd) = (unsafe { FindWindowW(CLASS, None) }) else {
         return false;
     };
-    let (message, lparam) = match message {
-        RunningCopy::Quit => (WM_CLOSE, 0),
-        RunningCopy::OpenFolder => (WM_TRAY, WM_LBUTTONUP as isize),
+    let (message, wparam, lparam) = match message {
+        RunningCopy::Quit => (WM_CLOSE, 0, 0),
+        RunningCopy::OpenFolder => (WM_TRAY, 0, WM_LBUTTONUP as isize),
+        RunningCopy::SyncNow => (WM_REQUEST, SYNC, 0),
+        RunningCopy::Pause => (WM_REQUEST, PAUSE, 0),
+        RunningCopy::Resume => (WM_REQUEST, RESUME, 0),
     };
-    unsafe { PostMessageW(Some(hwnd), message, WPARAM(0), LPARAM(lparam)) }.is_ok()
+    unsafe { PostMessageW(Some(hwnd), message, WPARAM(wparam), LPARAM(lparam)) }.is_ok()
 }
 
 pub enum RunningCopy {
     Quit,
     OpenFolder,
+    SyncNow,
+    Pause,
+    Resume,
 }
 
 unsafe extern "system" fn on_message(
@@ -285,6 +308,7 @@ unsafe extern "system" fn on_message(
             _ => {}
         },
         WM_STATUS => window.refresh(),
+        WM_REQUEST => window.request(wparam.0),
         WM_DESTROY => unsafe {
             let _ = Shell_NotifyIconW(NIM_DELETE, &window.icon_data());
             PostQuitMessage(0);

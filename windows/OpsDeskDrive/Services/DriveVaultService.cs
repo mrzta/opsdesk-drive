@@ -22,7 +22,7 @@ public sealed record SharedLinkViewModel(
 /// AES-256-GCM AAD, AU01 metadata auth, 1 MiB streaming chunking, v2 resume, and BLAKE3 checks
 /// execute inside `drive_ffi.dll`.
 /// </summary>
-public sealed class DriveVaultService : IDisposable
+public sealed partial class DriveVaultService : IDisposable
 {
     private readonly object _gate = new();
     private DriveClient? _client;

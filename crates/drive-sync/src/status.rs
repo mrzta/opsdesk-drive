@@ -1,0 +1,262 @@
+//! What the app shows about syncing: the contents of `status.json`.
+//!
+//! The file stays on this device. It can name the user's files, so it is removed on sign-out,
+//! and it never holds keys, tokens, ids or server replies.
+
+use std::{
+    cell::RefCell,
+    collections::HashSet,
+    fs, io,
+    io::Read,
+    path::{Path, PathBuf},
+};
+
+use anyhow::Result;
+use serde::Serialize;
+
+use crate::{
+    engine::{LocalFolder, LocalItem, Stamp, Tag},
+    names::is_ignored,
+    vault::Node,
+};
+
+pub const FILE_NAME: &str = "status.json";
+
+#[derive(Serialize)]
+pub struct StatusFile<'a> {
+    /// `starting`, `syncing`, `up_to_date`, `paused` or `problem`.
+    pub state: &'a str,
+    pub message: &'a str,
+    /// Newest first.
+    pub activity: Vec<&'a str>,
+    /// Files on this device still waiting to be uploaded.
+    pub files_left: usize,
+}
+
+/// Replace the file in one step, so that a reader never sees half of it.
+pub fn write(path: &Path, contents: &str) -> io::Result<()> {
+    let tmp = path.with_extension("new");
+    fs::write(&tmp, contents)?;
+    fs::rename(tmp, path)
+}
+
+/// A problem in words for the user. The full error, which can quote the server and hold ids,
+/// belongs in the log only.
+pub fn plain(problem: &str) -> String {
+    const STEPS: [&str; 10] = [
+        "keep both versions of",
+        "check",
+        "restore",
+        "link",
+        "upload",
+        "move",
+        "add",
+        "update",
+        "remove",
+        "delete",
+    ];
+    if problem.contains("signed out; open OpsDesk Drive") {
+        return "You are signed out. Open OpsDesk Drive and sign in again.".to_string();
+    }
+    if let Some(rest) = problem.strip_prefix("could not ") {
+        for step in STEPS {
+            let target = rest
+                .strip_prefix(step)
+                .and_then(|rest| rest.strip_prefix(' '))
+                // Windows names cannot contain a colon, so the first one ends the path.
+                .and_then(|rest| rest.split_once(": "));
+            if let Some((path, _)) = target {
+                let name = last_part(path);
+                return format!("Could not {step} {name}. It will be tried again.");
+            }
+        }
+    }
+    if let Some(path) = problem.strip_suffix(" belongs to a different vault and was left alone") {
+        let name = last_part(path);
+        return format!("{name} belongs to a different account and was left alone.");
+    }
+    if problem.ends_with("are damaged or from an old version and are not shown") {
+        return problem.to_string();
+    }
+    if problem.contains("error sending request") || problem.contains("timed out") {
+        return "Cannot reach the server. Syncing will carry on when it can.".to_string();
+    }
+    if problem.contains("wrong password") || problem.contains("saved sign-in is damaged") {
+        return "Sign out of OpsDesk Drive, then sign in again.".to_string();
+    }
+    "Something went wrong while syncing. It will be tried again.".to_string()
+}
+
+fn last_part(path: &str) -> &str {
+    path.rsplit(['/', '\\']).next().unwrap_or(path)
+}
+
+/// A folder that counts the files still to be uploaded while the engine works through them.
+pub struct Progress<'a, F, R> {
+    folder: &'a F,
+    waiting: RefCell<HashSet<PathBuf>>,
+    report: R,
+}
+
+impl<'a, F: LocalFolder, R: Fn(usize)> Progress<'a, F, R> {
+    pub fn new(folder: &'a F, report: R) -> Self {
+        Self {
+            folder,
+            waiting: RefCell::default(),
+            report,
+        }
+    }
+
+    fn change(&self, change: impl FnOnce(&mut HashSet<PathBuf>)) {
+        let mut waiting = self.waiting.borrow_mut();
+        change(&mut waiting);
+        let left = waiting.len();
+        drop(waiting);
+        (self.report)(left);
+    }
+}
+
+impl<F: LocalFolder, R: Fn(usize)> LocalFolder for Progress<'_, F, R> {
+    fn scan(&self) -> Result<Vec<LocalItem>> {
+        let items = self.folder.scan()?;
+        self.change(|waiting| {
+            *waiting = items
+                .iter()
+                .filter(|item| !item.is_dir && (item.tag.is_none() || item.edited))
+                .filter(|item| {
+                    let name = item.path.file_name().unwrap_or_default();
+                    !is_ignored(&name.to_string_lossy())
+                })
+                .map(|item| item.path.clone())
+                .collect();
+        });
+        Ok(items)
+    }
+
+    fn stamp(&self, path: &Path) -> Result<Stamp> {
+        self.folder.stamp(path)
+    }
+
+    fn open(&self, path: &Path) -> Result<Box<dyn Read>> {
+        self.folder.open(path)
+    }
+
+    fn create(&self, path: &Path, node: &Node, tag: &Tag) -> Result<()> {
+        self.folder.create(path, node, tag)
+    }
+
+    fn replace(&self, path: &Path, node: &Node, tag: &Tag) -> Result<()> {
+        self.folder.replace(path, node, tag)
+    }
+
+    fn mark_synced(&self, path: &Path, tag: &Tag, stamp: Option<Stamp>) -> Result<()> {
+        self.folder.mark_synced(path, tag, stamp)?;
+        self.change(|waiting| {
+            waiting.remove(path);
+        });
+        Ok(())
+    }
+
+    fn rename(&self, from: &Path, to: &Path) -> Result<()> {
+        self.folder.rename(from, to)
+    }
+
+    fn remove(&self, path: &Path, tag: &Tag) -> Result<()> {
+        self.folder.remove(path, tag)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use uuid::Uuid;
+
+    use super::*;
+
+    #[test]
+    fn problems_name_the_file_and_nothing_else() {
+        let raw = r#"could not upload Docs/plan.txt: the server answered 500: {"id":"1b4e"}"#;
+        assert_eq!(plain(raw), "Could not upload plan.txt. It will be tried again.");
+        assert_eq!(
+            plain("Cannot sync: error sending request for url (https://x/nodes)"),
+            "Cannot reach the server. Syncing will carry on when it can."
+        );
+        assert_eq!(
+            plain("Cannot sync: signed out; open OpsDesk Drive to sign in again"),
+            "You are signed out. Open OpsDesk Drive and sign in again."
+        );
+        assert!(!plain("the server answered 502: secret-detail").contains("secret-detail"));
+    }
+
+    #[test]
+    fn writing_replaces_the_old_file() {
+        let dir = tempfile_dir();
+        let path = dir.join(FILE_NAME);
+        write(&path, "one").unwrap();
+        write(&path, "two").unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "two");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn tempfile_dir() -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("status-{}", Uuid::new_v4()));
+        fs::create_dir(&dir).unwrap();
+        dir
+    }
+
+    /// Two new files and one that programs leave behind. Nothing else is needed here.
+    struct Fake;
+
+    impl LocalFolder for Fake {
+        fn scan(&self) -> Result<Vec<LocalItem>> {
+            Ok(["a.txt", "b.txt", "desktop.ini"]
+                .map(|name| LocalItem {
+                    path: name.into(),
+                    is_dir: false,
+                    tag: None,
+                    edited: false,
+                })
+                .into())
+        }
+        fn stamp(&self, _: &Path) -> Result<Stamp> {
+            unimplemented!()
+        }
+        fn open(&self, _: &Path) -> Result<Box<dyn Read>> {
+            unimplemented!()
+        }
+        fn create(&self, _: &Path, _: &Node, _: &Tag) -> Result<()> {
+            unimplemented!()
+        }
+        fn replace(&self, _: &Path, _: &Node, _: &Tag) -> Result<()> {
+            unimplemented!()
+        }
+        fn mark_synced(&self, _: &Path, _: &Tag, _: Option<Stamp>) -> Result<()> {
+            Ok(())
+        }
+        fn rename(&self, _: &Path, _: &Path) -> Result<()> {
+            unimplemented!()
+        }
+        fn remove(&self, _: &Path, _: &Tag) -> Result<()> {
+            unimplemented!()
+        }
+    }
+
+    #[test]
+    fn files_left_counts_down_as_they_are_stored() {
+        let left = Cell::new(0);
+        let folder = Progress::new(&Fake, |n| left.set(n));
+        folder.scan().unwrap();
+        assert_eq!(left.get(), 2);
+        let tag = Tag {
+            id: Uuid::new_v4(),
+            version: 1,
+            content_version: 1,
+            parent: None,
+            name: "a.txt".into(),
+        };
+        folder.mark_synced(Path::new("a.txt"), &tag, None).unwrap();
+        assert_eq!(left.get(), 1);
+    }
+}

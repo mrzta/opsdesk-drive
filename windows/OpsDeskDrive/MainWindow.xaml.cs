@@ -53,6 +53,7 @@ public sealed partial class MainWindow : Window
         TrashPageControl.Initialize(_vault);
         SharedLinksPage.Vault = _vault;
         Activated += (_, e) => _windowIsActive = e.WindowActivationState != WindowActivationState.Deactivated;
+        DevicesPageControl.Initialize(_vault, OnSessionEnded);
         Closed += (_, _) =>
         {
             InstallDownloadedUpdateOnClose();
@@ -108,15 +109,24 @@ public sealed partial class MainWindow : Window
     {
         AccountText.Text = email;
         FolderLocationText.Text = GetFolderLocation();
-        SyncStatusText.Text = "The icon by the clock shows whether your files are up to date.";
         SignInView.Visibility = Visibility.Collapsed;
         VaultView.Visibility = Visibility.Visible;
         SettingsPage.Visibility = Visibility.Visible;
         FilesPage.Visibility = Visibility.Collapsed;
         TrashPage.Visibility = Visibility.Collapsed;
         SharedLinksPage.Visibility = Visibility.Collapsed;
+        DevicesPageControl.Visibility = Visibility.Collapsed;
+        _ = DevicesPageControl.RegisterThisDeviceAsync();
         MainNavigation.SelectedItem = SettingsNavItem;
         UpdateActionButtons();
+    }
+
+    private void OnSessionEnded()
+    {
+        AppSettingsService.SetSavedSession(_settings, null);
+        AppSettingsService.Save(_settings);
+        ShowSignInView();
+        SetAuthStatus(InfoBarSeverity.Warning, "Signed out", "Sign in again with your email and password.");
     }
 
     private void SetAuthMode(bool createAccount)
@@ -344,6 +354,8 @@ public sealed partial class MainWindow : Window
         {
             _ = SharedLinksPage.LoadAsync();
         }
+        DevicesPageControl.Visibility = tag == "Devices" ? Visibility.Visible : Visibility.Collapsed;
+        if (tag == "Devices") _ = DevicesPageControl.LoadAsync();
     }
 
     private void OnOpenFolderClick(object sender, RoutedEventArgs e)

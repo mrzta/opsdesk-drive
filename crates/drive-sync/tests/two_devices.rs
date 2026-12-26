@@ -301,6 +301,54 @@ async fn saving_by_replacing_the_file_keeps_its_history(pool: PgPool) {
     .await;
 }
 
+#[sqlx::test(migrations = "../drive-server/migrations")]
+#[ignore = "needs PostgreSQL (set DATABASE_URL)"]
+async fn case_and_windows_forms_keep_stored_names(pool: PgPool) {
+    with_server(pool, |Setup { vault, a, b, _data, .. }| {
+        let put = |id: u128, name: &str| {
+            let id = Uuid::from_u128(id);
+            vault.put_file(id, None, 1, name, name.as_bytes(), || true).unwrap();
+        };
+        let stored = || {
+            let nodes = vault.list().unwrap().0;
+            let mut names: Vec<String> = nodes.into_values().map(|n| n.name).collect();
+            names.sort();
+            names
+        };
+        put(1, "Same.txt");
+        put(2, "same.txt");
+        put(3, "a:b.txt");
+        a.settle();
+        b.settle();
+        assert_eq!(a.paths(), ["Same.txt", "a_b.txt", "same (2).txt"]);
+
+        // Saved by writing a new file and deleting the old one.
+        a.mv("a_b.txt", "a_b.txt.tmp");
+        a.write("a_b.txt", b"saved");
+        a.delete("a_b.txt.tmp");
+        a.settle();
+        assert_eq!(stored(), ["Same.txt", "a:b.txt", "same.txt"]);
+        assert_eq!(vault.node(Uuid::from_u128(3)).unwrap().version, 2);
+
+        // Renames that change only case, made on either device, for files and folders.
+        a.mkdir("work");
+        a.write("work/notes.txt", b"n");
+        a.settle();
+        b.settle();
+        a.mv("work", "Work");
+        a.settle();
+        b.settle();
+        b.mv("Work/notes.txt", "Work/Notes.txt");
+        b.settle();
+        a.settle();
+        assert_eq!(a.paths(), b.paths());
+        assert!(a.paths().contains(&"Work/Notes.txt".to_string()));
+        assert_eq!(a.read("Work/Notes.txt"), b"n");
+        assert_eq!(stored(), ["Notes.txt", "Same.txt", "Work", "a:b.txt", "same.txt"]);
+    })
+    .await;
+}
+
 struct Rng(u64);
 
 impl Rng {

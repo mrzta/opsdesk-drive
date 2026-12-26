@@ -9,6 +9,7 @@ use std::{
 
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use drive_core::{
+    seal_share,
     authenticate_metadata, decode_b64, decrypt_chunk, decrypt_metadata, decrypt_metadata_pq,
     decrypt_node_metadata, decrypt_node_metadata_pq, decrypt_pq_secret_key, derive_kek, encode_b64,
     encrypt_chunk, encrypt_metadata, encrypt_metadata_pq, encrypt_node_metadata,
@@ -24,6 +25,8 @@ use reqwest::{
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use zeroize::Zeroizing;
+
+use crate::transfer::{map_parallel, send_with_retry, window};
 
 const NODE_REQUEST_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
@@ -143,7 +146,25 @@ pub struct Vault {
     pq: Option<PqKeyPair>,
 }
 
+#[derive(Deserialize)]
+struct ShareCreated {
+    id: Uuid,
+}
+
 impl Vault {
+    /// Create a public link to the stored version of a file. The key after the `#` stays with
+    /// whoever has the link; the server never sees it.
+    pub fn share(&self, node: &Node) -> Result<String> {
+        let file = node.file.as_ref().context("folders cannot be shared yet")?;
+        let sealed = seal_share(file, node.version)?;
+        let req = self.request(self.http.post(self.url("shares"))).json(&serde_json::json!({
+            "node_id": node.id,
+            "encrypted_payload_b64": sealed.encrypted_payload_b64,
+        }));
+        let created: ShareCreated = check(req.send()?)?.json()?;
+        Ok(format!("{}/s/{}#{}", self.base_url, created.id, sealed.link_key))
+    }
+
     /// Open a vault protected by a password alone, using the server's API token.
     pub fn unlock(server_url: &str, token: &str, password: &str) -> Result<Self> {
         Self::open_with(server_url, token, |wrapped| {
@@ -176,7 +197,9 @@ impl Vault {
             base_url.starts_with("http://") || base_url.starts_with("https://"),
             "the server address must start with http:// or https://"
         );
-        let http = Client::builder().build()?;
+        let http = Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()?;
         let keys: KeyStoreDto = check(
             http.get(format!("{base_url}/api/v1/keystore/default"))
                 .bearer_auth(token)
@@ -275,30 +298,53 @@ impl Vault {
         );
         let end = range.end.min(file.size_bytes);
         let mut offset = range.start;
+        let mut piece_offset = range.start;
         while offset < end {
-            let index = offset / chunk_len;
-            let start = index * chunk_len;
-            let chunk = &node.chunks[index as usize];
-            ensure!(
-                u64::try_from(chunk.chunk_index).ok() == Some(index),
-                "the server returned chunks out of order"
-            );
-            let req = self.request(self.http.get(self.url(&format!("blobs/{}", chunk.blob_id))));
-            let sealed = check(req.send()?)?.bytes()?;
-            let plain = Zeroizing::new(decrypt_chunk(
-                &file.file_key,
-                node.id,
-                index as u32,
-                node.content_version(),
-                &sealed,
-            )?);
-            ensure!(
-                plain.len() as u64 == chunk_len.min(file.size_bytes - start),
-                "a chunk has the wrong size"
-            );
-            let stop = end.min(start + chunk_len);
-            sink(offset, &plain[(offset - start) as usize..(stop - start) as usize])?;
-            offset = stop;
+            let mut jobs = Vec::new();
+            while offset < end && jobs.len() < window() {
+                let index = offset / chunk_len;
+                let start = index * chunk_len;
+                let chunk = &node.chunks[index as usize];
+                ensure!(
+                    u64::try_from(chunk.chunk_index).ok() == Some(index),
+                    "the server returned chunks out of order"
+                );
+                jobs.push((index, start, chunk.clone()));
+                offset = end.min(start + chunk_len);
+            }
+
+            let plains = map_parallel(&jobs, &|job| {
+                let (index, start, chunk) = job;
+                let response = send_with_retry(|| {
+                    let req =
+                        self.request(self.http.get(self.url(&format!("blobs/{}", chunk.blob_id))));
+                    Ok(req.send()?)
+                })?;
+                let sealed = check(response)?.bytes()?;
+                let plain = Zeroizing::new(decrypt_chunk(
+                    &file.file_key,
+                    node.id,
+                    *index as u32,
+                    node.content_version(),
+                    &sealed,
+                )?);
+                ensure!(
+                    plain.len() as u64 == chunk_len.min(file.size_bytes - start),
+                    "a chunk has the wrong size"
+                );
+                Ok(plain)
+            })?;
+
+            for (job, plain) in jobs.iter().zip(plains.iter()) {
+                let (_, start, _) = *job;
+                let stop = end.min(start + chunk_len);
+                let piece_start = piece_offset.max(start);
+                sink(
+                    piece_start,
+                    &plain[(piece_start - start) as usize..(stop - start) as usize],
+                )?;
+                piece_offset = stop;
+            }
         }
         Ok(())
     }
@@ -319,22 +365,36 @@ impl Vault {
         let mut hasher = blake3::Hasher::new();
         let (mut size_bytes, mut chunks) = (0u64, Vec::new());
         loop {
-            let filled = read_chunk_into(&mut contents, &mut buf)?;
-            if filled == 0 {
+            let mut batch = Vec::new();
+            while batch.len() < window() {
+                let filled = read_chunk_into(&mut contents, &mut buf)?;
+                if filled == 0 {
+                    break;
+                }
+                hasher.update(&buf[..filled]);
+                size_bytes += filled as u64;
+                let index = u32::try_from(chunks.len() + batch.len())?;
+                let sealed = encrypt_chunk(&file_key, id, index, version, &buf[..filled])?;
+                batch.push((
+                    ChunkRef {
+                        chunk_index: i32::try_from(index)?,
+                        blob_id: Uuid::new_v4(),
+                        size_bytes: sealed.len() as i64,
+                    },
+                    sealed,
+                ));
+            }
+            if batch.is_empty() {
                 break;
             }
-            hasher.update(&buf[..filled]);
-            size_bytes += filled as u64;
-            let index = u32::try_from(chunks.len())?;
-            let sealed = encrypt_chunk(&file_key, id, index, version, &buf[..filled])?;
-            let chunk = ChunkRef {
-                chunk_index: i32::try_from(index)?,
-                blob_id: Uuid::new_v4(),
-                size_bytes: sealed.len() as i64,
-            };
-            let req = self.http.put(self.url(&format!("blobs/{}", chunk.blob_id)));
-            check(self.request(req).body(sealed).send()?)?;
-            chunks.push(chunk);
+            map_parallel(&batch, &|(chunk, sealed)| {
+                let url = self.url(&format!("blobs/{}", chunk.blob_id));
+                check(send_with_retry(|| {
+                    Ok(self.request(self.http.put(&url)).body(sealed.clone()).send()?)
+                })?)?;
+                Ok(())
+            })?;
+            chunks.extend(batch.into_iter().map(|(chunk, _)| chunk));
         }
         if !unchanged() {
             return Err(ChangedDuringUpload.into());

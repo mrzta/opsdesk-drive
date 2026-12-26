@@ -155,7 +155,21 @@ impl<F: LocalFolder> Engine<'_, F> {
 
         // Something still present was moved or restored, not deleted.
         deleted.retain(|id| !run.local.contains_key(id) && run.remote.contains_key(id));
-        for id in deleted.clone() {
+        // Some programs save by writing a new file and deleting the old one. Store that as a new
+        // version instead, which keeps the file's history.
+        let mut unsaved_versions = HashSet::new();
+        untagged.retain(|item| {
+            let Some(id) = run.replaced_by(item, deleted) else {
+                return true;
+            };
+            if run.add_version(item, id) {
+                deleted.remove(&id);
+            } else {
+                unsaved_versions.insert(id);
+            }
+            false
+        });
+        for id in deleted.difference(&unsaved_versions).copied().collect::<Vec<_>>() {
             // May already be gone, along with a folder deleted before it.
             if !run.remote.contains_key(&id) || run.delete_stored(id) {
                 deleted.remove(&id);
@@ -297,9 +311,10 @@ impl<F: LocalFolder> Run<'_, F> {
                         ..tag.clone()
                     };
                     let result = self.folder.mark_synced(&item.path, &tag, stamp);
-                    self.attempt("link", &item.path, result);
+                    if self.attempt("link", &item.path, result).is_some() {
+                        self.remember(item, tag);
+                    }
                     self.report.again = true;
-                    self.remember(item, tag);
                     return;
                 }
                 self.keep_both(item, parent, &name);
@@ -347,10 +362,16 @@ impl<F: LocalFolder> Run<'_, F> {
             path: dir.join(&copy_name),
             ..item.clone()
         };
+        // Upload before renaming, so that trying again after a failure starts from the same name.
         let result = self
-            .folder
-            .rename(&item.path, &copy.path)
-            .and_then(|()| self.upload(&copy, Uuid::new_v4(), parent, 1, &copy_name));
+            .upload(item, Uuid::new_v4(), parent, 1, &copy_name)
+            .and_then(|node| {
+                self.folder.rename(&item.path, &copy.path)?;
+                let tag = Tag::new(&node, &copy_name);
+                self.folder.mark_synced(&copy.path, &tag, None)?;
+                self.remember(&copy, tag);
+                Ok(())
+            });
         if self.attempt("keep both versions of", &item.path, result).is_some() {
             // The other version now has no local item, so `pull_changes` creates it.
             if let Some(id) = old_id {
@@ -360,6 +381,30 @@ impl<F: LocalFolder> Run<'_, F> {
                 "{name} was changed in two places; your version is now {copy_name}"
             ));
         }
+    }
+
+    /// The deleted file whose place a new one took.
+    fn replaced_by(&self, item: &LocalItem, deleted: &HashSet<Uuid>) -> Option<Uuid> {
+        let name = file_name(&item.path);
+        if item.is_dir || is_ignored(&name) {
+            return None;
+        }
+        let parent = self.parent_of(&item.path)?;
+        deleted.iter().copied().find(|id| {
+            self.remote
+                .get(id)
+                .is_some_and(|n| !n.is_dir() && n.parent == parent && n.name == name)
+        })
+    }
+
+    fn add_version(&mut self, item: &LocalItem, id: Uuid) -> bool {
+        let node = self.remote[&id].clone();
+        let result = self.upload(item, id, node.parent, node.version + 1, &node.name);
+        if self.attempt("upload", &item.path, result).is_none() {
+            return false;
+        }
+        self.report.activity.push(format!("Updated {}", node.name));
+        true
     }
 
     fn add_to_vault(&mut self, item: &LocalItem) {
@@ -586,7 +631,12 @@ impl<F: LocalFolder> Run<'_, F> {
         })();
         self.attempt("update", &item.path, result)?;
         if path != item.path && item.is_dir {
-            // Paths found by this run's scan are out of date below here.
+            // What is inside moved along. The next run looks at it again.
+            for inner in self.local.values_mut() {
+                if let Ok(rest) = inner.path.strip_prefix(&item.path) {
+                    inner.path = path.join(rest);
+                }
+            }
             self.report.again = true;
         }
         self.report.activity.push(format!("Updated {name}"));

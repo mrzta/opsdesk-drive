@@ -6,6 +6,8 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
+mod shares;
+pub use shares::{ShareResult, ShareSummary};
 
 use drive_core::{
     authenticate_metadata, decode_b64, decrypt_chunk, decrypt_metadata, decrypt_metadata_pq,
@@ -25,6 +27,10 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use uuid::Uuid;
 use zeroize::Zeroizing;
+
+pub mod account;
+mod usage;
+pub use usage::UsageSummary;
 
 uniffi::setup_scaffolding!();
 
@@ -115,6 +121,41 @@ pub struct NodeSummary {
     pub updated_at: i64,
 }
 
+/// Deleted item returned by [`DriveClient::list_trash`]. `path` is where it was.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct TrashItem {
+    pub node_id: String,
+    pub parent_id: Option<String>,
+    pub is_dir: bool,
+    pub name: String,
+    pub path: String,
+    pub size_bytes: u64,
+    pub mime_type: String,
+    pub deleted_at: i64,
+    pub expires_at: i64,
+}
+
+/// Outcome of [`DriveClient::restore_from_trash`], as node IDs.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct TrashRestoreResult {
+    /// Includes folders above the item that had to come back with it.
+    pub restored: Vec<String>,
+    /// Contents left in the trash because the server no longer has their data.
+    pub incomplete: Vec<String>,
+}
+
+/// Replaced version of a file returned by [`DriveClient::list_versions`].
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FileVersion {
+    pub version: u64,
+    pub name: String,
+    pub size_bytes: u64,
+    pub mime_type: String,
+    pub created_at: i64,
+    pub replaced_at: i64,
+    pub expires_at: i64,
+}
+
 /// Single delta sync event returned by [`DriveClient::list_changes`].
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct MobileSyncEvent {
@@ -134,11 +175,21 @@ pub struct ServerAuthStatus {
 /// Revocable session returned by [`register_account`] and [`sign_in_account`].
 /// `kek_b64` is strictly client-side (never sent to the server) so desktop apps can optionally
 /// persist an OS-protected session (e.g. Windows DPAPI) without ever storing the raw password.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Clone, PartialEq, Eq, uniffi::Record)]
 pub struct AuthSessionInfo {
     pub session_token: String,
     pub kek_b64: String,
     pub expires_at: i64,
+}
+
+impl std::fmt::Debug for AuthSessionInfo {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AuthSessionInfo")
+            .field("session_token", &"[REDACTED]")
+            .field("kek_b64", &"[REDACTED]")
+            .field("expires_at", &self.expires_at)
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -221,6 +272,70 @@ struct NodeResponse {
     deleted_at: Option<i64>,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+struct TrashItemDto {
+    id: Uuid,
+    parent_id: Option<Uuid>,
+    is_dir: bool,
+    encrypted_meta_b64: String,
+    version: i64,
+    deleted_at: i64,
+    expires_at: i64,
+}
+
+impl TrashItemDto {
+    /// The node as far as needed to decrypt its metadata.
+    fn to_node(&self) -> NodeResponse {
+        NodeResponse {
+            id: self.id,
+            parent_id: self.parent_id,
+            is_dir: self.is_dir,
+            encrypted_meta_b64: self.encrypted_meta_b64.clone(),
+            version: self.version,
+            chunks: Vec::new(),
+            updated_at: self.deleted_at,
+            deleted_at: Some(self.deleted_at),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct RestoreResponseDto {
+    restored: Vec<Uuid>,
+    incomplete: Vec<Uuid>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct PurgeResponseDto {
+    purged: u64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct NodeVersionDto {
+    version: i64,
+    parent_id: Option<Uuid>,
+    encrypted_meta_b64: String,
+    created_at: i64,
+    replaced_at: i64,
+    expires_at: i64,
+}
+
+impl NodeVersionDto {
+    /// The node at this version, as far as needed to decrypt its metadata.
+    fn to_node(&self, node_id: Uuid) -> NodeResponse {
+        NodeResponse {
+            id: node_id,
+            parent_id: self.parent_id,
+            is_dir: false,
+            encrypted_meta_b64: self.encrypted_meta_b64.clone(),
+            version: self.version,
+            chunks: Vec::new(),
+            updated_at: self.created_at,
+            deleted_at: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct SyncEventDto {
     seq_id: i64,
@@ -267,7 +382,10 @@ pub struct DriveClient {
 #[uniffi::export]
 pub fn check_server_auth_status(server_url: String) -> Result<ServerAuthStatus, DriveError> {
     let base_url = validate_server_url(&server_url)?;
-    let http = Client::builder().timeout(Duration::from_secs(10)).build()?;
+    let http = Client::builder()
+        .timeout(Duration::from_secs(10))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()?;
     let url = format!("{base_url}/api/v1/auth/status");
     let resp = http.get(&url).send()?;
     let dto: AuthStatusDto = check_response(resp)?.json()?;
@@ -318,10 +436,14 @@ pub fn register_account(
         },
     };
 
-    let http = Client::builder().build()?;
+    let http = Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()?;
     let url = format!("{base_url}/api/v1/auth/register");
     let resp = http.post(&url).json(&req).send()?;
     let auth: AuthResponseDto = check_response(resp)?.json()?;
+
+    let _ = unlock_vault_with_kek(&auth.keystore, &split.kek)?;
 
     Ok(AuthSessionInfo {
         session_token: auth.session_token,
@@ -347,7 +469,9 @@ pub fn sign_in_account(
     }
 
     let account_id = derive_account_id(&normalized_email);
-    let http = Client::builder().build()?;
+    let http = Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()?;
     let challenge_url = format!("{base_url}/api/v1/auth/challenge");
     let challenge_resp = http
         .post(&challenge_url)
@@ -371,6 +495,13 @@ pub fn sign_in_account(
         })
         .send()?;
     let auth: AuthResponseDto = check_response(login_resp)?.json()?;
+
+    let returned_salt = decode_b64(&auth.keystore.salt_b64)?;
+    if returned_salt.as_slice() != salt.as_slice() {
+        return Err(DriveError::Integrity {
+            message: "auth challenge salt does not match the returned key bundle salt".to_string(),
+        });
+    }
 
     // Verify local KEK unwraps the returned keystore before accepting the session.
     let _ = unlock_vault_with_kek(&auth.keystore, &split.kek)?;
@@ -399,7 +530,9 @@ impl DriveClient {
             });
         }
 
-        let http = Client::builder().build()?;
+        let http = Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()?;
         Ok(Arc::new(Self {
             base_url: trimmed,
             api_token: api_token.filter(|t| !t.is_empty()),
@@ -432,7 +565,9 @@ impl DriveClient {
                     message: format!("kek_b64 must decode to {KEY_LEN} bytes"),
                 })?;
 
-        let http = Client::builder().build()?;
+        let http = Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()?;
         Ok(Arc::new(Self {
             base_url: trimmed,
             api_token: Some(session_token.trim().to_string()),
@@ -814,13 +949,205 @@ impl DriveClient {
             .collect())
     }
 
-    /// Soft-delete a node via `DELETE /api/v1/nodes/{node_id}`.
+    /// List deleted items that can still be restored, most recently deleted first.
+    pub fn list_trash(&self) -> Result<Vec<TrashItem>, DriveError> {
+        let vault = self.fetch_and_unlock_vault()?;
+        let trash: Vec<TrashItemDto> = self.get_json("trash")?;
+        let live: Vec<NodeResponse> = self.get_json("nodes")?;
+
+        let mut decoded = HashMap::with_capacity(trash.len() + live.len());
+        for node in live.into_iter().chain(trash.iter().map(TrashItemDto::to_node)) {
+            let (name, size_bytes, mime_type) = list_entry(&vault, &node);
+            decoded.insert(node.id, (node.parent_id, name, size_bytes, mime_type));
+        }
+
+        Ok(trash
+            .into_iter()
+            .map(|item| {
+                let (_, name, size_bytes, mime_type) = &decoded[&item.id];
+                TrashItem {
+                    node_id: item.id.to_string(),
+                    parent_id: item.parent_id.map(|id| id.to_string()),
+                    is_dir: item.is_dir,
+                    name: name.clone(),
+                    path: resolve_display_path(&decoded, item.id),
+                    size_bytes: *size_bytes,
+                    mime_type: mime_type.clone(),
+                    deleted_at: item.deleted_at,
+                    expires_at: item.expires_at,
+                }
+            })
+            .collect())
+    }
+
+    /// Take an item out of the trash, along with any folders above it that are in the trash.
+    /// With `include_contents`, everything in the trash below a folder comes back too.
+    pub fn restore_from_trash(
+        &self,
+        node_id: String,
+        include_contents: bool,
+    ) -> Result<TrashRestoreResult, DriveError> {
+        let parsed_id = parse_uuid(&node_id, "node_id")?;
+        let url = format!(
+            "{}/api/v1/trash/{parsed_id}/restore?contents={include_contents}",
+            self.base_url
+        );
+        let resp = self
+            .with_auth(self.http.post(&url))
+            .timeout(NODE_REQUEST_TIMEOUT)
+            .send()?;
+        let result: RestoreResponseDto = check_response(resp)?.json()?;
+        let to_strings = |ids: Vec<Uuid>| ids.iter().map(Uuid::to_string).collect();
+        Ok(TrashRestoreResult {
+            restored: to_strings(result.restored),
+            incomplete: to_strings(result.incomplete),
+        })
+    }
+
+    /// Permanently delete an item in the trash and everything below it. Returns how many items
+    /// were deleted. Fails if a folder still contains items that are not in the trash.
+    pub fn delete_forever(&self, node_id: String) -> Result<u64, DriveError> {
+        let parsed_id = parse_uuid(&node_id, "node_id")?;
+        let url = format!("{}/api/v1/trash/{parsed_id}", self.base_url);
+        let resp = self
+            .with_auth(self.http.delete(&url))
+            .timeout(NODE_REQUEST_TIMEOUT)
+            .send()?;
+        let result: PurgeResponseDto = check_response(resp)?.json()?;
+        Ok(result.purged)
+    }
+
+    /// List the versions of a file that newer ones replaced and that can still be restored,
+    /// newest first. The current version is not included.
+    pub fn list_versions(&self, node_id: String) -> Result<Vec<FileVersion>, DriveError> {
+        let parsed_id = parse_uuid(&node_id, "node_id")?;
+        let vault = self.fetch_and_unlock_vault()?;
+        let versions: Vec<NodeVersionDto> = self.get_json(&format!("nodes/{parsed_id}/versions"))?;
+        Ok(versions
+            .into_iter()
+            .map(|v| {
+                let (name, size_bytes, mime_type) = list_entry(&vault, &v.to_node(parsed_id));
+                FileVersion {
+                    version: u64::try_from(v.version).unwrap_or(1),
+                    name,
+                    size_bytes,
+                    mime_type,
+                    created_at: v.created_at,
+                    replaced_at: v.replaced_at,
+                    expires_at: v.expires_at,
+                }
+            })
+            .collect())
+    }
+
+    /// Give a file the contents it had at `version`, keeping its current name and folder. This
+    /// makes a new version, whose number is returned, so it can be undone the same way.
+    pub fn restore_version(&self, node_id: String, version: u64) -> Result<u64, DriveError> {
+        let parsed_id = parse_uuid(&node_id, "node_id")?;
+        let vault = self.fetch_and_unlock_vault()?;
+        let current: NodeResponse = self.get_json(&format!("nodes/{parsed_id}"))?;
+        if current.deleted_at.is_some() {
+            return Err(DriveError::InvalidArgument {
+                message: "this file is in the trash; restore it first".to_string(),
+            });
+        }
+        let old: NodeResponse = self.get_json(&format!("nodes/{parsed_id}/versions/{version}"))?;
+        let req = seal_restored_version(&vault, parsed_id, &current, version, old)?;
+
+        let url = format!("{}/api/v1/nodes", self.base_url);
+        let resp = self
+            .with_auth(self.http.post(&url))
+            .json(&req)
+            .timeout(NODE_REQUEST_TIMEOUT)
+            .send()?;
+        let stored: NodeResponse = check_response(resp)?.json()?;
+        // The server takes a commit of the same chunks for a retry and returns what it has.
+        if stored.encrypted_meta_b64 != req.encrypted_meta_b64 {
+            return Err(DriveError::Server {
+                status: StatusCode::CONFLICT.as_u16(),
+                message: "the file was changed at the same time; try again".to_string(),
+            });
+        }
+        u64::try_from(stored.version).map_err(|_| DriveError::Integrity {
+            message: "negative node version from server".to_string(),
+        })
+    }
+
+    /// Move a node to the trash via `DELETE /api/v1/nodes/{node_id}`.
     pub fn delete_node(&self, node_id: String) -> Result<(), DriveError> {
         let parsed_id = parse_uuid(&node_id, "node_id")?;
         let url = format!("{}/api/v1/nodes/{parsed_id}", self.base_url);
         let resp = self.with_auth(self.http.delete(&url)).send()?;
         check_response(resp)?;
         Ok(())
+    }
+
+    /// Create a zero-knowledge public link for a file.
+    pub fn share_file(
+        &self,
+        node_id: String,
+        expires_at: Option<i64>,
+    ) -> Result<ShareResult, DriveError> {
+        let parsed_id = parse_uuid(&node_id, "node_id")?;
+        let vault = self.fetch_and_unlock_vault()?;
+        let url = format!("{}/api/v1/nodes/{parsed_id}", self.base_url);
+        let resp = self.with_auth(self.http.get(&url)).send()?;
+        let node: NodeResponse = check_response(resp)?.json()?;
+        if node.is_dir {
+            return Err(DriveError::InvalidArgument {
+                message: format!("node {parsed_id} is a directory, not a file"),
+            });
+        }
+        let node_version =
+            u64::try_from(node.version).map_err(|_| DriveError::Integrity {
+                message: "negative node version from server".to_string(),
+            })?;
+        let metadata = open_verified_file_metadata(&vault, &node)?;
+        let sealed = drive_core::seal_share(&metadata, node_version)?;
+
+        let request = crate::shares::ShareCreateRequestDto {
+            node_id: parsed_id,
+            encrypted_payload_b64: sealed.encrypted_payload_b64,
+            expires_at,
+        };
+        let url = format!("{}/api/v1/shares", self.base_url);
+        let resp = self
+            .with_auth(self.http.post(&url))
+            .json(&request)
+            .send()?;
+        let created: crate::shares::ShareCreateResponseDto = check_response(resp)?.json()?;
+        let link = format!("{}/s/{}#{}", self.base_url, created.id, sealed.link_key);
+        Ok(ShareResult {
+            share_id: created.id.to_string(),
+            url: link,
+            expires_at: created.expires_at,
+        })
+    }
+
+    /// Revoke a previously created public share.
+    pub fn revoke_share(&self, share_id: String) -> Result<(), DriveError> {
+        let parsed_id = parse_uuid(&share_id, "share_id")?;
+        let url = format!("{}/api/v1/shares/{parsed_id}", self.base_url);
+        let resp = self.with_auth(self.http.delete(&url)).send()?;
+        check_response(resp)?;
+        Ok(())
+    }
+
+    /// List active public shares.
+    pub fn list_shares(&self) -> Result<Vec<ShareSummary>, DriveError> {
+        let url = format!("{}/api/v1/shares", self.base_url);
+        let resp = self.with_auth(self.http.get(&url)).send()?;
+        let entries: Vec<crate::shares::ShareListEntryDto> =
+            check_response(resp)?.json()?;
+        Ok(entries
+            .into_iter()
+            .map(|entry| ShareSummary {
+                share_id: entry.id.to_string(),
+                node_id: entry.node_id.to_string(),
+                created: entry.created,
+                expires: entry.expires,
+            })
+            .collect())
     }
 }
 
@@ -830,6 +1157,16 @@ impl DriveClient {
             Some(token) => builder.bearer_auth(token),
             None => builder,
         }
+    }
+
+    /// `GET /api/v1/{path}`.
+    fn get_json<T: serde::de::DeserializeOwned>(&self, path: &str) -> Result<T, DriveError> {
+        let url = format!("{}/api/v1/{path}", self.base_url);
+        let resp = self
+            .with_auth(self.http.get(&url))
+            .timeout(NODE_REQUEST_TIMEOUT)
+            .send()?;
+        Ok(check_response(resp)?.json()?)
     }
 
     fn get_keystore_raw(&self) -> Result<Option<KeyStoreDto>, DriveError> {
@@ -1005,6 +1342,17 @@ fn unlock_pq_with_kek(
     master_key: SecretKey,
     kek: &SecretKey,
 ) -> Result<UnlockedVault, DriveError> {
+    let pq_required =
+        record.cipher_suite.contains("ML-KEM") || record.cipher_suite.contains("PQ");
+    if pq_required
+        && (record.pq_public_key_b64.is_none()
+            || record.wrapped_pq_secret_key_b64.is_none())
+    {
+        return Err(DriveError::Integrity {
+            message: "key bundle cipher suite requires post-quantum keys".to_string(),
+        });
+    }
+
     let pq_keypair = match (
         record.pq_public_key_b64.as_deref(),
         record.wrapped_pq_secret_key_b64.as_deref(),
@@ -1088,6 +1436,55 @@ fn open_verified_file_metadata(
             ),
         }),
     }
+}
+
+/// The commit that gives `current` the contents of `old`, its node at `old_version`. Refuses
+/// unauthenticated details, because the commit would vouch for them.
+fn seal_restored_version(
+    vault: &UnlockedVault,
+    node_id: Uuid,
+    current: &NodeResponse,
+    old_version: u64,
+    old: NodeResponse,
+) -> Result<CommitNodeRequest, DriveError> {
+    let old_binding = node_binding(&old)?;
+    let current_binding = node_binding(current)?;
+    if (old_binding.node_id, old_binding.version) != (node_id, old_version)
+        || current_binding.node_id != node_id
+    {
+        return Err(DriveError::Integrity {
+            message: "the server returned a different file or version".to_string(),
+        });
+    }
+    let metadata = open_verified_file_metadata(vault, current)?
+        .with_contents_of(&open_verified_file_metadata(vault, &old)?, old_version);
+
+    let commit_version = current.version.checked_add(1);
+    let binding = NodeBinding {
+        version: commit_version
+            .and_then(|v| u64::try_from(v).ok())
+            .ok_or_else(|| DriveError::Integrity {
+                message: "version overflow".to_string(),
+            })?,
+        ..current_binding
+    };
+    let aad = node_metadata_aad(node_id, binding.version, NodeKind::File.as_u8());
+    let sealed = match &vault.pq_keypair {
+        Some(kp) => encrypt_metadata_pq(&kp.public, &metadata, &aad)?,
+        None => encrypt_metadata(&vault.master_key, &metadata, &aad)?,
+    };
+    Ok(CommitNodeRequest {
+        id: node_id,
+        parent_id: current.parent_id,
+        is_dir: false,
+        encrypted_meta_b64: encode_b64(&authenticate_metadata(
+            &vault.master_key,
+            &binding,
+            &sealed,
+        )),
+        version: current.version + 1,
+        chunks: old.chunks,
+    })
 }
 
 /// `(display_name, size_bytes, mime_type)` for `list_nodes`. Never fails, so that one bad entry
@@ -1322,6 +1719,31 @@ fn guess_mime_type(path: &Path) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn auth_session_debug_redacts_secrets() {
+        let session = AuthSessionInfo {
+            session_token: "opsd_secret-session".into(),
+            kek_b64: "secret-kek".into(),
+            expires_at: 123,
+        };
+        let debug = format!("{session:?}");
+        assert!(!debug.contains("opsd_secret-session"));
+        assert!(!debug.contains("secret-kek"));
+        assert!(debug.contains("[REDACTED]"));
+    }
+
+    #[test]
+    fn pq_cipher_suite_requires_both_pq_keys() {
+        let record = KeyStoreDto {
+            cipher_suite: PQ_CIPHER_SUITE.into(),
+            salt_b64: encode_b64(&[0u8; SALT_LEN]),
+            wrapped_master_key_b64: "AAAA".into(),
+            pq_public_key_b64: None,
+            wrapped_pq_secret_key_b64: None,
+        };
+        assert!(unlock_pq_with_kek(&record, generate_key(), &derive_kek("password", &[0u8; SALT_LEN]).unwrap()).is_err());
+    }
 
     #[test]
     fn validates_client_config_and_reports_pq_suite() {

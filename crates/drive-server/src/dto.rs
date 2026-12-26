@@ -63,6 +63,45 @@ pub struct NodeResponse {
     pub deleted_at: Option<i64>,
 }
 
+/// Entry of `GET /api/v1/trash`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TrashItemDto {
+    pub id: Uuid,
+    pub parent_id: Option<Uuid>,
+    pub is_dir: bool,
+    pub encrypted_meta_b64: String,
+    pub version: i64,
+    pub deleted_at: i64,
+    /// When the item may be deleted for good.
+    pub expires_at: i64,
+}
+
+/// Response payload for `POST /api/v1/trash/{node_id}/restore`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RestoreResponse {
+    pub restored: Vec<Uuid>,
+    /// Items below the requested one left in the trash because their contents are gone.
+    pub incomplete: Vec<Uuid>,
+}
+
+/// Response payload for `DELETE /api/v1/trash/{node_id}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PurgeResponse {
+    pub purged: u64,
+}
+
+/// Entry of `GET /api/v1/nodes/{node_id}/versions`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NodeVersionDto {
+    pub version: i64,
+    pub parent_id: Option<Uuid>,
+    pub encrypted_meta_b64: String,
+    pub created_at: i64,
+    pub replaced_at: i64,
+    /// When the version may be deleted for good.
+    pub expires_at: i64,
+}
+
 /// Single event entry returned by `GET /api/v1/sync/changes`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SyncEventDto {
@@ -84,6 +123,16 @@ pub struct ChangesResponse {
 pub struct BlobUploadResponse {
     pub blob_id: Uuid,
     pub size_bytes: u64,
+}
+
+/// Response payload for `GET /api/v1/usage`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UsageResponse {
+    pub used_bytes: u64,
+    pub reclaimable_bytes: u64,
+    pub file_count: u64,
+    pub folder_count: u64,
+    pub free_bytes: u64,
 }
 
 /// Response payload for `GET /api/v1/auth/status`.
@@ -128,4 +177,72 @@ pub struct AuthResponse {
     pub session_token: String,
     pub expires_at: i64,
     pub keystore: KeyStoreDto,
+}
+
+/// The vault's keys wrapped under a new password, plus what signs in with that password.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RewrappedVault {
+    pub salt_b64: String,
+    pub auth_key_b64: String,
+    pub master_key_salt_b64: String,
+    pub wrapped_master_key_b64: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wrapped_pq_secret_key_b64: Option<String>,
+}
+
+/// Request payload for `PUT /api/v1/auth/recovery-key`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SetRecoveryKeyRequest {
+    /// Proves the current password.
+    pub auth_key_b64: String,
+    pub recovery_proof_b64: String,
+    pub salt_b64: String,
+    pub wrapped_master_key_b64: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wrapped_pq_secret_key_b64: Option<String>,
+}
+
+/// Request payload for `POST /api/v1/auth/recovery/start`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RecoveryStartRequest {
+    pub account_id: String,
+    pub recovery_proof_b64: String,
+}
+
+/// Response payload for `POST /api/v1/auth/recovery/start`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RecoveryBundleResponse {
+    pub salt_b64: String,
+    pub wrapped_master_key_b64: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wrapped_pq_secret_key_b64: Option<String>,
+}
+
+/// Request payload for `POST /api/v1/auth/recovery/finish`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RecoveryFinishRequest {
+    pub account_id: String,
+    pub recovery_proof_b64: String,
+    pub vault: RewrappedVault,
+}
+
+/// Request payload for `POST /api/v1/auth/password`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChangePasswordRequest {
+    pub current_auth_key_b64: String,
+    pub vault: RewrappedVault,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreateShareRequest {
+    pub node_id: Uuid,
+    pub encrypted_payload_b64: String,
+    #[serde(default)]
+    pub expires_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ShareResponse {
+    pub id: Uuid,
+    pub expires_at: Option<i64>,
 }

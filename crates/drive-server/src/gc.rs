@@ -9,7 +9,7 @@ use thiserror::Error;
 use tokio::{fs, sync::watch, task::JoinHandle};
 use uuid::Uuid;
 
-use crate::storage::BlobStore;
+use crate::{history, storage::BlobStore};
 
 /// PostgreSQL advisory lock key coordinating blob deletion (exclusive) with node commits (shared).
 pub const GC_LOCK_KEY: i64 = 0x6f70_7364_6763;
@@ -32,6 +32,8 @@ pub enum GcError {
 /// Metrics returned by a single garbage-collection sweep.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct GcStats {
+    pub trash_expired: u64,
+    pub versions_expired: u64,
     pub blobs_scanned: u64,
     pub blobs_deleted: u64,
     pub tmp_files_deleted: u64,
@@ -84,6 +86,8 @@ pub fn spawn_gc_worker(
                     match run_gc_once(&pool, &data_dir, grace_period).await {
                         Ok(stats) => {
                             tracing::info!(
+                                trash_expired = stats.trash_expired,
+                                versions_expired = stats.versions_expired,
                                 blobs_scanned = stats.blobs_scanned,
                                 blobs_deleted = stats.blobs_deleted,
                                 tmp_files_deleted = stats.tmp_files_deleted,
@@ -109,23 +113,28 @@ pub fn spawn_gc_worker(
 
 /// Execute a single garbage-collection pass.
 ///
-/// 1. Without locking, scan the disk for blobs that no active node references and that are older
-///    than `grace_period`.
-/// 2. In small batches, take [`GC_LOCK_KEY`] exclusively and re-check references and age before
+/// 1. Drop trash and replaced versions past their retention.
+/// 2. Without locking, scan the disk for blobs that no node or kept version references and that
+///    are older than `grace_period`.
+/// 3. In small batches, take [`GC_LOCK_KEY`] exclusively and re-check references and age before
 ///    deleting. Commits hold the same lock shared from the moment they verify their blobs until
 ///    they commit, so a blob is either seen as referenced here or seen as missing by the commit.
-/// 3. Remove stale `.tmp` staging files.
+/// 4. Remove stale `.tmp` staging files.
 pub async fn run_gc_once(
     pool: &PgPool,
     data_dir: &Path,
     grace_period: Duration,
 ) -> Result<GcStats, GcError> {
+    let (trash_expired, versions_expired) = history::expire(pool).await?;
+
+    // Items in the trash still have their file_chunks.
     let referenced_ids: Vec<Uuid> = sqlx::query_scalar(
         r#"
-        SELECT DISTINCT fc.blob_id
-        FROM file_chunks fc
-        INNER JOIN nodes n ON n.id = fc.node_id
-        WHERE n.deleted_at IS NULL
+        SELECT blob_id FROM file_chunks
+        UNION
+        SELECT blob_id FROM node_version_chunks
+        UNION
+        SELECT b.blob_id FROM share_blobs b JOIN active_shares s ON s.id = b.share_id
         "#,
     )
     .fetch_all(pool)
@@ -133,7 +142,11 @@ pub async fn run_gc_once(
     let referenced: HashSet<Uuid> = referenced_ids.into_iter().collect();
 
     let blobs_dir = data_dir.join("blobs");
-    let mut stats = GcStats::default();
+    let mut stats = GcStats {
+        trash_expired,
+        versions_expired,
+        ..GcStats::default()
+    };
     let candidates = find_orphan_candidates(
         &blobs_dir,
         &referenced,
@@ -173,10 +186,12 @@ async fn reclaim_batch(
     let ids: Vec<Uuid> = batch.iter().map(|(id, _)| *id).collect();
     let now_referenced: HashSet<Uuid> = sqlx::query_scalar::<_, Uuid>(
         r#"
-        SELECT DISTINCT fc.blob_id
-        FROM file_chunks fc
-        INNER JOIN nodes n ON n.id = fc.node_id
-        WHERE n.deleted_at IS NULL AND fc.blob_id = ANY($1)
+        SELECT blob_id FROM file_chunks WHERE blob_id = ANY($1)
+        UNION
+        SELECT blob_id FROM node_version_chunks WHERE blob_id = ANY($1)
+        UNION
+        SELECT b.blob_id FROM share_blobs b JOIN active_shares s ON s.id = b.share_id
+        WHERE b.blob_id = ANY($1)
         "#,
     )
     .bind(&ids)

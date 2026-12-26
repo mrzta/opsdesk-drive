@@ -1,5 +1,5 @@
 use axum::serve::ListenerExt;
-use drive_server::{build_router, run_migrations, spawn_gc_worker, AppState, BlobStore, Config};
+use drive_server::{limits::SignInLimiter, Access, build_router_with, run_migrations, spawn_gc_worker, AppState, BlobStore, Config};
 use sqlx::postgres::PgPoolOptions;
 use tokio::{net::TcpListener, signal, sync::watch};
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
@@ -43,7 +43,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         blobs,
         api_token: cfg.api_token.clone(),
     };
-    let app = build_router(state);
+    let app = build_router_with(
+        state,
+        Access {
+            registration_closed: cfg.registration_closed,
+            limiter: SignInLimiter::new(cfg.trust_proxy),
+        },
+    );
 
     // Without TCP_NODELAY, the end of each response can wait ~40 ms for the client's delayed ACK,
     // which adds up to a severe slowdown when downloading a file chunk by chunk.
@@ -61,6 +67,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         "drive-server listening"
     );
 
+    let app = app.into_make_service_with_connect_info::<std::net::SocketAddr>();
     axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal())
         .await?;

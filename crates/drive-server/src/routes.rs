@@ -1,10 +1,10 @@
 use axum::{
     body::Body,
     extract::{DefaultBodyLimit, Path, Query, Request, State},
-    http::{header, HeaderValue, StatusCode},
+    http::{header, HeaderMap, HeaderValue, StatusCode},
     middleware::{self, Next},
     response::Response,
-    routing::{get, post, put},
+    routing::{delete, get, post, put},
     Json, Router,
 };
 use base64::{
@@ -29,16 +29,20 @@ use crate::{
     },
     error::AppError,
     gc::GC_LOCK_KEY,
+    history,
+    limits::{limit_sign_in, SignInLimiter},
+    recovery,
     storage::{BlobCheck, BlobStore},
+    upgrade,
 };
 
 const CHUNK_INSERT_BATCH: usize = 10_000;
 
 /// PostgreSQL advisory lock key serializing keystore writes.
-const KEYSTORE_LOCK_KEY: i64 = 0x6f70_7364_6b73;
+pub(crate) const KEYSTORE_LOCK_KEY: i64 = 0x6f70_7364_6b73;
 
 /// PostgreSQL advisory lock key serializing user registration.
-const AUTH_REGISTER_LOCK_KEY: i64 = 0x6f70_7364_6175;
+pub(crate) const AUTH_REGISTER_LOCK_KEY: i64 = 0x6f70_7364_6175;
 
 const SESSION_TOKEN_PREFIX: &str = "opsd_";
 const SESSION_TTL_DAYS: i64 = 30;
@@ -60,6 +64,18 @@ pub struct AppState {
 /// Build the HTTP API. It sends no CORS headers: every client is native, so browsers must not let
 /// web pages call it.
 pub fn build_router(state: AppState) -> Router {
+    build_router_with(state, Access::default())
+}
+
+/// Who may sign in or sign up, and how fast.
+#[derive(Clone, Default)]
+pub struct Access {
+    pub registration_closed: bool,
+    pub limiter: SignInLimiter,
+}
+
+/// [`build_router`] with settings other than the defaults.
+pub fn build_router_with(state: AppState, access: Access) -> Router {
     let blob_routes = Router::new()
         .route(
             "/api/v1/blobs/{blob_id}",
@@ -68,21 +84,46 @@ pub fn build_router(state: AppState) -> Router {
         // Dynamic streaming enforcement of MAX_BLOB_BYTES happens inside BlobStore::put.
         .layer(DefaultBodyLimit::disable());
 
+    let register = if access.registration_closed {
+        post(registration_closed)
+    } else {
+        post(auth_register)
+    };
     let public_auth_routes = Router::new()
-        .route("/api/v1/auth/status", get(auth_status))
-        .route("/api/v1/auth/register", post(auth_register))
+        .route("/api/v1/auth/register", register)
         .route("/api/v1/auth/challenge", post(auth_challenge))
         .route("/api/v1/auth/login", post(auth_login))
-        .layer(RequestBodyLimitLayer::new(MAX_JSON_BODY_BYTES));
+        .route("/api/v1/auth/recovery/start", post(recovery::recovery_start))
+        .route("/api/v1/auth/recovery/finish", post(recovery::recovery_finish))
+        .layer(RequestBodyLimitLayer::new(MAX_JSON_BODY_BYTES))
+        .layer(middleware::from_fn_with_state(access.limiter, limit_sign_in));
 
     let json_routes = Router::new()
         .route("/api/v1/auth/logout", post(auth_logout))
+        .route("/api/v1/auth/password", post(recovery::change_password))
+        .route("/api/v1/auth/recovery-key", put(recovery::set_recovery_key))
+        .route("/api/v1/auth/upgrade", post(upgrade::upgrade_vault))
         .route("/api/v1/keystore/{id}", put(put_keystore).get(get_keystore))
         .route(
             "/api/v1/nodes/{node_id}",
             get(get_node).delete(delete_node),
         )
+        .route(
+            "/api/v1/nodes/{node_id}/versions",
+            get(history::list_versions),
+        )
+        .route(
+            "/api/v1/nodes/{node_id}/versions/{version}",
+            get(history::get_version),
+        )
+        .route("/api/v1/trash", get(history::list_trash))
+        .route("/api/v1/trash/{node_id}", delete(history::purge_node))
+        .route(
+            "/api/v1/trash/{node_id}/restore",
+            post(history::restore_node),
+        )
         .route("/api/v1/sync/changes", get(get_sync_changes))
+        .route("/api/v1/usage", get(crate::usage::get_usage))
         .layer(RequestBodyLimitLayer::new(MAX_JSON_BODY_BYTES));
 
     let commit_routes = Router::new()
@@ -93,6 +134,7 @@ pub fn build_router(state: AppState) -> Router {
         .merge(json_routes)
         .merge(commit_routes)
         .merge(blob_routes)
+        .merge(crate::shares::protected_routes())
         .layer(middleware::from_fn_with_state(
             state.clone(),
             require_api_token,
@@ -100,8 +142,10 @@ pub fn build_router(state: AppState) -> Router {
 
     Router::new()
         .route("/healthz", get(healthz))
+        .route("/api/v1/auth/status", get(auth_status))
         .merge(public_auth_routes)
         .merge(api_routes)
+        .merge(crate::shares::public_routes())
         .layer(TraceLayer::new_for_http())
         .with_state(state)
 }
@@ -130,9 +174,14 @@ async fn require_api_token(
 
     if token.starts_with(SESSION_TOKEN_PREFIX) {
         let token_hash = hash_session_token(token);
-        let expires_at: Option<DateTime<Utc>> = sqlx::query_scalar(
+        #[derive(sqlx::FromRow)]
+        struct RenewRow {
+            created_at: DateTime<Utc>,
+            expires_at: DateTime<Utc>,
+        }
+        let session: Option<RenewRow> = sqlx::query_as(
             r#"
-            SELECT expires_at
+            SELECT created_at, expires_at
             FROM sessions
             WHERE token_hash = $1
               AND revoked_at IS NULL
@@ -143,10 +192,11 @@ async fn require_api_token(
         .fetch_optional(&state.pool)
         .await?;
 
-        if let Some(expires_at) = expires_at {
+        if let Some(session) = session {
             // A device in use stays signed in. Renewing daily avoids a write per request.
-            let renewed = Utc::now() + Duration::days(SESSION_TTL_DAYS);
-            if renewed - expires_at > Duration::days(1) {
+            let renewed = (Utc::now() + Duration::days(SESSION_TTL_DAYS))
+                .min(session.created_at + Duration::days(180));
+            if renewed - session.expires_at > Duration::days(1) {
                 sqlx::query("UPDATE sessions SET expires_at = $1 WHERE token_hash = $2")
                     .bind(renewed)
                     .bind(token_hash.as_slice())
@@ -160,7 +210,7 @@ async fn require_api_token(
     Err(AppError::Unauthorized)
 }
 
-fn constant_time_str_eq(a: &str, b: &str) -> bool {
+pub(crate) fn constant_time_str_eq(a: &str, b: &str) -> bool {
     let a_bytes = a.as_bytes();
     let b_bytes = b.as_bytes();
     a_bytes.len() == b_bytes.len() && bool::from(a_bytes.ct_eq(b_bytes))
@@ -193,11 +243,16 @@ async fn auth_status(State(state): State<AppState>) -> Result<Json<AuthStatusRes
     }))
 }
 
+async fn registration_closed() -> AppError {
+    AppError::Forbidden("new accounts are turned off on this server".to_string())
+}
+
 /// `POST /api/v1/auth/register` — create the owner's zero-knowledge account + keystore and issue
 /// a 30-day session token. Rejects registration once an account already exists, and refuses to
-/// replace a keystore that already protects live files.
+/// replace a keystore that already protects files, including any in the trash.
 async fn auth_register(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(req): Json<RegisterRequest>,
 ) -> Result<(StatusCode, Json<AuthResponse>), AppError> {
     let account_id = validate_account_id(&req.account_id)?;
@@ -251,19 +306,31 @@ async fn auth_register(
         ));
     }
 
-    let has_live_files: bool =
-        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM nodes WHERE deleted_at IS NULL)")
+    let has_files: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM nodes WHERE purged_at IS NULL)")
             .fetch_one(&mut *tx)
             .await?;
     let has_keystore: bool =
         sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM key_store WHERE id = 'default')")
             .fetch_one(&mut *tx)
             .await?;
-    if has_keystore && has_live_files {
+    if has_keystore && has_files {
         return Err(AppError::Conflict(
-            "this server already has an initialized vault with files; back up and migrate before registering a new account"
+            "this server already has an initialized vault with files (possibly in the trash); back up and migrate before registering a new account"
                 .to_string(),
         ));
+    }
+    if has_keystore {
+        let provided = headers
+            .get(header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.strip_prefix("Bearer "));
+        let authorized = provided
+            .map(|token| constant_time_str_eq(token, &state.api_token))
+            .unwrap_or(false);
+        if !authorized {
+            return Err(AppError::Unauthorized);
+        }
     }
 
     // Archive any empty legacy keystore before replacing it so no key bundle is ever lost.
@@ -432,7 +499,7 @@ async fn auth_logout(State(state): State<AppState>, req: Request) -> Result<Stat
     Ok(StatusCode::NO_CONTENT)
 }
 
-fn validate_account_id(raw: &str) -> Result<String, AppError> {
+pub(crate) fn validate_account_id(raw: &str) -> Result<String, AppError> {
     let id = raw.trim().to_ascii_lowercase();
     if id.len() != 64 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(AppError::BadRequest(
@@ -442,24 +509,24 @@ fn validate_account_id(raw: &str) -> Result<String, AppError> {
     Ok(id)
 }
 
-fn fill_random(dest: &mut [u8]) {
+pub(crate) fn fill_random(dest: &mut [u8]) {
     SysRng
         .try_fill_bytes(dest)
         .expect("OS cryptographic random number generator failed");
 }
 
-fn compute_auth_verifier(auth_salt: &[u8], auth_key: &[u8]) -> [u8; 32] {
+pub(crate) fn compute_auth_verifier(auth_salt: &[u8], auth_key: &[u8]) -> [u8; 32] {
     let mut input = Vec::with_capacity(auth_salt.len() + auth_key.len());
     input.extend_from_slice(auth_salt);
     input.extend_from_slice(auth_key);
     blake3::derive_key(AUTH_VERIFIER_CONTEXT, &input)
 }
 
-fn hash_session_token(token: &str) -> [u8; 32] {
+pub(crate) fn hash_session_token(token: &str) -> [u8; 32] {
     *blake3::hash(token.as_bytes()).as_bytes()
 }
 
-async fn insert_session(
+pub(crate) async fn insert_session(
     conn: &mut PgConnection,
     user_id: Uuid,
 ) -> Result<(String, DateTime<Utc>), AppError> {
@@ -485,7 +552,7 @@ async fn insert_session(
     Ok((session_token, expires_at))
 }
 
-async fn fetch_keystore_row(conn: &mut PgConnection, id: &str) -> Result<KeyStoreDto, AppError> {
+pub(crate) async fn fetch_keystore_row(conn: &mut PgConnection, id: &str) -> Result<KeyStoreDto, AppError> {
     #[derive(FromRow)]
     struct KeyStoreRow {
         cipher_suite: String,
@@ -604,6 +671,16 @@ async fn put_keystore(
     .fetch_one(&mut *tx)
     .await?;
 
+    // A recovery key wraps the vault's own keys, so it opens nothing once those are different.
+    if archived.rows_affected() > 0 {
+        sqlx::query(
+            "DELETE FROM recovery_keys WHERE user_id IN (SELECT id FROM users WHERE keystore_id = $1)",
+        )
+        .bind(&id)
+        .execute(&mut *tx)
+        .await?;
+    }
+
     tx.commit().await?;
     if archived.rows_affected() > 0 {
         tracing::warn!(keystore_id = %id, "keystore replaced; previous keys kept in key_store_archive");
@@ -659,6 +736,25 @@ async fn put_blob(
     body: Body,
 ) -> Result<(StatusCode, Json<BlobUploadResponse>), AppError> {
     let blob_id = BlobStore::parse_blob_id(&raw_blob_id)?;
+    let referenced: bool = sqlx::query_scalar(
+        r#"
+        SELECT EXISTS (
+            SELECT 1 FROM file_chunks WHERE blob_id = $1
+            UNION ALL
+            SELECT 1 FROM node_version_chunks WHERE blob_id = $1
+            UNION ALL
+            SELECT 1 FROM share_blobs WHERE blob_id = $1
+        )
+        "#,
+    )
+    .bind(blob_id)
+    .fetch_one(&state.pool)
+    .await?;
+    if referenced {
+        return Err(AppError::Conflict(
+            "blob is referenced by stored data and cannot be replaced".to_string(),
+        ));
+    }
     let outcome = state.blobs.put(blob_id, body.into_data_stream()).await?;
 
     let status = if outcome.existed_before {
@@ -723,21 +819,21 @@ async fn get_blob(
 }
 
 #[derive(FromRow)]
-struct NodeRow {
-    id: Uuid,
-    parent_id: Option<Uuid>,
-    is_dir: bool,
-    encrypted_meta: Vec<u8>,
-    version: i64,
-    updated_at: DateTime<Utc>,
-    deleted_at: Option<DateTime<Utc>>,
+pub(crate) struct NodeRow {
+    pub(crate) id: Uuid,
+    pub(crate) parent_id: Option<Uuid>,
+    pub(crate) is_dir: bool,
+    pub(crate) encrypted_meta: Vec<u8>,
+    pub(crate) version: i64,
+    pub(crate) updated_at: DateTime<Utc>,
+    pub(crate) deleted_at: Option<DateTime<Utc>>,
 }
 
 #[derive(FromRow)]
-struct ChunkRow {
-    chunk_index: i32,
-    blob_id: Uuid,
-    size_bytes: i64,
+pub(crate) struct ChunkRow {
+    pub(crate) chunk_index: i32,
+    pub(crate) blob_id: Uuid,
+    pub(crate) size_bytes: i64,
 }
 
 /// Reject chunk lists that could never be downloaded: gaps, duplicates, or chunks on a directory.
@@ -788,7 +884,7 @@ fn is_retry_of(req: &CommitNodeRequest, meta: &[u8], node: &NodeRow, chunks: &[C
 ///
 /// Returns `409 Conflict`, changing nothing, unless every chunk is on disk with the declared size
 /// and the node is either new or live at exactly `version - 1`. Retrying an already stored commit
-/// returns the stored node.
+/// returns the stored node. A replaced version of a file is kept for a while.
 async fn commit_node(
     State(state): State<AppState>,
     Json(req): Json<CommitNodeRequest>,
@@ -872,6 +968,16 @@ async fn commit_node(
 
             let current_chunks = fetch_chunks(&mut tx, req.id).await?;
             if is_retry_of(&req, &encrypted_meta, &current, &current_chunks) {
+                // A rename reuses the chunks of the version before it, so equal chunks do not show
+                // that it is the same rename: another device may have renamed the file first.
+                if encrypted_meta != current.encrypted_meta
+                    && history::reuses_previous_chunks(&mut tx, current.id, current.version).await?
+                {
+                    return Err(AppError::Conflict(format!(
+                        "version conflict: node {} was changed by another device at version {}",
+                        req.id, current.version
+                    )));
+                }
                 return Ok(Json(build_node_response(current, current_chunks)));
             }
             if current.version.checked_add(1) != Some(req.version) {
@@ -879,6 +985,10 @@ async fn commit_node(
                     "version conflict: node {} is at version {}, so version {} cannot replace it",
                     req.id, current.version, req.version
                 )));
+            }
+
+            if !current.is_dir {
+                history::keep_version(&mut tx, &current).await?;
             }
 
             sqlx::query_as::<_, NodeRow>(
@@ -923,6 +1033,7 @@ async fn commit_node(
         .await?;
     }
 
+    history::lock_events(&mut tx).await?;
     sqlx::query("INSERT INTO sync_events (node_id, action) VALUES ($1, 'UPSERT')")
         .bind(req.id)
         .execute(&mut *tx)
@@ -935,7 +1046,10 @@ async fn commit_node(
     Ok(Json(build_node_response(node, stored_chunks)))
 }
 
-async fn fetch_chunks(conn: &mut PgConnection, node_id: Uuid) -> Result<Vec<ChunkRow>, sqlx::Error> {
+pub(crate) async fn fetch_chunks(
+    conn: &mut PgConnection,
+    node_id: Uuid,
+) -> Result<Vec<ChunkRow>, sqlx::Error> {
     sqlx::query_as::<_, ChunkRow>(
         r#"
         SELECT chunk_index, blob_id, size_bytes
@@ -982,6 +1096,9 @@ async fn list_nodes(State(state): State<AppState>) -> Result<Json<Vec<NodeRespon
 }
 
 /// `GET /api/v1/nodes/{node_id}` — fetch node metadata + ordered `file_chunks`.
+///
+/// Deleted nodes are returned with `deleted_at` set; once deleted for good, without metadata or
+/// chunks.
 async fn get_node(
     State(state): State<AppState>,
     Path(node_id): Path<Uuid>,
@@ -1013,8 +1130,8 @@ async fn get_node(
     Ok(Json(build_node_response(node, chunks)))
 }
 
-/// `DELETE /api/v1/nodes/{node_id}` — soft-delete (`deleted_at = NOW()`) and append `'DELETE'`
-/// to `sync_events` inside a PostgreSQL transaction.
+/// `DELETE /api/v1/nodes/{node_id}` — move to the trash (`deleted_at = NOW()`) and append
+/// `'DELETE'` to `sync_events` inside a PostgreSQL transaction.
 async fn delete_node(
     State(state): State<AppState>,
     Path(node_id): Path<Uuid>,
@@ -1038,6 +1155,7 @@ async fn delete_node(
         )));
     }
 
+    history::lock_events(&mut tx).await?;
     sqlx::query("INSERT INTO sync_events (node_id, action) VALUES ($1, 'DELETE')")
         .bind(node_id)
         .execute(&mut *tx)
@@ -1101,13 +1219,13 @@ async fn get_sync_changes(
     Ok(Json(ChangesResponse { events, latest_seq }))
 }
 
-fn decode_b64(input: &str, field: &'static str) -> Result<Vec<u8>, AppError> {
+pub(crate) fn decode_b64(input: &str, field: &'static str) -> Result<Vec<u8>, AppError> {
     B64_STANDARD
         .decode(input)
         .map_err(|_| AppError::BadRequest(format!("invalid base64 in {field}")))
 }
 
-fn build_node_response(node: NodeRow, chunks: Vec<ChunkRow>) -> NodeResponse {
+pub(crate) fn build_node_response(node: NodeRow, chunks: Vec<ChunkRow>) -> NodeResponse {
     NodeResponse {
         id: node.id,
         parent_id: node.parent_id,

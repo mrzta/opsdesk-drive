@@ -130,3 +130,15 @@ pub fn decrypt_metadata(
     let json = unpad_metadata(&padded)?;
     Ok(serde_json::from_slice(json)?)
 }
+
+impl FileMetadata {
+    /// This file with the contents it had in `old`, read from the node at `old_node_version`.
+    /// The name stays. Commit the result as a new version with the old version's chunks.
+    pub fn with_contents_of(&self, old: &FileMetadata, old_node_version: u64) -> FileMetadata {
+        FileMetadata {
+            name: self.name.clone(),
+            content_version: Some(old.chunk_version(old_node_version)),
+            ..old.clone()
+        }
+    }
+}

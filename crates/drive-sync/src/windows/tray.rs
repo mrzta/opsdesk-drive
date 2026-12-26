@@ -14,8 +14,9 @@ use windows::{
         System::LibraryLoader::GetModuleHandleW,
         UI::{
             Shell::{
-                ShellExecuteW, Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD,
-                NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
+                NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_INFO, NIM_ADD, NIM_DELETE,
+                NIM_MODIFY, NOTIFYICONDATAW, NIN_BALLOONUSERCLICK, ShellExecuteW,
+                Shell_NotifyIconW,
             },
             WindowsAndMessaging::{
                 AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon,
@@ -32,6 +33,7 @@ use windows::{
 
 use super::{
     icon,
+    notify::Notification,
     runner::{Event, Shared, State},
     wide,
 };
@@ -97,6 +99,23 @@ impl Window {
 
     pub fn status_changed(self) {
         let _ = unsafe { PostMessageW(Some(self.hwnd()), WM_STATUS, WPARAM(0), LPARAM(0)) };
+    }
+
+    /// Show a tray balloon with a click target for opening the local folder.
+    pub fn notify(self, notification: Notification) {
+        let mut data = self.icon_data();
+        data.uFlags = NIF_INFO;
+        data.uCallbackMessage = WM_TRAY;
+        data.dwInfoFlags = NIIF_INFO;
+        let title = wide(notification.title);
+        let len = (title.len() - 1).min(data.szInfoTitle.len() - 1);
+        data.szInfoTitle[..len].copy_from_slice(&title[..len]);
+        let message = wide(notification.message);
+        let len = (message.len() - 1).min(data.szInfo.len() - 1);
+        data.szInfo[..len].copy_from_slice(&message[..len]);
+        unsafe {
+            let _ = Shell_NotifyIconW(NIM_MODIFY, &data);
+        }
     }
 
     /// Show the icon and handle clicks until asked to quit.
@@ -262,6 +281,7 @@ unsafe extern "system" fn on_message(
             WM_RBUTTONUP => {
                 let _ = window.show_menu();
             }
+            NIN_BALLOONUSERCLICK => window.open_folder(),
             _ => {}
         },
         WM_STATUS => window.refresh(),

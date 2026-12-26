@@ -3,7 +3,8 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:models="using:OpsDeskDrive.Models"
-    Title="OpsDesk Drive — Zero-Knowledge Post-Quantum Vault">
+    xmlns:views="using:OpsDeskDrive.Views"
+    Title="OpsDesk Drive">
 
     <Grid>
         <Grid.RowDefinitions>
@@ -11,7 +12,6 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <!-- Auto-Update Notification Banner (shown above both Sign-In and Drive views) -->
         <InfoBar
             x:Name="UpdateBanner"
             Grid.Row="0"
@@ -22,15 +22,12 @@
             <InfoBar.ActionButton>
                 <Button
                     x:Name="UpdateActionButton"
-                    Content="Install &amp; Restart"
+                    Content="Install and restart"
                     Style="{StaticResource AccentButtonStyle}"
                     Click="OnInstallUpdateClick" />
             </InfoBar.ActionButton>
         </InfoBar>
 
-        <!-- ================================================================ -->
-        <!-- Clean Zero-Knowledge Sign-In / Create Account Screen             -->
-        <!-- ================================================================ -->
         <ScrollViewer
             x:Name="SignInView"
             Grid.Row="1"
@@ -39,7 +36,7 @@
             Visibility="Visible">
             <Grid Padding="28" MinHeight="620">
                 <Border
-                    MaxWidth="460"
+                    MaxWidth="420"
                     HorizontalAlignment="Center"
                     VerticalAlignment="Center"
                     Padding="32"
@@ -47,24 +44,14 @@
                     Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                     BorderThickness="1">
-                    <StackPanel Spacing="18">
+                    <StackPanel Spacing="16">
                         <StackPanel Spacing="6" HorizontalAlignment="Center">
-                            <FontIcon
-                                Glyph="&#xE72E;"
-                                FontSize="32"
-                                HorizontalAlignment="Center" />
+                            <FontIcon Glyph="&#xE72E;" FontSize="32" />
                             <TextBlock
                                 x:Name="AuthHeadingText"
-                                Text="Sign in to OpsDesk Drive"
+                                Text="Sign in"
                                 Style="{StaticResource TitleTextBlockStyle}"
                                 HorizontalAlignment="Center" />
-                            <TextBlock
-                                x:Name="AuthSubheadingText"
-                                Text="Zero-knowledge post-quantum vault. Your password never leaves this PC."
-                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                TextAlignment="Center"
-                                TextWrapping="Wrap"
-                                FontSize="12" />
                         </StackPanel>
 
                         <TextBox
@@ -83,18 +70,13 @@
                             Visibility="Collapsed">
                             <PasswordBox
                                 x:Name="AuthConfirmPasswordBox"
-                                Header="Confirm Password"
+                                Header="Confirm password"
                                 PlaceholderText="Re-enter your password" />
-                            <TextBlock
-                                Text="Zero-knowledge: your password unlocks your local post-quantum keys and cannot be recovered by the server."
-                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                FontSize="11"
-                                TextWrapping="Wrap" />
                         </StackPanel>
 
                         <CheckBox
                             x:Name="KeepSignedInCheckBox"
-                            Content="Keep me signed in on this PC"
+                            Content="Keep me signed in"
                             IsChecked="True" />
 
                         <Grid ColumnSpacing="10">
@@ -106,7 +88,7 @@
                                 x:Name="AuthSubmitButton"
                                 Grid.Column="0"
                                 HorizontalAlignment="Stretch"
-                                Content="Sign In"
+                                Content="Sign in"
                                 Style="{StaticResource AccentButtonStyle}"
                                 Click="OnAuthSubmitClick" />
                             <ProgressRing
@@ -115,231 +97,328 @@
                                 Width="24"
                                 Height="24"
                                 IsActive="False"
-                                Visibility="Collapsed"
-                                VerticalAlignment="Center" />
+                                Visibility="Collapsed" />
                         </Grid>
 
                         <Button
                             x:Name="AuthSwitchModeButton"
                             HorizontalAlignment="Center"
-                            Content="New here? Create your account"
+                            Content="Create an account"
                             Click="OnToggleAuthModeClick" />
 
-                        <Expander
-                            x:Name="ServerExpander"
-                            Header="Server Address"
-                            HorizontalAlignment="Stretch"
-                            HorizontalContentAlignment="Stretch"
-                            IsExpanded="False">
-                            <StackPanel Spacing="10">
-                                <TextBox
-                                    x:Name="AuthServerUrlBox"
-                                    Header="Self-Hosted Server URL"
-                                    PlaceholderText="http://192.168.0.131:18080"
-                                    Text="http://127.0.0.1:8080" />
-                                <Button
-                                    x:Name="AuthCheckServerButton"
-                                    Content="Check Server"
-                                    Click="OnCheckServerClick" />
-                            </StackPanel>
-                        </Expander>
+                        <HyperlinkButton
+                            x:Name="ForgotPasswordButton"
+                            HorizontalAlignment="Center"
+                            Content="Forgot password?"
+                            Click="OnForgotPasswordClick" />
+
+                        <HyperlinkButton
+                            x:Name="OlderVaultButton"
+                            HorizontalAlignment="Center"
+                            Content="I have an older vault"
+                            Click="OnOlderVaultClick" />
+
+                        <HyperlinkButton
+                            x:Name="ServerLink"
+                            HorizontalAlignment="Center"
+                            Content="Server"
+                            Click="OnServerLinkClick" />
+
+                        <StackPanel
+                            x:Name="ServerPanel"
+                            Spacing="8"
+                            Visibility="Collapsed">
+                            <TextBox
+                                x:Name="AuthServerUrlBox"
+                                Header="Server address"
+                                PlaceholderText="https://drive.example.com" />
+                        </StackPanel>
 
                         <InfoBar
                             x:Name="AuthStatusBar"
                             IsOpen="False"
                             IsClosable="True"
                             Severity="Informational" />
+
+                        <Button
+                            x:Name="AuthCheckServerButton"
+                            Visibility="Collapsed"
+                            Click="OnCheckServerClick" />
                     </StackPanel>
                 </Border>
             </Grid>
         </ScrollViewer>
 
-        <!-- ================================================================ -->
-        <!-- Main Encrypted Drive Browser                                     -->
-        <!-- ================================================================ -->
-        <Grid x:Name="VaultView" Grid.Row="1" Padding="20" RowSpacing="14" Visibility="Collapsed">
-            <Grid.RowDefinitions>
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="*" />
-                <RowDefinition Height="Auto" />
-            </Grid.RowDefinitions>
+        <Grid
+            x:Name="VaultView"
+            Grid.Row="1"
+            Visibility="Collapsed">
+            <NavigationView
+                x:Name="MainNavigation"
+                PaneDisplayMode="Top"
+                IsBackButtonVisible="Collapsed"
+                IsSettingsVisible="False"
+                SelectionChanged="OnMainNavigationChanged">
+                <NavigationView.MenuItems>
+                    <NavigationViewItem x:Name="SettingsNavItem" Content="Settings" Tag="Settings" />
+                    <NavigationViewItem Content="Files" Tag="Files" />
+                    <NavigationViewItem Content="Trash" Tag="Trash" />
+                    <NavigationViewItem Content="Shared links" Tag="SharedLinks" />
+                </NavigationView.MenuItems>
 
-            <!-- Header -->
-            <Grid Grid.Row="0" ColumnSpacing="10">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <StackPanel Spacing="2">
-                    <TextBlock x:Name="AppTitleText" Text="OpsDesk Drive" Style="{StaticResource TitleTextBlockStyle}" />
-                    <TextBlock
-                        x:Name="AccountSubtitleText"
-                        Text="Post-Quantum Zero-Knowledge Vault (ML-KEM-1024 + X25519 + AES-256-GCM)"
-                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                        FontSize="12" />
-                </StackPanel>
-                <Button
-                    x:Name="RefreshButton"
-                    Grid.Column="1"
-                    Content="Refresh"
-                    VerticalAlignment="Center"
-                    Click="OnRefreshClick" />
-                <Button
-                    Grid.Column="2"
-                    Content="Updates"
-                    VerticalAlignment="Center"
-                    Click="OnOpenUpdateSettingsClick" />
-                <Button
-                    x:Name="SignOutButton"
-                    Grid.Column="3"
-                    Content="Sign Out"
-                    VerticalAlignment="Center"
-                    Click="OnSignOutClick" />
-                <ProgressRing
-                    x:Name="BusyRing"
-                    Grid.Column="4"
-                    Width="26"
-                    Height="26"
-                    IsActive="False"
-                    Visibility="Collapsed"
-                    VerticalAlignment="Center" />
-            </Grid>
-
-            <!-- Actions Toolbar -->
-            <Grid Grid.Row="1" ColumnSpacing="10">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="*" />
-                </Grid.ColumnDefinitions>
-
-                <Button
-                    x:Name="UploadButton"
-                    Grid.Column="0"
-                    Content="Upload File..."
-                    Style="{StaticResource AccentButtonStyle}"
-                    IsEnabled="False"
-                    Click="OnUploadClick" />
-
-                <ToggleSwitch
-                    x:Name="ResumeToggle"
-                    Grid.Column="1"
-                    OnContent="Resume On"
-                    OffContent="Resume Off"
-                    IsOn="True"
-                    MinWidth="110"
-                    VerticalAlignment="Center" />
-
-                <Button
-                    x:Name="DownloadButton"
-                    Grid.Column="2"
-                    Content="Download Selected..."
-                    IsEnabled="False"
-                    Click="OnDownloadClick" />
-
-                <Button
-                    x:Name="DeleteButton"
-                    Grid.Column="3"
-                    Content="Delete Selected"
-                    IsEnabled="False"
-                    Click="OnDeleteClick" />
-
-                <Button
-                    x:Name="ChangesButton"
-                    Grid.Column="4"
-                    Content="Sync Log"
-                    IsEnabled="False"
-                    Click="OnChangesClick" />
-            </Grid>
-
-            <!-- Encrypted File Browser -->
-            <Border
-                Grid.Row="2"
-                CornerRadius="8"
-                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                BorderThickness="1">
                 <Grid>
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="*" />
-                    </Grid.RowDefinitions>
-
-                    <!-- Column Headers -->
                     <Grid
-                        Grid.Row="0"
-                        Padding="14,10"
-                        BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
-                        BorderThickness="0,0,0,1">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="3*" />
-                            <ColumnDefinition Width="80" />
-                            <ColumnDefinition Width="70" />
-                            <ColumnDefinition Width="110" />
-                            <ColumnDefinition Width="160" />
-                        </Grid.ColumnDefinitions>
-                        <TextBlock Grid.Column="0" Text="Path / Name" FontWeight="SemiBold" />
-                        <TextBlock Grid.Column="1" Text="Kind" FontWeight="SemiBold" />
-                        <TextBlock Grid.Column="2" Text="Ver" FontWeight="SemiBold" />
-                        <TextBlock Grid.Column="3" Text="Size" FontWeight="SemiBold" />
-                        <TextBlock Grid.Column="4" Text="Updated" FontWeight="SemiBold" />
+                        x:Name="SettingsPage"
+                        Padding="32"
+                        Visibility="Visible">
+                        <ScrollViewer>
+                            <StackPanel MaxWidth="760" Spacing="16" HorizontalAlignment="Left">
+                                <TextBlock Text="Settings" Style="{StaticResource TitleTextBlockStyle}" />
+
+                                <Border
+                                    Padding="18"
+                                    CornerRadius="8"
+                                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                    BorderThickness="1">
+                                    <StackPanel Spacing="6">
+                                        <TextBlock Text="Account" FontWeight="SemiBold" />
+                                        <TextBlock
+                                            x:Name="AccountText"
+                                            Text="Not signed in"
+                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                        <Grid ColumnSpacing="8" Margin="0,8,0,0">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <Button
+                                                Grid.Column="0"
+                                                Content="Change password"
+                                                Click="OnChangePasswordClick" />
+                                            <Button
+                                                Grid.Column="1"
+                                                Content="New recovery key"
+                                                Click="OnNewRecoveryKeyClick" />
+                                        </Grid>
+                                    </StackPanel>
+                                </Border>
+
+                                <Border
+                                    Padding="18"
+                                    CornerRadius="8"
+                                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                    BorderThickness="1">
+                                    <Grid ColumnSpacing="12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0" Spacing="4">
+                                            <TextBlock Text="Folder location" FontWeight="SemiBold" />
+                                            <TextBlock
+                                                x:Name="FolderLocationText"
+                                                Text="OpsDesk Drive"
+                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                TextWrapping="Wrap" />
+                                            <TextBlock
+                                                x:Name="SyncStatusText"
+                                                Text="Sync status: Connecting"
+                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                        </StackPanel>
+                                        <Button
+                                            Grid.Column="1"
+                                            x:Name="OpenFolderButton"
+                                            Content="Open folder"
+                                            VerticalAlignment="Center"
+                                            Click="OnOpenFolderClick" />
+                                    </Grid>
+                                </Border>
+
+                                <Grid ColumnSpacing="12">
+                                    <Button
+                                        Content="Updates"
+                                        Click="OnOpenUpdateSettingsClick" />
+                                    <Button
+                                        x:Name="SignOutButton"
+                                        Grid.Column="1"
+                                        Content="Sign out"
+                                        Click="OnSignOutClick" />
+                                </Grid>
+
+                                <InfoBar
+                                    x:Name="StatusBar"
+                                    IsOpen="True"
+                                    IsClosable="False"
+                                    Severity="Informational"
+                                    Title="Ready"
+                                    Message="Your files are available in File Explorer." />
+                            </StackPanel>
+                        </ScrollViewer>
                     </Grid>
 
-                    <ListView
-                        x:Name="FilesListView"
-                        Grid.Row="1"
-                        SelectionMode="Single"
-                        SelectionChanged="OnFileSelectionChanged">
-                        <ListView.ItemTemplate>
-                            <DataTemplate x:DataType="models:DriveItemViewModel">
-                                <Grid Padding="4,8" ColumnSpacing="8">
+                    <Grid
+                        x:Name="FilesPage"
+                        Padding="20"
+                        RowSpacing="12"
+                        Visibility="Collapsed">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+
+                        <Grid Grid.Row="0" ColumnSpacing="10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Button
+                                x:Name="UploadButton"
+                                Grid.Column="0"
+                                Content="Upload"
+                                Style="{StaticResource AccentButtonStyle}"
+                                IsEnabled="False"
+                                Click="OnUploadClick" />
+                            <ToggleSwitch
+                                x:Name="ResumeToggle"
+                                Grid.Column="1"
+                                OnContent="Resume on"
+                                OffContent="Resume off"
+                                IsOn="True"
+                                MinWidth="110" />
+                            <Button
+                                x:Name="DownloadButton"
+                                Grid.Column="2"
+                                Content="Download"
+                                IsEnabled="False"
+                                Click="OnDownloadClick" />
+                            <Button
+                                x:Name="DeleteButton"
+                                Grid.Column="3"
+                                Content="Delete"
+                                IsEnabled="False"
+                                Click="OnDeleteClick" />
+                            <Button
+                                x:Name="RefreshButton"
+                                Grid.Column="4"
+                                Content="Refresh"
+                                Click="OnRefreshClick" />
+                            <Button
+                                x:Name="VersionsButton"
+                                Grid.Column="5"
+                                Content="Version history"
+                                IsEnabled="False"
+                                Click="OnVersionHistoryClick" />
+                            <Button
+                                x:Name="ShareButton"
+                                Grid.Column="6"
+                                Content="Share link"
+                                IsEnabled="False"
+                                Click="OnShareLinkClick" />
+                            <ProgressRing
+                                x:Name="BusyRing"
+                                Grid.Column="7"
+                                Width="26"
+                                Height="26"
+                                IsActive="False"
+                                Visibility="Collapsed"
+                                HorizontalAlignment="Right" />
+                        </Grid>
+
+                        <Border
+                            Grid.Row="1"
+                            CornerRadius="8"
+                            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                            BorderThickness="1">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="*" />
+                                </Grid.RowDefinitions>
+                                <Grid
+                                    Grid.Row="0"
+                                    Padding="14,10"
+                                    BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
+                                    BorderThickness="0,0,0,1">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="3*" />
                                         <ColumnDefinition Width="80" />
-                                        <ColumnDefinition Width="70" />
                                         <ColumnDefinition Width="110" />
                                         <ColumnDefinition Width="160" />
                                     </Grid.ColumnDefinitions>
-
-                                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8">
-                                        <FontIcon Glyph="{x:Bind IconGlyph}" FontSize="15" />
-                                        <TextBlock Text="{x:Bind Path}" TextTrimming="CharacterEllipsis" />
-                                    </StackPanel>
-                                    <TextBlock Grid.Column="1" Text="{x:Bind KindLabel}" />
-                                    <TextBlock Grid.Column="2" Text="{x:Bind VersionLabel}" />
-                                    <TextBlock Grid.Column="3" Text="{x:Bind FormattedSize}" />
-                                    <TextBlock Grid.Column="4" Text="{x:Bind FormattedUpdatedAt}" />
+                                    <TextBlock Grid.Column="0" Text="Name" FontWeight="SemiBold" />
+                                    <TextBlock Grid.Column="1" Text="Type" FontWeight="SemiBold" />
+                                    <TextBlock Grid.Column="2" Text="Size" FontWeight="SemiBold" />
+                                    <TextBlock Grid.Column="3" Text="Updated" FontWeight="SemiBold" />
                                 </Grid>
-                            </DataTemplate>
-                        </ListView.ItemTemplate>
-                    </ListView>
+                                <ListView
+                                    x:Name="FilesListView"
+                                    Grid.Row="1"
+                                    SelectionMode="Single"
+                                    SelectionChanged="OnFileSelectionChanged">
+                                    <ListView.ItemTemplate>
+                                        <DataTemplate x:DataType="models:DriveItemViewModel">
+                                            <Grid Padding="4,8" ColumnSpacing="8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="3*" />
+                                                    <ColumnDefinition Width="80" />
+                                                    <ColumnDefinition Width="110" />
+                                                    <ColumnDefinition Width="160" />
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8">
+                                                    <FontIcon Glyph="{x:Bind IconGlyph}" FontSize="15" />
+                                                    <TextBlock Text="{x:Bind Path}" TextTrimming="CharacterEllipsis" />
+                                                </StackPanel>
+                                                <TextBlock Grid.Column="1" Text="{x:Bind KindLabel}" />
+                                                <TextBlock Grid.Column="2" Text="{x:Bind FormattedSize}" />
+                                                <TextBlock Grid.Column="3" Text="{x:Bind FormattedUpdatedAt}" />
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ListView.ItemTemplate>
+                                </ListView>
+                                <TextBlock
+                                    x:Name="EmptyStateText"
+                                    Grid.Row="1"
+                                    Text="This folder is empty."
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    HorizontalAlignment="Center"
+                                    VerticalAlignment="Center" />
+                            </Grid>
+                        </Border>
 
-                    <TextBlock
-                        x:Name="EmptyStateText"
-                        Grid.Row="1"
-                        Text="Your vault is empty. Click Upload File... to encrypt and upload your first file."
-                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                        HorizontalAlignment="Center"
-                        VerticalAlignment="Center" />
+                        <Button
+                            x:Name="ChangesButton"
+                            Grid.Row="2"
+                            Content="Recent changes"
+                            IsEnabled="False"
+                            Click="OnChangesClick" />
+                    </Grid>
+
+                    <Grid
+                        x:Name="TrashPage"
+                        Padding="20"
+                        Visibility="Collapsed">
+                        <views:TrashView x:Name="TrashPageControl" />
+                    </Grid>
+                    <views:SharedLinksPage
+                        x:Name="SharedLinksPage"
+                        Padding="0"
+                        Visibility="Collapsed" />
                 </Grid>
-            </Border>
-
-            <!-- Status Bar -->
-            <InfoBar
-                x:Name="StatusBar"
-                Grid.Row="3"
-                IsOpen="True"
-                IsClosable="False"
-                Severity="Informational"
-                Title="Ready"
-                Message="All encryption, chunking, and BLAKE3 verification run locally in Rust (drive_ffi.dll)." />
+            </NavigationView>
         </Grid>
     </Grid>
 </Window>

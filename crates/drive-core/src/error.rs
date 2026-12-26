@@ -62,6 +62,9 @@ pub enum CoreError {
     #[error("invalid post-quantum envelope")]
     InvalidPqEnvelope,
 
+    #[error("invalid recovery key or checksum")]
+    InvalidRecoveryKey,
+
     #[error("non-contributory X25519 key exchange")]
     NonContributoryKeyExchange,
 

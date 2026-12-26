@@ -179,4 +179,19 @@ CHANGES_AFTER_DEL="$("$CLI_BIN" changes --since "$INITIAL_SEQ")"
 echo "$CHANGES_AFTER_DEL"
 echo "$CHANGES_AFTER_DEL" | grep -q "DELETE | ${NODE_ID}"
 
+echo "==> Restoring the file from the trash, then deleting it for good"
+"$CLI_BIN" trash | grep "$NODE_ID" | grep -qF "/${CANARY_NAME}"
+"$CLI_BIN" restore --node-id "$NODE_ID"
+rm "$OUTPUT_FILE"
+"$CLI_BIN" download --node-id "$NODE_ID" --out "$OUTPUT_FILE"
+cmp "$INPUT_FILE" "$OUTPUT_FILE"
+"$CLI_BIN" versions --node-id "$NODE_ID"
+curl -sf -X DELETE -H "Authorization: Bearer ${API_TOKEN}" \
+  "${OPS_DRIVE_SERVER}/api/v1/nodes/${NODE_ID}"
+"$CLI_BIN" purge --node-id "$NODE_ID"
+if "$CLI_BIN" restore --node-id "$NODE_ID" 2>/dev/null; then
+  echo "FAIL: restored a file that was deleted for good"
+  exit 1
+fi
+
 echo "ALL E2E CHECKS PASSED (node_id=${NODE_ID})"

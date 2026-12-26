@@ -33,9 +33,10 @@ LicenseFile=..\..\LICENSE
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
-UninstallDisplayIcon={app}\OpsDeskDrive.exe
+SetupIconFile=..\OpsDeskDrive\Assets\OpsDeskDrive.ico
+UninstallDisplayIcon={app}\OpsDeskDrive.ico
 CloseApplications=yes
-RestartApplications=yes
+RestartApplications=no
 VersionInfoVersion={#AppVersion}
 
 [Languages]
@@ -46,15 +47,22 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\OpsDeskDrive\Assets\OpsDeskDrive.ico"; DestDir: "{app}"; Flags: ignoreversion
+
+; Files of older versions that this one no longer has. Never the uninstaller or anything of the user's.
+[InstallDelete]
+Type: files; Name: "{app}\*.dll"
+Type: files; Name: "{app}\*.pri"
+Type: files; Name: "{app}\*.xbf"
 
 [Icons]
-Name: "{autoprograms}\OpsDesk Drive"; Filename: "{app}\OpsDeskDrive.exe"
-Name: "{autodesktop}\OpsDesk Drive"; Filename: "{app}\OpsDeskDrive.exe"; Tasks: desktopicon
+Name: "{autoprograms}\OpsDesk Drive"; Filename: "{app}\OpsDeskDrive.exe"; IconFilename: "{app}\OpsDeskDrive.ico"
+Name: "{autodesktop}\OpsDesk Drive"; Filename: "{app}\OpsDeskDrive.exe"; IconFilename: "{app}\OpsDeskDrive.ico"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\OpsDeskDriveSync.exe"; Parameters: "run"; Flags: nowait
-Filename: "{app}\OpsDeskDrive.exe"; Description: "{cm:LaunchProgram,OpsDesk Drive}"; Flags: nowait postinstall skipifsilent
-Filename: "{app}\OpsDeskDrive.exe"; Flags: nowait postinstall; Check: LaunchAfterSilentUpdate
+Filename: "{app}\OpsDeskDriveSync.exe"; Parameters: "run"; Flags: nowait runasoriginaluser
+Filename: "{app}\OpsDeskDrive.exe"; Description: "{cm:LaunchProgram,OpsDesk Drive}"; Flags: nowait postinstall skipifsilent runasoriginaluser
+Filename: "{app}\OpsDeskDrive.exe"; Flags: nowait postinstall runasoriginaluser; Check: LaunchAfterSilentUpdate
 
 [UninstallRun]
 Filename: "{app}\OpsDeskDriveSync.exe"; Parameters: "uninstall"; RunOnceId: "RemoveExplorerFolder"
@@ -69,8 +77,13 @@ end;
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   ResultCode: Integer;
+  StopSucceeded: Boolean;
 begin
   Result := '';
   if FileExists(ExpandConstant('{app}\OpsDeskDriveSync.exe')) then
-    Exec(ExpandConstant('{app}\OpsDeskDriveSync.exe'), 'stop', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  begin
+    StopSucceeded := Exec(ExpandConstant('{app}\OpsDeskDriveSync.exe'), 'stop', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    if (not StopSucceeded) or (ResultCode <> 0) then
+      Result := 'OpsDesk Drive could not stop its File Explorer sync process. Close the app and sync tray process, then run the installer again.';
+  end;
 end;

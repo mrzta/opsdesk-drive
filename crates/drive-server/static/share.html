@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OpsDesk shared file</title>
+  <style nonce="__CSP_NONCE__">
+    body { font: 16px system-ui, sans-serif; margin: 0; min-height: 100vh; display: grid; place-items: center; background: #f5f6f8; color: #1c1d21; }
+    main { background: #fff; padding: 2rem; border-radius: 12px; max-width: 28rem; box-shadow: 0 2px 12px #0002; overflow-wrap: anywhere; }
+    h1 { font-size: 1.25rem; margin-top: 0; }
+    a { display: inline-block; padding: .6rem 1rem; border-radius: 8px; background: #2257d6; color: #fff; text-decoration: none; }
+    a[hidden] { display: none; }
+    @media (prefers-color-scheme: dark) { body { background: #17181b; color: #eee; } main { background: #232529; } }
+  </style>
+</head>
+<body>
+  <main>
+    <h1 id="title">Loading shared file...</h1>
+    <p id="status">Decrypting share metadata.</p>
+    <a id="download" hidden>Download</a>
+  </main>
+  <script nonce="__CSP_NONCE__">
+    "use strict";
+
+    const shareId = "__SHARE_ID__";
+    const textEncoder = new TextEncoder();
+
+    function base64ToBytes(value) {
+      const padded = value.replace(/-/g, "+").replace(/_/g, "/") +
+        "=".repeat((4 - (value.length % 4)) % 4);
+      return Uint8Array.from(atob(padded), c => c.charCodeAt(0));
+    }
+
+    function hexUuidBytes(uuid) {
+      const hex = uuid.replace(/-/g, "");
+      if (!/^[0-9a-fA-F]{32}$/.test(hex)) throw new Error("Invalid UUID");
+      return Uint8Array.from(hex.match(/.{2}/g), part => parseInt(part, 16));
+    }
+
+    function concatBytes(parts) {
+      const length = parts.reduce((sum, part) => sum + part.length, 0);
+      const out = new Uint8Array(length);
+      let offset = 0;
+      for (const part of parts) {
+        out.set(part, offset);
+        offset += part.length;
+      }
+      return out;
+    }
+
+    function uint32be(value) {
+      const out = new Uint8Array(4);
+      new DataView(out.buffer).setUint32(0, value, false);
+      return out;
+    }
+
+    function uint64be(value) {
+      const out = new Uint8Array(8);
+      new DataView(out.buffer).setBigUint64(0, BigInt(value), false);
+      return out;
+    }
+
+    async function decryptEnvelope(key, encodedEnvelope, aad) {
+      const blob = base64ToBytes(encodedEnvelope);
+      if (blob.length < 29 || blob[0] !== 1) throw new Error("Invalid encrypted envelope");
+      const nonce = blob.slice(1, 13);
+      const ciphertext = blob.slice(13);
+      return crypto.subtle.decrypt(
+        { name: "AES-GCM", iv: nonce, additionalData: aad, tagLength: 128 },
+        key,
+        ciphertext
+      );
+    }
+
+    async function main() {
+      try {
+        if (!globalThis.crypto?.subtle) {
+          throw new Error("Your browser only decrypts files on pages opened over https.");
+        }
+        const hash = location.hash.slice(1);
+        if (!hash) throw new Error("Share key is missing");
+
+        const manifest = await fetch("/api/v1/share/" + encodeURIComponent(shareId), {
+          credentials: "omit",
+          cache: "no-store"
+        }).then(async response => {
+          if (!response.ok) throw new Error(await response.text());
+          return response.json();
+        });
+
+        const rawKey = base64ToBytes(hash);
+        if (rawKey.length !== 32) throw new Error("Invalid share key");
+        const key = await crypto.subtle.importKey(
+          "raw",
+          rawKey,
+          "AES-GCM",
+          false,
+          ["decrypt"]
+        );
+
+        const payloadAad = concatBytes([
+          Uint8Array.of(1),
+          textEncoder.encode("opsdesk-share-payload-v1")
+        ]);
+        const payloadPlaintext = await decryptEnvelope(
+          key,
+          manifest.encrypted_payload_b64,
+          payloadAad
+        );
+        const payload = JSON.parse(new TextDecoder().decode(payloadPlaintext));
+        const fileKeyBytes = base64ToBytes(payload.file_key_b64);
+        if (fileKeyBytes.length !== 32) throw new Error("Invalid file key");
+        const fileKey = await crypto.subtle.importKey(
+          "raw",
+          fileKeyBytes,
+          "AES-GCM",
+          false,
+          ["decrypt"]
+        );
+
+        document.getElementById("title").textContent = payload.name || "Shared file";
+        document.getElementById("status").textContent =
+          "Downloading and decrypting " + payload.size_bytes + " bytes.";
+
+        const chunks = [];
+        let received = 0;
+        for (const [index, chunk] of manifest.chunks.entries()) {
+          const response = await fetch(
+            "/api/v1/share/" + encodeURIComponent(shareId) +
+            "/blobs/" + encodeURIComponent(chunk.blob_id),
+            { credentials: "omit", cache: "no-store" }
+          );
+          if (!response.ok) throw new Error("Could not download an encrypted chunk");
+          const encoded = new Uint8Array(await response.arrayBuffer());
+
+          const chunkDomain = textEncoder.encode("opsdesk-chunk-v1");
+          const aad = concatBytes([
+            Uint8Array.of(1),
+            chunkDomain,
+            hexUuidBytes(manifest.node_id),
+            uint32be(index),
+            uint64be(payload.chunk_version)
+          ]);
+          const plaintext = await decryptEnvelopeBytes(fileKey, encoded, aad);
+          chunks.push(plaintext);
+          received += plaintext.byteLength;
+        }
+        if (received !== payload.size_bytes) throw new Error("The server sent an incomplete file");
+
+        const blob = new Blob(chunks, {
+          type: payload.mime_type || "application/octet-stream"
+        });
+        const url = URL.createObjectURL(blob);
+        const link = document.getElementById("download");
+        link.href = url;
+        link.download = payload.name || "shared-file";
+        link.hidden = false;
+        link.textContent = "Download " + (payload.name || "shared file");
+        document.getElementById("status").textContent =
+          "Ready. " + payload.size_bytes + " bytes.";
+      } catch (error) {
+        document.getElementById("title").textContent = "Unable to open share";
+        document.getElementById("status").textContent =
+          error instanceof Error ? error.message : "Unknown error";
+      }
+    }
+
+    async function decryptEnvelopeBytes(key, blob, aad) {
+      if (blob.length < 29 || blob[0] !== 1) throw new Error("Invalid chunk envelope");
+      const nonce = blob.slice(1, 13);
+      const ciphertext = blob.slice(13);
+      return crypto.subtle.decrypt(
+        { name: "AES-GCM", iv: nonce, additionalData: aad, tagLength: 128 },
+        key,
+        ciphertext
+      );
+    }
+
+    main();
+  </script>
+</body>
+</html>

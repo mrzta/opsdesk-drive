@@ -105,12 +105,16 @@ mod app {
             return Ok(());
         };
         let window = Window::create()?;
-        let shared = Arc::new(Shared::new(move || window.status_changed()));
+        let shared = Arc::new(Shared::with_notifications(
+            move || window.status_changed(),
+            move |notification| window.notify(notification),
+        ));
         let (sender, events) = mpsc::channel();
         let worker = {
             let (shared, sender) = (shared.clone(), sender.clone());
             thread::spawn(move || runner::run(&account, &shared, &events, &sender))
         };
+        drive_sync::windows::update::start();
         window.run(shared, sender.clone());
         let _ = sender.send(Event::Quit);
         // Give the current step a moment. Stopping halfway is safe: the next start carries on.

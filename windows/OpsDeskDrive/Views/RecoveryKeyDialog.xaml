@@ -1,0 +1,33 @@
+<ContentDialog
+    x:Class="OpsDeskDrive.Views.RecoveryKeyDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="Save your recovery key"
+    PrimaryButtonText="Continue"
+    DefaultButton="Primary">
+    <StackPanel Spacing="12" MinWidth="420">
+        <TextBlock
+            Text="This key is shown only once. Keep it somewhere safe, because it can restore access if you forget your password."
+            TextWrapping="Wrap" />
+        <TextBox
+            x:Name="RecoveryKeyText"
+            Header="Recovery key"
+            IsReadOnly="True"
+            TextWrapping="Wrap"
+            MinHeight="72" />
+        <StackPanel Orientation="Horizontal" Spacing="8">
+            <Button Content="Copy" Click="OnCopyClick" />
+            <Button Content="Save as file" Click="OnSaveClick" />
+        </StackPanel>
+        <CheckBox
+            x:Name="SavedCheckBox"
+            Content="I have saved it"
+            Checked="OnSavedChanged"
+            Unchecked="OnSavedChanged" />
+        <InfoBar
+            x:Name="StatusBar"
+            IsOpen="False"
+            IsClosable="True"
+            Severity="Informational" />
+    </StackPanel>
+</ContentDialog>

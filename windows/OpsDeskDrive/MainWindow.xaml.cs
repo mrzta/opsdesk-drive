@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Text.Json;
 using System.Collections.ObjectModel;
 using Microsoft.UI.Composition.SystemBackdrops;
 using Microsoft.UI.Xaml;
@@ -6,6 +8,7 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.Windows.Storage.Pickers;
 using OpsDeskDrive.Models;
 using OpsDeskDrive.Services;
+using OpsDeskDrive.Views;
 using Windows.Graphics;
 
 namespace OpsDeskDrive;
@@ -19,6 +22,7 @@ public sealed partial class MainWindow : Window
     private ReleaseUpdateInfo? _pendingUpdate;
     private string? _downloadedInstallerPath;
     private bool _updateOperationRunning;
+    private bool _windowIsActive;
     private bool _createAccountMode;
     private bool _isBusy;
 
@@ -40,17 +44,18 @@ public sealed partial class MainWindow : Window
             // Keep default window size if resizing is unavailable.
         }
 
-        AppTitleText.Text = $"OpsDesk Drive {AutoUpdateService.GetCurrentVersionString()}";
-
         _settings = AppSettingsService.Load();
         AuthServerUrlBox.Text = _settings.ServerUrl;
         AuthEmailBox.Text = _settings.Email;
         KeepSignedInCheckBox.IsChecked = _settings.KeepSignedIn;
-        UpdateServerExpanderHeader();
 
         FilesListView.ItemsSource = _items;
+        TrashPageControl.Initialize(_vault);
+        SharedLinksPage.Vault = _vault;
+        Activated += (_, e) => _windowIsActive = e.WindowActivationState != WindowActivationState.Deactivated;
         Closed += (_, _) =>
         {
+            InstallDownloadedUpdateOnClose();
             _lifecycleCts.Cancel();
             _lifecycleCts.Dispose();
             _vault.Dispose();
@@ -85,12 +90,12 @@ public sealed partial class MainWindow : Window
         _ = CreateUploadPicker();
         _ = CreateSavePicker("smoke-test.txt");
 
-        // Offline verification of SemVer comparison, SHA-256 parsing, and DPAPI token protection.
+        // Run local update and platform-protection smoke checks.
         AutoUpdateService.RunSelfCheckForSmokeTest();
     }
 
     // -------------------------------------------------------------------------
-    // Zero-Knowledge Sign-In & Auto-Restore
+    // Sign-in and session restore
     // -------------------------------------------------------------------------
 
     private void ShowSignInView()
@@ -99,11 +104,18 @@ public sealed partial class MainWindow : Window
         VaultView.Visibility = Visibility.Collapsed;
     }
 
-    private void ShowVaultView(string email, string cipherSuite)
+    private void ShowVaultView(string email)
     {
-        AccountSubtitleText.Text = $"{email}  ·  {cipherSuite}";
+        AccountText.Text = email;
+        FolderLocationText.Text = GetFolderLocation();
+        SyncStatusText.Text = "The icon by the clock shows whether your files are up to date.";
         SignInView.Visibility = Visibility.Collapsed;
         VaultView.Visibility = Visibility.Visible;
+        SettingsPage.Visibility = Visibility.Visible;
+        FilesPage.Visibility = Visibility.Collapsed;
+        TrashPage.Visibility = Visibility.Collapsed;
+        SharedLinksPage.Visibility = Visibility.Collapsed;
+        MainNavigation.SelectedItem = SettingsNavItem;
         UpdateActionButtons();
     }
 
@@ -111,22 +123,16 @@ public sealed partial class MainWindow : Window
     {
         _createAccountMode = createAccount;
         AuthHeadingText.Text = createAccount
-            ? "Create your OpsDesk Drive account"
-            : "Sign in to OpsDesk Drive";
-        AuthSubmitButton.Content = createAccount ? "Create Account" : "Sign In";
+            ? "Create an account"
+            : "Sign in";
+        AuthSubmitButton.Content = createAccount ? "Create account" : "Sign in";
         AuthSwitchModeButton.Content = createAccount
-            ? "Already have an account? Sign in"
-            : "New here? Create your account";
+            ? "Sign in instead"
+            : "Create an account";
         AuthConfirmPasswordPanel.Visibility = createAccount ? Visibility.Visible : Visibility.Collapsed;
+        ForgotPasswordButton.Visibility = createAccount ? Visibility.Collapsed : Visibility.Visible;
+        OlderVaultButton.Visibility = createAccount ? Visibility.Collapsed : Visibility.Visible;
         AuthStatusBar.IsOpen = false;
-    }
-
-    private void UpdateServerExpanderHeader()
-    {
-        var url = (AuthServerUrlBox.Text ?? string.Empty).Trim();
-        ServerExpander.Header = string.IsNullOrEmpty(url)
-            ? "Server Address"
-            : $"Server: {url}";
     }
 
     private async Task InitializeSessionOnStartupAsync()
@@ -137,14 +143,14 @@ public sealed partial class MainWindow : Window
             SetAuthBusy(true);
             try
             {
-                var suite = await _vault.RestoreSessionAsync(
+                await _vault.RestoreSessionAsync(
                     _settings.ServerUrl,
                     saved.SessionToken,
                     saved.Email,
                     saved.KekBase64);
                 await LoadNodesInternalAsync();
-                ShowVaultView(saved.Email, suite);
-                SetStatus(InfoBarSeverity.Success, "Signed in", $"Loaded {_items.Count} encrypted item(s).");
+                ShowVaultView(saved.Email);
+                SetStatus(InfoBarSeverity.Success, "Signed in", $"Loaded {_items.Count} item(s).");
                 await StartExplorerFolderAsync(_settings.ServerUrl, saved.SessionToken, saved.KekBase64);
                 return;
             }
@@ -180,8 +186,7 @@ public sealed partial class MainWindow : Window
         }
         catch
         {
-            // Server URL might need to be configured first; expand the Server Address section.
-            ServerExpander.IsExpanded = true;
+            ServerPanel.Visibility = Visibility.Visible;
         }
     }
 
@@ -190,11 +195,202 @@ public sealed partial class MainWindow : Window
         SetAuthMode(!_createAccountMode);
     }
 
+    private async void OnForgotPasswordClick(object sender, RoutedEventArgs e)
+    {
+        var dialog = new RecoverAccountDialog(AuthEmailBox.Text ?? _settings.Email)
+        {
+            XamlRoot = Content.XamlRoot,
+        };
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+        {
+            return;
+        }
+
+        var email = dialog.Email;
+        var recoveryKey = dialog.RecoveryKey;
+        var newPassword = dialog.NewPassword;
+        if (string.IsNullOrWhiteSpace(email) || !email.Contains('@') ||
+            string.IsNullOrWhiteSpace(recoveryKey))
+        {
+            SetAuthStatus(InfoBarSeverity.Warning, "Missing information", "Enter your email and recovery key.");
+            return;
+        }
+        if (newPassword.Length < 8)
+        {
+            SetAuthStatus(InfoBarSeverity.Warning, "Password Too Short", "Use at least 8 characters for the new password.");
+            return;
+        }
+        if (!string.Equals(newPassword, dialog.ConfirmPassword, StringComparison.Ordinal))
+        {
+            SetAuthStatus(InfoBarSeverity.Warning, "Passwords Do Not Match", "Re-enter the same new password.");
+            return;
+        }
+
+        SetAuthBusy(true);
+        try
+        {
+            var signedIn = await _vault.RecoverAccountAsync(
+                AuthServerUrlBox.Text.Trim(),
+                email,
+                recoveryKey,
+                newPassword);
+            await CompleteSignInAsync(
+                AuthServerUrlBox.Text.Trim(),
+                signedIn,
+                KeepSignedInCheckBox.IsChecked == true);
+            SetAuthStatus(
+                InfoBarSeverity.Success,
+                "Password recovered",
+                "Your password was changed and you are signed in.");
+        }
+        catch (Exception ex)
+        {
+            SetAuthStatus(InfoBarSeverity.Error, "Could not recover account", DriveVaultService.FormatError(ex));
+        }
+        finally
+        {
+            SetAuthBusy(false);
+        }
+    }
+
+    private async void OnOlderVaultClick(object sender, RoutedEventArgs e)
+    {
+        var dialog = new UpgradeVaultDialog(AuthEmailBox.Text ?? _settings.Email)
+        {
+            XamlRoot = Content.XamlRoot,
+        };
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+        {
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(dialog.ApiToken) ||
+            string.IsNullOrEmpty(dialog.VaultPassword) ||
+            string.IsNullOrWhiteSpace(dialog.Email) ||
+            !dialog.Email.Contains('@'))
+        {
+            SetAuthStatus(InfoBarSeverity.Warning, "Missing information", "Enter the API token, older vault password, and email.");
+            return;
+        }
+        if (dialog.NewPassword.Length < 8)
+        {
+            SetAuthStatus(InfoBarSeverity.Warning, "Password Too Short", "Use at least 8 characters for the new password.");
+            return;
+        }
+        if (!string.Equals(dialog.NewPassword, dialog.ConfirmPassword, StringComparison.Ordinal))
+        {
+            SetAuthStatus(InfoBarSeverity.Warning, "Passwords Do Not Match", "Re-enter the same new password.");
+            return;
+        }
+
+        SetAuthBusy(true);
+        try
+        {
+            var signedIn = await _vault.UpgradeVaultAsync(
+                AuthServerUrlBox.Text.Trim(),
+                dialog.ApiToken,
+                dialog.VaultPassword,
+                dialog.Email,
+                dialog.NewPassword);
+            await CompleteSignInAsync(
+                AuthServerUrlBox.Text.Trim(),
+                signedIn,
+                KeepSignedInCheckBox.IsChecked == true);
+            SetStatus(InfoBarSeverity.Success, "Vault upgraded", "Your older vault is now part of this account.");
+        }
+        catch (Exception ex)
+        {
+            SetAuthStatus(InfoBarSeverity.Error, "Could not upgrade vault", DriveVaultService.FormatError(ex));
+        }
+        finally
+        {
+            SetAuthBusy(false);
+        }
+    }
+
+    private void OnServerLinkClick(object sender, RoutedEventArgs e)
+    {
+        ServerPanel.Visibility = ServerPanel.Visibility == Visibility.Visible
+            ? Visibility.Collapsed
+            : Visibility.Visible;
+    }
+
+    private void OnMainNavigationChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs e)
+    {
+        if (sender.SelectedItem is not NavigationViewItem item)
+        {
+            return;
+        }
+
+        var tag = item.Tag as string;
+        SettingsPage.Visibility = string.Equals(tag, "Settings", StringComparison.Ordinal)
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+        FilesPage.Visibility = string.Equals(tag, "Files", StringComparison.Ordinal)
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+        TrashPage.Visibility = string.Equals(tag, "Trash", StringComparison.Ordinal)
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+        if (string.Equals(tag, "Trash", StringComparison.Ordinal))
+        {
+            _ = TrashPageControl.RefreshAsync();
+        }
+        SharedLinksPage.Visibility = string.Equals(tag, "SharedLinks", StringComparison.Ordinal)
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+
+        if (SharedLinksPage.Visibility == Visibility.Visible)
+        {
+            _ = SharedLinksPage.LoadAsync();
+        }
+    }
+
+    private void OnOpenFolderClick(object sender, RoutedEventArgs e)
+    {
+        var folder = GetFolderLocation();
+        try
+        {
+            Directory.CreateDirectory(folder);
+            Process.Start(new ProcessStartInfo(folder) { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            SetStatus(InfoBarSeverity.Error, "Could not open folder", ex.Message);
+        }
+    }
+
+    private static string GetFolderLocation()
+    {
+        var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        var foldersFile = Path.Combine(localAppData, "OpsDeskDrive", "folders.json");
+        try
+        {
+            using var document = JsonDocument.Parse(File.ReadAllText(foldersFile));
+            foreach (var property in document.RootElement.EnumerateObject())
+            {
+                if (property.Value.ValueKind == JsonValueKind.String)
+                {
+                    var path = property.Value.GetString();
+                    if (!string.IsNullOrWhiteSpace(path))
+                    {
+                        return path;
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // Fall back to the standard folder name.
+        }
+
+        var userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        return Path.Combine(userProfile, "OpsDesk Drive");
+    }
+
     private async void OnCheckServerClick(object sender, RoutedEventArgs e)
     {
         var url = (AuthServerUrlBox.Text ?? string.Empty).Trim();
-        UpdateServerExpanderHeader();
-
         SetAuthBusy(true);
         try
         {
@@ -226,12 +422,11 @@ public sealed partial class MainWindow : Window
         var email = (AuthEmailBox.Text ?? string.Empty).Trim();
         var password = AuthPasswordBox.Password ?? string.Empty;
         var keepSignedIn = KeepSignedInCheckBox.IsChecked == true;
-        UpdateServerExpanderHeader();
 
         if (!Uri.TryCreate(serverUrl, UriKind.Absolute, out var uri) ||
             (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
         {
-            ServerExpander.IsExpanded = true;
+            ServerPanel.Visibility = Visibility.Visible;
             SetAuthStatus(InfoBarSeverity.Warning, "Invalid Server URL", "Enter a valid http:// or https:// server address.");
             return;
         }
@@ -270,36 +465,48 @@ public sealed partial class MainWindow : Window
                 ? await _vault.RegisterAccountAsync(serverUrl, email, password)
                 : await _vault.SignInAsync(serverUrl, email, password);
 
-            await LoadNodesInternalAsync();
-
-            _settings.ServerUrl = serverUrl;
-            _settings.Email = signedIn.Email;
-            _settings.KeepSignedIn = keepSignedIn;
-            AppSettingsService.SetSavedSession(
-                _settings,
-                keepSignedIn
-                    ? new SavedSessionCredentials
-                    {
-                        SessionToken = signedIn.SessionToken,
-                        Email = signedIn.Email,
-                        KekBase64 = signedIn.KekBase64,
-                    }
-                    : null);
-            AppSettingsService.Save(_settings);
-
-            AuthPasswordBox.Password = string.Empty;
-            AuthConfirmPasswordBox.Password = string.Empty;
-
-            ShowVaultView(signedIn.Email, signedIn.CipherSuite);
-            SetStatus(
-                InfoBarSeverity.Success,
-                _createAccountMode ? "Account created" : "Signed in",
-                _createAccountMode
-                    ? "Your post-quantum zero-knowledge vault is ready."
-                    : $"Loaded {_items.Count} encrypted item(s).");
-            if (keepSignedIn)
+            // The account exists from here on, so nothing below may stop the sign-in.
+            string? recoveryKeyProblem = null;
+            if (_createAccountMode)
             {
-                await StartExplorerFolderAsync(serverUrl, signedIn.SessionToken, signedIn.KekBase64);
+                try
+                {
+                    var recoveryKey = await _vault.CreateRecoveryKeyAsync(
+                        serverUrl,
+                        signedIn.SessionToken,
+                        email,
+                        password);
+                    var keyDialog = new RecoveryKeyDialog(recoveryKey, AppWindow.Id)
+                    {
+                        XamlRoot = Content.XamlRoot,
+                    };
+                    if (await keyDialog.ShowAsync() != ContentDialogResult.Primary)
+                    {
+                        recoveryKeyProblem = "You closed it without confirming that you saved it.";
+                    }
+                }
+                catch (Exception ex)
+                {
+                    recoveryKeyProblem = DriveVaultService.FormatError(ex);
+                }
+            }
+
+            await CompleteSignInAsync(serverUrl, signedIn, keepSignedIn);
+            if (recoveryKeyProblem is not null)
+            {
+                SetStatus(
+                    InfoBarSeverity.Warning,
+                    "Account created, but you have no recovery key",
+                    $"{recoveryKeyProblem} Choose \"New recovery key\" in Settings: without one, a forgotten password cannot be reset.");
+            }
+            else
+            {
+                SetStatus(
+                    InfoBarSeverity.Success,
+                    _createAccountMode ? "Account created" : "Signed in",
+                    _createAccountMode
+                        ? "Your account is ready."
+                        : $"Loaded {_items.Count} item(s).");
             }
         }
         catch (Exception ex)
@@ -326,6 +533,116 @@ public sealed partial class MainWindow : Window
         {
             SetStatus(InfoBarSeverity.Warning, "Signed in, but not in File Explorer", ex.Message);
         }
+    }
+
+    private async Task CompleteSignInAsync(
+        string serverUrl,
+        SignedInResult signedIn,
+        bool keepSignedIn)
+    {
+        await LoadNodesInternalAsync();
+
+        _settings.ServerUrl = serverUrl;
+        _settings.Email = signedIn.Email;
+        _settings.KeepSignedIn = keepSignedIn;
+        AppSettingsService.SetSavedSession(
+            _settings,
+            keepSignedIn
+                ? new SavedSessionCredentials
+                {
+                    SessionToken = signedIn.SessionToken,
+                    Email = signedIn.Email,
+                    KekBase64 = signedIn.KekBase64,
+                }
+                : null);
+        AppSettingsService.Save(_settings);
+
+        AuthPasswordBox.Password = string.Empty;
+        AuthConfirmPasswordBox.Password = string.Empty;
+        ShowVaultView(signedIn.Email);
+        if (keepSignedIn)
+        {
+            await StartExplorerFolderAsync(serverUrl, signedIn.SessionToken, signedIn.KekBase64);
+        }
+    }
+
+    private async void OnChangePasswordClick(object sender, RoutedEventArgs e)
+    {
+        var dialog = new ChangePasswordDialog
+        {
+            XamlRoot = Content.XamlRoot,
+        };
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+        {
+            return;
+        }
+        if (dialog.CurrentPassword.Length == 0)
+        {
+            SetStatus(InfoBarSeverity.Warning, "Current password required", "Enter your current password.");
+            return;
+        }
+        if (dialog.NewPassword.Length < 8)
+        {
+            SetStatus(InfoBarSeverity.Warning, "Password Too Short", "Use at least 8 characters for the new password.");
+            return;
+        }
+        if (!string.Equals(dialog.NewPassword, dialog.ConfirmPassword, StringComparison.Ordinal))
+        {
+            SetStatus(InfoBarSeverity.Warning, "Passwords Do Not Match", "Re-enter the same new password.");
+            return;
+        }
+
+        await RunBusyAsync("Changing password...", async () =>
+        {
+            var email = _vault.SignedInEmail ?? _settings.Email;
+            var signedIn = await _vault.ChangePasswordAsync(
+                _settings.ServerUrl,
+                _vault.SessionToken ??
+                    throw new InvalidOperationException("No active session is available."),
+                email,
+                dialog.CurrentPassword,
+                dialog.NewPassword);
+            await CompleteSignInAsync(_settings.ServerUrl, signedIn, _settings.KeepSignedIn);
+            SetStatus(InfoBarSeverity.Success, "Password changed", "The new password is active. Other devices were signed out.");
+        });
+    }
+
+    private async void OnNewRecoveryKeyClick(object sender, RoutedEventArgs e)
+    {
+        var passwordDialog = new RecoveryPasswordDialog
+        {
+            XamlRoot = Content.XamlRoot,
+        };
+        if (await passwordDialog.ShowAsync() != ContentDialogResult.Primary)
+        {
+            return;
+        }
+        if (string.IsNullOrEmpty(passwordDialog.CurrentPassword))
+        {
+            SetStatus(InfoBarSeverity.Warning, "Password required", "Enter your current password.");
+            return;
+        }
+
+        await RunBusyAsync("Creating recovery key...", async () =>
+        {
+            var sessionToken = _vault.SessionToken ??
+                throw new InvalidOperationException("No active session is available.");
+            var email = _vault.SignedInEmail ?? _settings.Email;
+            var recoveryKey = await _vault.CreateRecoveryKeyAsync(
+                _settings.ServerUrl,
+                sessionToken,
+                email,
+                passwordDialog.CurrentPassword);
+            var keyDialog = new RecoveryKeyDialog(recoveryKey, AppWindow.Id)
+            {
+                XamlRoot = Content.XamlRoot,
+            };
+            if (await keyDialog.ShowAsync() != ContentDialogResult.Primary)
+            {
+                return;
+            }
+            SetStatus(InfoBarSeverity.Success, "Recovery key saved", "Your previous recovery key was replaced.");
+        });
     }
 
     private async void OnSignOutClick(object sender, RoutedEventArgs e)
@@ -367,6 +684,8 @@ public sealed partial class MainWindow : Window
         AuthBusyRing.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
         AuthSubmitButton.IsEnabled = !busy;
         AuthSwitchModeButton.IsEnabled = !busy;
+        ForgotPasswordButton.IsEnabled = !busy;
+        OlderVaultButton.IsEnabled = !busy;
         AuthCheckServerButton.IsEnabled = !busy;
     }
 
@@ -389,10 +708,10 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        await RunBusyAsync("Refreshing encrypted file list...", async () =>
+        await RunBusyAsync("Refreshing file list...", async () =>
         {
             await LoadNodesInternalAsync();
-            SetStatus(InfoBarSeverity.Success, "Refreshed", $"Loaded {_items.Count} encrypted item(s).");
+            SetStatus(InfoBarSeverity.Success, "Refreshed", $"Loaded {_items.Count} item(s).");
         });
     }
 
@@ -463,7 +782,7 @@ public sealed partial class MainWindow : Window
             SetStatus(
                 InfoBarSeverity.Success,
                 $"Uploaded {fileName}",
-                $"node={res.NodeId} | chunks={res.ChunkCount} (skipped {res.ResumedSkippedChunks}) | blake3={res.Blake3Hash[..16]}...");
+                $"{res.SizeBytes / 1024} KB ready.");
 
             await LoadNodesInternalAsync();
         });
@@ -488,7 +807,7 @@ public sealed partial class MainWindow : Window
             SetStatus(
                 InfoBarSeverity.Success,
                 $"Downloaded {selected.Name}",
-                $"Decrypted and BLAKE3-verified -> {destPath}");
+                $"Saved to {destPath}");
         });
     }
 
@@ -522,6 +841,24 @@ public sealed partial class MainWindow : Window
         });
     }
 
+    private async void OnVersionHistoryClick(object sender, RoutedEventArgs e)
+    {
+        if (FilesListView.SelectedItem is not DriveItemViewModel selected || selected.IsDir)
+        {
+            return;
+        }
+
+        var dialog = new VersionsDialog(_vault, selected.NodeId, selected.Name)
+        {
+            XamlRoot = Content.XamlRoot,
+        };
+        var result = await dialog.ShowAsync();
+        if (result == ContentDialogResult.Primary)
+        {
+            await LoadNodesInternalAsync();
+        }
+    }
+
     private async void OnChangesClick(object sender, RoutedEventArgs e)
     {
         if (!_vault.IsConnected)
@@ -530,7 +867,7 @@ public sealed partial class MainWindow : Window
         }
 
         IReadOnlyList<SyncEventViewModel>? events = null;
-        await RunBusyAsync("Fetching delta sync log...", async () =>
+        await RunBusyAsync("Fetching recent changes...", async () =>
         {
             events = await _vault.ListChangesAsync(sinceSeq: 0, limit: 100);
         });
@@ -546,7 +883,7 @@ public sealed partial class MainWindow : Window
 
         var dialog = new ContentDialog
         {
-            Title = $"Delta Sync Log ({events.Count} events)",
+            Title = $"Recent changes ({events.Count})",
             Content = new ScrollViewer
             {
                 MaxHeight = 400,
@@ -566,6 +903,20 @@ public sealed partial class MainWindow : Window
     private void OnFileSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         UpdateActionButtons();
+    }
+
+    private async void OnShareLinkClick(object sender, RoutedEventArgs e)
+    {
+        if (FilesListView.SelectedItem is not DriveItemViewModel selected || selected.IsDir)
+        {
+            return;
+        }
+
+        var dialog = new ShareLinkDialog(selected.Name, selected.NodeId, _vault)
+        {
+            XamlRoot = Content.XamlRoot,
+        };
+        await dialog.ShowAsync();
     }
 
     private async Task LoadNodesInternalAsync()
@@ -633,7 +984,9 @@ public sealed partial class MainWindow : Window
         UploadButton.IsEnabled = ready;
         ChangesButton.IsEnabled = ready;
         DownloadButton.IsEnabled = ready && selected is { IsDir: false };
+        VersionsButton.IsEnabled = ready && selected is { IsDir: false };
         DeleteButton.IsEnabled = ready && selected is not null;
+        ShareButton.IsEnabled = ready && selected is { IsDir: false };
     }
 
     private void SetStatus(InfoBarSeverity severity, string title, string message)
@@ -654,11 +1007,23 @@ public sealed partial class MainWindow : Window
             await Task.Delay(TimeSpan.FromSeconds(3), ct);
             await CheckForUpdatesInternalAsync(interactive: false, ct);
 
-            using var timer = new PeriodicTimer(TimeSpan.FromHours(6));
+            var lastCheck = DateTimeOffset.UtcNow;
+            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(30));
             while (await timer.WaitForNextTickAsync(ct))
             {
-                if (_settings.AutoCheckUpdates)
+                if (UpdateIsReady && WindowIsIdle())
                 {
+                    // Not tried again if it fails; the button stays for that.
+                    var installer = _downloadedInstallerPath!;
+                    _downloadedInstallerPath = null;
+                    AutoUpdateService.LaunchSilentInstaller(installer);
+                    Application.Current.Exit();
+                    return;
+                }
+
+                if (_settings.AutoCheckUpdates && DateTimeOffset.UtcNow - lastCheck > TimeSpan.FromHours(4))
+                {
+                    lastCheck = DateTimeOffset.UtcNow;
                     await CheckForUpdatesInternalAsync(interactive: false, ct);
                 }
             }
@@ -666,6 +1031,34 @@ public sealed partial class MainWindow : Window
         catch (OperationCanceledException)
         {
             // Window closed.
+        }
+    }
+
+    private bool UpdateIsReady =>
+        _settings.AutoDownloadUpdates && !_updateOperationRunning && File.Exists(_downloadedInstallerPath);
+
+    /// <summary>Nobody is using the window, and restarting it loses nothing.</summary>
+    private bool WindowIsIdle() =>
+        !_windowIsActive &&
+        !_isBusy &&
+        !AuthBusyRing.IsActive &&
+        AuthPasswordBox.Password.Length == 0 &&
+        VisualTreeHelper.GetOpenPopupsForXamlRoot(Content.XamlRoot).Count == 0;
+
+    private void InstallDownloadedUpdateOnClose()
+    {
+        if (!UpdateIsReady)
+        {
+            return;
+        }
+
+        try
+        {
+            AutoUpdateService.LaunchSilentInstaller(_downloadedInstallerPath!, openAppAfterwards: false);
+        }
+        catch
+        {
+            // The tray program tries again later.
         }
     }
 
@@ -690,7 +1083,7 @@ public sealed partial class MainWindow : Window
                     ShowUpdateBanner(
                         InfoBarSeverity.Informational,
                         $"Update available: OpsDesk Drive {result.Release.TagName}",
-                        $"Current version: {AutoUpdateService.GetCurrentVersionString()}. SHA-256 verified update ready.",
+                        $"Current version: {AutoUpdateService.GetCurrentVersionString()}. This update is ready.",
                         "Install & Restart",
                         buttonEnabled: true);
 
@@ -752,14 +1145,14 @@ public sealed partial class MainWindow : Window
             ShowUpdateBanner(
                 InfoBarSeverity.Informational,
                 $"Downloading OpsDesk Drive {release.TagName}...",
-                "Downloading installer in the background and verifying SHA-256.",
+                "Downloading the installer in the background.",
                 "Downloading...",
                 buttonEnabled: false);
 
             var progress = new Progress<double>(p =>
             {
                 var pct = (int)Math.Round(p * 100.0);
-                UpdateBanner.Message = $"Downloading {release.AssetName} ({pct}%) — SHA-256 will be verified before install.";
+                UpdateBanner.Message = $"Downloading {release.AssetName} ({pct}%).";
             });
 
             var path = await AutoUpdateService.DownloadAndVerifyInstallerAsync(release, token, progress, ct);
@@ -768,7 +1161,7 @@ public sealed partial class MainWindow : Window
             ShowUpdateBanner(
                 InfoBarSeverity.Success,
                 $"OpsDesk Drive {release.TagName} is ready to install",
-                "Installer downloaded and SHA-256 verified. Click Restart & Update to apply.",
+                "It installs by itself when you are not using this window, or now with the button.",
                 "Restart & Update",
                 buttonEnabled: true);
         }
@@ -820,7 +1213,9 @@ public sealed partial class MainWindow : Window
                 return;
             }
 
-            AutoUpdateService.LaunchSilentInstaller(_downloadedInstallerPath);
+            var installer = _downloadedInstallerPath;
+            _downloadedInstallerPath = null;
+            AutoUpdateService.LaunchSilentInstaller(installer);
             Application.Current.Exit();
         }
         catch (Exception ex)
@@ -843,14 +1238,14 @@ public sealed partial class MainWindow : Window
         var autoCheckToggle = new ToggleSwitch
         {
             Header = "Check for updates automatically",
-            OnContent = "On (startup & every 6 hours)",
+            OnContent = "On (at startup and every 4 hours)",
             OffContent = "Off",
             IsOn = _settings.AutoCheckUpdates,
         };
 
         var autoDownloadToggle = new ToggleSwitch
         {
-            Header = "Pre-download & SHA-256 verify updates in background",
+            Header = "Install updates automatically",
             OnContent = "On",
             OffContent = "Off",
             IsOn = _settings.AutoDownloadUpdates,
@@ -867,8 +1262,8 @@ public sealed partial class MainWindow : Window
         var tokenBox = new PasswordBox
         {
             Header = hasSavedToken
-                ? "GitHub Read-Only Token (saved securely with Windows DPAPI)"
-                : "GitHub Read-Only Token (required for private repos)",
+                ? "GitHub access token (saved securely)"
+                : "GitHub access token (for private repositories)",
             PlaceholderText = hasSavedToken
                 ? "Leave blank to keep saved token, or paste a new token"
                 : "Fine-grained PAT with Contents: Read-only",
@@ -882,7 +1277,7 @@ public sealed partial class MainWindow : Window
 
         var versionNote = new TextBlock
         {
-            Text = $"Installed version: {AutoUpdateService.GetCurrentVersionString()}. Updates are verified against GitHub's SHA-256 release digest before running.",
+            Text = $"Installed version: {AutoUpdateService.GetCurrentVersionString()}. Updates are verified before they run.",
             TextWrapping = TextWrapping.Wrap,
             FontSize = 12,
         };

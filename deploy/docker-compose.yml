@@ -1,0 +1,101 @@
+name: opsdesk-drive
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-drive}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in deploy/.env}
+      POSTGRES_DB: ${POSTGRES_DB:-opsdesk_drive}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks:
+      - opsdesk
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    security_opt:
+      - no-new-privileges:true
+    logging: *default-logging
+
+  drive-server:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    # Give in-flight chunk writes and graceful shutdown time to finish on updates.
+    stop_grace_period: 30s
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-drive}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in deploy/.env}@postgres:5432/${POSTGRES_DB:-opsdesk_drive}
+      DATA_DIR: /data
+      BIND_ADDR: 0.0.0.0:8080
+      API_TOKEN: ${API_TOKEN:?API_TOKEN must be set in deploy/.env}
+      # Only Caddy can reach the server, and it reports each visitor's address.
+      TRUST_PROXY: "true"
+      REGISTRATION_CLOSED: ${REGISTRATION_CLOSED:-false}
+      MAX_BLOB_BYTES: ${MAX_BLOB_BYTES:-2097152}
+      GC_INTERVAL_SECS: ${GC_INTERVAL_SECS:-3600}
+      GC_GRACE_SECS: ${GC_GRACE_SECS:-604800}
+      RUST_LOG: ${RUST_LOG:-drive_server=info,tower_http=info}
+    volumes:
+      # Defaults to the managed drive_blobs volume; set BLOBS_PATH to an absolute path
+      # (e.g. /mnt/tank/opsdesk-drive) in deploy/.env to store blobs on a dedicated disk.
+      - ${BLOBS_PATH:-drive_blobs}:/data
+    networks:
+      - opsdesk
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8080/healthz || exit 1"]
+      interval: 15s
+      timeout: 5s
+      start_period: 15s
+      retries: 5
+    security_opt:
+      - no-new-privileges:true
+    logging: *default-logging
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      drive-server:
+        condition: service_healthy
+    environment:
+      DOMAIN: ${DOMAIN:?DOMAIN must be set in deploy/.env}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      - opsdesk
+    security_opt:
+      - no-new-privileges:true
+    logging: *default-logging
+
+networks:
+  opsdesk:
+    driver: bridge
+    # Not marked internal:true because Caddy needs outbound internet access for ACME
+    # certificate issuance and renewal. Only Caddy publishes ports; postgres and
+    # drive-server are reachable only on this private network.
+
+volumes:
+  pgdata:
+  drive_blobs:
+  caddy_data:
+  caddy_config:

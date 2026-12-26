@@ -4,7 +4,7 @@ use reqwest::{
     blocking::{Client, RequestBuilder, Response},
     header, StatusCode,
 };
-use serde::{Deserialize, Serialize};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -61,6 +61,42 @@ pub struct NodeResponse {
     pub deleted_at: Option<i64>,
 }
 
+/// Entry of `GET /api/v1/trash`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TrashItemDto {
+    pub id: Uuid,
+    pub parent_id: Option<Uuid>,
+    pub is_dir: bool,
+    pub encrypted_meta_b64: String,
+    pub version: i64,
+    pub deleted_at: i64,
+    pub expires_at: i64,
+}
+
+/// Response payload for `POST /api/v1/trash/{node_id}/restore`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RestoreResponse {
+    pub restored: Vec<Uuid>,
+    pub incomplete: Vec<Uuid>,
+}
+
+/// Response payload for `DELETE /api/v1/trash/{node_id}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PurgeResponse {
+    pub purged: u64,
+}
+
+/// Entry of `GET /api/v1/nodes/{node_id}/versions`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NodeVersionDto {
+    pub version: i64,
+    pub parent_id: Option<Uuid>,
+    pub encrypted_meta_b64: String,
+    pub created_at: i64,
+    pub replaced_at: i64,
+    pub expires_at: i64,
+}
+
 /// Single event entry returned by `GET /api/v1/sync/changes`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SyncEventDto {
@@ -82,6 +118,15 @@ pub struct ChangesResponse {
 pub struct BlobUploadResponse {
     pub blob_id: Uuid,
     pub size_bytes: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UsageResponse {
+    pub used_bytes: u64,
+    pub reclaimable_bytes: u64,
+    pub file_count: u64,
+    pub folder_count: u64,
+    pub free_bytes: u64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -159,12 +204,18 @@ pub struct DriveApiClient {
 
 impl DriveApiClient {
     pub fn new(server_url: &str, api_token: Option<String>) -> Result<Self, ApiError> {
-        let http = Client::builder().build()?;
+        let http = Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()?;
         Ok(Self {
             base_url: server_url.trim().trim_end_matches('/').to_string(),
             api_token: api_token.filter(|t| !t.is_empty()),
             http,
         })
+    }
+
+    pub fn base_url(&self) -> &str {
+        &self.base_url
     }
 
     pub fn get_keystore(&self, id: &str) -> Result<Option<KeyStoreDto>, ApiError> {
@@ -224,6 +275,13 @@ impl DriveApiClient {
         Ok(resp.bytes()?.to_vec())
     }
 
+    pub fn get_usage(&self) -> Result<UsageResponse, ApiError> {
+        let url = format!("{}/api/v1/usage", self.base_url);
+        let resp = self.with_auth(self.http.get(&url)).send()?;
+        let resp = check_response(resp)?;
+        Ok(resp.json()?)
+    }
+
     pub fn commit_node(&self, req: &CommitNodeRequest) -> Result<NodeResponse, ApiError> {
         let url = format!("{}/api/v1/nodes", self.base_url);
         let resp = self.with_auth(self.http.post(&url)).json(req).timeout(NODE_REQUEST_TIMEOUT).send()?;
@@ -254,6 +312,37 @@ impl DriveApiClient {
         Ok(resp.json()?)
     }
 
+    pub fn list_trash(&self) -> Result<Vec<TrashItemDto>, ApiError> {
+        self.send_node_request(self.http.get(self.url("trash")))
+    }
+
+    pub fn restore_node(&self, node_id: Uuid, contents: bool) -> Result<RestoreResponse, ApiError> {
+        let url = self.url(&format!("trash/{node_id}/restore?contents={contents}"));
+        self.send_node_request(self.http.post(url))
+    }
+
+    pub fn purge_node(&self, node_id: Uuid) -> Result<PurgeResponse, ApiError> {
+        self.send_node_request(self.http.delete(self.url(&format!("trash/{node_id}"))))
+    }
+
+    pub fn list_versions(&self, node_id: Uuid) -> Result<Vec<NodeVersionDto>, ApiError> {
+        self.send_node_request(self.http.get(self.url(&format!("nodes/{node_id}/versions"))))
+    }
+
+    pub fn get_version(&self, node_id: Uuid, version: u64) -> Result<NodeResponse, ApiError> {
+        let url = self.url(&format!("nodes/{node_id}/versions/{version}"));
+        self.send_node_request(self.http.get(url))
+    }
+
+    fn url(&self, path: &str) -> String {
+        format!("{}/api/v1/{path}", self.base_url)
+    }
+
+    fn send_node_request<T: DeserializeOwned>(&self, req: RequestBuilder) -> Result<T, ApiError> {
+        let resp = self.with_auth(req).timeout(NODE_REQUEST_TIMEOUT).send()?;
+        Ok(check_response(resp)?.json()?)
+    }
+
     pub fn get_sync_changes(
         &self,
         since: i64,
@@ -266,6 +355,23 @@ impl DriveApiClient {
         let resp = self.with_auth(self.http.get(&url)).send()?;
         let resp = check_response(resp)?;
         Ok(resp.json()?)
+    }
+
+    pub fn create_share(
+        &self,
+        req: &crate::shares::CreateShareRequest,
+    ) -> Result<crate::shares::CreateShareResponse, ApiError> {
+        let url = format!("{}/api/v1/shares", self.base_url);
+        let resp = self.with_auth(self.http.post(&url)).json(req).send()?;
+        let resp = check_response(resp)?;
+        Ok(resp.json()?)
+    }
+
+    pub fn revoke_share(&self, share_id: Uuid) -> Result<(), ApiError> {
+        let url = format!("{}/api/v1/shares/{share_id}", self.base_url);
+        let resp = self.with_auth(self.http.delete(&url)).send()?;
+        check_response(resp)?;
+        Ok(())
     }
 
     fn with_auth(&self, builder: RequestBuilder) -> RequestBuilder {

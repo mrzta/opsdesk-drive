@@ -50,6 +50,11 @@ pub struct BlobStore {
 }
 
 impl BlobStore {
+    /// The folder on disk that holds the blobs.
+    pub(crate) fn dir(&self) -> &Path {
+        &self.blobs_dir
+    }
+
     /// Create a [`BlobStore`] rooted at `<data_dir>/blobs` with a per-blob size limit.
     pub fn new(data_dir: impl AsRef<Path>, max_blob_bytes: u64) -> Self {
         let blobs_dir = data_dir.as_ref().join("blobs");
@@ -122,6 +127,12 @@ impl BlobStore {
 
             let existed_before = fs::try_exists(&final_path).await.unwrap_or(false);
             fs::rename(&tmp_path, &final_path).await?;
+            // The new names are only certain to survive a power cut once their folders are saved.
+            // Windows cannot open folders this way.
+            #[cfg(unix)]
+            for dir in [&shard_dir, &self.blobs_dir] {
+                fs::File::open(dir).await?.sync_all().await?;
+            }
 
             Ok(PutOutcome {
                 size_bytes: total_bytes,

@@ -7,6 +7,8 @@ pub mod manifest;
 pub mod metadata;
 pub mod node_auth;
 pub mod pq;
+pub mod recovery;
+pub mod share;
 pub mod storage;
 pub mod sync;
 pub mod tree;
@@ -48,6 +50,12 @@ pub use pq::{
     PqSecretKey, PQ_CIPHERTEXT_LEN, PQ_CIPHER_SUITE, PQ_ENVELOPE_MAGIC, PQ_PUBLIC_KEY_LEN,
     PQ_SECRET_KEY_LEN,
 };
+pub use recovery::{
+    derive_recovery_kek, format_recovery_key, generate_recovery_key, parse_recovery_key,
+    recovery_key_proof, unwrap_recovery_bundle, wrap_recovery_bundle, RecoveryBundle,
+    RecoveryKey, RECOVERY_KEY_LEN, RECOVERY_PROOF_LEN,
+};
+pub use share::{seal_share, SealedShare};
 pub use storage::{BlobStore, InMemoryBlobStore};
 pub use sync::{
     compact_events, compute_diff, format_conflict_filename, lamport_merge, lamport_tick,

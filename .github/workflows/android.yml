@@ -10,7 +10,9 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   CARGO_NDK_VERSION: "4.1.2"
-  NDK_VERSION: "27.3.13750724"
+  # Must be at least as new as the one Skia's ready-made libraries were built with, or the app
+  # closes on start for want of C++ functions.
+  NDK_VERSION: "29.0.14206865"
   BUILD_TOOLS_VERSION: "35.0.0"
   PLATFORM_VERSION: "35"
   MIN_SDK: "26"
@@ -98,6 +100,9 @@ jobs:
             needed=$("$llvm/bin/llvm-readelf" -d "$lib")
             if grep -q 'libc++_shared.so' <<< "$needed"; then
               cp "$llvm/sysroot/usr/lib/${pair#*:}/libc++_shared.so" "target/apk/lib/${pair%:*}/"
+            elif "$llvm/bin/llvm-nm" -D --undefined-only "$lib" | grep _ZNSt6__ndk1; then
+              echo "::error title=Android build::C++ functions are missing, so the app would close on start. Use a newer NDK."
+              exit 1
             fi
           done
 

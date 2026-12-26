@@ -239,29 +239,37 @@ impl LocalFolder for ExplorerFolder {
     }
 
     fn replace(&self, path: &Path, node: &Node, tag: &Tag) -> Result<()> {
-        let mut file = Placeholder::options()
-            .exclusive()
-            .write_access()
-            .open(self.root.join(path))?;
-        let info = file.info()?.context("not a synced file")?;
-        ensure!(info.is_in_sync(), "it was edited just now");
-        // Windows refuses to drop the contents of a file marked "Always keep on this device".
-        let pinned = matches!(info.pin_state(), PinState::Pinned);
+        let full = self.root.join(path);
+        // Windows refuses to drop the contents of a file marked "Always keep on this device". The
+        // mark cannot be changed through the exclusive handle used for the update.
+        let set_pin = |state| -> Result<()> {
+            open_for(&full, FILE_READ_ATTRIBUTES.0 | WRITE_DAC.0)?
+                .mark_pin(state, PinOptions::default())?;
+            Ok(())
+        };
+        let info = open_for(&full, FILE_READ_ATTRIBUTES.0)?.info()?;
+        let pinned = info.is_some_and(|info| matches!(info.pin_state(), PinState::Pinned));
         if pinned {
-            file.mark_pin(PinState::Unspecified, PinOptions::default())?;
+            set_pin(PinState::Unspecified)?;
         }
-        let blob = serde_json::to_vec(tag)?;
-        let options = UpdateOptions::default()
-            .metadata(metadata_for(node))
-            .blob(&blob)
-            .update_if_in_sync()
-            .mark_in_sync()
-            .dehydrate();
-        let updated = file.update(options, None).map(drop);
+        let updated = (|| {
+            let mut file = Placeholder::options().exclusive().write_access().open(&full)?;
+            let info = file.info()?.context("not a synced file")?;
+            ensure!(info.is_in_sync(), "it was edited just now");
+            let blob = serde_json::to_vec(tag)?;
+            let options = UpdateOptions::default()
+                .metadata(metadata_for(node))
+                .blob(&blob)
+                .update_if_in_sync()
+                .mark_in_sync()
+                .dehydrate();
+            file.update(options, None)?;
+            Ok(())
+        })();
         if pinned {
-            file.mark_pin(PinState::Pinned, PinOptions::default())?;
+            set_pin(PinState::Pinned)?;
         }
-        Ok(updated?)
+        updated
     }
 
     fn mark_synced(&self, path: &Path, tag: &Tag, stamp: Option<Stamp>) -> Result<()> {

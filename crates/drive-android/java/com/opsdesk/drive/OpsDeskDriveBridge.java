@@ -44,12 +44,18 @@ public final class OpsDeskDriveBridge extends NativeActivity {
         activity = this;
         appContext = getApplicationContext();
         super.onCreate(state);
-        if (android.os.Build.VERSION.SDK_INT >= 33) {
-            requestPermissions(new String[] {"android.permission.POST_NOTIFICATIONS"}, 6002);
-        }
     }
 
+    private static volatile boolean askedToNotify;
+
     public static String transferNotice(String text) {
+        OpsDeskDriveBridge shown = activity;
+        // Asked when there is something to tell, not before the person has even signed in.
+        if (!askedToNotify && !text.isEmpty() && shown != null && android.os.Build.VERSION.SDK_INT >= 33) {
+            askedToNotify = true;
+            shown.runOnUiThread(() ->
+                shown.requestPermissions(new String[] {"android.permission.POST_NOTIFICATIONS"}, 6002));
+        }
         TransferService.show(appContext, text);
         return "";
     }

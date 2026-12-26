@@ -24,9 +24,25 @@ fi
 adb install "$1"
 adb logcat -c
 adb shell am start -W -n "$app/.OpsDeskDriveBridge"
-sleep 12
-picture opened
+# The first drawing takes long without a real graphics chip.
+for _ in $(seq 12); do
+  sleep 5
+  picture opened
+  # A picture of one colour is far smaller than one with text on it.
+  [ "$(stat -c %s pictures/opened.png)" -gt 30000 ] && break
+done
 adb shell pidof "$app" || report "The app closed by itself"
+
+if [ "$(stat -c %s pictures/opened.png)" -le 30000 ]; then
+  pid=$(adb shell pidof "$app" | tr -d '\r')
+  adb logcat -d --pid="$pid" | tail -n 25 | cut -c1-200 > why.txt || true
+  # What each part of the app is waiting for.
+  adb root > /dev/null && sleep 4 && adb shell debuggerd -b "$pid" | grep -vE '^$|^ABI|^Build' > threads.txt || true
+  grep -A 22 -E 'sysTid=.*|^"' threads.txt | grep -A 22 -iE 'opsdesk|android_main|Thread-' | cut -c1-170 | head -n 60 >> why.txt || true
+  lines=$(cat why.txt)
+  echo "::error title=The screen stays blank::${lines//$'\n'/%0A}"
+  exit 1
+fi
 
 # Anywhere on the screen in tenths of a percent, so that the size does not matter.
 size=$(adb shell wm size | grep -oE '[0-9]+x[0-9]+' | tail -n 1)

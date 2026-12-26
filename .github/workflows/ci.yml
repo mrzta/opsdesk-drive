@@ -104,13 +104,19 @@ jobs:
           try {
             curl.exe -sf --retry 30 --retry-delay 1 --retry-all-errors http://127.0.0.1:18080/healthz
             if ($LASTEXITCODE -ne 0) { throw "the server did not start" }
-            cargo test -p drive-sync --locked -- --include-ignored --nocapture 2>&1 | Tee-Object test.log
-            if ($LASTEXITCODE -ne 0) {
+            # Into files: a program left running by a failed test would keep a pipe open for ever.
+            $test = Start-Process -PassThru -NoNewWindow cargo -RedirectStandardOutput test.log -RedirectStandardError test.err `
+              -ArgumentList 'test -p drive-sync --locked -- --include-ignored --nocapture'
+            $null = $test.Handle
+            $ended = $test.WaitForExit(900000)
+            Get-Content test.log, test.err
+            if (-not $ended -or $test.ExitCode -ne 0) {
               # Annotations can be read without signing in, unlike the log.
               $sync = "$env:LOCALAPPDATA\OpsDeskDrive\sync.log"
-              $text = @(Get-Content test.log -Tail 45) + @(Get-Content $sync -Tail 15 -ErrorAction SilentlyContinue)
-              Write-Output "::error title=Explorer folder test::$(($text -join '%0A'))"
-              throw "tests failed"
+              $why = if ($ended) { "failed" } else { "did not end" }
+              $text = @(Get-Content test.log -Tail 25) + @(Get-Content test.err -Tail 15) + @(Get-Content $sync -Tail 15 -ErrorAction SilentlyContinue)
+              Write-Output "::error title=Explorer folder test $why::$(($text -join '%0A'))"
+              throw "tests $why"
             }
           } finally {
             Stop-Process -Id $server.Id

@@ -180,6 +180,14 @@ fn works_like_a_normal_folder() {
     wait_for("the upload", || find(&vault, "new.txt").is_some());
     cmd(&root, "del hello.txt");
     wait_for("the deletion", || find(&vault, "hello.txt").is_none());
+    // Many in a row, as one that goes unnoticed is rare.
+    for round in 0..12 {
+        let name = format!("short-lived-{round}.txt");
+        cmd(&root, &format!("echo {round}> {name}"));
+        wait_for("the next upload", || find(&vault, &name).is_some());
+        cmd(&root, &format!("del {name}"));
+        wait_for("the next deletion", || find(&vault, &name).is_none());
+    }
     let removed = Command::new(program).arg("uninstall").status().unwrap();
     assert!(removed.success());
 }

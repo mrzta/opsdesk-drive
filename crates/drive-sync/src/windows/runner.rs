@@ -551,6 +551,7 @@ fn session(
                 }
             }
             Err(RecvTimeoutError::Timeout) if stopped || due => {}
+            Err(RecvTimeoutError::Timeout) if folder.has_deleted() => due = true,
             Err(RecvTimeoutError::Timeout) => {
                 // While the server is being waited on, its latest number is already known.
                 let latest = match remote.load(Ordering::Acquire) {

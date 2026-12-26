@@ -11,8 +11,6 @@ pub use activity::{ActivityEntry, ActivityList};
 mod share_links;
 mod shares;
 pub use shares::{ShareResult, ShareSummary};
-mod people;
-pub use people::{OutgoingPersonShare, PersonKey, PersonShare, SharedWithMe};
 mod requests;
 pub use requests::{FileRequestResult, FileRequestSummary, ReceivedFile};
 mod preview;
@@ -87,9 +85,6 @@ pub enum DriveError {
 
     #[error("integrity verification failed: {message}")]
     Integrity { message: String },
-
-    #[error("public key changed: {message}")]
-    KeyChanged { message: String },
 
     #[error("transfer cancelled")]
     Cancelled,
@@ -437,8 +432,6 @@ pub struct DriveClient {
     auth_mode: VaultAuthMode,
     http: Client,
     vault_cache: Mutex<Option<Arc<UnlockedVault>>>,
-    people_trust: Mutex<drive_core::PeopleTrust>,
-    people_trust_path: Mutex<Option<PathBuf>>,
 }
 
 /// Follows no redirects, which could send the sign-in elsewhere.
@@ -627,8 +620,6 @@ impl DriveClient {
             auth_mode: VaultAuthMode::LegacyPassword(Zeroizing::new(password)),
             http,
             vault_cache: Mutex::new(None),
-            people_trust: Mutex::new(drive_core::PeopleTrust::default()),
-            people_trust_path: Mutex::new(None),
         }))
     }
 
@@ -662,8 +653,6 @@ impl DriveClient {
             auth_mode: VaultAuthMode::SessionKek(SecretKey::from_bytes(kek_bytes)),
             http,
             vault_cache: Mutex::new(None),
-            people_trust: Mutex::new(drive_core::PeopleTrust::default()),
-            people_trust_path: Mutex::new(None),
         }))
     }
 

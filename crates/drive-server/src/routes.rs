@@ -5,7 +5,7 @@ use axum::{
     middleware::{self, Next},
     response::Response,
     routing::{delete, get, post, put},
-    Extension, Json, Router,
+    Json, Router,
 };
 use base64::{
     engine::general_purpose::{STANDARD as B64_STANDARD, URL_SAFE_NO_PAD as B64_URL},
@@ -22,7 +22,6 @@ use tower_http::{limit::RequestBodyLimitLayer, trace::TraceLayer};
 use uuid::Uuid;
 
 use crate::{
-    config::RegistrationMode,
     dto::{
         AuthResponse, AuthStatusResponse, BlobUploadResponse, ChallengeRequest, ChallengeResponse,
         ChangesResponse, ChunkRefDto, CommitNodeRequest, KeyStoreDto, LoginRequest, LoginResponse,
@@ -33,7 +32,6 @@ use crate::{
     history,
     limits::{limit_sign_in, SignInLimiter},
     live::{self, Live},
-    quota::QuotaLimit,
     recovery,
     storage::{BlobCheck, BlobStore},
     upgrade,
@@ -73,29 +71,13 @@ pub fn build_router(state: AppState) -> Router {
 /// Who may sign in or sign up, and how fast.
 #[derive(Clone, Default)]
 pub struct Access {
-    /// Legacy switch: when true sign-up is closed even if `registration_mode` is open.
     pub registration_closed: bool,
-    pub registration_mode: RegistrationMode,
-    /// Alias for `registration_mode`; a non-open value takes precedence.
-    pub signup_mode: RegistrationMode,
-    /// Maximum stored bytes on this server; zero means unlimited.
-    pub storage_limit_bytes: u64,
     pub limiter: SignInLimiter,
-    pub people_limiter: crate::people::PeopleLimiter,
     pub live: Live,
 }
 
 /// [`build_router`] with settings other than the defaults.
 pub fn build_router_with(state: AppState, access: Access) -> Router {
-    let registration_mode = if access.registration_closed {
-        RegistrationMode::Closed
-    } else if access.signup_mode != RegistrationMode::Open {
-        access.signup_mode
-    } else {
-        access.registration_mode
-    };
-    let storage_limit_bytes = access.storage_limit_bytes;
-
     let blob_routes = Router::new()
         .route(
             "/api/v1/blobs/{blob_id}",
@@ -104,14 +86,13 @@ pub fn build_router_with(state: AppState, access: Access) -> Router {
         // Dynamic streaming enforcement of MAX_BLOB_BYTES happens inside BlobStore::put.
         .layer(DefaultBodyLimit::disable());
 
-    let register_routes = Router::new()
-        .route("/api/v1/auth/register", post(auth_register))
-        .layer(middleware::from_fn_with_state(
-            registration_mode,
-            registration_gate,
-        ));
+    let register = if access.registration_closed {
+        post(registration_closed)
+    } else {
+        post(auth_register)
+    };
     let public_auth_routes = Router::new()
-        .merge(register_routes)
+        .route("/api/v1/auth/register", register)
         .route("/api/v1/auth/challenge", post(auth_challenge))
         .route("/api/v1/auth/login", post(auth_login))
         .route("/api/v1/auth/recovery/start", post(recovery::recovery_start))
@@ -159,17 +140,12 @@ pub fn build_router_with(state: AppState, access: Access) -> Router {
         .route("/api/v1/nodes", post(commit_node).get(list_nodes))
         .layer(DefaultBodyLimit::max(MAX_COMMIT_BODY_BYTES));
 
-    let admin_routes = crate::invites::admin_routes().layer(
-        middleware::from_fn_with_state(state.clone(), crate::invites::require_admin_token),
-    );
     let api_routes = Router::new()
         .merge(json_routes)
         .merge(commit_routes)
         .merge(blob_routes)
-        .merge(admin_routes)
         .merge(crate::shares::protected_routes())
         .merge(crate::requests::protected_routes())
-        .merge(crate::people::protected_routes(access.people_limiter.clone()))
         .merge(live::routes(access.live))
         .layer(middleware::from_fn_with_state(
             state.clone(),
@@ -184,8 +160,6 @@ pub fn build_router_with(state: AppState, access: Access) -> Router {
         .merge(crate::shares::public_routes())
         .merge(crate::requests::public_routes())
         .layer(TraceLayer::new_for_http())
-        .layer(Extension(QuotaLimit(storage_limit_bytes)))
-        .layer(Extension(registration_mode))
         .with_state(state)
 }
 
@@ -270,10 +244,7 @@ async fn healthz(State(state): State<AppState>) -> Result<Json<serde_json::Value
 }
 
 /// `GET /api/v1/auth/status` — report whether an account or keystore already exists.
-async fn auth_status(
-    State(state): State<AppState>,
-    Extension(registration_mode): Extension<RegistrationMode>,
-) -> Result<Json<AuthStatusResponse>, AppError> {
+async fn auth_status(State(state): State<AppState>) -> Result<Json<AuthStatusResponse>, AppError> {
     let has_users: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM users)")
         .fetch_one(&state.pool)
         .await?;
@@ -283,24 +254,11 @@ async fn auth_status(
     Ok(Json(AuthStatusResponse {
         has_users,
         has_keystore,
-        registration_mode: registration_mode.as_str().to_string(),
-        invite_required: registration_mode == RegistrationMode::Invite,
-        signup_open: registration_mode != RegistrationMode::Closed,
     }))
 }
 
-async fn registration_gate(
-    State(mode): State<RegistrationMode>,
-    mut req: Request,
-    next: Next,
-) -> Result<Response, AppError> {
-    if mode == RegistrationMode::Closed {
-        return Err(AppError::Forbidden(
-            "new accounts are turned off on this server".to_string(),
-        ));
-    }
-    req.extensions_mut().insert(mode);
-    Ok(next.run(req).await)
+async fn registration_closed() -> AppError {
+    AppError::Forbidden("new accounts are turned off on this server".to_string())
 }
 
 /// `POST /api/v1/auth/register` — create the owner's zero-knowledge account + keystore and issue
@@ -308,21 +266,10 @@ async fn registration_gate(
 /// replace a keystore that already protects files, including any in the trash.
 async fn auth_register(
     State(state): State<AppState>,
-    Extension(registration_mode): Extension<RegistrationMode>,
     headers: HeaderMap,
     Json(req): Json<RegisterRequest>,
 ) -> Result<(StatusCode, Json<AuthResponse>), AppError> {
     let account_id = validate_account_id(&req.account_id)?;
-    if registration_mode == RegistrationMode::Invite
-        && req
-            .invite_code
-            .as_deref()
-            .is_none_or(|code| code.trim().is_empty())
-    {
-        return Err(AppError::Forbidden(
-            "an invitation code is required to create an account on this server".to_string(),
-        ));
-    }
     let salt = decode_b64(&req.salt_b64, "salt_b64")?;
     let auth_key = decode_b64(&req.auth_key_b64, "auth_key_b64")?;
     if salt.len() < 16 || auth_key.len() != 32 {
@@ -453,14 +400,6 @@ async fn auth_register(
     .bind(auth_verifier.as_slice())
     .execute(&mut *tx)
     .await?;
-
-    if registration_mode == RegistrationMode::Invite {
-        let code = req
-            .invite_code
-            .as_deref()
-            .expect("invitation code checked above");
-        crate::invites::consume(&mut tx, code, user_id).await?;
-    }
 
     let (session_token, expires_at) = insert_session(&mut tx, user_id).await?;
 
@@ -824,8 +763,6 @@ async fn get_keystore(
 async fn put_blob(
     State(state): State<AppState>,
     Path(raw_blob_id): Path<String>,
-    Extension(quota): Extension<QuotaLimit>,
-    headers: HeaderMap,
     body: Body,
 ) -> Result<(StatusCode, Json<BlobUploadResponse>), AppError> {
     let blob_id = BlobStore::parse_blob_id(&raw_blob_id)?;
@@ -837,8 +774,6 @@ async fn put_blob(
             SELECT 1 FROM node_version_chunks WHERE blob_id = $1
             UNION ALL
             SELECT 1 FROM share_blobs WHERE blob_id = $1
-            UNION ALL
-            SELECT 1 FROM people_share_chunks WHERE blob_id = $1
             UNION ALL
             SELECT 1 FROM file_request_upload_chunks WHERE blob_id = $1
         )
@@ -852,28 +787,7 @@ async fn put_blob(
             "blob is referenced by stored data and cannot be replaced".to_string(),
         ));
     }
-    let expected_len = headers
-        .get(header::CONTENT_LENGTH)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.trim().parse::<u64>().ok());
-    let guard =
-        crate::quota::UploadGuard::start(state.pool.clone(), quota.0, blob_id, expected_len)
-            .await?;
-    let watched = guard.clone();
-    let stream = guard.into_stream(body.into_data_stream());
-    let outcome = match state.blobs.put(blob_id, stream).await {
-        Ok(outcome) => outcome,
-        Err(err) => {
-            let exceeded = watched.exceeded();
-            watched.release().await;
-            if exceeded {
-                return Err(AppError::QuotaExceeded(
-                    "storage limit exceeded while uploading".to_string(),
-                ));
-            }
-            return Err(err.into());
-        }
-    };
+    let outcome = state.blobs.put(blob_id, body.into_data_stream()).await?;
 
     let status = if outcome.existed_before {
         StatusCode::OK
@@ -1005,7 +919,6 @@ fn is_retry_of(req: &CommitNodeRequest, meta: &[u8], node: &NodeRow, chunks: &[C
 /// returns the stored node. A replaced version of a file is kept for a while.
 async fn commit_node(
     State(state): State<AppState>,
-    Extension(quota): Extension<QuotaLimit>,
     Json(req): Json<CommitNodeRequest>,
 ) -> Result<Json<NodeResponse>, AppError> {
     let encrypted_meta = decode_b64(&req.encrypted_meta_b64, "encrypted_meta_b64")?;
@@ -1189,15 +1102,6 @@ async fn commit_node(
         .bind(req.id)
         .execute(&mut *tx)
         .await?;
-
-    if quota.0 > 0 && !req.chunks.is_empty() {
-        let blob_ids: Vec<Uuid> = req.chunks.iter().map(|c| c.blob_id).collect();
-        if let Err(err) = crate::quota::check_commit(&mut tx, quota.0, &blob_ids).await {
-            tx.rollback().await?;
-            crate::quota::release_reservations(&state.pool, &blob_ids).await;
-            return Err(err);
-        }
-    }
 
     let stored_chunks = fetch_chunks(&mut tx, req.id).await?;
 

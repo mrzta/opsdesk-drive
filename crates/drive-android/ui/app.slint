@@ -498,7 +498,6 @@ export component App inherits Window {
                     Label { text: root.chosen.detail; font-size: 13px; color: Look.faint; }
                     if root.page == Page.files: Main { quiet: true; text: "Open"; clicked => { root.open(root.chosen.id); } }
                     if root.page == Page.files && !root.chosen.is-dir: Main { quiet: true; text: "Keep offline"; clicked => { Offline.keep(); } }
-                    if root.page == Page.files && !root.chosen.is-dir: Main { quiet: true; text: "Share link"; clicked => { root.share(); } }
                     if root.page == Page.files && !root.chosen.is-dir: Main { quiet: true; text: "Version history"; clicked => { AccountUI.open-versions(root.chosen.id); } }
                     if root.page == Page.files: Main { quiet: true; text: "Move to folder"; clicked => { AccountUI.open-move(root.chosen.id); } }
                     if root.page == Page.files: Main {

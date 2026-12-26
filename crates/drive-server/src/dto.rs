@@ -140,10 +140,6 @@ pub struct UsageResponse {
 pub struct AuthStatusResponse {
     pub has_users: bool,
     pub has_keystore: bool,
-    /// Open sign-up, invitation-code sign-up, or closed.
-    pub registration_mode: String,
-    pub invite_required: bool,
-    pub signup_open: bool,
 }
 
 /// Request payload for `POST /api/v1/auth/register`.
@@ -154,9 +150,6 @@ pub struct RegisterRequest {
     pub salt_b64: String,
     pub auth_key_b64: String,
     pub keystore: KeyStoreDto,
-    /// Required when the server is in invitation-only sign-up mode.
-    #[serde(default, alias = "code", alias = "invite", skip_serializing_if = "Option::is_none")]
-    pub invite_code: Option<String>,
 }
 
 /// Request payload for `POST /api/v1/auth/challenge`.

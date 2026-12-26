@@ -950,22 +950,6 @@ static class _UniFFILib {
     
     
     
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
 
     static _UniFFILib() {
         _UniFFILib.uniffiCheckContractApiVersion();
@@ -1312,83 +1296,6 @@ static class _UniFFILib {
     [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     void uniffi_drive_ffi_fn_method_driveclient_download_shared_file(ulong @ptr,RustBuffer @shareId,RustBuffer @destPath,ref UniffiRustCallStatus _uniffi_out_err
-    );
-
-    #if NET8_0_OR_GREATER
-    [LibraryImport("drive_ffi")]
-    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
-    public static partial
-#else
-    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
-    public static extern
-#endif
-     RustBuffer uniffi_drive_ffi_fn_method_driveclient_list_outgoing_person_shares(ulong @ptr,ref UniffiRustCallStatus _uniffi_out_err
-    );
-
-    #if NET8_0_OR_GREATER
-    [LibraryImport("drive_ffi")]
-    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
-    public static partial
-#else
-    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
-    public static extern
-#endif
-     RustBuffer uniffi_drive_ffi_fn_method_driveclient_list_shared_with_me(ulong @ptr,ref UniffiRustCallStatus _uniffi_out_err
-    );
-
-    #if NET8_0_OR_GREATER
-    [LibraryImport("drive_ffi")]
-    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
-    public static partial
-#else
-    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
-    public static extern
-#endif
-     RustBuffer uniffi_drive_ffi_fn_method_driveclient_lookup_person(ulong @ptr,RustBuffer @email,ref UniffiRustCallStatus _uniffi_out_err
-    );
-
-    #if NET8_0_OR_GREATER
-    [LibraryImport("drive_ffi")]
-    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
-    public static partial
-#else
-    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
-    public static extern
-#endif
-     void uniffi_drive_ffi_fn_method_driveclient_revoke_person_share(ulong @ptr,RustBuffer @shareId,ref UniffiRustCallStatus _uniffi_out_err
-    );
-
-    #if NET8_0_OR_GREATER
-    [LibraryImport("drive_ffi")]
-    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
-    public static partial
-#else
-    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
-    public static extern
-#endif
-     void uniffi_drive_ffi_fn_method_driveclient_set_people_trust_path(ulong @ptr,RustBuffer @path,ref UniffiRustCallStatus _uniffi_out_err
-    );
-
-    #if NET8_0_OR_GREATER
-    [LibraryImport("drive_ffi")]
-    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
-    public static partial
-#else
-    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
-    public static extern
-#endif
-     RustBuffer uniffi_drive_ffi_fn_method_driveclient_share_file_with_person(ulong @ptr,RustBuffer @nodeId,RustBuffer @email,ref UniffiRustCallStatus _uniffi_out_err
-    );
-
-    #if NET8_0_OR_GREATER
-    [LibraryImport("drive_ffi")]
-    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
-    public static partial
-#else
-    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
-    public static extern
-#endif
      RustBuffer uniffi_drive_ffi_fn_method_driveclient_preview_file(ulong @ptr,RustBuffer @nodeId,ref UniffiRustCallStatus _uniffi_out_err
     );
 
@@ -1643,17 +1550,6 @@ static class _UniFFILib {
     public static extern
 #endif
      RustBuffer uniffi_drive_ffi_fn_func_upgrade_vault(RustBuffer @serverUrl,RustBuffer @apiToken,RustBuffer @vaultPassword,RustBuffer @email,RustBuffer @newPassword,ref UniffiRustCallStatus _uniffi_out_err
-    );
-
-    #if NET8_0_OR_GREATER
-    [LibraryImport("drive_ffi")]
-    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
-    public static partial
-#else
-    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
-    public static extern
-#endif
-     RustBuffer uniffi_drive_ffi_fn_func_people_safety_number(RustBuffer @firstPublicKeyB64,RustBuffer @secondPublicKeyB64,ref UniffiRustCallStatus _uniffi_out_err
     );
 
     #if NET8_0_OR_GREATER
@@ -2390,17 +2286,6 @@ static class _UniFFILib {
     [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ushort uniffi_drive_ffi_checksum_func_people_safety_number(
-    );
-
-    #if NET8_0_OR_GREATER
-    [LibraryImport("drive_ffi")]
-    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
-    public static partial
-#else
-    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
-    public static extern
-#endif
      ushort uniffi_drive_ffi_checksum_func_begin_two_step_sign_in(
     );
 
@@ -2764,83 +2649,6 @@ static class _UniFFILib {
     [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ushort uniffi_drive_ffi_checksum_method_driveclient_download_shared_file(
-    );
-
-    #if NET8_0_OR_GREATER
-    [LibraryImport("drive_ffi")]
-    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
-    public static partial
-#else
-    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
-    public static extern
-#endif
-     ushort uniffi_drive_ffi_checksum_method_driveclient_list_outgoing_person_shares(
-    );
-
-    #if NET8_0_OR_GREATER
-    [LibraryImport("drive_ffi")]
-    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
-    public static partial
-#else
-    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
-    public static extern
-#endif
-     ushort uniffi_drive_ffi_checksum_method_driveclient_list_shared_with_me(
-    );
-
-    #if NET8_0_OR_GREATER
-    [LibraryImport("drive_ffi")]
-    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
-    public static partial
-#else
-    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
-    public static extern
-#endif
-     ushort uniffi_drive_ffi_checksum_method_driveclient_lookup_person(
-    );
-
-    #if NET8_0_OR_GREATER
-    [LibraryImport("drive_ffi")]
-    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
-    public static partial
-#else
-    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
-    public static extern
-#endif
-     ushort uniffi_drive_ffi_checksum_method_driveclient_revoke_person_share(
-    );
-
-    #if NET8_0_OR_GREATER
-    [LibraryImport("drive_ffi")]
-    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
-    public static partial
-#else
-    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
-    public static extern
-#endif
-     ushort uniffi_drive_ffi_checksum_method_driveclient_set_people_trust_path(
-    );
-
-    #if NET8_0_OR_GREATER
-    [LibraryImport("drive_ffi")]
-    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
-    public static partial
-#else
-    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
-    public static extern
-#endif
-     ushort uniffi_drive_ffi_checksum_method_driveclient_share_file_with_person(
-    );
-
-    #if NET8_0_OR_GREATER
-    [LibraryImport("drive_ffi")]
-    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
-    public static partial
-#else
-    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
-    public static extern
-#endif
      ushort uniffi_drive_ffi_checksum_method_driveclient_preview_file(
     );
 
@@ -3072,12 +2880,6 @@ static class _UniFFILib {
             }
         }
         {
-            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_func_people_safety_number();
-            if (checksum != 46091) {
-                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_func_people_safety_number` checksum `46091`, library returned `{checksum}`");
-            }
-        }
-        {
             var checksum = _UniFFILib.uniffi_drive_ffi_checksum_func_begin_two_step_sign_in();
             if (checksum != 63970) {
                 throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_func_begin_two_step_sign_in` checksum `63970`, library returned `{checksum}`");
@@ -3273,48 +3075,6 @@ static class _UniFFILib {
             var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_move_node();
             if (checksum != 52794) {
                 throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_move_node` checksum `52794`, library returned `{checksum}`");
-            }
-        }
-        {
-            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_download_shared_file();
-            if (checksum != 18987) {
-                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_download_shared_file` checksum `18987`, library returned `{checksum}`");
-            }
-        }
-        {
-            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_list_outgoing_person_shares();
-            if (checksum != 53793) {
-                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_list_outgoing_person_shares` checksum `53793`, library returned `{checksum}`");
-            }
-        }
-        {
-            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_list_shared_with_me();
-            if (checksum != 64120) {
-                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_list_shared_with_me` checksum `64120`, library returned `{checksum}`");
-            }
-        }
-        {
-            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_lookup_person();
-            if (checksum != 49635) {
-                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_lookup_person` checksum `49635`, library returned `{checksum}`");
-            }
-        }
-        {
-            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_revoke_person_share();
-            if (checksum != 17451) {
-                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_revoke_person_share` checksum `17451`, library returned `{checksum}`");
-            }
-        }
-        {
-            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_set_people_trust_path();
-            if (checksum != 3820) {
-                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_set_people_trust_path` checksum `3820`, library returned `{checksum}`");
-            }
-        }
-        {
-            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_share_file_with_person();
-            if (checksum != 58297) {
-                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_share_file_with_person` checksum `58297`, library returned `{checksum}`");
             }
         }
         {
@@ -3779,41 +3539,6 @@ internal interface IDriveClient {
     /// </summary>
     /// <exception cref="DriveException"></exception>
     void MoveNode(string @nodeId, string? @parentId);
-    /// <summary>
-    /// Download a view-only file shared with the signed-in account, verifying its hash and size.
-    /// </summary>
-    /// <exception cref="DriveException"></exception>
-    void DownloadSharedFile(string @shareId, string @destPath);
-    /// <summary>
-    /// List active file shares the signed-in account has sent.
-    /// </summary>
-    /// <exception cref="DriveException"></exception>
-    OutgoingPersonShare[] ListOutgoingPersonShares();
-    /// <summary>
-    /// List files other accounts have shared with the signed-in account.
-    /// </summary>
-    /// <exception cref="DriveException"></exception>
-    SharedWithMe[] ListSharedWithMe();
-    /// <summary>
-    /// Look up another account's public key by email and remember it the first time it is seen.
-    /// </summary>
-    /// <exception cref="DriveException"></exception>
-    PersonKey LookupPerson(string @email);
-    /// <summary>
-    /// Turn off a share the signed-in account created.
-    /// </summary>
-    /// <exception cref="DriveException"></exception>
-    void RevokePersonShare(string @shareId);
-    /// <summary>
-    /// Keep pinned public keys in `path` so a changed key is still noticed after a restart.
-    /// </summary>
-    /// <exception cref="DriveException"></exception>
-    void SetPeopleTrustPath(string @path);
-    /// <summary>
-    /// Share a file with another account, view only. The file key is wrapped to their public key.
-    /// </summary>
-    /// <exception cref="DriveException"></exception>
-    PersonShare ShareFileWithPerson(string @nodeId, string @email);
     /// <summary>
     /// Fetch a file's authenticated details and decrypt its contents into memory for a preview.
     /// Refuses files larger than 50 MB and anything that fails AAD, chunk, size or BLAKE3 checks.
@@ -4315,93 +4040,6 @@ internal class DriveClient : IDriveClient, IDisposable {
 ));
     }
     
-    
-    
-    /// <summary>
-    /// Download a view-only file shared with the signed-in account, verifying its hash and size.
-    /// </summary>
-    /// <exception cref="DriveException"></exception>
-    public void DownloadSharedFile(string @shareId, string @destPath) {
-        CallWithPointer(thisPtr =>
-    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
-    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_download_shared_file(thisPtr, FfiConverterString.INSTANCE.Lower(@shareId), FfiConverterString.INSTANCE.Lower(@destPath), ref _status)
-));
-    }
-    
-    
-    
-    /// <summary>
-    /// List active file shares the signed-in account has sent.
-    /// </summary>
-    /// <exception cref="DriveException"></exception>
-    public OutgoingPersonShare[] ListOutgoingPersonShares() {
-        return CallWithPointer(thisPtr => FfiConverterSequenceTypeOutgoingPersonShare.INSTANCE.Lift(
-    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
-    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_list_outgoing_person_shares(thisPtr,  ref _status)
-)));
-    }
-    
-    
-    /// <summary>
-    /// List files other accounts have shared with the signed-in account.
-    /// </summary>
-    /// <exception cref="DriveException"></exception>
-    public SharedWithMe[] ListSharedWithMe() {
-        return CallWithPointer(thisPtr => FfiConverterSequenceTypeSharedWithMe.INSTANCE.Lift(
-    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
-    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_list_shared_with_me(thisPtr,  ref _status)
-)));
-    }
-    
-    
-    /// <summary>
-    /// Look up another account's public key by email and remember it the first time it is seen.
-    /// </summary>
-    /// <exception cref="DriveException"></exception>
-    public PersonKey LookupPerson(string @email) {
-        return CallWithPointer(thisPtr => FfiConverterTypePersonKey.INSTANCE.Lift(
-    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
-    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_lookup_person(thisPtr, FfiConverterString.INSTANCE.Lower(@email), ref _status)
-)));
-    }
-    
-    
-    /// <summary>
-    /// Turn off a share the signed-in account created.
-    /// </summary>
-    /// <exception cref="DriveException"></exception>
-    public void RevokePersonShare(string @shareId) {
-        CallWithPointer(thisPtr =>
-    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
-    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_revoke_person_share(thisPtr, FfiConverterString.INSTANCE.Lower(@shareId), ref _status)
-));
-    }
-    
-    
-    
-    /// <summary>
-    /// Keep pinned public keys in `path` so a changed key is still noticed after a restart.
-    /// </summary>
-    /// <exception cref="DriveException"></exception>
-    public void SetPeopleTrustPath(string @path) {
-        CallWithPointer(thisPtr =>
-    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
-    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_set_people_trust_path(thisPtr, FfiConverterString.INSTANCE.Lower(@path), ref _status)
-));
-    }
-    
-    
-    
-    /// <summary>
-    /// Share a file with another account, view only. The file key is wrapped to their public key.
-    /// </summary>
-    /// <exception cref="DriveException"></exception>
-    public PersonShare ShareFileWithPerson(string @nodeId, string @email) {
-        return CallWithPointer(thisPtr => FfiConverterTypePersonShare.INSTANCE.Lift(
-    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
-    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_share_file_with_person(thisPtr, FfiConverterString.INSTANCE.Lower(@nodeId), FfiConverterString.INSTANCE.Lower(@email), ref _status)
-)));
-    }
     
     
     /// <summary>
@@ -5363,132 +5001,6 @@ class FfiConverterTypeNodeSummary: FfiConverterRustBuffer<NodeSummary> {
 
 
 
-internal record OutgoingPersonShare (
-    string ShareId, 
-    string NodeId, 
-    string RecipientAccountId, 
-    string SenderPublicKeyB64, 
-    string RecipientPublicKeyB64, 
-    string SafetyNumber, 
-    long CreatedAt
-) {
-}
-
-class FfiConverterTypeOutgoingPersonShare: FfiConverterRustBuffer<OutgoingPersonShare> {
-    public static FfiConverterTypeOutgoingPersonShare INSTANCE = new FfiConverterTypeOutgoingPersonShare();
-
-    public override OutgoingPersonShare Read(BigEndianStream stream) {
-        return new OutgoingPersonShare(
-            ShareId: FfiConverterString.INSTANCE.Read(stream),
-            NodeId: FfiConverterString.INSTANCE.Read(stream),
-            RecipientAccountId: FfiConverterString.INSTANCE.Read(stream),
-            SenderPublicKeyB64: FfiConverterString.INSTANCE.Read(stream),
-            RecipientPublicKeyB64: FfiConverterString.INSTANCE.Read(stream),
-            SafetyNumber: FfiConverterString.INSTANCE.Read(stream),
-            CreatedAt: FfiConverterInt64.INSTANCE.Read(stream)
-        );
-    }
-
-    public override int AllocationSize(OutgoingPersonShare value) {
-        return 0
-            + FfiConverterString.INSTANCE.AllocationSize(value.ShareId)
-            + FfiConverterString.INSTANCE.AllocationSize(value.NodeId)
-            + FfiConverterString.INSTANCE.AllocationSize(value.RecipientAccountId)
-            + FfiConverterString.INSTANCE.AllocationSize(value.SenderPublicKeyB64)
-            + FfiConverterString.INSTANCE.AllocationSize(value.RecipientPublicKeyB64)
-            + FfiConverterString.INSTANCE.AllocationSize(value.SafetyNumber)
-            + FfiConverterInt64.INSTANCE.AllocationSize(value.CreatedAt);
-    }
-
-    public override void Write(OutgoingPersonShare value, BigEndianStream stream) {
-            FfiConverterString.INSTANCE.Write(value.ShareId, stream);
-            FfiConverterString.INSTANCE.Write(value.NodeId, stream);
-            FfiConverterString.INSTANCE.Write(value.RecipientAccountId, stream);
-            FfiConverterString.INSTANCE.Write(value.SenderPublicKeyB64, stream);
-            FfiConverterString.INSTANCE.Write(value.RecipientPublicKeyB64, stream);
-            FfiConverterString.INSTANCE.Write(value.SafetyNumber, stream);
-            FfiConverterInt64.INSTANCE.Write(value.CreatedAt, stream);
-    }
-}
-
-
-
-internal record PersonKey (
-    string AccountId, 
-    string PublicKeyB64, 
-    string SafetyNumber
-) {
-}
-
-class FfiConverterTypePersonKey: FfiConverterRustBuffer<PersonKey> {
-    public static FfiConverterTypePersonKey INSTANCE = new FfiConverterTypePersonKey();
-
-    public override PersonKey Read(BigEndianStream stream) {
-        return new PersonKey(
-            AccountId: FfiConverterString.INSTANCE.Read(stream),
-            PublicKeyB64: FfiConverterString.INSTANCE.Read(stream),
-            SafetyNumber: FfiConverterString.INSTANCE.Read(stream)
-        );
-    }
-
-    public override int AllocationSize(PersonKey value) {
-        return 0
-            + FfiConverterString.INSTANCE.AllocationSize(value.AccountId)
-            + FfiConverterString.INSTANCE.AllocationSize(value.PublicKeyB64)
-            + FfiConverterString.INSTANCE.AllocationSize(value.SafetyNumber);
-    }
-
-    public override void Write(PersonKey value, BigEndianStream stream) {
-            FfiConverterString.INSTANCE.Write(value.AccountId, stream);
-            FfiConverterString.INSTANCE.Write(value.PublicKeyB64, stream);
-            FfiConverterString.INSTANCE.Write(value.SafetyNumber, stream);
-    }
-}
-
-
-
-internal record PersonShare (
-    string ShareId, 
-    string NodeId, 
-    string RecipientAccountId, 
-    string SafetyNumber, 
-    long CreatedAt
-) {
-}
-
-class FfiConverterTypePersonShare: FfiConverterRustBuffer<PersonShare> {
-    public static FfiConverterTypePersonShare INSTANCE = new FfiConverterTypePersonShare();
-
-    public override PersonShare Read(BigEndianStream stream) {
-        return new PersonShare(
-            ShareId: FfiConverterString.INSTANCE.Read(stream),
-            NodeId: FfiConverterString.INSTANCE.Read(stream),
-            RecipientAccountId: FfiConverterString.INSTANCE.Read(stream),
-            SafetyNumber: FfiConverterString.INSTANCE.Read(stream),
-            CreatedAt: FfiConverterInt64.INSTANCE.Read(stream)
-        );
-    }
-
-    public override int AllocationSize(PersonShare value) {
-        return 0
-            + FfiConverterString.INSTANCE.AllocationSize(value.ShareId)
-            + FfiConverterString.INSTANCE.AllocationSize(value.NodeId)
-            + FfiConverterString.INSTANCE.AllocationSize(value.RecipientAccountId)
-            + FfiConverterString.INSTANCE.AllocationSize(value.SafetyNumber)
-            + FfiConverterInt64.INSTANCE.AllocationSize(value.CreatedAt);
-    }
-
-    public override void Write(PersonShare value, BigEndianStream stream) {
-            FfiConverterString.INSTANCE.Write(value.ShareId, stream);
-            FfiConverterString.INSTANCE.Write(value.NodeId, stream);
-            FfiConverterString.INSTANCE.Write(value.RecipientAccountId, stream);
-            FfiConverterString.INSTANCE.Write(value.SafetyNumber, stream);
-            FfiConverterInt64.INSTANCE.Write(value.CreatedAt, stream);
-    }
-}
-
-
-
 internal record ReceivedFile (
     string UploadId, 
     string NodeId, 
@@ -5701,72 +5213,6 @@ class FfiConverterTypeShareSummary: FfiConverterRustBuffer<ShareSummary> {
             FfiConverterString.INSTANCE.Write(value.NodeId, stream);
             FfiConverterInt64.INSTANCE.Write(value.Created, stream);
             FfiConverterOptionalInt64.INSTANCE.Write(value.Expires, stream);
-    }
-}
-
-
-
-internal record SharedWithMe (
-    string ShareId, 
-    string NodeId, 
-    ulong NodeVersion, 
-    string SenderAccountId, 
-    string SenderPublicKeyB64, 
-    string RecipientPublicKeyB64, 
-    string SafetyNumber, 
-    string Name, 
-    ulong SizeBytes, 
-    string MimeType, 
-    long CreatedAt
-) {
-}
-
-class FfiConverterTypeSharedWithMe: FfiConverterRustBuffer<SharedWithMe> {
-    public static FfiConverterTypeSharedWithMe INSTANCE = new FfiConverterTypeSharedWithMe();
-
-    public override SharedWithMe Read(BigEndianStream stream) {
-        return new SharedWithMe(
-            ShareId: FfiConverterString.INSTANCE.Read(stream),
-            NodeId: FfiConverterString.INSTANCE.Read(stream),
-            NodeVersion: FfiConverterUInt64.INSTANCE.Read(stream),
-            SenderAccountId: FfiConverterString.INSTANCE.Read(stream),
-            SenderPublicKeyB64: FfiConverterString.INSTANCE.Read(stream),
-            RecipientPublicKeyB64: FfiConverterString.INSTANCE.Read(stream),
-            SafetyNumber: FfiConverterString.INSTANCE.Read(stream),
-            Name: FfiConverterString.INSTANCE.Read(stream),
-            SizeBytes: FfiConverterUInt64.INSTANCE.Read(stream),
-            MimeType: FfiConverterString.INSTANCE.Read(stream),
-            CreatedAt: FfiConverterInt64.INSTANCE.Read(stream)
-        );
-    }
-
-    public override int AllocationSize(SharedWithMe value) {
-        return 0
-            + FfiConverterString.INSTANCE.AllocationSize(value.ShareId)
-            + FfiConverterString.INSTANCE.AllocationSize(value.NodeId)
-            + FfiConverterUInt64.INSTANCE.AllocationSize(value.NodeVersion)
-            + FfiConverterString.INSTANCE.AllocationSize(value.SenderAccountId)
-            + FfiConverterString.INSTANCE.AllocationSize(value.SenderPublicKeyB64)
-            + FfiConverterString.INSTANCE.AllocationSize(value.RecipientPublicKeyB64)
-            + FfiConverterString.INSTANCE.AllocationSize(value.SafetyNumber)
-            + FfiConverterString.INSTANCE.AllocationSize(value.Name)
-            + FfiConverterUInt64.INSTANCE.AllocationSize(value.SizeBytes)
-            + FfiConverterString.INSTANCE.AllocationSize(value.MimeType)
-            + FfiConverterInt64.INSTANCE.AllocationSize(value.CreatedAt);
-    }
-
-    public override void Write(SharedWithMe value, BigEndianStream stream) {
-            FfiConverterString.INSTANCE.Write(value.ShareId, stream);
-            FfiConverterString.INSTANCE.Write(value.NodeId, stream);
-            FfiConverterUInt64.INSTANCE.Write(value.NodeVersion, stream);
-            FfiConverterString.INSTANCE.Write(value.SenderAccountId, stream);
-            FfiConverterString.INSTANCE.Write(value.SenderPublicKeyB64, stream);
-            FfiConverterString.INSTANCE.Write(value.RecipientPublicKeyB64, stream);
-            FfiConverterString.INSTANCE.Write(value.SafetyNumber, stream);
-            FfiConverterString.INSTANCE.Write(value.Name, stream);
-            FfiConverterUInt64.INSTANCE.Write(value.SizeBytes, stream);
-            FfiConverterString.INSTANCE.Write(value.MimeType, stream);
-            FfiConverterInt64.INSTANCE.Write(value.CreatedAt, stream);
     }
 }
 
@@ -6217,20 +5663,6 @@ internal class DriveException: UniffiException {
         }
     }
     
-    
-    public class KeyChanged : DriveException {
-        // Members
-        public string @message;
-
-        // Constructor
-        public KeyChanged(
-                string @message) : base(
-                "@message" + "=" + @message) {
-
-            this.@message = @message;
-        }
-    }
-    
     public class Cancelled : DriveException {
         public Cancelled() : base() {}
     }
@@ -6274,9 +5706,6 @@ class FfiConverterTypeDriveError : FfiConverterRustBuffer<DriveException>, CallS
                 return new DriveException.Integrity(
                     FfiConverterString.INSTANCE.Read(stream));
             case 10:
-                return new DriveException.KeyChanged(
-                    FfiConverterString.INSTANCE.Read(stream));
-            case 11:
                 return new DriveException.Cancelled();
             default:
                 throw new InternalException(String.Format("invalid error value '{0}' in FfiConverterTypeDriveError.Read()", value));
@@ -6319,10 +5748,6 @@ class FfiConverterTypeDriveError : FfiConverterRustBuffer<DriveException>, CallS
                     + FfiConverterString.INSTANCE.AllocationSize(variant_value.@message);
 
             case DriveException.Integrity variant_value:
-                return 4
-                    + FfiConverterString.INSTANCE.AllocationSize(variant_value.@message);
-
-            case DriveException.KeyChanged variant_value:
                 return 4
                     + FfiConverterString.INSTANCE.AllocationSize(variant_value.@message);
 
@@ -6371,12 +5796,8 @@ class FfiConverterTypeDriveError : FfiConverterRustBuffer<DriveException>, CallS
                 stream.WriteInt(9);
                 FfiConverterString.INSTANCE.Write(variant_value.@message, stream);
                 break;
-            case DriveException.KeyChanged variant_value:
-                stream.WriteInt(10);
-                FfiConverterString.INSTANCE.Write(variant_value.@message, stream);
-                break;
             case DriveException.Cancelled variant_value:
-                stream.WriteInt(11);
+                stream.WriteInt(10);
                 break;
             default:
                 throw new InternalException(String.Format("invalid error value '{0}' in FfiConverterTypeDriveError.Write()", value));
@@ -6864,52 +6285,6 @@ class FfiConverterSequenceTypeNodeSummary: FfiConverterRustBuffer<NodeSummary[]>
 
 
 
-class FfiConverterSequenceTypeOutgoingPersonShare: FfiConverterRustBuffer<OutgoingPersonShare[]> {
-    public static FfiConverterSequenceTypeOutgoingPersonShare INSTANCE = new FfiConverterSequenceTypeOutgoingPersonShare();
-
-    public override OutgoingPersonShare[]  Read(BigEndianStream stream) {
-        var length = stream.ReadInt();
-        if (length == 0) {
-            return [];
-        }
-
-        var result = new OutgoingPersonShare[length];
-        var readFn = FfiConverterTypeOutgoingPersonShare.INSTANCE.Read;
-        for (int i = 0; i < length; i++) {
-            result[i] = readFn(stream);
-        }
-        return result;
-    }
-
-    public override int AllocationSize(OutgoingPersonShare[]  value) {
-        var sizeForLength = 4;
-
-        // details/1-empty-list-as-default-method-parameter.md
-        if (value == null) {
-            return sizeForLength;
-        }
-
-        var allocationSizeFn = FfiConverterTypeOutgoingPersonShare.INSTANCE.AllocationSize;
-        var sizeForItems = value.Sum(item => allocationSizeFn(item));
-        return sizeForLength + sizeForItems;
-    }
-
-    public override void Write(OutgoingPersonShare[] value, BigEndianStream stream) {
-        // details/1-empty-list-as-default-method-parameter.md
-        if (value == null) {
-            stream.WriteInt(0);
-            return;
-        }
-
-        stream.WriteInt(value.Length);
-        var writerFn = FfiConverterTypeOutgoingPersonShare.INSTANCE.Write;
-        value.ForEach(item => writerFn(item, stream));
-    }
-}
-
-
-
-
 class FfiConverterSequenceTypeReceivedFile: FfiConverterRustBuffer<ReceivedFile[]> {
     public static FfiConverterSequenceTypeReceivedFile INSTANCE = new FfiConverterSequenceTypeReceivedFile();
 
@@ -6995,52 +6370,6 @@ class FfiConverterSequenceTypeShareSummary: FfiConverterRustBuffer<ShareSummary[
 
         stream.WriteInt(value.Length);
         var writerFn = FfiConverterTypeShareSummary.INSTANCE.Write;
-        value.ForEach(item => writerFn(item, stream));
-    }
-}
-
-
-
-
-class FfiConverterSequenceTypeSharedWithMe: FfiConverterRustBuffer<SharedWithMe[]> {
-    public static FfiConverterSequenceTypeSharedWithMe INSTANCE = new FfiConverterSequenceTypeSharedWithMe();
-
-    public override SharedWithMe[]  Read(BigEndianStream stream) {
-        var length = stream.ReadInt();
-        if (length == 0) {
-            return [];
-        }
-
-        var result = new SharedWithMe[length];
-        var readFn = FfiConverterTypeSharedWithMe.INSTANCE.Read;
-        for (int i = 0; i < length; i++) {
-            result[i] = readFn(stream);
-        }
-        return result;
-    }
-
-    public override int AllocationSize(SharedWithMe[]  value) {
-        var sizeForLength = 4;
-
-        // details/1-empty-list-as-default-method-parameter.md
-        if (value == null) {
-            return sizeForLength;
-        }
-
-        var allocationSizeFn = FfiConverterTypeSharedWithMe.INSTANCE.AllocationSize;
-        var sizeForItems = value.Sum(item => allocationSizeFn(item));
-        return sizeForLength + sizeForItems;
-    }
-
-    public override void Write(SharedWithMe[] value, BigEndianStream stream) {
-        // details/1-empty-list-as-default-method-parameter.md
-        if (value == null) {
-            stream.WriteInt(0);
-            return;
-        }
-
-        stream.WriteInt(value.Length);
-        var writerFn = FfiConverterTypeSharedWithMe.INSTANCE.Write;
         value.ForEach(item => writerFn(item, stream));
     }
 }
@@ -7180,18 +6509,6 @@ internal static class DriveFfiMethods {
         return FfiConverterTypeAuthSessionInfo.INSTANCE.Lift(
     _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
     _UniFFILib.uniffi_drive_ffi_fn_func_upgrade_vault(FfiConverterString.INSTANCE.Lower(@serverUrl), FfiConverterString.INSTANCE.Lower(@apiToken), FfiConverterString.INSTANCE.Lower(@vaultPassword), FfiConverterString.INSTANCE.Lower(@email), FfiConverterString.INSTANCE.Lower(@newPassword), ref _status)
-));
-    }
-
-
-    /// <summary>
-    /// Exposed for hosts that already hold both public keys and want to compare the same number.
-    /// </summary>
-    /// <exception cref="DriveException"></exception>
-    public static string PeopleSafetyNumber(string @firstPublicKeyB64, string @secondPublicKeyB64) {
-        return FfiConverterString.INSTANCE.Lift(
-    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
-    _UniFFILib.uniffi_drive_ffi_fn_func_people_safety_number(FfiConverterString.INSTANCE.Lower(@firstPublicKeyB64), FfiConverterString.INSTANCE.Lower(@secondPublicKeyB64), ref _status)
 ));
     }
 

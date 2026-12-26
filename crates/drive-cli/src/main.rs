@@ -13,7 +13,7 @@ use std::{
 };
 
 use anyhow::{bail, Context, Result};
-use clap::{Args, Parser, Subcommand};
+use clap::{Parser, Subcommand};
 use drive_core::{
     authenticate_metadata, decode_b64, decrypt_stored_chunk, decrypt_metadata, decrypt_metadata_pq, decrypt_node_metadata,
     decrypt_node_metadata_pq, decrypt_pq_secret_key, derive_kek, encode_b64, encrypt_chunk,
@@ -73,54 +73,6 @@ struct Cli {
 
     #[command(subcommand)]
     command: Command,
-}
-
-
-#[derive(Debug, Clone, Args)]
-struct RevokeInviteArgs {
-    /// UUID of the invitation to revoke (positional).
-    invite_id: Option<Uuid>,
-    /// UUID of the invitation to revoke.
-    #[arg(long = "invite-id")]
-    invite_id_option: Option<Uuid>,
-    /// UUID of the invitation to revoke.
-    #[arg(long = "id")]
-    id_option: Option<Uuid>,
-}
-
-impl RevokeInviteArgs {
-    fn uuid(&self) -> Result<Uuid> {
-        self.invite_id
-            .or(self.invite_id_option)
-            .or(self.id_option)
-            .context("pass the invitation UUID (positional or --invite-id/--id)")
-    }
-}
-
-#[derive(Debug, Subcommand)]
-enum InviteCommand {
-    /// Create a random, single-use invitation code with an end date.
-    #[command(alias = "new")]
-    Create {
-        /// Absolute Unix timestamp when the code stops working.
-        #[arg(long)]
-        expires_at: Option<i64>,
-
-        /// Lifetime in seconds from now (default: 7 days).
-        #[arg(long)]
-        expires_in: Option<u64>,
-    },
-
-    /// List invitation metadata; plaintext codes are never shown again.
-    #[command(alias = "ls")]
-    List,
-
-    /// Revoke an invitation so it cannot be used.
-    #[command(alias = "delete", alias = "remove")]
-    Revoke {
-        #[command(flatten)]
-        args: RevokeInviteArgs,
-    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -282,36 +234,6 @@ enum Command {
         plaintext_name: Option<String>,
     },
 
-    /// Manage single-use invitation codes (create, list, revoke).
-    #[command(alias = "invites")]
-    Invite {
-        #[command(subcommand)]
-        command: InviteCommand,
-    },
-
-    /// Create a random, single-use invitation code with an end date.
-    #[command(alias = "create-invite")]
-    InviteCreate {
-        /// Absolute Unix timestamp when the code stops working.
-        #[arg(long)]
-        expires_at: Option<i64>,
-
-        /// Lifetime in seconds from now (default: 7 days).
-        #[arg(long)]
-        expires_in: Option<u64>,
-    },
-
-    /// List invitation metadata; plaintext codes are never shown again.
-    #[command(alias = "list-invites")]
-    InviteList,
-
-    /// Revoke an invitation so it cannot be used.
-    #[command(alias = "revoke-invite")]
-    InviteRevoke {
-        #[command(flatten)]
-        args: RevokeInviteArgs,
-    },
-
     /// Check every stored item and kept version for missing or damaged data. Changes nothing.
     Verify {
         /// Check only that blobs are present with the expected size; do not download or decrypt.
@@ -416,20 +338,6 @@ fn main() -> Result<()> {
             &data_dir,
             plaintext_name.as_deref(),
         ),
-        Command::Invite { command } => match command {
-            InviteCommand::Create {
-                expires_at,
-                expires_in,
-            } => cmd_invite_create(&api, expires_at, expires_in),
-            InviteCommand::List => cmd_invite_list(&api),
-            InviteCommand::Revoke { args } => cmd_invite_revoke(&api, args.uuid()?),
-        },
-        Command::InviteCreate {
-            expires_at,
-            expires_in,
-        } => cmd_invite_create(&api, expires_at, expires_in),
-        Command::InviteList => cmd_invite_list(&api),
-        Command::InviteRevoke { args } => cmd_invite_revoke(&api, args.uuid()?),
         Command::Verify {
             quick,
             resume,
@@ -469,43 +377,6 @@ fn resolve_password(provided: Option<String>) -> Result<String> {
         bail!("vault password must not be empty (pass --password or set OPS_DRIVE_PASSWORD)");
     }
     Ok(trimmed)
-}
-
-fn cmd_invite_create(
-    api: &DriveApiClient,
-    expires_at: Option<i64>,
-    expires_in: Option<u64>,
-) -> Result<()> {
-    let created = api.create_invite(expires_at, expires_in)?;
-    println!("invite_id: {}", created.id);
-    println!("code: {}", created.code);
-    println!("expires_at: {}", created.expires_at);
-    Ok(())
-}
-
-fn cmd_invite_list(api: &DriveApiClient) -> Result<()> {
-    let invites = api.list_invites()?;
-    println!("invite_id | expires_at | state");
-    println!("----------+------------+-------");
-    for invite in invites {
-        let state = if invite.active {
-            "active"
-        } else if invite.used_at.is_some() {
-            "used"
-        } else if invite.revoked_at.is_some() {
-            "revoked"
-        } else {
-            "expired"
-        };
-        println!("{} | {} | {}", invite.id, invite.expires_at, state);
-    }
-    Ok(())
-}
-
-fn cmd_invite_revoke(api: &DriveApiClient, invite_id: Uuid) -> Result<()> {
-    api.revoke_invite(invite_id)?;
-    println!("revoked: {invite_id}");
-    Ok(())
 }
 
 fn cmd_usage(api: &DriveApiClient) -> Result<()> {
@@ -1337,60 +1208,6 @@ mod tests {
     use std::io::Cursor;
 
     use super::*;
-
-    #[test]
-    fn cli_parses_invite_commands() {
-        let cli = Cli::try_parse_from([
-            "drive-cli",
-            "invite",
-            "create",
-            "--expires-in",
-            "3600",
-            "--token",
-            "tok",
-        ])
-        .unwrap();
-        assert!(matches!(
-            cli.command,
-            Command::Invite {
-                command: InviteCommand::Create {
-                    expires_at: None,
-                    expires_in: Some(3600)
-                }
-            }
-        ));
-
-        let id = Uuid::new_v4();
-        let cli = Cli::try_parse_from([
-            "drive-cli",
-            "invite",
-            "revoke",
-            "--invite-id",
-            &id.to_string(),
-        ])
-        .unwrap();
-        assert!(matches!(
-            cli.command,
-            Command::Invite {
-                command: InviteCommand::Revoke { args }
-            } if args.uuid().unwrap() == id
-        ));
-
-        let cli = Cli::try_parse_from([
-            "drive-cli",
-            "invite-create",
-            "--expires-at",
-            "1700000000",
-        ])
-        .unwrap();
-        assert!(matches!(
-            cli.command,
-            Command::InviteCreate {
-                expires_at: Some(1_700_000_000),
-                expires_in: None
-            }
-        ));
-    }
 
     #[test]
     fn formats_usage_bytes_readably() {

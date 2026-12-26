@@ -12,6 +12,7 @@ use std::{
     },
     path::{Path, PathBuf},
     sync::{mpsc::Sender, Arc, Mutex, MutexGuard, PoisonError},
+    time::{Duration, Instant},
 };
 
 use anyhow::{bail, ensure, Context, Result};
@@ -45,11 +46,17 @@ use crate::{
     vault::{Node, Vault},
 };
 
+/// How long an approved deletion may take, for example while a program still has the file open.
+const DELETE_WAIT: Duration = Duration::from_secs(60);
+
 /// What the callbacks saw that the next run has to know.
 #[derive(Default)]
 pub struct Seen {
     /// Items the user deleted or moved out of the folder.
     pub deleted: HashSet<Uuid>,
+    /// Deletions that were approved but not yet reported as done, by full path. Windows leaves the
+    /// report out if this program was the last to have the item open.
+    deleting: HashMap<PathBuf, (Uuid, Instant)>,
     /// Items moved into the folder, such as from the Recycle Bin. Their tags are out of date.
     restored: HashSet<PathBuf>,
 }
@@ -106,7 +113,6 @@ impl ExplorerFolder {
             vault,
             seen: seen.clone(),
             events: Mutex::new(events),
-            deleting: Mutex::default(),
             last_node: Mutex::default(),
         };
         let connection = Session::new()
@@ -139,7 +145,37 @@ impl ExplorerFolder {
     }
 
     pub fn take_deleted(&self) -> HashSet<Uuid> {
+        self.finish_deletes();
         std::mem::take(&mut lock(&self.seen).deleted)
+    }
+
+    /// Whether deletions are waiting to be taken.
+    pub fn has_deleted(&self) -> bool {
+        self.finish_deletes();
+        !lock(&self.seen).deleted.is_empty()
+    }
+
+    /// Look for approved deletions that Windows never reported as done.
+    fn finish_deletes(&self) {
+        let waiting = lock(&self.seen).deleting.clone();
+        for (path, (id, since)) in waiting {
+            let gone = match synced_state(&path) {
+                // Something else may have taken its place.
+                Ok(now) => now.is_none_or(|(tag, _)| tag.id != id),
+                Err(err) => err
+                    .downcast_ref::<io::Error>()
+                    .is_some_and(|err| err.kind() == io::ErrorKind::NotFound),
+            };
+            // One that did not go through must not be mistaken for a later removal.
+            if !gone && since.elapsed() < DELETE_WAIT {
+                continue;
+            }
+            let mut seen = lock(&self.seen);
+            // Unless it was reported meanwhile.
+            if seen.deleting.remove(&path).is_some() && gone {
+                seen.deleted.insert(id);
+            }
+        }
     }
 
     pub fn restore_deleted(&self, ids: HashSet<Uuid>) {
@@ -376,8 +412,6 @@ pub struct Callbacks {
     vault: Arc<Vault>,
     seen: Arc<Mutex<Seen>>,
     events: Mutex<Sender<Event>>,
-    /// Tags of items whose deletion was approved but not yet reported as done.
-    deleting: Mutex<HashMap<PathBuf, Uuid>>,
     /// Saves asking the server again for each part of a file.
     last_node: Mutex<Option<Node>>,
 }
@@ -466,16 +500,20 @@ impl SyncFilter for Callbacks {
         if let Some(tag) = parse_tag(request.file_blob())
             && !info.is_undelete()
         {
-            lock(&self.deleting).insert(request.path(), tag.id);
+            lock(&self.seen)
+                .deleting
+                .insert(request.path(), (tag.id, Instant::now()));
+            self.wake();
         }
         ticket.pass().map_err(refused)
     }
 
     fn deleted(&self, request: Request, _: info::Deleted) {
-        let id = lock(&self.deleting).remove(&request.path());
-        if let Some(id) = id {
-            lock(&self.seen).deleted.insert(id);
+        let mut seen = lock(&self.seen);
+        if let Some((id, _)) = seen.deleting.remove(&request.path()) {
+            seen.deleted.insert(id);
         }
+        drop(seen);
         self.wake();
     }
 

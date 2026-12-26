@@ -196,7 +196,10 @@ async fn create_share(
         .execute(&mut *tx)
         .await?;
     let node: Option<(i64, bool)> =
-        sqlx::query_as("SELECT version, is_dir FROM nodes WHERE id = $1 AND deleted_at IS NULL FOR UPDATE")
+        sqlx::query_as(
+            "SELECT version, is_dir FROM nodes \
+             WHERE id = $1 AND deleted_at IS NULL AND purged_at IS NULL FOR UPDATE",
+        )
             .bind(req.node_id)
             .fetch_optional(&mut *tx)
             .await?;
@@ -208,11 +211,11 @@ async fn create_share(
             r#"
             WITH RECURSIVE tree AS (
                 SELECT id, parent_id, is_dir, deleted_at, 0 AS depth
-                FROM nodes WHERE id = $1
+                FROM nodes WHERE id = $1 AND purged_at IS NULL
                 UNION ALL
                 SELECT n.id, n.parent_id, n.is_dir, n.deleted_at, tree.depth + 1
                 FROM nodes n JOIN tree ON n.parent_id = tree.id
-                WHERE n.deleted_at IS NULL AND tree.depth < 10000
+                WHERE n.deleted_at IS NULL AND n.purged_at IS NULL AND tree.depth < 10000
             ) CYCLE id SET looped USING path
             SELECT id FROM tree
             WHERE NOT looped AND NOT is_dir AND deleted_at IS NULL
@@ -320,15 +323,8 @@ async fn upload_share_page(
     if encrypted_page.is_empty() {
         return Err(AppError::BadRequest("encrypted_page_b64 must not be empty".to_string()));
     }
-    let share: Option<(bool,)> = sqlx::query_as(
-        r#"SELECT n.is_dir FROM shares s JOIN nodes n ON n.id=s.node_id
-           WHERE s.id=$1 AND s.revoked_at IS NULL"#,
-    )
-    .bind(share_id).fetch_optional(&state.pool).await?;
-    let Some((is_dir,)) = share else {
-        return Err(AppError::NotFound(format!("share {share_id} not found")));
-    };
-    if !is_dir {
+    let share = active_share(&state, share_id).await?;
+    if !share.is_dir {
         return Err(AppError::BadRequest("only folder shares have payload pages".to_string()));
     }
     sqlx::query(

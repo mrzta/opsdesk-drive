@@ -448,6 +448,110 @@ async fn gc_keeps_blobs_used_by_a_share_link_while_it_is_active(pool: PgPool) {
     assert!(!s.on_disk(shared) && s.on_disk(current));
 }
 
+#[sqlx::test]
+#[ignore = "needs PostgreSQL (set DATABASE_URL)"]
+async fn expired_or_inaccessible_folder_share_rejects_page_changes(pool: PgPool) {
+    let s = Server::new(pool);
+    let folder = Uuid::new_v4();
+    let (status, _) = s
+        .send_json(
+            Method::POST,
+            "/api/v1/nodes",
+            json!({
+                "id": folder,
+                "is_dir": true,
+                "encrypted_meta_b64": B64.encode(b"folder"),
+                "version": 1,
+                "chunks": []
+            }),
+            Some(TOKEN),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, created) = s
+        .send_json(
+            Method::POST,
+            "/api/v1/shares",
+            json!({
+                "node_id": folder,
+                "encrypted_payload_b64": B64.encode(b"sealed-folder-share"),
+                "expires_at": null
+            }),
+            Some(TOKEN),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let share_id = Uuid::parse_str(created["id"].as_str().unwrap()).unwrap();
+    let manifest = format!("/api/v1/share/{share_id}");
+    let page = format!("/api/v1/shares/{share_id}/pages/0");
+    let page_body = json!({ "encrypted_page_b64": B64.encode(b"sealed-page") });
+
+    assert_eq!(
+        s.send_json(Method::PUT, &page, page_body.clone(), Some(TOKEN))
+            .await
+            .0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        s.send(Method::GET, manifest.clone(), Body::empty(), None)
+            .await
+            .0,
+        StatusCode::OK
+    );
+
+    s.delete(folder).await;
+    assert_eq!(
+        s.send(Method::GET, manifest.clone(), Body::empty(), None)
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        s.send_json(Method::PUT, &page, page_body.clone(), Some(TOKEN))
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+
+    assert_eq!(s.restore(folder).await.0, StatusCode::OK);
+    sqlx::query("UPDATE shares SET expires_at = NOW() - INTERVAL '1 second' WHERE id = $1")
+        .bind(share_id)
+        .execute(&s.pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        s.send(Method::GET, manifest.clone(), Body::empty(), None)
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        s.send_json(Method::PUT, &page, page_body.clone(), Some(TOKEN))
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+
+    sqlx::query(
+        "UPDATE nodes SET deleted_at = NOW(), purged_at = NOW() WHERE id = $1",
+    )
+    .bind(folder)
+    .execute(&s.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        s.send(Method::GET, manifest, Body::empty(), None).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        s.send_json(Method::PUT, &page, page_body, Some(TOKEN))
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+}
+
 async fn wait_for_lock(pool: &PgPool, mode: &str, granted: bool, key: i64) {
     for _ in 0..500 {
         let found: bool = sqlx::query_scalar(

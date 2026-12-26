@@ -61,15 +61,6 @@ jobs:
           fetch-depth: 0
           ref: ${{ matrix.release.sha }}
 
-      - name: Generate and verify Windows app icon
-        shell: pwsh
-        run: |
-          python windows\installer\create-icon.py
-          if ($LASTEXITCODE -ne 0) { throw "Icon generation failed" }
-          if (-not (Test-Path "windows\OpsDeskDrive\Assets\OpsDeskDrive.ico")) {
-            throw "OpsDeskDrive.ico was not generated"
-          }
-
       - name: Set version
         id: meta
         shell: pwsh

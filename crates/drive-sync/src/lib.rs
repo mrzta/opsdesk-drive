@@ -4,6 +4,7 @@
 //! supplies the folder: a File Explorer sync root whose files download when they are opened.
 
 pub mod engine;
+pub mod icon;
 pub mod names;
 pub mod status;
 pub mod transfer;

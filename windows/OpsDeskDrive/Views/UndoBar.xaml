@@ -1,0 +1,38 @@
+<UserControl
+    x:Class="OpsDeskDrive.Views.UndoBar"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    HorizontalAlignment="Center"
+    VerticalAlignment="Bottom">
+
+    <Grid>
+        <Border
+            x:Name="BarCard"
+            Margin="24,0,24,76"
+            Padding="16,10"
+            HorizontalAlignment="Center"
+            VerticalAlignment="Bottom"
+            Style="{StaticResource CardStyle}"
+            Visibility="Collapsed">
+            <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                <TextBlock
+                    x:Name="MessageText"
+                    MaxWidth="460"
+                    VerticalAlignment="Center"
+                    TextTrimming="CharacterEllipsis" />
+                <ProgressRing
+                    x:Name="UndoProgress"
+                    Width="16"
+                    Height="16"
+                    VerticalAlignment="Center"
+                    IsActive="False"
+                    Visibility="Collapsed" />
+                <Button
+                    x:Name="UndoButton"
+                    Content="Undo"
+                    AutomationProperties.Name="Undo"
+                    Click="OnUndoClick" />
+            </StackPanel>
+        </Border>
+    </Grid>
+</UserControl>

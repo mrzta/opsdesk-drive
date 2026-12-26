@@ -135,14 +135,7 @@ pub fn verbatim(path: &[u16]) -> Option<Vec<u16>> {
 
 /// Files that programs and Windows leave around and that should never be uploaded.
 pub fn is_ignored(name: &str) -> bool {
-    let lower = name.to_lowercase();
-    lower == "desktop.ini"
-        || lower == "thumbs.db"
-        || lower.starts_with("~$")
-        || lower.starts_with(".~")
-        || [".tmp", ".crdownload", ".partial", ".part"]
-            .iter()
-            .any(|ext| lower.ends_with(ext))
+    crate::ignore::is_builtin_name(name)
 }
 
 fn split(name: &str) -> (&str, &str) {

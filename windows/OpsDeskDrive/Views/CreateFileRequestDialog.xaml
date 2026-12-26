@@ -1,0 +1,93 @@
+<ContentDialog
+    x:Class="OpsDeskDrive.Views.CreateFileRequestDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Style="{StaticResource DefaultContentDialogStyle}"
+    Title="New file request"
+    PrimaryButtonText="Create link"
+    CloseButtonText="Cancel"
+    DefaultButton="Primary"
+    PrimaryButtonClick="OnCreateClick"
+    Closing="OnClosing">
+
+    <StackPanel Spacing="14" Width="460">
+        <TextBlock
+            Text="Choose a folder and its limits. Anyone with the link can send files without an account, and the files only appear in that folder after you collect them."
+            Style="{StaticResource FaintTextStyle}" />
+
+        <ComboBox
+            x:Name="FolderComboBox"
+            Header="Folder files go into"
+            AutomationProperties.Name="Folder files go into"
+            HorizontalAlignment="Stretch" />
+        <TextBlock
+            x:Name="NoFoldersText"
+            Text="Create a folder in My Drive first, then make a link for it."
+            Style="{StaticResource FaintTextStyle}"
+            Visibility="Collapsed" />
+
+        <StackPanel x:Name="FormPanel" Spacing="14">
+            <CalendarDatePicker
+                x:Name="EndDatePicker"
+                Header="End date (optional)"
+                AutomationProperties.Name="End date"
+                PlaceholderText="No end date"
+                HorizontalAlignment="Stretch" />
+            <Grid ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <NumberBox
+                    x:Name="MaxFileSizeBox"
+                    Grid.Column="0"
+                    Header="Largest file (MB)"
+                    AutomationProperties.Name="Largest file in megabytes"
+                    Minimum="1"
+                    Maximum="1048576"
+                    Value="100"
+                    SmallChange="1" />
+                <NumberBox
+                    x:Name="MaxFilesBox"
+                    Grid.Column="1"
+                    Header="Most files"
+                    AutomationProperties.Name="Most files"
+                    Minimum="1"
+                    Maximum="10000"
+                    Value="20"
+                    SmallChange="1" />
+            </Grid>
+        </StackPanel>
+
+        <InfoBar
+            x:Name="ProblemBar"
+            IsOpen="False"
+            IsClosable="True"
+            Severity="Error"
+            AutomationProperties.LiveSetting="Polite" />
+
+        <TextBlock
+            x:Name="ResultText"
+            Text="Nothing is sent until you share the link."
+            Style="{StaticResource FaintTextStyle}" />
+
+        <Grid x:Name="LinkRow" Visibility="Collapsed" ColumnSpacing="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBox
+                x:Name="LinkBox"
+                IsReadOnly="True"
+                AutomationProperties.Name="File request link" />
+            <Button
+                Grid.Column="1"
+                Content="Copy"
+                AutomationProperties.Name="Copy file request link"
+                AccessKey="C"
+                Click="OnCopyClick" />
+        </Grid>
+
+        <ProgressBar x:Name="BusyBar" IsIndeterminate="True" Visibility="Collapsed" />
+    </StackPanel>
+</ContentDialog>

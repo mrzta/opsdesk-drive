@@ -5,8 +5,10 @@
 
 pub mod delete_guard;
 pub mod engine;
+pub mod free_space;
 pub mod freshness;
 pub mod icon;
+pub mod ignore;
 pub mod names;
 pub mod redact;
 pub mod report;

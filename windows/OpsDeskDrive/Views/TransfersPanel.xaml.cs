@@ -1,0 +1,419 @@
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Data;
+using OpsDesk.Drive.Ffi;
+using OpsDeskDrive.Models;
+using OpsDeskDrive.Services;
+
+namespace OpsDeskDrive.Views
+{
+    public sealed class BoolToVisibilityConverter : IValueConverter
+    {
+        public object Convert(object value, Type targetType, object parameter, string language) =>
+            value is true ? Visibility.Visible : Visibility.Collapsed;
+
+        public object ConvertBack(object value, Type targetType, object parameter, string language) =>
+            throw new NotSupportedException();
+    }
+
+    /// <summary>The bottom-right transfer queue, including its progress, cancel, retry and clear actions.</summary>
+    public sealed partial class TransfersPanel : UserControl
+    {
+        private readonly object _folderGate = new();
+        private readonly List<Task> _folderTasks = new();
+        private DriveVaultService? _vault;
+        private TransferService? _service;
+        private Action? _sessionEnded;
+        private Action<TransferItem>? _transferFinished;
+        private CancellationTokenSource? _folderCts;
+        private Task? _stopTask;
+        private bool _accepting;
+
+        public TransfersPanel()
+        {
+            InitializeComponent();
+        }
+
+        public bool IsBusy
+        {
+            get
+            {
+                if (_service?.HasActiveTransfers == true)
+                {
+                    return true;
+                }
+                lock (_folderGate)
+                {
+                    return _folderTasks.Any(task => !task.IsCompleted);
+                }
+            }
+        }
+
+        public void Initialize(
+            DriveVaultService vault,
+            Action sessionEnded,
+            Action<TransferItem>? transferFinished = null)
+        {
+            _vault = vault;
+            _sessionEnded = sessionEnded;
+            _transferFinished = transferFinished;
+            _service = new TransferService(
+                Post,
+                (request, progress, token) => vault.UploadFileWithProgressAsync(
+                    request.LocalPath,
+                    request.FileName,
+                    request.MimeType,
+                    request.ParentId,
+                    request.Resume,
+                    progress,
+                    token),
+                (request, progress, token) => vault.DownloadFileWithProgressAsync(
+                    request.NodeId,
+                    request.DestinationPath,
+                    progress,
+                    token),
+                ErrorText.FormatError,
+                DriveVaultService.IsUnauthorized,
+                sessionEnded);
+            _service.Changed += UpdateSummary;
+            _service.TransferFinished += OnTransferFinished;
+            TransferList.ItemsSource = _service.Items;
+            _accepting = true;
+            UpdateSummary();
+        }
+
+        public void EnqueueUploadPaths(IReadOnlyList<string> paths, string? parentId)
+        {
+            if (!_accepting || _vault is not { IsConnected: true } || _service is null)
+            {
+                return;
+            }
+
+            _folderCts ??= new CancellationTokenSource();
+            foreach (var path in paths)
+            {
+                if (Directory.Exists(path))
+                {
+                    TrackFolderTask(UploadFolderAsync(path, parentId, _folderCts.Token));
+                }
+                else
+                {
+                    EnqueueUploadFile(path, parentId);
+                }
+            }
+        }
+
+        public void EnqueueDownload(string nodeId, string fileName, string destinationPath)
+        {
+            if (!_accepting || _vault is not { IsConnected: true } || _service is null)
+            {
+                return;
+            }
+            _service.EnqueueDownload(new TransferDownloadRequest(nodeId, fileName, destinationPath));
+        }
+
+        public void StopAll() => _ = StopAllAsync();
+
+        public Task StopAllAsync()
+        {
+            if (_stopTask is { IsCompleted: false })
+            {
+                return _stopTask;
+            }
+            _stopTask = StopAllCoreAsync();
+            return _stopTask;
+        }
+
+        private async Task StopAllCoreAsync()
+        {
+            _accepting = false;
+            _folderCts?.Cancel();
+
+            List<Task> folderTasks;
+            lock (_folderGate)
+            {
+                folderTasks = _folderTasks.ToList();
+            }
+
+            if (_service is not null)
+            {
+                await _service.StopAllAsync(clear: true);
+            }
+
+            try
+            {
+                await Task.WhenAll(folderTasks);
+            }
+            catch
+            {
+                // Cancelled or failed folder preparation must not block sign-out.
+            }
+
+            _folderCts?.Dispose();
+            _folderCts = null;
+            lock (_folderGate)
+            {
+                _folderTasks.Clear();
+            }
+            _accepting = true;
+        }
+
+        private void EnqueueUploadFile(string path, string? parentId)
+        {
+            if (!_accepting || _vault is not { IsConnected: true } || _service is null)
+            {
+                return;
+            }
+            var name = Path.GetFileName(path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+            if (string.IsNullOrEmpty(name))
+            {
+                name = path;
+            }
+            _service.EnqueueUpload(new TransferUploadRequest(path, name, string.Empty, parentId, Resume: true));
+        }
+
+        private void TrackFolderTask(Task task)
+        {
+            lock (_folderGate)
+            {
+                _folderTasks.Add(task);
+            }
+            _ = task.ContinueWith(
+                finished =>
+                {
+                    lock (_folderGate)
+                    {
+                        _folderTasks.Remove(finished);
+                    }
+                },
+                CancellationToken.None,
+                TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+        }
+
+        private async Task UploadFolderAsync(string path, string? parentId, CancellationToken cancellationToken)
+        {
+            if (_vault is null || _service is null)
+            {
+                return;
+            }
+
+            var name = Path.GetFileName(path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+            if (string.IsNullOrEmpty(name))
+            {
+                name = path;
+            }
+
+            try
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))
+                {
+                    _service.ReportProblem(
+                        name,
+                        TransferDirection.Upload,
+                        "It is a link to another folder, so it was not uploaded.");
+                    return;
+                }
+
+                var folderId = await _vault.CreateFolderAsync(name, parentId);
+                cancellationToken.ThrowIfCancellationRequested();
+                var entries = await Task.Run(
+                    () => Directory.GetFileSystemEntries(path),
+                    cancellationToken);
+
+                foreach (var entry in entries)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (Directory.Exists(entry))
+                    {
+                        await UploadFolderAsync(entry, folderId, cancellationToken);
+                    }
+                    else
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        EnqueueUploadFile(entry, folderId);
+                    }
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                // Sign-out or window close cancels folder preparation.
+            }
+            catch (Exception ex) when (DriveVaultService.IsUnauthorized(ex))
+            {
+                _sessionEnded?.Invoke();
+            }
+            catch (Exception ex)
+            {
+                _service.ReportProblem(name, TransferDirection.Upload, ErrorText.FormatError(ex));
+            }
+        }
+
+        private void OnTransferFinished(TransferItem item) => _transferFinished?.Invoke(item);
+
+        private void UpdateSummary()
+        {
+            if (_service is null)
+            {
+                return;
+            }
+
+            var items = _service.Items;
+            var running = items.Count(item => item.State == TransferState.Running);
+            var waiting = items.Count(item => item.State == TransferState.Queued);
+            var finished = items.Count(item => item.IsFinished);
+
+            TransferList.Visibility = items.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            EmptyStateText.Visibility = items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            ClearFinishedButton.Visibility = finished > 0 ? Visibility.Visible : Visibility.Collapsed;
+            ClearFinishedButton.IsEnabled = finished > 0;
+
+            if (items.Count == 0)
+            {
+                SummaryText.Text = "No transfers yet";
+                return;
+            }
+
+            var parts = new List<string>();
+            if (running > 0)
+            {
+                parts.Add(running == 1 ? "1 transferring" : $"{running} transferring");
+            }
+            if (waiting > 0)
+            {
+                parts.Add(waiting == 1 ? "1 waiting" : $"{waiting} waiting");
+            }
+            if (finished > 0)
+            {
+                parts.Add(finished == 1 ? "1 finished" : $"{finished} finished");
+            }
+            SummaryText.Text = string.Join(" \u00b7 ", parts);
+        }
+
+        private void OnClearFinishedClick(object sender, RoutedEventArgs e)
+        {
+            _service?.ClearFinished();
+        }
+
+        private void OnCancelClick(object sender, RoutedEventArgs e)
+        {
+            if (sender is FrameworkElement { DataContext: TransferItem item })
+            {
+                _service?.Cancel(item);
+            }
+        }
+
+        private void OnRetryClick(object sender, RoutedEventArgs e)
+        {
+            if (sender is FrameworkElement { DataContext: TransferItem item })
+            {
+                _service?.Retry(item);
+            }
+        }
+
+        private void Post(Action action)
+        {
+            if (DispatcherQueue.HasThreadAccess)
+            {
+                action();
+            }
+            else
+            {
+                DispatcherQueue.TryEnqueue(() => action());
+            }
+        }
+    }
+}
+
+namespace OpsDeskDrive.Services
+{
+    public sealed partial class DriveVaultService
+    {
+        public Task<UploadSummaryViewModel> UploadFileWithProgressAsync(
+            string localPath,
+            string fileName,
+            string mimeType,
+            string? parentId,
+            bool resume,
+            Action<ulong, ulong> onProgress,
+            CancellationToken cancellationToken)
+        {
+            var client = RequireClient();
+            return Task.Run(
+                () =>
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var watch = new TransferProgressWatch(onProgress, cancellationToken);
+                    try
+                    {
+                        var res = client.UploadFileWithProgress(
+                            localPath,
+                            fileName,
+                            mimeType,
+                            parentId,
+                            resume,
+                            watch);
+                        return new UploadSummaryViewModel(
+                            res.NodeId,
+                            res.Version,
+                            res.ChunkCount,
+                            res.ResumedSkippedChunks,
+                            res.SizeBytes,
+                            res.Blake3Hash);
+                    }
+                    catch (DriveException.Cancelled)
+                    {
+                        throw new OperationCanceledException(cancellationToken);
+                    }
+                },
+                cancellationToken);
+        }
+
+        public Task DownloadFileWithProgressAsync(
+            string nodeId,
+            string destinationPath,
+            Action<ulong, ulong> onProgress,
+            CancellationToken cancellationToken)
+        {
+            var client = RequireClient();
+            return Task.Run(
+                () =>
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var watch = new TransferProgressWatch(onProgress, cancellationToken);
+                    try
+                    {
+                        client.DownloadFileWithProgress(nodeId, destinationPath, watch);
+                    }
+                    catch (DriveException.Cancelled)
+                    {
+                        throw new OperationCanceledException(cancellationToken);
+                    }
+                },
+                cancellationToken);
+        }
+    }
+
+    internal sealed class TransferProgressWatch : TransferProgress
+    {
+        private readonly Action<ulong, ulong> _onProgress;
+        private readonly CancellationToken _cancellationToken;
+
+        public TransferProgressWatch(Action<ulong, ulong> onProgress, CancellationToken cancellationToken)
+        {
+            _onProgress = onProgress;
+            _cancellationToken = cancellationToken;
+        }
+
+        public bool OnProgress(ulong doneBytes, ulong totalBytes)
+        {
+            if (_cancellationToken.IsCancellationRequested)
+            {
+                return false;
+            }
+            _onProgress(doneBytes, totalBytes);
+            return !_cancellationToken.IsCancellationRequested;
+        }
+    }
+}

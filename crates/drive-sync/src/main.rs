@@ -4,7 +4,8 @@
 //! - `sign-in`: read `{"server", "session_token", "kek"}` from standard input, save it, then `run`.
 //! - `sign-out`: forget the sign-in and stop. Files already on this device stay there.
 //! - `stop`: close the running copy, for updates.
-//! - `copy-share-link <file>`: what File Explorer's right-click menu runs.
+//! - `copy-share-link <file>`, `open-in-app <item>`, `version-history <file>`: what File
+//!   Explorer's right-click menu runs.
 //! - `sync-now`, `pause`, `resume`: ask the running copy, for the app's Settings page.
 //! - `problem-report <zip> [app version] [Windows version]`: write a cleaned report to show and save.
 //! - `uninstall`: also forget the sign-in and take the folder out of File Explorer.
@@ -38,7 +39,9 @@ mod app {
 
     use anyhow::{bail, ensure, Context, Result};
     use drive_sync::{
+        ignore::Rules,
         selective::{self, Selection},
+        settings::Settings,
         status,
         vault::Vault,
         windows::{
@@ -68,6 +71,14 @@ mod app {
                 // Not `args`, which panics on a file name that is not valid Unicode.
                 let path = std::env::args_os().nth(2).context("no file given")?;
                 menu::copy_share_link(path.as_ref())
+            }
+            Some("open-in-app") => {
+                let path = std::env::args_os().nth(2).context("no item given")?;
+                menu::open_in_app(path.as_ref())
+            }
+            Some("version-history") => {
+                let path = std::env::args_os().nth(2).context("no file given")?;
+                menu::version_history(path.as_ref())
             }
             Some("sync-now") => ask(RunningCopy::SyncNow),
             Some("pause") => ask(RunningCopy::Pause),
@@ -199,7 +210,14 @@ mod app {
             }
         }
         let tree = selective::Tree::from_remote(&remote);
-        let plan = selective::plan(&tree, wanted.hidden(), &local, &folder_ids, &scanned);
+        let plan = selective::plan_with_rules(
+            &tree,
+            wanted.hidden(),
+            &local,
+            &folder_ids,
+            &scanned,
+            &Rules::from_settings(&Settings::load()),
+        );
         if !plan.blocked.is_empty() {
             let mut names: Vec<String> = plan
                 .blocked

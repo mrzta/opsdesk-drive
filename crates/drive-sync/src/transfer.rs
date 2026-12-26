@@ -1,8 +1,9 @@
 use std::{
+    fmt,
     io::Read,
     sync::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
-        Mutex,
+        Condvar, Mutex, PoisonError,
     },
     thread,
     time::Duration,
@@ -16,6 +17,9 @@ use crate::{settings::Settings, throttle::Throttle};
 /// Windows gives up on opening a file that gets no data for 60 seconds, so this stays small enough
 /// for slow connections.
 const WINDOW_CHUNKS: usize = 4;
+/// How many files or transfers to handle at once. Kept small so many small files do not open
+/// hundreds of connections or hold too much memory.
+const PARALLEL_FILES: usize = 4;
 const RETRY_DELAYS: [Duration; 2] =
     [Duration::from_millis(100), Duration::from_millis(200)];
 
@@ -24,12 +28,62 @@ pub fn window() -> usize {
     WINDOW_CHUNKS
 }
 
+/// How many small files to prepare and send in one batch.
+pub fn files_window() -> usize {
+    PARALLEL_FILES
+}
+
+/// Caps work in one direction at a fixed number, even when several callers ask at once.
+pub struct Gate {
+    free: Mutex<usize>,
+    ready: Condvar,
+}
+
+impl fmt::Debug for Gate {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Gate")
+    }
+}
+
+impl Gate {
+    fn new(permits: usize) -> Self {
+        Self {
+            free: Mutex::new(permits),
+            ready: Condvar::new(),
+        }
+    }
+
+    pub fn enter(&self) -> GateGuard<'_> {
+        let mut free = self.free.lock().unwrap_or_else(PoisonError::into_inner);
+        while *free == 0 {
+            free = self.ready.wait(free).unwrap_or_else(PoisonError::into_inner);
+        }
+        *free -= 1;
+        GateGuard { gate: self }
+    }
+}
+
+/// Holds one transfer slot until dropped.
+pub struct GateGuard<'a> {
+    gate: &'a Gate,
+}
+
+impl Drop for GateGuard<'_> {
+    fn drop(&mut self) {
+        let mut free = self.gate.free.lock().unwrap_or_else(PoisonError::into_inner);
+        *free += 1;
+        self.gate.ready.notify_one();
+    }
+}
+
 /// The upload and download speed limits from the settings file. Both workers and on-demand
 /// downloads share these, and zero means unlimited.
 #[derive(Debug)]
 pub struct Limits {
     upload: Throttle,
     download: Throttle,
+    upload_slots: Gate,
+    download_slots: Gate,
 }
 
 impl Limits {
@@ -37,6 +91,8 @@ impl Limits {
         Self {
             upload: Throttle::new(upload_bytes_per_second),
             download: Throttle::new(download_bytes_per_second),
+            upload_slots: Gate::new(PARALLEL_FILES),
+            download_slots: Gate::new(PARALLEL_FILES),
         }
     }
 
@@ -59,6 +115,16 @@ impl Limits {
 
     pub fn download_limited(&self) -> bool {
         self.download.rate() != 0
+    }
+
+    /// Hold one of the fixed upload transfer slots.
+    pub fn upload_slot(&self) -> GateGuard<'_> {
+        self.upload_slots.enter()
+    }
+
+    /// Hold one of the fixed download transfer slots.
+    pub fn download_slot(&self) -> GateGuard<'_> {
+        self.download_slots.enter()
     }
 
     /// Read a response body while releasing its bytes no faster than the download limit.
@@ -88,6 +154,9 @@ where
 {
     if items.is_empty() {
         return Ok(Vec::new());
+    }
+    if items.len() == 1 {
+        return Ok(vec![operation(&items[0])?]);
     }
 
     let next = AtomicUsize::new(0);
@@ -126,6 +195,53 @@ where
         }
     }
     Ok(ordered)
+}
+
+/// Runs independent work in bounded batches and returns every result in input order. Unlike
+/// [`map_parallel`], one failure does not stop the other items.
+pub fn map_parallel_each<T, R>(
+    items: &[T],
+    operation: &(impl Fn(&T) -> Result<R> + Sync),
+) -> Vec<Result<R>>
+where
+    T: Sync,
+    R: Send,
+{
+    if items.is_empty() {
+        return Vec::new();
+    }
+    if items.len() == 1 {
+        return vec![operation(&items[0])];
+    }
+
+    let next = AtomicUsize::new(0);
+    let results: Vec<Mutex<Option<Result<R>>>> = (0..items.len())
+        .map(|_| Mutex::new(None))
+        .collect();
+
+    thread::scope(|scope| {
+        let workers = items.len().min(PARALLEL_FILES);
+        for _ in 0..workers {
+            scope.spawn(|| loop {
+                let index = next.fetch_add(1, Ordering::AcqRel);
+                if index >= items.len() {
+                    break;
+                }
+                let outcome = operation(&items[index]);
+                *results[index].lock().unwrap() = Some(outcome);
+            });
+        }
+    });
+
+    results
+        .into_iter()
+        .map(|result| {
+            result
+                .into_inner()
+                .unwrap()
+                .expect("every parallel worker finished")
+        })
+        .collect()
 }
 
 /// Sends a request, retrying transport failures and 5xx answers a few times.
@@ -172,6 +288,26 @@ mod tests {
         let input: Vec<usize> = (0..20).collect();
         let output = map_parallel(&input, &|value| Ok(*value * 2)).unwrap();
         assert_eq!(output, (0..20).map(|value| value * 2).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn parallel_each_keeps_order_and_isolated_errors() {
+        let input: Vec<usize> = (0..20).collect();
+        let output = map_parallel_each(&input, &|value| {
+            if *value % 3 == 0 {
+                Err(anyhow::anyhow!("bad {value}"))
+            } else {
+                Ok(*value * 2)
+            }
+        });
+        assert_eq!(output.len(), input.len());
+        for (value, result) in input.into_iter().zip(output) {
+            if value % 3 == 0 {
+                assert_eq!(result.unwrap_err().to_string(), format!("bad {value}"));
+            } else {
+                assert_eq!(result.unwrap(), value * 2);
+            }
+        }
     }
 
     #[test]

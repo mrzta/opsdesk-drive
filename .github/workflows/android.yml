@@ -12,7 +12,7 @@ env:
   CARGO_NDK_VERSION: "4.1.2"
   # Must be at least as new as the one Skia's ready-made libraries were built with, or the app
   # closes on start for want of C++ functions.
-  NDK_VERSION: "29.0.14206865"
+  NDK_VERSION: "30.0.16248370"
   BUILD_TOOLS_VERSION: "35.0.0"
   PLATFORM_VERSION: "35"
   MIN_SDK: "26"

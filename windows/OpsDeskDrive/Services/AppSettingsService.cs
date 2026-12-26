@@ -31,6 +31,14 @@ public sealed class AppSettings
     public long MaxDownloadBytesPerSecond { get; set; }
     public bool PauseOnMeteredConnections { get; set; } = true;
     public bool PauseOnBatterySaver { get; set; } = true;
+    /// <summary>File and folder patterns the background folder sync leaves out. Used by drive-sync.</summary>
+    public List<string> IgnorePatterns { get; set; } = new();
+    /// <summary>Turn files that have not been opened for a while back into online-only. Off by default.</summary>
+    public bool FreeUpSpace { get; set; }
+    /// <summary>Days without opening before a file is made online-only: 14, 30 or 60.</summary>
+    public int FreeUpSpaceAfterDays { get; set; } = 30;
+    /// <summary>Always free up space when less than this much disk space is free. Zero turns this off.</summary>
+    public long FreeUpSpaceBelowFreeBytes { get; set; } = 1024L * 1024 * 1024;
     public int? WindowX { get; set; }
     public int? WindowY { get; set; }
     public int? WindowWidth { get; set; }

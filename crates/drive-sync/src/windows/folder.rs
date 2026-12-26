@@ -129,7 +129,7 @@ impl ExplorerFolder {
     }
 
     /// Where `path` is on disk, in a form that reaches it however long or unusual it is.
-    fn full(&self, path: &Path) -> PathBuf {
+    pub(super) fn full(&self, path: &Path) -> PathBuf {
         let full = self.root.join(path);
         let wide: Vec<u16> = full.as_os_str().encode_wide().collect();
         match verbatim(&wide) {

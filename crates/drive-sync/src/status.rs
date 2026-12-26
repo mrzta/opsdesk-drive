@@ -16,7 +16,7 @@ use serde::Serialize;
 
 use crate::{
     engine::{LocalFolder, LocalItem, Stamp, Tag},
-    names::is_ignored,
+    ignore::Rules,
     vault::Node,
 };
 
@@ -111,14 +111,20 @@ fn last_part(path: &str) -> &str {
 /// A folder that counts the files still to be uploaded while the engine works through them.
 pub struct Progress<'a, F, R> {
     folder: &'a F,
+    rules: Rules,
     waiting: RefCell<HashSet<PathBuf>>,
     report: R,
 }
 
 impl<'a, F: LocalFolder, R: Fn(usize)> Progress<'a, F, R> {
     pub fn new(folder: &'a F, report: R) -> Self {
+        Self::with_rules(folder, Rules::default(), report)
+    }
+
+    pub fn with_rules(folder: &'a F, rules: Rules, report: R) -> Self {
         Self {
             folder,
+            rules,
             waiting: RefCell::default(),
             report,
         }
@@ -141,8 +147,9 @@ impl<F: LocalFolder, R: Fn(usize)> LocalFolder for Progress<'_, F, R> {
                 .iter()
                 .filter(|item| !item.is_dir && (item.tag.is_none() || item.edited))
                 .filter(|item| {
-                    let name = item.path.file_name().unwrap_or_default();
-                    !is_ignored(&name.to_string_lossy())
+                    !self
+                        .rules
+                        .should_skip(&item.path, item.is_dir, item.tag.is_some())
                 })
                 .map(|item| item.path.clone())
                 .collect();

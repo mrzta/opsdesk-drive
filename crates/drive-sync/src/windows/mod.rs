@@ -2,6 +2,7 @@
 
 pub mod account;
 pub mod folder;
+pub mod free_space;
 pub mod icon;
 pub mod menu;
 pub mod notify;

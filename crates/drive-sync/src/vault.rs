@@ -32,7 +32,7 @@ use zeroize::Zeroizing;
 
 use crate::{
     settings::Settings,
-    transfer::{Limits, map_parallel, send_with_retry, window},
+    transfer::{Limits, map_parallel, map_parallel_each, send_with_retry, window},
 };
 
 const NODE_REQUEST_TIMEOUT: Duration = Duration::from_secs(30 * 60);
@@ -123,6 +123,34 @@ enum BatchItem {
         sealed: Vec<u8>,
         record: ResumeChunk,
     },
+}
+
+/// One small file for [`Vault::put_files`]. `unchanged` is asked once its data is sent and before
+/// it is committed; if it says no, nothing is saved.
+pub struct BatchUpload<F> {
+    pub id: Uuid,
+    pub parent: Option<Uuid>,
+    pub version: u64,
+    pub name: String,
+    pub contents: Zeroizing<Vec<u8>>,
+    pub unchanged: F,
+}
+
+struct PreparedUpload {
+    id: Uuid,
+    parent: Option<Uuid>,
+    version: u64,
+    name: String,
+    file_key: SecretKey,
+    hash: String,
+    size_bytes: u64,
+    chunks: Vec<ChunkRef>,
+}
+
+struct BlobUpload {
+    file: usize,
+    blob_id: Uuid,
+    sealed: Vec<u8>,
 }
 
 #[derive(Serialize)]
@@ -431,6 +459,7 @@ impl Vault {
             }
 
             let plains = map_parallel(&jobs, &|job| {
+                let _slot = self.limits.download_slot();
                 let (index, start, chunk) = job;
                 let response = send_with_retry(|| {
                     let req =
@@ -653,6 +682,129 @@ impl Vault {
         }
     }
 
+    /// Encrypt and store several small files at once, using a fixed number of workers. Results
+    /// match `jobs` in order, and a failure on one file does not stop the others. Each `unchanged`
+    /// is asked on this thread after its data is sent and before it is committed.
+    pub fn put_files<F>(&self, jobs: Vec<BatchUpload<F>>) -> Vec<Result<Node>>
+    where
+        F: FnOnce() -> bool,
+    {
+        let count = jobs.len();
+        let mut checks: Vec<Option<F>> = Vec::with_capacity(count);
+        let mut prepared: Vec<Option<PreparedUpload>> = (0..count).map(|_| None).collect();
+        let mut outcomes: Vec<Option<Result<Node>>> = (0..count).map(|_| None).collect();
+        let mut blobs = Vec::new();
+
+        for (index, job) in jobs.into_iter().enumerate() {
+            let BatchUpload {
+                id,
+                parent,
+                version,
+                name,
+                contents,
+                unchanged,
+            } = job;
+            checks.push(Some(unchanged));
+            let result = (|| -> Result<PreparedUpload> {
+                ensure!(
+                    contents.len() <= CHUNK_SIZE,
+                    "a batched upload is larger than one chunk"
+                );
+                let plain = contents.as_slice();
+                let file_key = generate_key();
+                let hash = blake3::hash(plain).to_hex().to_string();
+                let size_bytes = plain.len() as u64;
+                let mut chunks = Vec::new();
+                if !plain.is_empty() {
+                    let (sealed, record) =
+                        encrypt_new_chunk(&file_key, id, 0, version, plain, &hash, None)?;
+                    let chunk_ref = record.chunk_ref()?;
+                    blobs.push(BlobUpload {
+                        file: index,
+                        blob_id: record.blob_id,
+                        sealed,
+                    });
+                    chunks.push(chunk_ref);
+                }
+                Ok(PreparedUpload {
+                    id,
+                    parent,
+                    version,
+                    name,
+                    file_key,
+                    hash,
+                    size_bytes,
+                    chunks,
+                })
+            })();
+            match result {
+                Ok(upload) => prepared[index] = Some(upload),
+                Err(err) => outcomes[index] = Some(Err(err)),
+            }
+        }
+
+        if !blobs.is_empty() {
+            let blob_results = map_parallel_each(&blobs, &|job| {
+                self.put_blob(job.blob_id, &job.sealed)
+            });
+            for (job, result) in blobs.iter().zip(blob_results) {
+                if let Err(err) = result
+                    && outcomes[job.file].is_none()
+                {
+                    outcomes[job.file] = Some(Err(err));
+                }
+            }
+        }
+
+        for (index, check) in checks.iter_mut().enumerate() {
+            if outcomes[index].is_some() {
+                continue;
+            }
+            let check = check.take().expect("one unchanged check per file");
+            if !check() {
+                outcomes[index] = Some(Err(ChangedDuringUpload.into()));
+            }
+        }
+
+        let ready: Vec<usize> = (0..count)
+            .filter(|&index| outcomes[index].is_none())
+            .collect();
+        if !ready.is_empty() {
+            let commits = map_parallel_each(&ready, &|index| {
+                let upload = prepared[*index].as_ref().expect("prepared upload");
+                let starred = if upload.version > 1 {
+                    self.node(upload.id)?.starred
+                } else {
+                    false
+                };
+                let file = FileMetadata {
+                    name: upload.name.clone(),
+                    size_bytes: upload.size_bytes,
+                    mime_type: "application/octet-stream".to_string(),
+                    file_key: upload.file_key.clone(),
+                    blake3_hash: upload.hash.clone(),
+                    content_version: None,
+                    starred,
+                };
+                self.commit(
+                    upload.id,
+                    upload.parent,
+                    upload.version,
+                    NodeMetadata::File(file),
+                    upload.chunks.clone(),
+                )
+            });
+            for (index, result) in ready.into_iter().zip(commits) {
+                outcomes[index] = Some(result);
+            }
+        }
+
+        outcomes
+            .into_iter()
+            .map(|outcome| outcome.unwrap_or_else(|| Err(anyhow!("upload was not attempted"))))
+            .collect()
+    }
+
     pub fn put_folder(&self, id: Uuid, parent: Option<Uuid>, name: &str) -> Result<Node> {
         let now = now();
         let meta = DirectoryMetadata {
@@ -702,6 +854,7 @@ impl Vault {
         meta: NodeMetadata,
         chunks: Vec<ChunkRef>,
     ) -> Result<Node> {
+        let _slot = self.limits.upload_slot();
         let kind = meta.kind();
         // Files are sealed as bare `FileMetadata`, which is what the other clients expect.
         let sealed = match (&meta, &self.pq) {
@@ -749,6 +902,7 @@ impl Vault {
     }
 
     fn put_blob(&self, blob_id: Uuid, sealed: &[u8]) -> Result<()> {
+        let _slot = self.limits.upload_slot();
         self.limits.before_upload(sealed.len() as u64);
         let url = self.url(&format!("blobs/{blob_id}"));
         check(send_with_retry(|| {
@@ -771,6 +925,7 @@ impl Vault {
         plain: &[u8],
         hash: &str,
     ) -> Result<bool> {
+        let _slot = self.limits.download_slot();
         let response = send_with_retry(|| {
             Ok(self
                 .request(self.http.get(self.url(&format!("blobs/{}", record.blob_id))))

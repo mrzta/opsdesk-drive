@@ -1607,6 +1607,39 @@ fn random_faults_settle_without_loss_or_endless_copies() {
     harness.assert_lossless(&expected);
 }
 
+#[test]
+fn three_hundred_small_files_sync_in_batches() {
+    let harness = Harness::new();
+    let mut names = Vec::new();
+    let mut expected = Vec::new();
+    for folder in 0..6 {
+        let dir = format!("folder-{folder}");
+        harness.device.mkdir(&dir);
+        for number in 0..50 {
+            let name = format!("{dir}/file-{number:02}.txt");
+            let data = format!("folder {folder} file {number}").into_bytes();
+            harness.device.write(&name, &data);
+            names.push(name);
+            expected.push(data);
+        }
+    }
+
+    let report = done(harness.sync_none());
+    assert!(report.problems.is_empty(), "{:?}", report.problems);
+    assert!(!report.again, "{report:?}");
+    assert_eq!(report.activity.len(), 306);
+
+    let counts = harness.assert_lossless(&expected);
+    assert_eq!(counts, (306, 306));
+
+    let other = Device::new(&harness.vault);
+    other.settle();
+    assert_eq!(other.paths().len(), 306);
+    for (name, data) in names.iter().zip(&expected) {
+        assert_eq!(&other.read(name), data, "{name}");
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Found by the tests above. The ignored one loses nothing: after a crash at one exact moment, the
 // two versions of a file have each other's names on this device.

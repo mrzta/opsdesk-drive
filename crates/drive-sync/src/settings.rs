@@ -21,6 +21,38 @@ pub struct Settings {
     pub pause_on_metered_connections: bool,
     #[serde(rename = "PauseOnBatterySaver")]
     pub pause_on_battery_saver: bool,
+    /// Glob patterns of names or paths that sync leaves out. See [`crate::ignore::Rules`].
+    #[serde(
+        rename = "IgnorePatterns",
+        default,
+        deserialize_with = "ignore_patterns"
+    )]
+    pub ignore_patterns: Vec<String>,
+    /// Off by default. Never frees up space unless the user turns it on.
+    #[serde(rename = "FreeUpSpace")]
+    pub free_up_space: bool,
+    /// Days without opening before a file is made online-only: 14, 30 or 60.
+    #[serde(rename = "FreeUpSpaceAfterDays")]
+    pub free_up_space_after_days: u32,
+    /// Always free up space when less than this much disk space is free. Zero turns this off.
+    #[serde(rename = "FreeUpSpaceBelowFreeBytes")]
+    pub free_up_space_below_free_bytes: u64,
+}
+
+/// Accept a list, a single string, or an unusable value without breaking the other settings.
+fn ignore_patterns<'de, D>(deserializer: D) -> Result<Vec<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(match value {
+        Some(serde_json::Value::String(pattern)) => vec![pattern],
+        Some(serde_json::Value::Array(items)) => items
+            .into_iter()
+            .filter_map(|item| item.as_str().map(str::to_string))
+            .collect(),
+        _ => Vec::new(),
+    })
 }
 
 impl Default for Settings {
@@ -31,6 +63,10 @@ impl Default for Settings {
             max_download_bytes_per_second: 0,
             pause_on_metered_connections: true,
             pause_on_battery_saver: true,
+            ignore_patterns: Vec::new(),
+            free_up_space: false,
+            free_up_space_after_days: 30,
+            free_up_space_below_free_bytes: 1024 * 1024 * 1024,
         }
     }
 }
@@ -80,6 +116,9 @@ mod tests {
         assert_eq!(settings.max_download_bytes_per_second, 0);
         assert!(settings.pause_on_metered_connections);
         assert!(settings.pause_on_battery_saver);
+        assert!(!settings.free_up_space);
+        assert_eq!(settings.free_up_space_after_days, 30);
+        assert_eq!(settings.free_up_space_below_free_bytes, 1024 * 1024 * 1024);
     }
 
     #[test]

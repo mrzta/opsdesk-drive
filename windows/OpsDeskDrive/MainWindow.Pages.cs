@@ -340,4 +340,104 @@ public sealed partial class MainWindow
         }
         SetStatus(InfoBarSeverity.Success, "Settings saved", "The new speed and pause settings are active.");
     }
+
+    private async void OnOpenFreeSpaceSettingsClick(object sender, RoutedEventArgs e)
+    {
+        const double bytesPerGigabyte = 1024.0 * 1024.0 * 1024.0;
+        const double maxGigabytes = 100_000;
+
+        var enableToggle = new ToggleSwitch
+        {
+            Header = "Free up space automatically",
+            OnContent = "On",
+            OffContent = "Off",
+            IsOn = _settings.FreeUpSpace,
+        };
+        AutomationProperties.SetName(enableToggle, "Free up space automatically");
+
+        var ageBox = new ComboBox
+        {
+            Header = "Make files online-only when not opened for",
+            ItemsSource = new[] { "14 days", "30 days", "60 days" },
+            SelectedIndex = _settings.FreeUpSpaceAfterDays switch
+            {
+                14 => 0,
+                60 => 2,
+                _ => 1,
+            },
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+        };
+        AutomationProperties.SetName(ageBox, "Days without opening");
+
+        var lowSpaceBox = new NumberBox
+        {
+            Header = "Always free up space when less than this much disk space is free (GB, 0 turns this off)",
+            Minimum = 0,
+            Maximum = maxGigabytes,
+            Value = _settings.FreeUpSpaceBelowFreeBytes / bytesPerGigabyte,
+            SmallChange = 1,
+        };
+        AutomationProperties.SetName(lowSpaceBox, "Minimum free disk space in GB");
+
+        var note = new TextBlock
+        {
+            Text = "Only files that are fully uploaded and unchanged are made online-only. Files marked \"Always keep on this device\" are never changed. Opening a file downloads it again.",
+            TextWrapping = TextWrapping.Wrap,
+            FontSize = 12,
+        };
+
+        var panel = new StackPanel { Spacing = 12, MinWidth = 420 };
+        panel.Children.Add(enableToggle);
+        panel.Children.Add(ageBox);
+        panel.Children.Add(lowSpaceBox);
+        panel.Children.Add(note);
+
+        var dialog = new ContentDialog
+        {
+            Title = "Free up space",
+            Content = panel,
+            PrimaryButtonText = "Save",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Primary,
+            XamlRoot = Content.XamlRoot,
+        };
+
+        if (await DialogForm.ShowAsync(dialog) != ContentDialogResult.Primary)
+        {
+            return;
+        }
+
+        var gigabytes = lowSpaceBox.Value;
+        if (double.IsNaN(gigabytes) || gigabytes < 0 || gigabytes > maxGigabytes)
+        {
+            SetStatus(
+                InfoBarSeverity.Warning,
+                "Invalid free space amount",
+                "Enter 0 or a number of GB between 0 and 100,000.");
+            return;
+        }
+
+        _settings.FreeUpSpace = enableToggle.IsOn;
+        _settings.FreeUpSpaceAfterDays = ageBox.SelectedIndex switch
+        {
+            0 => 14,
+            2 => 60,
+            _ => 30,
+        };
+        _settings.FreeUpSpaceBelowFreeBytes = checked((long)Math.Round(gigabytes * bytesPerGigabyte));
+        AppSettingsService.Save(_settings);
+
+        if (SyncStatusService.IsRunning())
+        {
+            try
+            {
+                await SyncStatusService.SendAsync("sync-now");
+            }
+            catch
+            {
+                // The background folder picks the new settings up on its next check anyway.
+            }
+        }
+        SetStatus(InfoBarSeverity.Success, "Settings saved", "Files will be made online-only as needed.");
+    }
 }

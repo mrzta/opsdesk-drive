@@ -7,6 +7,9 @@
     Title="OpsDesk Drive">
 
     <Grid x:Name="RootGrid">
+        <Grid.KeyboardAccelerators>
+            <KeyboardAccelerator Key="Z" Modifiers="Control" Invoked="OnUndoAcceleratorInvoked" />
+        </Grid.KeyboardAccelerators>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
@@ -242,11 +245,17 @@
                     <NavigationViewItem x:Name="FilesNavItem" Content="My Drive" Tag="Files">
                         <NavigationViewItem.Icon><FontIcon Glyph="&#xE8B7;" /></NavigationViewItem.Icon>
                     </NavigationViewItem>
+                    <NavigationViewItem Content="Recent" Tag="Recent">
+                        <NavigationViewItem.Icon><FontIcon Glyph="&#xE823;" /></NavigationViewItem.Icon>
+                    </NavigationViewItem>
                     <NavigationViewItem Content="Starred" Tag="Starred">
                         <NavigationViewItem.Icon><FontIcon Glyph="&#xE734;" /></NavigationViewItem.Icon>
                     </NavigationViewItem>
                     <NavigationViewItem Content="Shared links" Tag="SharedLinks">
                         <NavigationViewItem.Icon><FontIcon Glyph="&#xE71B;" /></NavigationViewItem.Icon>
+                    </NavigationViewItem>
+                    <NavigationViewItem Content="File requests" Tag="FileRequests">
+                        <NavigationViewItem.Icon><FontIcon Glyph="&#xE898;" /></NavigationViewItem.Icon>
                     </NavigationViewItem>
                     <NavigationViewItem Content="Activity" Tag="Activity">
                         <NavigationViewItem.Icon><FontIcon Glyph="&#xE81C;" /></NavigationViewItem.Icon>
@@ -277,6 +286,12 @@
                                 Style="{StaticResource FaintTextStyle}" />
                         </StackPanel>
                         <views:StorageUsageView x:Name="StorageUsageFooter" />
+                        <HyperlinkButton
+                            x:Name="CleanUpButton"
+                            Content="Clean up"
+                            AutomationProperties.Name="Clean up storage"
+                            HorizontalAlignment="Left"
+                            Click="OnCleanUpClick" />
                     </StackPanel>
                 </NavigationView.PaneFooter>
 
@@ -406,6 +421,22 @@
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
+                                    <FontIcon Glyph="&#xE74D;" FontSize="20" />
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                                        <TextBlock Text="Free up space" />
+                                        <TextBlock Text="Make files you have not opened for a while online-only to save disk space." Style="{StaticResource FaintTextStyle}" />
+                                    </StackPanel>
+                                    <Button Grid.Column="2" VerticalAlignment="Center" Content="Change" Click="OnOpenFreeSpaceSettingsClick" />
+                                </Grid>
+                            </Border>
+
+                            <Border Style="{StaticResource CardStyle}">
+                                <Grid ColumnSpacing="18">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
                                     <FontIcon Glyph="&#xE8B5;" FontSize="20" />
                                     <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
                                         <TextBlock Text="Import from another drive" />
@@ -493,10 +524,15 @@
                             <RowDefinition Height="48" />
                             <RowDefinition Height="*" />
                         </Grid.RowDefinitions>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
 
                         <Grid ColumnSpacing="12">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="Auto" />
@@ -544,6 +580,9 @@
                             </StackPanel>
                             <Button x:Name="RefreshButton" Grid.Column="3" Style="{StaticResource SubtleButtonStyle}" ToolTipService.ToolTip="Refresh" AutomationProperties.Name="Refresh" Click="OnRefreshClick">
                                 <FontIcon Glyph="&#xE72C;" FontSize="16" />
+                            </Button>
+                            <Button x:Name="DetailsButton" Grid.Column="4" Style="{StaticResource SubtleButtonStyle}" ToolTipService.ToolTip="Details" AutomationProperties.Name="Show details" Click="OnDetailsToggleClick">
+                                <FontIcon Glyph="&#xE946;" FontSize="16" />
                             </Button>
                         </Grid>
 
@@ -640,17 +679,28 @@
                                 </StackPanel>
                             </Grid>
                         </Border>
+
+                        <views:DetailsPane
+                            x:Name="DetailsPaneControl"
+                            Grid.RowSpan="2"
+                            Grid.Column="1"
+                            Width="320"
+                            Margin="16,0,0,0"
+                            Visibility="Collapsed" />
                     </Grid>
 
                     <Grid x:Name="TrashPage" Visibility="Collapsed">
                         <views:TrashView x:Name="TrashPageControl" />
                     </Grid>
+                    <views:RecentPage x:Name="RecentPageControl" Visibility="Collapsed" />
                     <views:StarredPage x:Name="StarredPageControl" Visibility="Collapsed" />
                     <views:SharedLinksPage x:Name="SharedLinksPage" Visibility="Collapsed" />
+                    <views:FileRequestsPage x:Name="FileRequestsPageControl" Visibility="Collapsed" />
                     <views:DevicesPage x:Name="DevicesPageControl" Visibility="Collapsed" />
                     <views:ActivityPage x:Name="ActivityPageControl" Visibility="Collapsed" />
                     <views:ConflictsPage x:Name="ConflictsPageControl" Visibility="Collapsed" />
                     <views:ImportPage x:Name="ImportPageControl" Visibility="Collapsed" />
+                    <views:CleanUpPage x:Name="CleanUpPageControl" Visibility="Collapsed" />
 
                     <InfoBar
                         x:Name="StatusBar"
@@ -663,6 +713,12 @@
                         IsClosable="True" />
                 </Grid>
             </NavigationView>
+            <views:UndoBar x:Name="UndoBarControl" />
+            <views:TransfersPanel
+                x:Name="TransfersPanelControl"
+                HorizontalAlignment="Right"
+                VerticalAlignment="Bottom"
+                Margin="0,0,24,24" />
         </Grid>
     </Grid>
 </Window>

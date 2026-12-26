@@ -15,7 +15,7 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{engine::LocalItem, names::is_ignored, vault::Node};
+use crate::{engine::LocalItem, ignore::Rules, vault::Node};
 
 /// Folder ids hidden on this PC. Missing or empty means every folder is shown.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -87,6 +87,25 @@ pub fn plan(
     folder_ids: &HashMap<PathBuf, Uuid>,
     scanned: &[LocalItem],
 ) -> Plan {
+    plan_with_rules(
+        tree,
+        selected,
+        local,
+        folder_ids,
+        scanned,
+        &Rules::default(),
+    )
+}
+
+/// Like [`plan`], with the ignore rules from the settings file.
+pub fn plan_with_rules(
+    tree: &Tree,
+    selected: &HashSet<Uuid>,
+    local: &HashMap<Uuid, LocalItem>,
+    folder_ids: &HashMap<PathBuf, Uuid>,
+    scanned: &[LocalItem],
+    rules: &Rules,
+) -> Plan {
     let children = children_of(tree);
     let candidates: HashSet<Uuid> = selected
         .iter()
@@ -98,7 +117,7 @@ pub fn plan(
     for id in candidates {
         let roots = HashSet::from([id]);
         let nodes = collect_hidden(&roots, &tree.folders, &children);
-        if has_pending_changes(id, &nodes, local, folder_ids, scanned) {
+        if has_pending_changes(id, &nodes, local, folder_ids, scanned, rules) {
             blocked.push(id);
         } else {
             hidden_roots.insert(id);
@@ -177,15 +196,11 @@ fn has_pending_changes(
     local: &HashMap<Uuid, LocalItem>,
     folder_ids: &HashMap<PathBuf, Uuid>,
     scanned: &[LocalItem],
+    rules: &Rules,
 ) -> bool {
     let root_path = local.get(&root).map(|item| item.path.as_path());
     scanned.iter().any(|item| {
-        let name = item
-            .path
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy();
-        if is_ignored(&name) {
+        if rules.should_skip(&item.path, item.is_dir, item.tag.is_some()) {
             return false;
         }
         let under_path = root_path.is_some_and(|root_path| item.path.starts_with(root_path));

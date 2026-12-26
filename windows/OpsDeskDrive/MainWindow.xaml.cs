@@ -25,6 +25,7 @@ public sealed partial class MainWindow : Window
     public MainWindow(bool forceOnboardingForSmokeTest = false)
     {
         InitializeComponent();
+        InitializeUndo();
         RootGrid.Loaded += (_, _) => AccessibilityService.Configure(RootGrid);
 
         if (MicaController.IsSupported())
@@ -46,14 +47,18 @@ public sealed partial class MainWindow : Window
         AutoUpdateToggle.IsOn = _settings.AutoDownloadUpdates;
         FilesListView.ItemsSource = _shown;
         ShowFolder(null);
+        InitDetailsPane();
         SyncCard.HeadlineChanged += headline => SyncLineText.Text = headline;
         StorageUsageFooter.Vault = _vault;
         AboutSectionControl.SetVersion(AutoUpdateService.GetCurrentVersionString());
         AboutSectionControl.CheckForUpdatesRequested += async (_, _) =>
             await CheckForUpdatesAsync(interactive: true, _lifecycleCts.Token);
         TrashPageControl.Initialize(_vault, OnSessionEnded);
+        TransfersPanelControl.Initialize(_vault, OnSessionEnded, OnTransferFinished);
         SharedLinksPage.Initialize(_vault, OnSessionEnded);
+        FileRequestsPageControl.Initialize(_vault, () => _settings.ServerUrl, OnSessionEnded);
         StarredPageControl.Initialize(_vault);
+        InitializeRecentPage();
         Activated += (_, e) =>
         {
             _windowIsActive = e.WindowActivationState != WindowActivationState.Deactivated;
@@ -66,10 +71,12 @@ public sealed partial class MainWindow : Window
         ActivityPageControl.Initialize(_vault, OnSessionEnded);
         ConflictsPageControl.Initialize(_vault, OnSessionEnded);
         ImportPageControl.Initialize(_vault, AppWindow.Id, OnSessionEnded);
+        CleanUpPageControl.Initialize(_vault, OnSessionEnded);
         Closed += (_, _) =>
         {
             WindowMemoryService.Save(this, _settings);
             ImportPageControl.CancelImport();
+            TransfersPanelControl.StopAll();
             InstallDownloadedUpdateOnClose();
             _lifecycleCts.Cancel();
             _lifecycleCts.Dispose();
@@ -144,11 +151,15 @@ public sealed partial class MainWindow : Window
     {
         ShowView(SignInView);
         ImportPageControl.CancelImport();
+        FileRequestsPageControl.ResetSession();
+        TransfersPanelControl.StopAll();
         AuthPasswordBox.Password = string.Empty;
         AuthConfirmPasswordBox.Password = string.Empty;
         SetStatus(null);
+        ClearUndoState();
         // Nothing of the account may stay readable behind the sign-in page.
         ClearFiles();
+        RecentPageControl.Clear();
         SearchBox.Text = string.Empty;
     }
 
@@ -225,6 +236,7 @@ public sealed partial class MainWindow : Window
                     saved.KekBase64);
                 await LoadNodesInternalAsync();
                 ShowVaultView(saved.Email);
+                ApplyPendingActivation();
                 await StartExplorerFolderAsync(_settings.ServerUrl, saved.SessionToken, saved.KekBase64);
                 return;
             }
@@ -337,12 +349,15 @@ public sealed partial class MainWindow : Window
             MainNavigation.SelectedItem = null;
         }
         FilesPage.Visibility = VisibleIf(page == "Files");
+        RecentPageControl.Visibility = VisibleIf(page == "Recent");
         StarredPageControl.Visibility = VisibleIf(page == "Starred");
         SharedLinksPage.Visibility = VisibleIf(page == "SharedLinks");
+        FileRequestsPageControl.Visibility = VisibleIf(page == "FileRequests");
         DevicesPageControl.Visibility = VisibleIf(page == "Devices");
         ActivityPageControl.Visibility = VisibleIf(page == "Activity");
         ConflictsPageControl.Visibility = VisibleIf(page == "Conflicts");
         ImportPageControl.Visibility = VisibleIf(page == "Import");
+        CleanUpPageControl.Visibility = VisibleIf(page == "CleanUp");
         TrashPage.Visibility = VisibleIf(page == "Trash");
         SettingsPage.Visibility = VisibleIf(page == "Settings");
         AppTitleBar.IsBackButtonVisible = page == "Files" && _folder is not null;
@@ -357,11 +372,17 @@ public sealed partial class MainWindow : Window
             case "Files":
                 _ = ReloadQuietlyAsync();
                 break;
+            case "Recent":
+                _ = RecentPageControl.LoadAsync();
+                break;
             case "Starred":
                 _ = StarredPageControl.LoadAsync();
                 break;
             case "SharedLinks":
                 _ = SharedLinksPage.LoadAsync();
+                break;
+            case "FileRequests":
+                _ = FileRequestsPageControl.LoadAsync();
                 break;
             case "Devices":
                 _ = DevicesPageControl.LoadAsync();
@@ -622,6 +643,7 @@ public sealed partial class MainWindow : Window
         AuthPasswordBox.Password = string.Empty;
         AuthConfirmPasswordBox.Password = string.Empty;
         ShowVaultView(signedIn.Email);
+        ApplyPendingActivation();
         if (keepSignedIn)
         {
             await StartExplorerFolderAsync(serverUrl, signedIn.SessionToken, signedIn.KekBase64);
@@ -686,6 +708,7 @@ public sealed partial class MainWindow : Window
                 SetStatus(InfoBarSeverity.Error, "Could not sign out", ErrorText.FormatError(ex));
                 return;
             }
+            await TransfersPanelControl.StopAllAsync();
             await _vault.SignOutAsync();
             AppSettingsService.SetSavedSession(_settings, null);
             AppSettingsService.Save(_settings);

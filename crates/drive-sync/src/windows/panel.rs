@@ -76,7 +76,11 @@ use super::{
     runner::{Event, Shared, State, Status},
     wide,
 };
-use crate::{names::is_ignored, status as sync_status};
+use crate::{
+    ignore::Rules,
+    settings::Settings,
+    status as sync_status,
+};
 
 const CLASS: PCWSTR = w!("OpsDeskDrivePanel");
 const ID_OPEN_FOLDER: usize = 1;
@@ -1264,6 +1268,7 @@ fn place(icon: &RECT, work: &RECT, width: i32, height: i32, dpi: u32) -> (i32, i
 }
 
 fn scan_recent_files(root: &Path) -> Vec<Recent> {
+    let rules = Rules::from_settings(&Settings::load());
     let mut pending = vec![(root.to_path_buf(), 0usize)];
     let mut found: Vec<(SystemTime, PathBuf)> = Vec::new();
     let mut seen = 0usize;
@@ -1296,8 +1301,8 @@ fn scan_recent_files(root: &Path) -> Vec<Recent> {
             if !file_type.is_file() {
                 continue;
             }
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if is_ignored(&name) {
+            let relative = path.strip_prefix(root).unwrap_or(&path);
+            if rules.ignores(relative, false) {
                 continue;
             }
             let Ok(metadata) = entry.metadata() else {

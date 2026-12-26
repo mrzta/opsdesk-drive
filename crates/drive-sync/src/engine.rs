@@ -17,14 +17,19 @@ use std::{
 };
 
 use anyhow::Result;
+use drive_core::CHUNK_SIZE;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
+use zeroize::Zeroizing;
 
 use crate::{
     delete_guard::{self, DeleteGuard, Held},
+    ignore::Rules,
     names::{conflict_name, fold, free_name, is_ignored, renamed_to, safe_name},
     selective,
-    vault::{ChangedDuringUpload, Conflict, Existence, FileStamp, Node, Vault},
+    settings::Settings,
+    transfer::files_window,
+    vault::{BatchUpload, ChangedDuringUpload, Conflict, Existence, FileStamp, Node, Vault},
 };
 
 /// Which stored item a local item is, and its state when last synced.
@@ -106,6 +111,18 @@ pub struct Engine<'a, F> {
     pub folder: &'a F,
 }
 
+struct PendingUpload {
+    item: LocalItem,
+    id: Uuid,
+    parent: Option<Uuid>,
+    version: u64,
+    stored_name: String,
+    stamp: Stamp,
+    contents: Zeroizing<Vec<u8>>,
+    quiet_conflict: bool,
+    activity: String,
+}
+
 struct Run<'a, F> {
     vault: &'a Vault,
     folder: &'a F,
@@ -116,6 +133,9 @@ struct Run<'a, F> {
     local: HashMap<Uuid, LocalItem>,
     /// Remote items in folders hidden on this PC.
     hidden_nodes: HashSet<Uuid>,
+    /// Built-in and user patterns for files that are not uploaded.
+    rules: &'a Rules,
+    uploads: Vec<PendingUpload>,
     report: Report,
 }
 
@@ -125,7 +145,8 @@ impl<F: LocalFolder> Engine<'_, F> {
     ///
     /// Fails only if either side could not be read. Trouble with single items is in the report.
     pub fn sync(&self, deleted: &mut HashSet<Uuid>) -> Result<Report> {
-        self.sync_with(deleted, &DeleteGuard::memory(), &HashSet::new())
+        let rules = Rules::from_settings(&Settings::load());
+        self.sync_with_rules(deleted, &DeleteGuard::memory(), &HashSet::new(), &rules)
     }
 
     /// Like [`Self::sync`], letting deletions the user approved through `guard`, and with folder
@@ -136,6 +157,18 @@ impl<F: LocalFolder> Engine<'_, F> {
         guard: &DeleteGuard,
         hidden: &HashSet<Uuid>,
     ) -> Result<Report> {
+        let rules = Rules::from_settings(&Settings::load());
+        self.sync_with_rules(deleted, guard, hidden, &rules)
+    }
+
+    /// Like [`Self::sync_with`], with ignore rules already loaded from the settings file.
+    pub fn sync_with_rules(
+        &self,
+        deleted: &mut HashSet<Uuid>,
+        guard: &DeleteGuard,
+        hidden: &HashSet<Uuid>,
+        rules: &Rules,
+    ) -> Result<Report> {
         let (remote, skipped) = self.vault.list()?;
         let items = self.folder.scan()?;
         let mut run = Run {
@@ -145,6 +178,8 @@ impl<F: LocalFolder> Engine<'_, F> {
             folder_ids: HashMap::new(),
             local: HashMap::new(),
             hidden_nodes: HashSet::new(),
+            rules,
+            uploads: Vec::new(),
             report: Report::default(),
         };
         if skipped > 0 {
@@ -175,7 +210,14 @@ impl<F: LocalFolder> Engine<'_, F> {
         let tree = selective::Tree::from_remote(&run.remote);
         let mut scanned: Vec<LocalItem> = run.local.values().cloned().collect();
         scanned.extend(untagged.iter().cloned());
-        let choice = selective::plan(&tree, hidden, &run.local, &run.folder_ids, &scanned);
+        let choice = selective::plan_with_rules(
+            &tree,
+            hidden,
+            &run.local,
+            &run.folder_ids,
+            &scanned,
+            run.rules,
+        );
         for id in &choice.blocked {
             let path = run
                 .local
@@ -220,7 +262,9 @@ impl<F: LocalFolder> Engine<'_, F> {
                 None => gone.push((item, tag)),
             }
         }
+        run.flush_uploads();
         // A folder deleted elsewhere is needed again if it holds something not stored yet.
+        // That includes files the user's patterns leave out: they exist nowhere else.
         let unsaved: Vec<PathBuf> = untagged
             .iter()
             .filter(|item| !is_ignored(&file_name(&item.path)))
@@ -238,6 +282,7 @@ impl<F: LocalFolder> Engine<'_, F> {
         for item in untagged {
             run.add_to_vault(&item);
         }
+        run.flush_uploads();
         // Deepest first, so that folders are empty by the time they are removed.
         gone.sort_by_key(|(item, _)| std::cmp::Reverse(item.path.components().count()));
         for (item, tag) in gone {
@@ -416,8 +461,21 @@ impl<F: LocalFolder> Run<'_, F> {
         version: u64,
         stored_name: &str,
     ) -> Result<Node> {
+        let stamp = self.folder.stamp(&item.path)?;
+        self.upload_stamped(item, id, parent, version, stored_name, stamp)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn upload_stamped(
+        &mut self,
+        item: &LocalItem,
+        id: Uuid,
+        parent: Option<Uuid>,
+        version: u64,
+        stored_name: &str,
+        stamp: Stamp,
+    ) -> Result<Node> {
         let path = &item.path;
-        let stamp = self.folder.stamp(path)?;
         let contents = self.folder.open(path)?;
         let unchanged = || self.folder.stamp(path).is_ok_and(|now| now == stamp);
         let source = path.to_string_lossy().into_owned();
@@ -444,6 +502,134 @@ impl<F: LocalFolder> Run<'_, F> {
         Ok(node)
     }
 
+    /// Send a small local file through the batch. Large files keep the single-file path, which
+    /// already transfers chunks in parallel and can resume.
+    #[allow(clippy::too_many_arguments)]
+    fn queue_upload(
+        &mut self,
+        item: &LocalItem,
+        id: Uuid,
+        parent: Option<Uuid>,
+        version: u64,
+        stored_name: &str,
+        quiet_conflict: bool,
+        activity: String,
+    ) {
+        let path = &item.path;
+        let stamp = match self.folder.stamp(path) {
+            Ok(stamp) => stamp,
+            Err(err) => {
+                self.note_upload(item, quiet_conflict, activity, Err(err));
+                return;
+            }
+        };
+        if stamp.size > CHUNK_SIZE as u64 {
+            let result = self
+                .upload_stamped(item, id, parent, version, stored_name, stamp)
+                .map(drop);
+            self.note_upload(item, quiet_conflict, activity, result);
+            return;
+        }
+        let read = (|| -> Result<Zeroizing<Vec<u8>>> {
+            let mut reader = self.folder.open(path)?;
+            let mut contents = Zeroizing::new(Vec::with_capacity(stamp.size as usize));
+            reader
+                .by_ref()
+                .take(CHUNK_SIZE as u64 + 1)
+                .read_to_end(&mut contents)?;
+            Ok(contents)
+        })();
+        let contents = match read {
+            Ok(contents) if contents.len() <= CHUNK_SIZE => contents,
+            Ok(_) => {
+                let result = self.upload(item, id, parent, version, stored_name).map(drop);
+                self.note_upload(item, quiet_conflict, activity, result);
+                return;
+            }
+            Err(err) => {
+                self.note_upload(item, quiet_conflict, activity, Err(err));
+                return;
+            }
+        };
+        self.uploads.push(PendingUpload {
+            item: item.clone(),
+            id,
+            parent,
+            version,
+            stored_name: stored_name.to_string(),
+            stamp,
+            contents,
+            quiet_conflict,
+            activity,
+        });
+        if self.uploads.len() >= files_window() {
+            self.flush_uploads();
+        }
+    }
+
+    fn flush_uploads(&mut self) {
+        if self.uploads.is_empty() {
+            return;
+        }
+        let pending = std::mem::take(&mut self.uploads);
+        let folder = self.folder;
+        let mut details = Vec::with_capacity(pending.len());
+        let jobs: Vec<BatchUpload<_>> = pending
+            .into_iter()
+            .map(|upload| {
+                let PendingUpload {
+                    item,
+                    id,
+                    parent,
+                    version,
+                    stored_name,
+                    stamp,
+                    contents,
+                    quiet_conflict,
+                    activity,
+                } = upload;
+                let path = item.path.clone();
+                let unchanged = move || folder.stamp(&path).is_ok_and(|now| now == stamp);
+                details.push((item, stamp, quiet_conflict, activity));
+                BatchUpload {
+                    id,
+                    parent,
+                    version,
+                    name: stored_name,
+                    contents,
+                    unchanged,
+                }
+            })
+            .collect();
+        let results = self.vault.put_files(jobs);
+        for ((item, stamp, quiet_conflict, activity), result) in details.into_iter().zip(results) {
+            let result = result.and_then(|node| {
+                let tag = Tag::new(&node, &file_name(&item.path));
+                self.folder.mark_synced(&item.path, &tag, Some(stamp))?;
+                self.remote.insert(node.id, node);
+                self.remember(&item, tag);
+                Ok(())
+            });
+            self.note_upload(&item, quiet_conflict, activity, result);
+        }
+    }
+
+    fn note_upload(
+        &mut self,
+        item: &LocalItem,
+        quiet_conflict: bool,
+        activity: String,
+        result: Result<()>,
+    ) {
+        if quiet_conflict && result.as_ref().is_err_and(|err| err.is::<Conflict>()) {
+            self.report.again = true;
+            return;
+        }
+        if self.attempt("upload", &item.path, result).is_some() {
+            self.report.activity.push(activity);
+        }
+    }
+
     fn remember(&mut self, item: &LocalItem, tag: Tag) {
         if item.is_dir {
             self.folder_ids.insert(item.path.clone(), tag.id);
@@ -464,6 +650,7 @@ impl<F: LocalFolder> Run<'_, F> {
             return;
         };
         if node.version != tag.version {
+            self.flush_uploads();
             // Changed in the vault too. `pull_changes` applies that, unless it would discard edits.
             if item.edited && node.content_version() != tag.content_version {
                 // Also the case if an upload finished but recording it here did not.
@@ -488,21 +675,27 @@ impl<F: LocalFolder> Run<'_, F> {
             return;
         }
         let moved = name != tag.name || parent != tag.parent;
+        // Only the built-in names: the user's patterns must not hold up something already stored.
         if moved && is_ignored(&name) {
             // Programs briefly rename the original while saving a new version.
+            self.flush_uploads();
             self.report.again = true;
             return;
         }
         // Keep the stored name if only its Windows form, or that form's case, is what we see.
         let stored_name = &renamed_to(&node.name, &tag.name, &name);
         if item.edited {
-            let result = self.upload(item, node.id, parent, node.version + 1, stored_name);
-            if result.as_ref().is_err_and(|err| err.is::<Conflict>()) {
-                self.report.again = true;
-            } else if self.attempt("upload", &item.path, result).is_some() {
-                self.report.activity.push(format!("Updated {name}"));
-            }
+            self.queue_upload(
+                item,
+                node.id,
+                parent,
+                node.version + 1,
+                stored_name,
+                true,
+                format!("Updated {name}"),
+            );
         } else if moved {
+            self.flush_uploads();
             let result = self.vault.relocate(node, parent, stored_name).and_then(|node| {
                 let tag = Tag::new(&node, &name);
                 self.folder.mark_synced(&item.path, &tag, None)?;
@@ -549,7 +742,7 @@ impl<F: LocalFolder> Run<'_, F> {
     /// The deleted file whose place a new one took.
     fn replaced_by(&self, item: &LocalItem, deleted: &HashSet<Uuid>) -> Option<Uuid> {
         let name = file_name(&item.path);
-        if item.is_dir || is_ignored(&name) {
+        if item.is_dir || self.rules.ignores(&item.path, false) {
             return None;
         }
         let parent = self.parent_of(&item.path)?;
@@ -574,7 +767,10 @@ impl<F: LocalFolder> Run<'_, F> {
 
     fn add_to_vault(&mut self, item: &LocalItem) {
         let name = file_name(&item.path);
-        if is_ignored(&name) {
+        if self
+            .rules
+            .should_skip(&item.path, item.is_dir, item.tag.is_some())
+        {
             return;
         }
         let Some(parent) = self.parent_of(&item.path) else {
@@ -591,17 +787,26 @@ impl<F: LocalFolder> Run<'_, F> {
             return;
         }
         let id = Uuid::new_v4();
-        let result = if item.is_dir {
-            self.vault.put_folder(id, parent, &name).and_then(|node| {
-                let tag = Tag::new(&node, &name);
-                self.folder.mark_synced(&item.path, &tag, None)?;
-                self.remote.insert(id, node);
-                self.remember(item, tag);
-                Ok(())
-            })
-        } else {
-            self.upload(item, id, parent, 1, &name).map(drop)
-        };
+        if !item.is_dir {
+            self.queue_upload(
+                item,
+                id,
+                parent,
+                1,
+                &name,
+                false,
+                format!("Added {name}"),
+            );
+            return;
+        }
+        self.flush_uploads();
+        let result = self.vault.put_folder(id, parent, &name).and_then(|node| {
+            let tag = Tag::new(&node, &name);
+            self.folder.mark_synced(&item.path, &tag, None)?;
+            self.remote.insert(id, node);
+            self.remember(item, tag);
+            Ok(())
+        });
         if self.attempt("upload", &item.path, result).is_some() {
             self.report.activity.push(format!("Added {name}"));
         }

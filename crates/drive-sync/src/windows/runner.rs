@@ -2,7 +2,7 @@
 
 use std::{
     collections::{HashSet, VecDeque},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, AtomicI64, Ordering},
         mpsc::{Receiver, RecvTimeoutError, Sender},
@@ -25,7 +25,9 @@ use super::{
 use crate::{
     delete_guard::DeleteGuard,
     engine::{Engine, Report},
+    free_space::Policy,
     freshness::{self, Freshness},
+    ignore::Rules,
     selective::Selection,
     settings::Settings,
     status::{self, Progress, StatusFile},
@@ -43,6 +45,8 @@ const MAX_WAIT: Duration = Duration::from_secs(20);
 const MAX_RETRY: Duration = Duration::from_secs(60);
 /// Pause between waits on the server, so that many changes in a row are taken together.
 const BETWEEN_WAITS: Duration = Duration::from_secs(1);
+/// How often to look for downloaded files that can safely go back to online-only.
+const FREE_SPACE_EVERY: Duration = Duration::from_secs(10 * 60);
 /// The server is not being waited on, so it has to be polled.
 const NOT_LIVE: i64 = -1;
 
@@ -318,17 +322,19 @@ fn session(
     let remote = watch_server(vault.clone(), sender.clone());
     shared.update(|status| status.folder = Some(root.clone()));
     log(&format!("connected {}", root.display()));
-    // Syncing matters more than the menu entry.
+    // Syncing matters more than the menu entries.
     if let Err(err) = menu::register(&root) {
-        log(&format!("could not add \"Copy share link\": {err:#}"));
+        log(&format!("could not add the File Explorer menu entries: {err:#}"));
     }
 
     let pinning = Arc::new(AtomicBool::new(false));
+    let freeing = Arc::new(AtomicBool::new(false));
     if *paused {
         shared.set(State::Paused, "Paused");
     }
     let mut last_change = None;
     let mut last_sync: Option<Instant> = None;
+    let mut last_free_space: Option<Instant> = None;
     let mut last_held = None;
     let mut retry = Duration::ZERO;
     let mut due = true;
@@ -336,6 +342,7 @@ fn session(
     loop {
         shared.publish();
         let settings = Settings::load();
+        let rules = Rules::from_settings(&settings);
         vault.set_speed_limits(
             settings.max_upload_bytes_per_second,
             settings.max_download_bytes_per_second,
@@ -389,13 +396,16 @@ fn session(
                     folder.restore_deleted(taken);
                     return Err(err).context("could not save pending deletions");
                 }
-                let counted = Progress::new(&*folder, |left| shared.set_files_left(left));
+                let counted = Progress::with_rules(&*folder, rules.clone(), |left| {
+                    shared.set_files_left(left);
+                });
                 let engine = Engine {
                     vault: &vault,
                     folder: &counted,
                 };
                 let choice = Selection::load(&choice_path);
-                let report = engine.sync_with(&mut deleted, &guard, choice.hidden());
+                let report =
+                    engine.sync_with_rules(&mut deleted, &guard, choice.hidden(), &rules);
                 pending.save(&deleted)?;
                 Ok((change, report?))
             });
@@ -459,6 +469,14 @@ fn session(
             } else {
                 Duration::ZERO
             };
+        }
+
+        let space_policy = Policy::from_settings(&settings);
+        if space_policy.enabled
+            && last_free_space.is_none_or(|at| at.elapsed() >= FREE_SPACE_EVERY)
+        {
+            last_free_space = Some(Instant::now());
+            free_up_space(&folder, &root, &space_policy, &freeing);
         }
 
         let pause = if due && !stopped { retry } else { POLL };
@@ -621,6 +639,30 @@ fn keep_pins(folder: &Arc<ExplorerFolder>, busy: &Arc<AtomicBool>) {
     thread::spawn(move || {
         if let Err(err) = folder.apply_pins() {
             log(&format!("could not keep files on this device: {err:#}"));
+        }
+        busy.store(false, Ordering::Release);
+    });
+}
+
+/// Make old or low-disk files online-only again, without holding up syncing.
+fn free_up_space(
+    folder: &Arc<ExplorerFolder>,
+    root: &Path,
+    policy: &Policy,
+    busy: &Arc<AtomicBool>,
+) {
+    if busy.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let (folder, root, policy, busy) = (
+        folder.clone(),
+        root.to_path_buf(),
+        *policy,
+        busy.clone(),
+    );
+    thread::spawn(move || {
+        if let Err(err) = super::free_space::run(&folder, &root, &policy) {
+            log(&format!("could not free up space: {err:#}"));
         }
         busy.store(false, Ordering::Release);
     });

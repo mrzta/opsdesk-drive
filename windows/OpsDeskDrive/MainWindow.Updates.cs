@@ -99,6 +99,7 @@ public sealed partial class MainWindow
     private bool WindowIsIdle() =>
         !_windowIsActive &&
         !_isBusy &&
+        !TransfersPanelControl.IsBusy &&
         !AuthBusyRing.IsActive &&
         AuthPasswordBox.Password.Length == 0 &&
         VisualTreeHelper.GetOpenPopupsForXamlRoot(Content.XamlRoot).Count == 0;

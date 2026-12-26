@@ -31,6 +31,8 @@ public sealed partial class MainWindow
     private bool _descending;
     private DateTimeOffset _lastLoad;
     private DispatcherTimer? _hideStatus;
+    private bool _hasLoadedNodes;
+    private ActivationRequest? _pendingActivation;
 
     private List<DriveItemViewModel> Selected => FilesListView.SelectedItems.OfType<DriveItemViewModel>().ToList();
 
@@ -41,6 +43,7 @@ public sealed partial class MainWindow
     private async Task LoadNodesInternalAsync()
     {
         _all = await _vault.ListNodesAsync();
+        _hasLoadedNodes = true;
         _lastLoad = DateTimeOffset.UtcNow;
         ShowFolder(_folder);
     }
@@ -71,6 +74,7 @@ public sealed partial class MainWindow
     private void ClearFiles()
     {
         _all = [];
+        _hasLoadedNodes = false;
         ShowFolder(null);
     }
 
@@ -183,6 +187,79 @@ public sealed partial class MainWindow
     }
 
     // -------------------------------------------------------------------------
+    // Opening at an item from File Explorer
+    // -------------------------------------------------------------------------
+
+    /// <summary>Show the item that File Explorer's right-click menu asked for.</summary>
+    public void HandleActivation(ActivationRequest request)
+    {
+        if (request.Action == ActivationAction.None || request.NodeId is null)
+        {
+            return;
+        }
+        _pendingActivation = request;
+        ApplyPendingActivation();
+    }
+
+    private void ApplyPendingActivation()
+    {
+        var request = _pendingActivation;
+        if (request is null || request.NodeId is null || !_vault.IsConnected || !_hasLoadedNodes)
+        {
+            return;
+        }
+        _pendingActivation = null;
+        _ = ShowActivatedItemAsync(request.NodeId, request.Action == ActivationAction.VersionHistory);
+    }
+
+    private async Task ShowActivatedItemAsync(string nodeId, bool versionHistory)
+    {
+        var item = _all.FirstOrDefault(i => string.Equals(i.NodeId, nodeId, StringComparison.OrdinalIgnoreCase));
+        if (item is null)
+        {
+            SetStatus(InfoBarSeverity.Warning, "Item not found", "It may have been moved or deleted.");
+            return;
+        }
+        if (versionHistory && item.IsDir)
+        {
+            SetStatus(InfoBarSeverity.Warning, "Version history", "Folders do not have version history.");
+            return;
+        }
+
+        MainNavigation.SelectedItem = FilesNavItem;
+        ShowPage("Files");
+        if (!versionHistory && item.IsDir)
+        {
+            GoTo(item.NodeId);
+            return;
+        }
+
+        GoTo(item.ParentId);
+        var shown = _shown.FirstOrDefault(i => string.Equals(i.NodeId, nodeId, StringComparison.OrdinalIgnoreCase));
+        if (shown is not null)
+        {
+            FilesListView.SelectedItems.Clear();
+            FilesListView.SelectedItems.Add(shown);
+            FilesListView.ScrollIntoView(shown);
+        }
+        if (!versionHistory)
+        {
+            return;
+        }
+        if (shown is null)
+        {
+            SetStatus(InfoBarSeverity.Warning, "Item not found", "It may have been moved or deleted.");
+            return;
+        }
+
+        var dialog = new VersionsDialog(_vault, shown.NodeId, shown.Name) { XamlRoot = Content.XamlRoot };
+        if (await DialogForm.ShowAsync(dialog) == ContentDialogResult.Primary)
+        {
+            await RunBusyAsync("Refreshing", LoadNodesInternalAsync);
+        }
+    }
+
+    // -------------------------------------------------------------------------
     // Choosing and opening
     // -------------------------------------------------------------------------
 
@@ -255,7 +332,7 @@ public sealed partial class MainWindow
             if (one) Add("Open", "\uE8E5", (_, _) => Open(item));
             if (one && files) Add("Preview", "\uE890", (_, _) => _ = PreviewDialog.OpenAsync(_vault, _shown, item.NodeId, Content.XamlRoot));
             if (one) Add("Share link", "\uE71B", OnShareLinkClick);
-            if (files) Add("Download", "\uE896", OnDownloadClick);
+            if (Selected.Count > 0) Add("Download", "\uE896", OnDownloadClick);
             if (one) Add("Rename", "\uE8AC", OnRenameClick);
             Add("Move to", "\uE8DE", OnMoveClick);
             if (one && files) Add("Version history", "\uE81C", OnVersionHistoryClick);
@@ -399,67 +476,41 @@ public sealed partial class MainWindow
     }
 
     /// <summary>Upload files, and folders with everything in them, to the open folder.</summary>
-    private async Task UploadAsync(IReadOnlyList<string> paths)
+    private Task UploadAsync(IReadOnlyList<string> paths)
     {
-        if (paths.Count == 0 || !_vault.IsConnected)
+        if (paths.Count > 0 && _vault.IsConnected)
+        {
+            TransfersPanelControl.EnqueueUploadPaths(paths, _folder);
+        }
+        return Task.CompletedTask;
+    }
+
+    private async void OnTransferFinished(TransferItem item)
+    {
+        if (item.Direction != TransferDirection.Upload ||
+            item.State != TransferState.Completed ||
+            !_vault.IsConnected)
         {
             return;
         }
-
-        var folder = _folder;
-        await RunBusyAsync("Uploading", async () =>
+        // With thousands of files, loading the list after each one would take longer than sending them.
+        if (TransfersPanelControl.IsBusy && DateTimeOffset.UtcNow - _lastLoad < TimeSpan.FromSeconds(5))
         {
-            var uploaded = 0;
-            var problems = new List<string>();
-
-            async Task UploadOneAsync(string path, string? parent)
-            {
-                var name = Path.GetFileName(path.TrimEnd('\\'));
-                try
-                {
-                    if (!Directory.Exists(path))
-                    {
-                        SetStatus(InfoBarSeverity.Informational, "Uploading", name);
-                        await _vault.UploadFileAsync(path, name, mimeType: string.Empty, parent, resume: true);
-                        uploaded++;
-                        return;
-                    }
-                    // A link to a folder could lead round in circles.
-                    if (File.GetAttributes(path).HasFlag(System.IO.FileAttributes.ReparsePoint))
-                    {
-                        problems.Add($"{name} is a link to another folder");
-                        return;
-                    }
-                    var id = await _vault.CreateFolderAsync(name, parent);
-                    foreach (var entry in await Task.Run(() => Directory.GetFileSystemEntries(path)))
-                    {
-                        await UploadOneAsync(entry, id);
-                    }
-                }
-                catch (Exception ex) when (!DriveVaultService.IsUnauthorized(ex))
-                {
-                    problems.Add($"{name}: {ErrorText.FormatError(ex)}");
-                }
-            }
-
-            foreach (var path in paths)
-            {
-                await UploadOneAsync(path, folder);
-            }
+            return;
+        }
+        try
+        {
             await LoadNodesInternalAsync();
-
-            if (problems.Count > 0)
-            {
-                SetStatus(
-                    InfoBarSeverity.Error,
-                    $"{Count(problems.Count, "item")} could not be uploaded",
-                    string.Join(Environment.NewLine, problems.Take(3)));
-            }
-            else
-            {
-                SetStatus(InfoBarSeverity.Success, $"{Count(uploaded, "file")} uploaded", string.Empty);
-            }
-        });
+            _ = StorageUsageFooter.LoadAsync();
+        }
+        catch (Exception ex) when (DriveVaultService.IsUnauthorized(ex))
+        {
+            OnSessionEnded();
+        }
+        catch
+        {
+            // The next refresh will show the uploaded file.
+        }
     }
 
     private async void OnNewFolderClick(object sender, RoutedEventArgs e)
@@ -489,6 +540,7 @@ public sealed partial class MainWindow
             {
                 await _vault.RenameAsync(item, name);
                 await LoadNodesInternalAsync();
+                RecordRename(item, name);
             });
         }
     }
@@ -517,6 +569,7 @@ public sealed partial class MainWindow
                         await _vault.MoveAsync(item, dialog.SelectedFolderId);
                     }
                     await LoadNodesInternalAsync();
+                    RecordMove(items, dialog.SelectedFolderId);
                 });
             }))
         {
@@ -554,9 +607,15 @@ public sealed partial class MainWindow
 
     private async void OnDownloadClick(object sender, RoutedEventArgs e)
     {
-        var files = Selected.Where(i => !i.IsDir).ToList();
+        var files = Selected;
         if (files.Count == 0)
         {
+            return;
+        }
+        if (files.Any(i => i.IsDir))
+        {
+            await DownloadDialog.StartAsync(
+                AppWindow.Id, Content.XamlRoot, _vault, _all, files, OnSessionEnded);
             return;
         }
 
@@ -568,24 +627,22 @@ public sealed partial class MainWindow
             return;
         }
 
-        await RunBusyAsync("Downloading", async () =>
+        var reserved = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var file in files)
         {
-            foreach (var file in files)
-            {
-                SetStatus(InfoBarSeverity.Informational, "Downloading", file.Name);
-                await _vault.DownloadFileAsync(file.NodeId, files.Count == 1 ? target : FreePath(target, file.Name));
-            }
-            SetStatus(InfoBarSeverity.Success, $"{Count(files.Count, "file")} downloaded", target);
-        });
+            var destination = files.Count == 1 ? target : FreePath(target, file.Name, reserved);
+            reserved.Add(destination);
+            TransfersPanelControl.EnqueueDownload(file.NodeId, file.Name, destination);
+        }
     }
 
     /// <summary>A path in the folder that is not taken, for a name that Windows may not allow.</summary>
-    private static string FreePath(string folder, string name)
+    private static string FreePath(string folder, string name, ISet<string>? reserved = null)
     {
         name = string.Join("_", name.Split(Path.GetInvalidFileNameChars())).TrimEnd('.', ' ');
         name = name.Length == 0 ? "file" : name;
         var path = Path.Combine(folder, name);
-        for (var n = 2; Path.Exists(path); n++)
+        for (var n = 2; Path.Exists(path) || reserved?.Contains(path) == true; n++)
         {
             path = Path.Combine(folder, $"{Path.GetFileNameWithoutExtension(name)} ({n}){Path.GetExtension(name)}");
         }
@@ -614,10 +671,7 @@ public sealed partial class MainWindow
             {
                 await LoadNodesInternalAsync();
             }
-            SetStatus(
-                InfoBarSeverity.Success,
-                $"{(items.Count == 1 ? items[0].Name : Count(items.Count, "item"))} moved to trash",
-                string.Empty);
+            RecordTrash(items);
         });
     }
 
@@ -640,6 +694,7 @@ public sealed partial class MainWindow
         if (Selected is [var item])
         {
             await DialogForm.ShowAsync(new ShareLinkDialog(item.Name, item.NodeId, item.IsDir, _vault) { XamlRoot = Content.XamlRoot });
+            RefreshDetailsNow();
         }
     }
 
@@ -661,7 +716,7 @@ public sealed partial class MainWindow
         SelectionBar.Visibility = VisibleIf(selected.Count > 0);
         ShareButton.IsEnabled = ready && selected.Count == 1;
         StarButton.IsEnabled = ready && selected.Count > 0;
-        DownloadButton.IsEnabled = ready && selected.Any(i => !i.IsDir);
+        DownloadButton.IsEnabled = ready && selected.Count > 0;
         RenameButton.IsEnabled = ready && selected.Count == 1;
         MoveButton.IsEnabled = ready;
         VersionsButton.IsEnabled = ready && oneFile;
@@ -717,6 +772,10 @@ public sealed partial class MainWindow
             SetStatus(null);
         }
         UpdateActionButtons();
+        if (!busy)
+        {
+            ApplyPendingActivation();
+        }
     }
 
     private void SetStatus(InfoBarSeverity? severity, string title = "", string message = "")

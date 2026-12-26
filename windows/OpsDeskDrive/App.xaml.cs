@@ -11,10 +11,12 @@ public partial class App : Application
     private readonly bool _backgroundUpdate;
     private readonly string? _smokeTestOut;
     private readonly string? _sample;
+    private readonly ActivationRequest _activation;
 
     public App()
     {
         var args = Environment.GetCommandLineArgs();
+        _activation = ActivationRequest.Parse(args.Skip(1));
         _smokeTest = args.Any(a => string.Equals(a, "--smoke-test", StringComparison.OrdinalIgnoreCase));
         // Started now and then by the tray program, which has no update code of its own.
         _backgroundUpdate = args.Contains("--background-update", StringComparer.OrdinalIgnoreCase);
@@ -57,6 +59,10 @@ public partial class App : Application
 
         if (!SingleInstanceService.Acquire())
         {
+            if (_activation.Action != ActivationAction.None)
+            {
+                SingleInstanceService.SendToFirstInstance(_activation);
+            }
             SingleInstanceService.BringFirstInstanceToFront();
             return;
         }
@@ -65,6 +71,17 @@ public partial class App : Application
         {
             _window = new MainWindow(forceOnboardingForSmokeTest: _smokeTest || _sample is not null);
             _window.Activate();
+            var window = _window!;
+            SingleInstanceService.ListenForActivation(request =>
+                window.DispatcherQueue.TryEnqueue(() =>
+                {
+                    window.Activate();
+                    window.HandleActivation(request);
+                }));
+            if (_activation.Action != ActivationAction.None)
+            {
+                window.HandleActivation(_activation);
+            }
             if (_sample is not null)
             {
                 _window.ShowSample(_sample);

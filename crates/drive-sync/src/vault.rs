@@ -29,6 +29,8 @@ use zeroize::Zeroizing;
 use crate::transfer::{map_parallel, send_with_retry, window};
 
 const NODE_REQUEST_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+/// The server answers a wait within 25 seconds.
+const WAIT_REQUEST_TIMEOUT: Duration = Duration::from_secs(40);
 
 #[derive(Deserialize)]
 struct KeyStoreDto {
@@ -251,6 +253,17 @@ impl Vault {
     pub fn latest_change(&self) -> Result<i64> {
         let req = self.request(self.http.get(self.url("sync/changes?since=0&limit=1")));
         Ok(check(req.send()?)?.json::<ChangesDto>()?.latest_seq)
+    }
+
+    /// Like [`Self::latest_change`], but the server answers only once that is greater than
+    /// `since`, or after a while if it is not. `None` if the server is too old to do this.
+    pub fn wait_for_change(&self, since: i64) -> Result<Option<i64>> {
+        let req = self.request(self.http.get(self.url(&format!("sync/wait?since={since}"))));
+        let resp = req.timeout(WAIT_REQUEST_TIMEOUT).send()?;
+        if resp.status() == StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        Ok(Some(check(resp)?.json::<ChangesDto>()?.latest_seq))
     }
 
     /// Every live item, plus how many were left out because they are damaged or not authenticated.

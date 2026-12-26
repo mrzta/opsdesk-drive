@@ -3,9 +3,13 @@
 
 use std::{
     collections::{HashMap, HashSet},
+    ffi::OsString,
     fs::{self, File, OpenOptions},
     io::{self, Read},
-    os::windows::fs::{MetadataExt, OpenOptionsExt},
+    os::windows::{
+        ffi::{OsStrExt, OsStringExt},
+        fs::{MetadataExt, OpenOptionsExt},
+    },
     path::{Path, PathBuf},
     sync::{mpsc::Sender, Arc, Mutex, MutexGuard, PoisonError},
 };
@@ -37,6 +41,7 @@ use windows::{
 use super::{runner::Event, wide};
 use crate::{
     engine::{LocalFolder, LocalItem, Stamp, Tag},
+    names::verbatim,
     vault::{Node, Vault},
 };
 
@@ -111,6 +116,16 @@ impl ExplorerFolder {
         Ok((Self { root, seen }, connection))
     }
 
+    /// Where `path` is on disk, in a form that reaches it however long or unusual it is.
+    fn full(&self, path: &Path) -> PathBuf {
+        let full = self.root.join(path);
+        let wide: Vec<u16> = full.as_os_str().encode_wide().collect();
+        match verbatim(&wide) {
+            Some(wide) => OsString::from_wide(&wide).into(),
+            None => full,
+        }
+    }
+
     pub fn take_deleted(&self) -> HashSet<Uuid> {
         std::mem::take(&mut lock(&self.seen).deleted)
     }
@@ -118,7 +133,7 @@ impl ExplorerFolder {
     /// Carry out "Always keep on this device" and "Free up space".
     pub fn apply_pins(&self) -> Result<()> {
         for item in self.scan()? {
-            let path = self.root.join(&item.path);
+            let path = self.full(&item.path);
             let Ok(attributes) = fs::metadata(&path).map(|m| m.file_attributes()) else {
                 continue;
             };
@@ -144,7 +159,7 @@ impl ExplorerFolder {
     }
 
     fn walk(&self, dir: &Path, items: &mut Vec<LocalItem>) -> Result<()> {
-        let entries = match fs::read_dir(self.root.join(dir)) {
+        let entries = match fs::read_dir(self.full(dir)) {
             // Deleted since its parent was read. The top folder has to exist.
             Err(e) if e.kind() == io::ErrorKind::NotFound && !dir.as_os_str().is_empty() => {
                 return Ok(())
@@ -158,7 +173,7 @@ impl ExplorerFolder {
                 continue;
             }
             let path = dir.join(entry.file_name());
-            let info = match open_for(&entry.path(), FILE_READ_ATTRIBUTES.0) {
+            let info = match open_for(&self.full(&path), FILE_READ_ATTRIBUTES.0) {
                 Ok(handle) => handle.info()?,
                 Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
                 Err(e) => return Err(e).with_context(|| format!("could not read {path:?}")),
@@ -196,6 +211,22 @@ fn open_for(path: &Path, access: u32) -> io::Result<Placeholder> {
     Ok(file.into())
 }
 
+/// The tag of a synced item, and whether it is unchanged since. `None` if it was never synced.
+pub(super) fn synced_state(path: &Path) -> Result<Option<(Tag, bool)>> {
+    let info = open_for(path, FILE_READ_ATTRIBUTES.0)?.info()?;
+    Ok(info.and_then(|info| Some((parse_tag(info.blob())?, info.is_in_sync()))))
+}
+
+/// `path` relative to `root`, or `None` if it is outside.
+pub(super) fn relative_to(root: &Path, path: &Path) -> Option<PathBuf> {
+    let clean = |p: &Path| p.to_string_lossy().trim_start_matches(r"\\?\").to_string();
+    let (path, root) = (clean(path), clean(root));
+    let head = path.get(..root.len())?;
+    let rest = &path[root.len()..];
+    (head.eq_ignore_ascii_case(&root) && (rest.is_empty() || rest.starts_with('\\')))
+        .then(|| PathBuf::from(rest.trim_start_matches('\\')))
+}
+
 fn metadata_for(node: &Node) -> Metadata {
     let time = FileTime::from_unix_time_secs(node.updated_at).unwrap_or(FileTime::UNIX_EPOCH);
     let metadata = if node.is_dir() {
@@ -214,7 +245,7 @@ impl LocalFolder for ExplorerFolder {
     }
 
     fn stamp(&self, path: &Path) -> Result<Stamp> {
-        let metadata = fs::metadata(self.root.join(path))?;
+        let metadata = fs::metadata(self.full(path))?;
         Ok(Stamp {
             size: metadata.file_size(),
             modified: metadata.last_write_time(),
@@ -222,7 +253,7 @@ impl LocalFolder for ExplorerFolder {
     }
 
     fn open(&self, path: &Path) -> Result<Box<dyn Read>> {
-        Ok(Box::new(File::open(self.root.join(path))?))
+        Ok(Box::new(File::open(self.full(path))?))
     }
 
     fn create(&self, path: &Path, node: &Node, tag: &Tag) -> Result<()> {
@@ -234,38 +265,46 @@ impl LocalFolder for ExplorerFolder {
         if node.is_dir() {
             info = info.has_no_children();
         }
-        info.create(self.root.join(parent))?;
+        info.create(self.full(parent))?;
         Ok(())
     }
 
     fn replace(&self, path: &Path, node: &Node, tag: &Tag) -> Result<()> {
-        let mut file = Placeholder::options()
-            .exclusive()
-            .write_access()
-            .open(self.root.join(path))?;
-        let info = file.info()?.context("not a synced file")?;
-        ensure!(info.is_in_sync(), "it was edited just now");
-        // Windows refuses to drop the contents of a file marked "Always keep on this device".
-        let pinned = matches!(info.pin_state(), PinState::Pinned);
+        let full = self.full(path);
+        // Windows refuses to drop the contents of a file marked "Always keep on this device". The
+        // mark cannot be changed through the exclusive handle used for the update.
+        let set_pin = |state| -> Result<()> {
+            open_for(&full, FILE_READ_ATTRIBUTES.0 | WRITE_DAC.0)?
+                .mark_pin(state, PinOptions::default())?;
+            Ok(())
+        };
+        let info = open_for(&full, FILE_READ_ATTRIBUTES.0)?.info()?;
+        let pinned = info.is_some_and(|info| matches!(info.pin_state(), PinState::Pinned));
         if pinned {
-            file.mark_pin(PinState::Unspecified, PinOptions::default())?;
+            set_pin(PinState::Unspecified)?;
         }
-        let blob = serde_json::to_vec(tag)?;
-        let options = UpdateOptions::default()
-            .metadata(metadata_for(node))
-            .blob(&blob)
-            .update_if_in_sync()
-            .mark_in_sync()
-            .dehydrate();
-        let updated = file.update(options, None).map(drop);
+        let updated = (|| {
+            let mut file = Placeholder::options().exclusive().write_access().open(&full)?;
+            let info = file.info()?.context("not a synced file")?;
+            ensure!(info.is_in_sync(), "it was edited just now");
+            let blob = serde_json::to_vec(tag)?;
+            let options = UpdateOptions::default()
+                .metadata(metadata_for(node))
+                .blob(&blob)
+                .update_if_in_sync()
+                .mark_in_sync()
+                .dehydrate();
+            file.update(options, None)?;
+            Ok(())
+        })();
         if pinned {
-            file.mark_pin(PinState::Pinned, PinOptions::default())?;
+            set_pin(PinState::Pinned)?;
         }
-        Ok(updated?)
+        updated
     }
 
     fn mark_synced(&self, path: &Path, tag: &Tag, stamp: Option<Stamp>) -> Result<()> {
-        let full = self.root.join(path);
+        let full = self.full(path);
         let is_dir = fs::metadata(&full)?.is_dir();
         let mut item = open_for(&full, FILE_READ_ATTRIBUTES.0 | WRITE_DAC.0)?;
         let blob = serde_json::to_vec(tag)?;
@@ -290,13 +329,13 @@ impl LocalFolder for ExplorerFolder {
 
     fn rename(&self, from: &Path, to: &Path) -> Result<()> {
         // Unlike `fs::rename`, this never replaces an existing file.
-        let (from, to) = (wide(self.root.join(from)), wide(self.root.join(to)));
+        let (from, to) = (wide(self.full(from)), wide(self.full(to)));
         unsafe { MoveFileW(PCWSTR(from.as_ptr()), PCWSTR(to.as_ptr())) }?;
         Ok(())
     }
 
     fn remove(&self, path: &Path, tag: &Tag) -> Result<()> {
-        let full = self.root.join(path);
+        let full = self.full(path);
         let info = open_for(&full, FILE_READ_ATTRIBUTES.0)?.info()?;
         let info = info.context("not a synced item")?;
         let same = parse_tag(info.blob()).is_some_and(|now| now.id == tag.id);
@@ -330,16 +369,6 @@ pub struct Callbacks {
 impl Callbacks {
     fn wake(&self) {
         let _ = lock(&self.events).send(Event::Changed);
-    }
-
-    /// `path` relative to the folder, or `None` if it is outside.
-    fn relative(&self, path: &Path) -> Option<PathBuf> {
-        let clean = |p: &Path| p.to_string_lossy().trim_start_matches(r"\\?\").to_string();
-        let (path, root) = (clean(path), clean(&self.root));
-        let head = path.get(..root.len())?;
-        let rest = &path[root.len()..];
-        (head.eq_ignore_ascii_case(&root) && (rest.is_empty() || rest.starts_with('\\')))
-            .then(|| PathBuf::from(rest.trim_start_matches('\\')))
     }
 
     fn node_for(&self, tag: &Tag) -> Result<Node> {
@@ -445,8 +474,8 @@ impl SyncFilter for Callbacks {
     }
 
     fn renamed(&self, request: Request, info: info::Renamed) {
-        let from = self.relative(&info.source_path());
-        let to = self.relative(&request.path());
+        let from = relative_to(&self.root, &info.source_path());
+        let to = relative_to(&self.root, &request.path());
         match (from, to) {
             (Some(_), None) => {
                 if let Some(tag) = parse_tag(request.file_blob()) {

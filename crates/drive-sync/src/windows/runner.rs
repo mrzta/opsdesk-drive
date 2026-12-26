@@ -4,7 +4,7 @@ use std::{
     collections::VecDeque,
     path::PathBuf,
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicI64, Ordering},
         mpsc::{Receiver, RecvTimeoutError, Sender},
         Arc, Mutex, PoisonError,
     },
@@ -17,12 +17,17 @@ use anyhow::{Context, Result};
 use super::{
     account::{data_dir, folder_for, log, Account, PendingDeletes},
     folder::ExplorerFolder,
-    icon,
+    icon, menu,
     notify::{Notification, Notifier},
 };
-use crate::{engine::Engine, vault::Vault};
+use crate::{
+    engine::Engine,
+    status::{self, Progress, StatusFile},
+    vault::Vault,
+};
 
-/// How often to ask the server for changes made on other devices.
+/// How often to check for changes made on other devices. This asks the server only if it cannot be
+/// waited on.
 const POLL: Duration = Duration::from_secs(10);
 /// Compare everything this often even if nothing seems to have changed.
 const FULL_CHECK: Duration = Duration::from_secs(10 * 60);
@@ -30,10 +35,16 @@ const FULL_CHECK: Duration = Duration::from_secs(10 * 60);
 const QUIET: Duration = Duration::from_millis(1500);
 const MAX_WAIT: Duration = Duration::from_secs(20);
 const MAX_RETRY: Duration = Duration::from_secs(60);
+/// Pause between waits on the server, so that many changes in a row are taken together.
+const BETWEEN_WAITS: Duration = Duration::from_secs(1);
+/// The server is not being waited on, so it has to be polled.
+const NOT_LIVE: i64 = -1;
 
 pub enum Event {
     /// Something in the folder changed.
     Changed,
+    /// The server has news.
+    Remote,
     SyncNow,
     SetPaused(bool),
     Reconnect,
@@ -49,6 +60,18 @@ pub enum State {
     Problem,
 }
 
+impl State {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Starting => "starting",
+            Self::Syncing => "syncing",
+            Self::UpToDate => "up_to_date",
+            Self::Paused => "paused",
+            Self::Problem => "problem",
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Status {
     pub state: State,
@@ -56,6 +79,8 @@ pub struct Status {
     /// Newest first.
     pub activity: VecDeque<String>,
     pub folder: Option<PathBuf>,
+    /// Files still waiting to be uploaded.
+    pub files_left: usize,
 }
 
 pub struct Shared {
@@ -64,6 +89,9 @@ pub struct Shared {
     /// Redraws the tray icon.
     notify: Box<dyn Fn() + Send + Sync>,
     show_notification: Box<dyn Fn(Notification) + Send + Sync>,
+    /// Where the app reads the status from, and what was last written there.
+    status_file: Option<PathBuf>,
+    written: Mutex<String>,
 }
 
 impl Shared {
@@ -74,11 +102,20 @@ impl Shared {
                 message: "Starting".to_string(),
                 activity: VecDeque::new(),
                 folder: None,
+                files_left: 0,
             }),
             notifier: Mutex::new(Notifier::new()),
             notify: Box::new(notify),
             show_notification: Box::new(|_| {}),
+            status_file: None,
+            written: Mutex::default(),
         }
+    }
+
+    /// Also keep `path` up to date for the app to show.
+    pub fn writing_status(mut self, path: PathBuf) -> Self {
+        self.status_file = Some(path);
+        self
     }
 
     pub fn with_notifications(
@@ -99,7 +136,39 @@ impl Shared {
 
     fn update(&self, change: impl FnOnce(&mut Status)) {
         change(&mut self.status.lock().unwrap_or_else(PoisonError::into_inner));
+        self.publish();
         (self.notify)();
+    }
+
+    /// Write the status file if it is out of date, including after a write that failed.
+    fn publish(&self) {
+        let Some(path) = &self.status_file else {
+            return;
+        };
+        let mut written = self.written.lock().unwrap_or_else(PoisonError::into_inner);
+        let status = self.get();
+        let message = match status.state {
+            State::Problem => status::plain(&status.message),
+            _ => status.message,
+        };
+        let file = StatusFile {
+            state: status.state.name(),
+            message: &message,
+            activity: status.activity.iter().map(String::as_str).collect(),
+            files_left: status.files_left,
+        };
+        let Ok(contents) = serde_json::to_string(&file) else {
+            return;
+        };
+        if *written != contents && status::write(path, &contents).is_ok() {
+            *written = contents;
+        }
+    }
+
+    fn set_files_left(&self, left: usize) {
+        if self.get().files_left != left {
+            self.update(|status| status.files_left = left);
+        }
     }
 
     fn set(&self, state: State, message: impl Into<String>) {
@@ -148,18 +217,24 @@ impl Shared {
 
 /// Run until told to quit.
 pub fn run(account: &Account, shared: &Shared, events: &Receiver<Event>, sender: &Sender<Event>) {
+    // Outlives sessions, so that reconnecting does not resume a paused sync.
+    let mut paused = false;
     loop {
-        match session(account, shared, events, sender) {
+        match session(account, shared, events, sender, &mut paused) {
             Ok(Next::Quit) => return,
             Ok(Next::Reconnect) => {}
             Err(err) => {
                 log(&format!("{err:#}"));
-                shared.set(State::Problem, format!("{err:#}"));
+                if paused {
+                    shared.set(State::Paused, "Paused");
+                } else {
+                    shared.set(State::Problem, format!("{err:#}"));
+                }
                 if format!("{err:#}").contains("signed out") {
                     shared.offer(super::notify::Kind::SignIn);
                 }
                 shared.observe_problem(true);
-                if wait(events, Duration::from_secs(15)) {
+                if wait(shared, events, Duration::from_secs(15), &mut paused) {
                     return;
                 }
             }
@@ -173,12 +248,19 @@ enum Next {
 }
 
 /// Wait before trying again. True if asked to quit meanwhile.
-fn wait(events: &Receiver<Event>, time: Duration) -> bool {
+fn wait(shared: &Shared, events: &Receiver<Event>, time: Duration, paused: &mut bool) -> bool {
     let until = Instant::now() + time;
     loop {
         match events.recv_timeout(until.saturating_duration_since(Instant::now())) {
             Ok(Event::Quit) | Err(RecvTimeoutError::Disconnected) => return true,
             Ok(Event::SyncNow) | Err(RecvTimeoutError::Timeout) => return false,
+            Ok(Event::SetPaused(on)) => {
+                *paused = on;
+                if !on {
+                    return false;
+                }
+                shared.set(State::Paused, "Paused");
+            }
             Ok(_) => {}
         }
     }
@@ -189,8 +271,11 @@ fn session(
     shared: &Shared,
     events: &Receiver<Event>,
     sender: &Sender<Event>,
+    paused: &mut bool,
 ) -> Result<Next> {
-    shared.set(State::Starting, "Connecting");
+    if !*paused {
+        shared.set(State::Starting, "Connecting");
+    }
     let vault = Arc::new(Vault::from_session(
         &account.server,
         &account.session_token,
@@ -204,25 +289,34 @@ fn session(
     let (folder, _connection) =
         ExplorerFolder::connect(&root, &icon, vault.clone(), sender.clone())?;
     let folder = Arc::new(folder);
+    let remote = watch_server(vault.clone(), sender.clone());
     shared.update(|status| status.folder = Some(root.clone()));
     log(&format!("connected {}", root.display()));
+    // Syncing matters more than the menu entry.
+    if let Err(err) = menu::register(&root) {
+        log(&format!("could not add \"Copy share link\": {err:#}"));
+    }
 
     let pinning = Arc::new(AtomicBool::new(false));
-    let mut paused = false;
+    if *paused {
+        shared.set(State::Paused, "Paused");
+    }
     let mut last_change = None;
     let mut last_sync: Option<Instant> = None;
     let mut retry = Duration::ZERO;
     let mut due = true;
     loop {
-        if due && !paused {
+        shared.publish();
+        if due && !*paused {
             shared.set(State::Syncing, "Syncing");
             // Read first, so that a change made during the run is picked up by the next one.
             let result = vault.latest_change().and_then(|change| {
                 deleted.extend(folder.take_deleted());
                 pending.save(&deleted)?;
+                let counted = Progress::new(&*folder, |left| shared.set_files_left(left));
                 let engine = Engine {
                     vault: &vault,
-                    folder: &*folder,
+                    folder: &counted,
                 };
                 let report = engine.sync(&mut deleted);
                 pending.save(&deleted)?;
@@ -266,13 +360,18 @@ fn session(
             };
         }
 
-        let pause = if due && !paused { retry } else { POLL };
+        let pause = if due && !*paused { retry } else { POLL };
         match events.recv_timeout(pause) {
             Ok(Event::Quit) | Err(RecvTimeoutError::Disconnected) => return Ok(Next::Quit),
             Ok(Event::Reconnect) => return Ok(Next::Reconnect),
             Ok(Event::SyncNow) => due = true,
+            Ok(Event::Remote) => {
+                // The newest number, as a sync may already have covered what this event was for.
+                let change = remote.load(Ordering::Acquire);
+                due |= change != NOT_LIVE && Some(change) != last_change;
+            }
             Ok(Event::SetPaused(on)) => {
-                paused = on;
+                *paused = on;
                 due = true;
                 if on {
                     shared.set(State::Paused, "Paused");
@@ -283,7 +382,9 @@ fn session(
                 let deadline = Instant::now() + MAX_WAIT;
                 while Instant::now() < deadline {
                     match events.recv_timeout(QUIET) {
-                        Ok(Event::Changed | Event::SyncNow) => {}
+                        // A sync follows anyway, so news from the server must not cut the
+                        // quiet time short.
+                        Ok(Event::Changed | Event::SyncNow | Event::Remote) => {}
                         Ok(other) => {
                             // Handled next time round.
                             sender.send(other).context("events closed")?;
@@ -293,17 +394,68 @@ fn session(
                     }
                 }
             }
-            Err(RecvTimeoutError::Timeout) if paused || due => {}
-            Err(RecvTimeoutError::Timeout) => match vault.latest_change() {
-                Ok(change) => {
-                    due = Some(change) != last_change
-                        || last_sync.is_none_or(|at| at.elapsed() > FULL_CHECK);
+            Err(RecvTimeoutError::Timeout) if *paused || due => {}
+            Err(RecvTimeoutError::Timeout) => {
+                // While the server is being waited on, its latest number is already known.
+                let latest = match remote.load(Ordering::Acquire) {
+                    NOT_LIVE => vault.latest_change(),
+                    change => Ok(change),
+                };
+                match latest {
+                    Ok(change) => {
+                        due = Some(change) != last_change
+                            || last_sync.is_none_or(|at| at.elapsed() > FULL_CHECK);
+                    }
+                    // The next run reports what is wrong.
+                    Err(_) => due = true,
                 }
-                // The next run reports what is wrong.
-                Err(_) => due = true,
-            },
+            }
         }
     }
+}
+
+/// Wait on the server in the background, sending [`Event::Remote`] when something changes there.
+/// Returns the latest change number, or [`NOT_LIVE`] while it has to be polled for instead.
+/// Stops some time after that is dropped.
+fn watch_server(vault: Arc<Vault>, events: Sender<Event>) -> Arc<AtomicI64> {
+    let latest = Arc::new(AtomicI64::new(NOT_LIVE));
+    let shared = Arc::downgrade(&latest);
+    thread::spawn(move || {
+        // Less than any change number, so that the first answer comes at once.
+        let mut since = NOT_LIVE;
+        loop {
+            let result = vault.wait_for_change(since);
+            // Gone once the session is over.
+            let Some(latest) = shared.upgrade() else {
+                return;
+            };
+            let pause = match result {
+                Ok(Some(change)) => {
+                    latest.store(change, Ordering::Release);
+                    if change != since {
+                        since = change;
+                        if events.send(Event::Remote).is_err() {
+                            return;
+                        }
+                    }
+                    BETWEEN_WAITS
+                }
+                // An older server, which may be updated while this runs.
+                Ok(None) => {
+                    latest.store(NOT_LIVE, Ordering::Release);
+                    MAX_RETRY
+                }
+                // Polling reports what is wrong.
+                Err(_) => {
+                    latest.store(NOT_LIVE, Ordering::Release);
+                    POLL
+                }
+            };
+            drop(latest);
+            thread::sleep(pause);
+        }
+    });
+    latest
 }
 
 /// Download or free up files as chosen in File Explorer, without holding up syncing.

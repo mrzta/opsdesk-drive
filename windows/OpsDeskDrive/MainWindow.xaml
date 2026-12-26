@@ -164,6 +164,7 @@
                     <NavigationViewItem Content="Files" Tag="Files" />
                     <NavigationViewItem Content="Trash" Tag="Trash" />
                     <NavigationViewItem Content="Shared links" Tag="SharedLinks" />
+                    <NavigationViewItem Content="Devices" Tag="Devices" />
                 </NavigationView.MenuItems>
 
                 <Grid>
@@ -212,10 +213,6 @@
                                     BorderThickness="1">
                                     <Grid ColumnSpacing="12">
                                         <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="Auto" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-                                        <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
@@ -226,10 +223,6 @@
                                                 Text="OpsDesk Drive"
                                                 Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                                 TextWrapping="Wrap" />
-                                            <TextBlock
-                                                x:Name="SyncStatusText"
-                                                Text="Sync status: Connecting"
-                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                         </StackPanel>
                                         <Button
                                             Grid.Column="1"
@@ -240,7 +233,13 @@
                                     </Grid>
                                 </Border>
 
+                                <views:SyncStatusCard />
+
                                 <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
                                     <Button
                                         Content="Updates"
                                         Click="OnOpenUpdateSettingsClick" />
@@ -417,6 +416,7 @@
                         x:Name="SharedLinksPage"
                         Padding="0"
                         Visibility="Collapsed" />
+                    <views:DevicesPage x:Name="DevicesPageControl" Visibility="Collapsed" />
                 </Grid>
             </NavigationView>
         </Grid>

@@ -4,6 +4,8 @@
 //! - `sign-in`: read `{"server", "session_token", "kek"}` from standard input, save it, then `run`.
 //! - `sign-out`: forget the sign-in and stop. Files already on this device stay there.
 //! - `stop`: close the running copy, for updates.
+//! - `copy-share-link <file>`: what File Explorer's right-click menu runs.
+//! - `sync-now`, `pause`, `resume`: ask the running copy, for the app's Settings page.
 //! - `uninstall`: also forget the sign-in and take the folder out of File Explorer.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
@@ -32,11 +34,12 @@ mod app {
         time::{Duration, Instant},
     };
 
-    use anyhow::{bail, ensure, Result};
+    use anyhow::{bail, ensure, Context, Result};
     use drive_sync::{
+        status,
         windows::{
-            account::{known_vaults, start_with_windows, Account},
-            folder,
+            account::{data_dir, known_vaults, start_with_windows, Account},
+            folder, menu,
             runner::{self, Event, Shared},
             tray::{tell_running, RunningCopy, Window},
         },
@@ -56,6 +59,14 @@ mod app {
             Some("run") => run(false),
             Some("sign-in") => sign_in(),
             Some("stop") => stop(),
+            Some("copy-share-link") => {
+                // Not `args`, which panics on a file name that is not valid Unicode.
+                let path = std::env::args_os().nth(2).context("no file given")?;
+                menu::copy_share_link(path.as_ref())
+            }
+            Some("sync-now") => ask(RunningCopy::SyncNow),
+            Some("pause") => ask(RunningCopy::Pause),
+            Some("resume") => ask(RunningCopy::Resume),
             Some("sign-out") => sign_out(),
             Some("uninstall") => {
                 sign_out()?;
@@ -105,15 +116,17 @@ mod app {
             return Ok(());
         };
         let window = Window::create()?;
-        let shared = Arc::new(Shared::with_notifications(
+        let shared = Shared::with_notifications(
             move || window.status_changed(),
             move |notification| window.notify(notification),
-        ));
+        );
+        let shared = Arc::new(shared.writing_status(data_dir()?.join(status::FILE_NAME)));
         let (sender, events) = mpsc::channel();
         let worker = {
             let (shared, sender) = (shared.clone(), sender.clone());
             thread::spawn(move || runner::run(&account, &shared, &events, &sender))
         };
+        drive_sync::windows::update::start();
         window.run(shared, sender.clone());
         let _ = sender.send(Event::Quit);
         // Give the current step a moment. Stopping halfway is safe: the next start carries on.
@@ -134,6 +147,7 @@ mod app {
         start_with_windows(true)?;
         if !unchanged {
             stop()?;
+            forget_status();
         }
         // Does nothing if a copy is already running.
         Command::new(std::env::current_exe()?)
@@ -146,7 +160,23 @@ mod app {
     fn sign_out() -> Result<()> {
         Account::forget();
         start_with_windows(false)?;
-        stop()
+        let stopped = stop();
+        // After stopping, so that the running copy cannot add them again.
+        menu::unregister();
+        forget_status();
+        stopped
+    }
+
+    /// The status names files of the account that was signed in.
+    fn forget_status() {
+        if let Ok(dir) = data_dir() {
+            let _ = std::fs::remove_file(dir.join(status::FILE_NAME));
+        }
+    }
+
+    fn ask(request: RunningCopy) -> Result<()> {
+        ensure!(tell_running(request), "syncing is not running");
+        Ok(())
     }
 
     fn stop() -> Result<()> {

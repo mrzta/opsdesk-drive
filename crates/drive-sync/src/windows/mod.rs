@@ -3,9 +3,11 @@
 pub mod account;
 pub mod folder;
 pub mod icon;
+pub mod menu;
 pub mod notify;
 pub mod runner;
 pub mod tray;
+pub mod update;
 
 /// A null-terminated string for Windows APIs.
 fn wide(text: impl AsRef<std::ffi::OsStr>) -> Vec<u16> {

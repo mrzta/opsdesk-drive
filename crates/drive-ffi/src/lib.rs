@@ -30,6 +30,8 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 pub mod account;
+mod devices;
+pub use devices::DeviceSummary;
 mod usage;
 pub use usage::UsageSummary;
 

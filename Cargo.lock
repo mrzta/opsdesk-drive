@@ -1554,6 +1554,7 @@ name = "drive-android"
 version = "0.1.0"
 dependencies = [
  "drive-ffi",
+ "fontique",
  "jni 0.22.5",
  "ndk-context",
  "rfd",

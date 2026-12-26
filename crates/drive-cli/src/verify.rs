@@ -15,7 +15,7 @@ use std::{
 use anyhow::{bail, Context, Result};
 use drive_core::{
     decode_b64, decrypt_chunk, decrypt_metadata, decrypt_metadata_pq, decrypt_node_metadata,
-    decrypt_node_metadata_pq, node_metadata_aad, verify_metadata, DirectoryMetadata, FileMetadata,
+    decrypt_node_metadata_pq, node_metadata_aad, verify_metadata, FileMetadata,
     NodeBinding, NodeKind, NodeMetadata, SealedMetadata, PQ_ENVELOPE_MAGIC,
 };
 use serde::{Deserialize, Serialize};
@@ -55,7 +55,7 @@ impl BlobSource for ApiBlobs<'_> {
 
 enum OpenedMeta {
     File(FileMetadata),
-    Directory(DirectoryMetadata),
+    Directory,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -407,7 +407,7 @@ fn check_full(
     }
 
     match meta {
-        OpenedMeta::Directory(_) => {
+        OpenedMeta::Directory => {
             if !node.chunks.is_empty() {
                 result.issues.push(format!(
                     "the folder has {} stored chunk(s), which folders must not have",
@@ -462,7 +462,7 @@ fn decode_sealed_meta(
     if kind == NodeKind::Directory {
         let meta = decrypt_node_metadata_any(vault, node.id, version, kind, sealed)?;
         match meta {
-            NodeMetadata::Directory(dir) => Ok(OpenedMeta::Directory(dir)),
+            NodeMetadata::Directory(_) => Ok(OpenedMeta::Directory),
             NodeMetadata::File(_) => bail!("a folder is stored with file details"),
         }
     } else {
@@ -916,7 +916,7 @@ mod tests {
     fn full_check_opens_folder_details() {
         let vault = test_vault();
         let id = Uuid::new_v4();
-        let meta = NodeMetadata::Directory(DirectoryMetadata {
+        let meta = NodeMetadata::Directory(drive_core::DirectoryMetadata {
             name: "Docs".to_string(),
             created_at: 1,
             updated_at: 2,

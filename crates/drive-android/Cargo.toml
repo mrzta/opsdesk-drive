@@ -27,6 +27,8 @@ slint = { version = "1.19", default-features = false, features = ["std", "compat
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-femtovg"] }
+# Only for the feature: looks for the font library at run time, so that building needs no extra package.
+fontique = { version = "0.12", default-features = false, features = ["fontconfig-dlopen"] }
 rfd = "0.15"
 
 [dev-dependencies]

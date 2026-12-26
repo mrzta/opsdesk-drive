@@ -25,7 +25,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
@@ -71,8 +71,14 @@ jobs:
           RUSTFLAGS: "-C link-arg=-Wl,-z,max-page-size=16384"
           OPS_DESK_DEFAULT_SERVER_URL: ${{ vars.DEFAULT_SERVER_URL }}
         run: |
-          cargo ndk --platform "$MIN_SDK" -t arm64-v8a -t x86_64 -o target/apk/lib \
-            build --release --locked -p drive-android --lib
+          set -o pipefail
+          if ! cargo ndk --platform "$MIN_SDK" -t arm64-v8a -t x86_64 -o target/apk/lib \
+            build --release --locked -p drive-android --lib 2>&1 | tee build.log; then
+            # Annotations can be read without signing in, unlike the log.
+            lines=$(grep -vE '^ *(Compiling|Downloaded|Downloading) ' build.log | tail -n 40 | cut -c1-300)
+            echo "::error title=Android build::${lines//$'\n'/%0A}"
+            exit 1
+          fi
 
           llvm="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64"
           for pair in arm64-v8a:aarch64-linux-android x86_64:x86_64-linux-android; do

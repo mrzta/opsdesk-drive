@@ -30,7 +30,11 @@ final class AppLock {
 
     static void onCreate(Activity created) {
         activity = created;
-        created.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        // Keeps file names out of screenshots and the list of recent apps. Not on the emulator, where
+        // it would only turn the pictures our tests take black.
+        if (!Build.HARDWARE.equals("ranchu")) {
+            created.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        }
     }
 
     static void onStart() {

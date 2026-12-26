@@ -493,13 +493,30 @@ impl<F: LocalFolder> Run<'_, F> {
             Some((&source, file_stamp)),
         )?;
         let tag = Tag::new(&node, &file_name(path));
-        self.folder.mark_synced(path, &tag, Some(stamp))?;
+        self.finish_upload(path, &node, &tag, stamp)?;
         // Not before it is tagged, or `pull_changes` would take it for a new item and download it
         // next to the local one. The next run links the two.
         // A resumed new upload keeps the node id from the first attempt.
         self.remote.insert(node.id, node.clone());
         self.remember(item, tag);
         Ok(node)
+    }
+
+    /// Tag a file that was just uploaded. A new one the user deleted meanwhile had no tag yet, so
+    /// that deletion went unreported: move it to the trash rather than bring it back.
+    fn finish_upload(&self, path: &Path, node: &Node, tag: &Tag, stamp: Stamp) -> Result<()> {
+        let result = self.folder.mark_synced(path, tag, Some(stamp));
+        let gone = || {
+            self.folder.stamp(path).is_err_and(|err| {
+                err.downcast_ref::<std::io::Error>()
+                    .is_some_and(|err| err.kind() == std::io::ErrorKind::NotFound)
+            })
+        };
+        if result.is_err() && node.version == 1 && gone() {
+            self.vault.delete(node.id)?;
+            return Err(ChangedDuringUpload.into());
+        }
+        result
     }
 
     /// Send a small local file through the batch. Large files keep the single-file path, which
@@ -605,7 +622,7 @@ impl<F: LocalFolder> Run<'_, F> {
         for ((item, stamp, quiet_conflict, activity), result) in details.into_iter().zip(results) {
             let result = result.and_then(|node| {
                 let tag = Tag::new(&node, &file_name(&item.path));
-                self.folder.mark_synced(&item.path, &tag, Some(stamp))?;
+                self.finish_upload(&item.path, &node, &tag, stamp)?;
                 self.remote.insert(node.id, node);
                 self.remember(&item, tag);
                 Ok(())

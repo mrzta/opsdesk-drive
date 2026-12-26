@@ -57,6 +57,9 @@ pub struct Seen {
     /// Deletions that were approved but not yet reported as done, by full path. Windows leaves the
     /// report out if this program was the last to have the item open.
     deleting: HashMap<PathBuf, (Uuid, Instant)>,
+    /// Where each synced item was last seen, by [`known_key`]. Windows says nothing about a
+    /// deletion made while this program has the item open, so then its disappearance has to do.
+    known: HashMap<String, Uuid>,
     /// Items moved into the folder, such as from the Recycle Bin. Their tags are out of date.
     restored: HashSet<PathBuf>,
 }
@@ -64,6 +67,11 @@ pub struct Seen {
 pub struct ExplorerFolder {
     root: PathBuf,
     seen: Arc<Mutex<Seen>>,
+}
+
+/// Windows does not tell upper from lower case in names.
+fn known_key(relative: &Path) -> String {
+    relative.to_string_lossy().to_lowercase()
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -293,6 +301,11 @@ impl LocalFolder for ExplorerFolder {
     fn scan(&self) -> Result<Vec<LocalItem>> {
         let mut items = Vec::new();
         self.walk(Path::new(""), &mut items)?;
+        // Nothing is taken out here: what is missing may be a deletion not yet reported.
+        let known = items
+            .iter()
+            .filter_map(|item| Some((known_key(&item.path), item.tag.as_ref()?.id)));
+        lock(&self.seen).known.extend(known);
         Ok(items)
     }
 
@@ -318,6 +331,7 @@ impl LocalFolder for ExplorerFolder {
             info = info.has_no_children();
         }
         info.create(self.full(parent))?;
+        lock(&self.seen).known.insert(known_key(path), tag.id);
         Ok(())
     }
 
@@ -375,11 +389,15 @@ impl LocalFolder for ExplorerFolder {
         {
             item.mark_in_sync(true, &mut usn)?;
         }
-        lock(&self.seen).restored.remove(path);
+        let mut seen = lock(&self.seen);
+        seen.restored.remove(path);
+        seen.known.insert(known_key(path), tag.id);
         Ok(())
     }
 
     fn rename(&self, from: &Path, to: &Path) -> Result<()> {
+        // Not a deletion by the user. The next scan finds it in its new place.
+        lock(&self.seen).known.remove(&known_key(from));
         // Unlike `fs::rename`, this never replaces an existing file.
         let (from, to) = (wide(self.full(from)), wide(self.full(to)));
         unsafe { MoveFileW(PCWSTR(from.as_ptr()), PCWSTR(to.as_ptr())) }?;
@@ -392,6 +410,8 @@ impl LocalFolder for ExplorerFolder {
         let info = info.context("not a synced item")?;
         let same = parse_tag(info.blob()).is_some_and(|now| now.id == tag.id);
         ensure!(same, "it was replaced just now");
+        // Not a deletion by the user.
+        lock(&self.seen).known.remove(&known_key(path));
         if fs::metadata(&full)?.is_dir() {
             for junk in ["desktop.ini", "Thumbs.db"] {
                 let _ = fs::remove_file(full.join(junk));
@@ -417,6 +437,27 @@ pub struct Callbacks {
 }
 
 impl Callbacks {
+    /// Take items that disappeared while the folder was being watched as deleted by the user. One
+    /// that only moved within the folder is found again by its tag, which undoes this.
+    fn note_missing(&self, paths: &[PathBuf]) {
+        let missing = |path: &Path| {
+            fs::symlink_metadata(path).is_err_and(|err| err.kind() == io::ErrorKind::NotFound)
+        };
+        for path in paths.iter().filter(|path| missing(path)) {
+            // With the whole folder gone, nothing is known about what was in it.
+            if !self.root.is_dir() {
+                return;
+            }
+            let Some(relative) = relative_to(&self.root, path) else {
+                continue;
+            };
+            let mut seen = lock(&self.seen);
+            if let Some(id) = seen.known.remove(&known_key(&relative)) {
+                seen.deleted.insert(id);
+            }
+        }
+    }
+
     fn wake(&self) {
         let _ = lock(&self.events).send(Event::Changed);
     }
@@ -545,11 +586,15 @@ impl SyncFilter for Callbacks {
     }
 
     fn state_changed(&self, event: StateWatchEvent) {
-        if let StateWatchEvent::Stopped(err) = event {
-            super::account::log(&format!("stopped watching the folder: {err}"));
-            let _ = lock(&self.events).send(Event::Reconnect);
-        } else {
-            self.wake();
+        match event {
+            StateWatchEvent::Stopped(err) => {
+                super::account::log(&format!("stopped watching the folder: {err}"));
+                let _ = lock(&self.events).send(Event::Reconnect);
+            }
+            StateWatchEvent::Changed(paths) => {
+                self.note_missing(&paths);
+                self.wake();
+            }
         }
     }
 }

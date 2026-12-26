@@ -29,7 +29,7 @@ use std::{
 };
 
 use anyhow::{anyhow, Result};
-use drive_core::{encode_b64, generate_key, generate_salt, wrap_master_key_with_kek};
+use drive_core::{CHUNK_SIZE, encode_b64, generate_key, generate_salt, wrap_master_key_with_kek};
 use drive_sync::{
     engine::{Engine, LocalFolder, LocalItem, Report, Stamp, Tag},
     vault::{Node, Vault},
@@ -1637,6 +1637,20 @@ fn three_hundred_small_files_sync_in_batches() {
     assert_eq!(other.paths().len(), 306);
     for (name, data) in names.iter().zip(&expected) {
         assert_eq!(&other.read(name), data, "{name}");
+    }
+}
+
+#[test]
+fn a_new_file_deleted_right_after_its_upload_stays_deleted() {
+    let harness = Harness::new();
+    // One sent in a batch and one large enough to be sent by itself.
+    for (name, size) in [("small.txt", 10), ("large.bin", 2 * CHUNK_SIZE + 5)] {
+        harness.device.write(name, &vec![7; size]);
+        harness.device.delete_on_mark.replace(Some(name.into()));
+        assert!(done(harness.sync_none()).problems.is_empty());
+        harness.settle();
+        assert!(harness.device.paths().is_empty(), "{name} came back");
+        assert!(harness.vault.list().unwrap().0.is_empty(), "{name} stayed stored");
     }
 }
 

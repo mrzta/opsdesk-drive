@@ -42,7 +42,15 @@ fn online_only(path: &Path) -> bool {
 fn wait_for(what: &str, check: impl Fn() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(60);
     while !check() {
-        assert!(Instant::now() < deadline, "timed out: {what}");
+        if Instant::now() >= deadline {
+            let home = PathBuf::from(std::env::var_os("USERPROFILE").unwrap());
+            let files = fs::read_dir(home.join("OpsDesk Drive")).map(|entries| {
+                let names = entries.flatten().map(|entry| entry.file_name());
+                names.collect::<Vec<_>>()
+            });
+            let status = fs::read_to_string(data_dir().unwrap().join("status.json"));
+            panic!("timed out: {what}; in the folder: {files:?}; status: {status:?}");
+        }
         thread::sleep(Duration::from_millis(200));
     }
 }
@@ -183,7 +191,7 @@ fn works_like_a_normal_folder() {
     // Many in a row, as one that goes unnoticed is rare.
     for round in 0..12 {
         let name = format!("short-lived-{round}.txt");
-        cmd(&root, &format!("echo {round}> {name}"));
+        cmd(&root, &format!("echo round {round}> {name}"));
         wait_for("the next upload", || find(&vault, &name).is_some());
         cmd(&root, &format!("del {name}"));
         wait_for("the next deletion", || find(&vault, &name).is_none());

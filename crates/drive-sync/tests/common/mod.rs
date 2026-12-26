@@ -33,6 +33,8 @@ pub struct Device {
     pub deleted: RefCell<HashSet<Uuid>>,
     /// Edit this file the first time it is opened, as if the user saved during the upload.
     pub edit_on_open: RefCell<Option<PathBuf>>,
+    /// Delete this file just before it is tagged, as if the user did so right after the upload.
+    pub delete_on_mark: RefCell<Option<PathBuf>>,
 }
 
 impl Device {
@@ -43,6 +45,7 @@ impl Device {
             clock: Cell::new(0),
             deleted: RefCell::default(),
             edit_on_open: RefCell::default(),
+            delete_on_mark: RefCell::default(),
         }
     }
 
@@ -153,7 +156,8 @@ impl LocalFolder for Device {
 
     fn stamp(&self, path: &Path) -> Result<Stamp> {
         let items = self.items.borrow();
-        let entry = items.get(path).context("missing")?;
+        let entry = items.get(path).ok_or(std::io::ErrorKind::NotFound);
+        let entry = entry.map_err(std::io::Error::from)?;
         Ok(Stamp {
             size: entry.size,
             modified: entry.modified,
@@ -214,6 +218,10 @@ impl LocalFolder for Device {
     }
 
     fn mark_synced(&self, path: &Path, tag: &Tag, stamp: Option<Stamp>) -> Result<()> {
+        if self.delete_on_mark.borrow().as_deref() == Some(path) {
+            self.delete_on_mark.take();
+            self.delete(&path.to_string_lossy());
+        }
         let now = self.stamp(path)?;
         let mut items = self.items.borrow_mut();
         let entry = items.get_mut(path).context("missing")?;

@@ -8,6 +8,9 @@
 //! The real `Vault` talks to an in-memory HTTP server, because `Engine` takes `&Vault` directly.
 //! That gives faults at the same boundaries as a dropped connection or a failed server request.
 
+// The engine is the same everywhere, but Windows cuts the connections of the small server used here.
+#![cfg(not(windows))]
+
 mod common;
 
 use std::{

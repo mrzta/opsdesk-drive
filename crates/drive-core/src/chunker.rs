@@ -81,6 +81,27 @@ pub fn decrypt_chunk(
     decrypt_bytes_with_aad(file_key, encrypted, &aad)
 }
 
+/// Decrypt a chunk of a stored file. Tries the version the metadata names, then older ones:
+/// releases up to 0.1.15 renamed files without noting which version their chunks belong to.
+pub fn decrypt_stored_chunk(
+    file_key: &SecretKey,
+    node_id: Uuid,
+    chunk_index: u32,
+    chunk_version: u64,
+    encrypted: &[u8],
+) -> Result<Vec<u8>, CoreError> {
+    let first = decrypt_chunk(file_key, node_id, chunk_index, chunk_version, encrypted);
+    if first.is_ok() {
+        return first;
+    }
+    // The key belongs to one file only, so an older version that fits is the same contents.
+    (1..chunk_version)
+        .rev()
+        .take(100)
+        .find_map(|older| decrypt_chunk(file_key, node_id, chunk_index, older, encrypted).ok())
+        .map_or(first, Ok)
+}
+
 /// Compute the lowercase hex BLAKE3 digest of an in-memory byte slice.
 pub fn blake3_hex(data: &[u8]) -> String {
     blake3::hash(data).to_hex().to_string()
@@ -245,4 +266,23 @@ where
     }
 
     Ok(total_bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_renamed_by_an_older_release_still_opens() {
+        let (key, other) = (crate::generate_key(), crate::generate_key());
+        let id = Uuid::new_v4();
+        let sealed = encrypt_chunk(&key, id, 0, 2, b"kept").unwrap();
+        assert!(decrypt_chunk(&key, id, 0, 5, &sealed).is_err());
+        assert_eq!(decrypt_stored_chunk(&key, id, 0, 5, &sealed).unwrap(), b"kept");
+        // Never a newer version, another place in the file, another file or another key.
+        assert!(decrypt_stored_chunk(&key, id, 0, 1, &sealed).is_err());
+        assert!(decrypt_stored_chunk(&key, id, 1, 5, &sealed).is_err());
+        assert!(decrypt_stored_chunk(&key, Uuid::new_v4(), 0, 5, &sealed).is_err());
+        assert!(decrypt_stored_chunk(&other, id, 0, 5, &sealed).is_err());
+    }
 }

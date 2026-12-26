@@ -376,6 +376,8 @@
                                 </Grid>
                             </Border>
 
+                            <views:RetentionCard x:Name="RetentionCardControl" />
+
                             <TextBlock Text="Files on this PC" Style="{StaticResource BodyStrongTextBlockStyle}" Margin="0,16,0,4" />
                             <Border Style="{StaticResource CardStyle}">
                                 <Grid ColumnSpacing="18">
@@ -578,7 +580,16 @@
                                     <FontIcon Glyph="&#xE74D;" FontSize="16" />
                                 </Button>
                             </StackPanel>
-                            <Button x:Name="RefreshButton" Grid.Column="3" Style="{StaticResource SubtleButtonStyle}" ToolTipService.ToolTip="Refresh" AutomationProperties.Name="Refresh" Click="OnRefreshClick">
+                            <Button
+                                x:Name="ViewModeButton"
+                                Grid.Column="3"
+                                VerticalAlignment="Center"
+                                Style="{StaticResource SubtleButtonStyle}"
+                                Content="Grid view"
+                                AutomationProperties.Name="Grid view"
+                                ToolTipService.ToolTip="Switch between list and grid"
+                                Click="OnViewModeClick" />
+                            <Button x:Name="RefreshButton" Grid.Column="4" Style="{StaticResource SubtleButtonStyle}" ToolTipService.ToolTip="Refresh" AutomationProperties.Name="Refresh" Click="OnRefreshClick">
                                 <FontIcon Glyph="&#xE72C;" FontSize="16" />
                             </Button>
                             <Button x:Name="DetailsButton" Grid.Column="4" Style="{StaticResource SubtleButtonStyle}" ToolTipService.ToolTip="Details" AutomationProperties.Name="Show details" Click="OnDetailsToggleClick">
@@ -660,6 +671,7 @@
                                         </DataTemplate>
                                     </ListView.ItemTemplate>
                                 </ListView>
+                                <views:FilesGrid x:Name="FilesGrid" Grid.Row="1" />
                                 <StackPanel
                                     x:Name="EmptyState"
                                     Grid.Row="1"

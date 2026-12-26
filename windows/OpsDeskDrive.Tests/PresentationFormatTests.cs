@@ -35,4 +35,10 @@ public class PresentationFormatTests
     {
         Assert.Equal(expected, PresentationFormat.FormatDaysLeft(expiresAt, now));
     }
+
+    [Fact]
+    public void FormatDaysLeft_ShowsNeverForForever()
+    {
+        Assert.Equal("Never", PresentationFormat.FormatDaysLeft(long.MaxValue, 86400L));
+    }
 }

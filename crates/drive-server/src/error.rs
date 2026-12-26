@@ -30,6 +30,9 @@ pub enum AppError {
     #[error("too many failed attempts; try again in {0} seconds")]
     TooManyRequests(u64),
 
+    #[error("storage limit exceeded: {0}")]
+    QuotaExceeded(String),
+
     #[error("service unavailable: {0}")]
     ServiceUnavailable(String),
 
@@ -48,6 +51,7 @@ impl IntoResponse for AppError {
             AppError::NotFound(msg) => (StatusCode::NOT_FOUND, msg.clone()),
             AppError::BadRequest(msg) => (StatusCode::BAD_REQUEST, msg.clone()),
             AppError::Conflict(msg) => (StatusCode::CONFLICT, msg.clone()),
+            AppError::QuotaExceeded(msg) => (StatusCode::PAYLOAD_TOO_LARGE, msg.clone()),
             AppError::TooManyRequests(seconds) => {
                 let mut response = (
                     StatusCode::TOO_MANY_REQUESTS,

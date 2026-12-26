@@ -8,10 +8,16 @@ export { PhotoBackup }
 import { ShareUpload, ShareState } from "share.slint";
 
 export { ShareState }
+import { Sharing, SharingScreen, ShareLinkRow, FileRequestRow } from "sharing.slint";
+export { Sharing, ShareLinkRow, FileRequestRow }
 import { Transfers, TransferRow, TransfersScreen } from "transfers.slint";
 export { Transfers, TransferRow }
 import { PreviewPage, PreviewState } from "preview.slint";
 export { PreviewState }
+import { Finder, FinderRow, FolderChoice, FinderScreen } from "find.slint";
+export { Finder, FinderRow, FolderChoice }
+import { AccountDevice, AccountFolder, AccountOverlay, AccountPanel, AccountSettings, AccountUI, AccountVersion } from "account.slint";
+export { AccountDevice, AccountFolder, AccountPanel, AccountUI, AccountVersion }
 
 export struct Entry { id: string, title: string, detail: string, is-dir: bool }
 export enum Form { sign-in, create, recover }
@@ -230,7 +236,7 @@ export component App inherits Window {
 
     in property <bool> restoring: true;
     // A page of its own covers the files, trash and settings pages.
-    property <bool> elsewhere: Offline.shown || Transfers.open;
+    property <bool> elsewhere: Offline.shown || Transfers.open || Finder.shown || Sharing.visible;
     in property <bool> signed-in;
     in property <bool> busy;
     in property <int> transfers;
@@ -352,6 +358,7 @@ export component App inherits Window {
         if !root.restoring && root.signed-in && !PreviewState.showing: VerticalLayout {
             if Offline.shown: OfflineScreen { vertical-stretch: 1; }
             if Transfers.open: TransfersScreen { vertical-stretch: 1; }
+            if Finder.shown: FinderScreen { vertical-stretch: 1; }
             if !root.elsewhere: HorizontalLayout {
                 padding-left: 16px;
                 padding-right: 8px;
@@ -379,6 +386,13 @@ export component App inherits Window {
                     overflow: elide;
                     font-size: 22px;
                     font-weight: 700;
+                }
+                if root.page == Page.files: Main {
+                    quiet: true;
+                    text: "Find";
+                    width: 64px;
+                    height: 60px;
+                    clicked => { Finder.shown = true; Finder.reload(); }
                 }
                 if root.page != Page.settings: Main {
                     quiet: true;
@@ -454,8 +468,10 @@ export component App inherits Window {
                     }
                     Main { quiet: true; text: "Offline files"; clicked => { Offline.shown = true; } }
                     Main { quiet: true; text: "Transfers"; clicked => { Transfers.open = true; } }
+                    Main { quiet: true; text: "Sharing and requests"; clicked => { Sharing.visible = true; Sharing.opened(); } }
                     if AppLock.available: Main { quiet: true; text: "App lock"; clicked => { AppLock.settings-open = true; } }
                     PhotoBackupPanel {}
+                    AccountSettings {}
                     Main { quiet: true; warn: true; text: "Sign out"; clicked => { root.ask = Ask.sign-out; } }
                     AboutSlint { height: 90px; }
                 }
@@ -483,6 +499,13 @@ export component App inherits Window {
                     if root.page == Page.files: Main { quiet: true; text: "Open"; clicked => { root.open(root.chosen.id); } }
                     if root.page == Page.files && !root.chosen.is-dir: Main { quiet: true; text: "Keep offline"; clicked => { Offline.keep(); } }
                     if root.page == Page.files && !root.chosen.is-dir: Main { quiet: true; text: "Share link"; clicked => { root.share(); } }
+                    if root.page == Page.files && !root.chosen.is-dir: Main { quiet: true; text: "Version history"; clicked => { AccountUI.open-versions(root.chosen.id); } }
+                    if root.page == Page.files: Main { quiet: true; text: "Move to folder"; clicked => { AccountUI.open-move(root.chosen.id); } }
+                    if root.page == Page.files: Main {
+                        quiet: true;
+                        text: root.chosen.is-dir ? "Share or request files" : "Share link";
+                        clicked => { root.share(); }
+                    }
                     if root.page == Page.files: Main {
                         quiet: true;
                         text: "Rename";
@@ -548,6 +571,8 @@ export component App inherits Window {
                 }
             }
         }
+        AccountOverlay { width: 100%; height: 100%; }
+        if Sharing.visible: SharingScreen { width: 100%; height: 100%; }
         if ShareState.visible: ShareUpload { width: 100%; height: 100%; }
         // Last, so that it covers everything else.
         LockScreen { width: 100%; height: 100%; }

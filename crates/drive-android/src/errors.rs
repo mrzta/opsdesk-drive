@@ -25,6 +25,7 @@ pub fn plain(error: &DriveError) -> String {
         DriveError::Server { status: 507, .. } => "The server is out of space.".into(),
         DriveError::Server { message, .. } => sentence(message),
         DriveError::Integrity { .. } => "This failed a security check, so it was not used.".into(),
+        DriveError::KeyChanged { message } => sentence(message),
         DriveError::Crypto { .. } => {
             "Couldn't decrypt this. The password may be wrong or the data damaged.".into()
         }

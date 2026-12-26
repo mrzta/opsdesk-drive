@@ -39,6 +39,8 @@ public sealed class AppSettings
     public int FreeUpSpaceAfterDays { get; set; } = 30;
     /// <summary>Always free up space when less than this much disk space is free. Zero turns this off.</summary>
     public long FreeUpSpaceBelowFreeBytes { get; set; } = 1024L * 1024 * 1024;
+    /// <summary>Whether the Files page shows tiles instead of rows.</summary>
+    public bool FilesGridView { get; set; }
     public int? WindowX { get; set; }
     public int? WindowY { get; set; }
     public int? WindowWidth { get; set; }

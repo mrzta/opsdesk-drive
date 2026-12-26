@@ -48,7 +48,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         state,
         Access {
             registration_closed: cfg.registration_closed,
+            registration_mode: cfg.registration_mode,
+            signup_mode: cfg.registration_mode,
+            storage_limit_bytes: cfg.storage_limit_bytes,
             limiter: SignInLimiter::new(cfg.trust_proxy),
+            people_limiter: drive_server::people::PeopleLimiter::new(),
             live: live.clone(),
         },
     );
@@ -66,6 +70,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         max_blob_bytes = cfg.max_blob_bytes,
         gc_interval_secs = cfg.gc_interval_secs,
         gc_grace_secs = cfg.gc_grace_secs,
+        registration_mode = cfg.registration_mode.as_str(),
+        storage_limit_bytes = cfg.storage_limit_bytes,
         "drive-server listening"
     );
 

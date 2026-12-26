@@ -1,12 +1,14 @@
-//! Trash and replaced file versions. Both are kept for [`RETENTION_DAYS`].
+//! Trash and replaced file versions. Each account chooses how long both are kept; the default is
+//! [`RETENTION_DAYS`].
 
 use axum::{
     extract::{Path, Query, State},
+    http::{header, HeaderMap},
     Json,
 };
 use base64::{engine::general_purpose::STANDARD as B64_STANDARD, Engine};
 use chrono::{DateTime, Duration, Utc};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, PgConnection, PgPool};
 use uuid::Uuid;
 
@@ -14,18 +16,167 @@ use crate::{
     dto::{NodeResponse, NodeVersionDto, PurgeResponse, RestoreResponse, TrashItemDto},
     error::AppError,
     gc::GC_LOCK_KEY,
-    routes::{build_node_response, fetch_chunks, AppState, ChunkRow, NodeRow},
+    routes::{build_node_response, fetch_chunks, hash_session_token, AppState, ChunkRow, NodeRow},
     storage::BlobCheck,
 };
 
-/// How long deleted items and replaced versions stay restorable.
+/// Default number of days deleted items and replaced versions stay restorable.
 pub const RETENTION_DAYS: i32 = 30;
 
-/// PostgreSQL advisory lock key serializing everything that takes nodes out of the trash.
-const TRASH_LOCK_KEY: i64 = 0x6f70_7364_7472;
+/// Retention periods offered for replaced versions. `None` (always) is also allowed.
+pub const VERSION_RETENTION_DAYS: [i32; 3] = [30, 90, 365];
 
-fn expires_at(since: DateTime<Utc>) -> i64 {
-    (since + Duration::days(RETENTION_DAYS.into())).timestamp()
+/// Retention periods offered for the trash. `None` (always) is also allowed.
+pub const TRASH_RETENTION_DAYS: [i32; 2] = [30, 90];
+
+/// Used as `expires_at` when an account keeps items forever.
+pub const NEVER_EXPIRES_AT: i64 = i64::MAX;
+
+/// PostgreSQL advisory lock key serializing everything that takes nodes out of the trash.
+pub const TRASH_LOCK_KEY: i64 = 0x6f70_7364_7472;
+
+/// PostgreSQL advisory lock key serializing sync event inserts.
+pub const EVENTS_LOCK_KEY: i64 = 0x6f70_7364_6576;
+
+/// How long an account keeps replaced versions and trashed items. `None` means forever.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RetentionSettings {
+    pub versions_days: Option<i32>,
+    pub trash_days: Option<i32>,
+}
+
+impl Default for RetentionSettings {
+    fn default() -> Self {
+        Self {
+            versions_days: Some(RETENTION_DAYS),
+            trash_days: Some(RETENTION_DAYS),
+        }
+    }
+}
+
+fn expires_at(since: DateTime<Utc>, days: Option<i32>) -> i64 {
+    match days {
+        Some(days) => (since + Duration::days(days.into())).timestamp(),
+        None => NEVER_EXPIRES_AT,
+    }
+}
+
+fn validate_retention(settings: RetentionSettings) -> Result<(), AppError> {
+    if settings
+        .versions_days
+        .is_some_and(|days| !VERSION_RETENTION_DAYS.contains(&days))
+    {
+        return Err(AppError::BadRequest(
+            "old versions can be kept for 30, 90 or 365 days, or always".to_string(),
+        ));
+    }
+    if settings
+        .trash_days
+        .is_some_and(|days| !TRASH_RETENTION_DAYS.contains(&days))
+    {
+        return Err(AppError::BadRequest(
+            "the trash can be kept for 30 or 90 days, or always".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+/// The server's vault belongs to the owner account. A vault from before accounts existed has no
+/// row yet and keeps the previous default.
+async fn load_retention(conn: &mut PgConnection) -> Result<RetentionSettings, sqlx::Error> {
+    let row: Option<(Option<i32>, Option<i32>)> = sqlx::query_as(
+        r#"
+        SELECT version_retention_days, trash_retention_days
+        FROM users
+        ORDER BY created_at ASC, id ASC
+        LIMIT 1
+        "#,
+    )
+    .fetch_optional(conn)
+    .await?;
+    Ok(row
+        .map(|(versions_days, trash_days)| RetentionSettings {
+            versions_days,
+            trash_days,
+        })
+        .unwrap_or_default())
+}
+
+async fn signed_in_user_id(
+    conn: &mut PgConnection,
+    headers: &HeaderMap,
+) -> Result<Uuid, AppError> {
+    let token = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .ok_or(AppError::Unauthorized)?;
+    sqlx::query_scalar(
+        r#"
+        SELECT user_id FROM sessions
+        WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > NOW()
+        "#,
+    )
+    .bind(hash_session_token(token).as_slice())
+    .fetch_optional(conn)
+    .await?
+    .ok_or_else(|| {
+        AppError::Forbidden(
+            "sign in with your password to change how long items are kept".to_string(),
+        )
+    })
+}
+
+/// `GET /api/v1/retention` — how long the signed-in account keeps old versions and trash.
+pub(crate) async fn get_retention(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<RetentionSettings>, AppError> {
+    let mut conn = state.pool.acquire().await?;
+    let user_id = signed_in_user_id(&mut conn, &headers).await?;
+    let (versions_days, trash_days): (Option<i32>, Option<i32>) = sqlx::query_as(
+        r#"
+        SELECT version_retention_days, trash_retention_days
+        FROM users
+        WHERE id = $1
+        "#,
+    )
+    .bind(user_id)
+    .fetch_one(&mut *conn)
+    .await?;
+    Ok(Json(RetentionSettings {
+        versions_days,
+        trash_days,
+    }))
+}
+
+/// `PUT /api/v1/retention` — choose how long old versions and the trash are kept. `null` keeps
+/// them forever. Changes apply at the next cleanup sweep.
+pub(crate) async fn put_retention(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(settings): Json<RetentionSettings>,
+) -> Result<Json<RetentionSettings>, AppError> {
+    validate_retention(settings)?;
+    let mut conn = state.pool.acquire().await?;
+    let user_id = signed_in_user_id(&mut conn, &headers).await?;
+    let (versions_days, trash_days): (Option<i32>, Option<i32>) = sqlx::query_as(
+        r#"
+        UPDATE users
+        SET version_retention_days = $2, trash_retention_days = $3
+        WHERE id = $1
+        RETURNING version_retention_days, trash_retention_days
+        "#,
+    )
+    .bind(user_id)
+    .bind(settings.versions_days)
+    .bind(settings.trash_days)
+    .fetch_one(&mut *conn)
+    .await?;
+    Ok(Json(RetentionSettings {
+        versions_days,
+        trash_days,
+    }))
 }
 
 async fn lock_trash(conn: &mut PgConnection) -> Result<(), sqlx::Error> {
@@ -53,6 +204,8 @@ pub(crate) async fn list_trash(
         version: i64,
         deleted_at: DateTime<Utc>,
     }
+    let mut conn = state.pool.acquire().await?;
+    let retention = load_retention(&mut conn).await?;
     let rows = sqlx::query_as::<_, Row>(
         r#"
         SELECT id, parent_id, is_dir, encrypted_meta, version, deleted_at
@@ -61,7 +214,7 @@ pub(crate) async fn list_trash(
         ORDER BY deleted_at DESC, id ASC
         "#,
     )
-    .fetch_all(&state.pool)
+    .fetch_all(&mut *conn)
     .await?;
 
     let items = rows
@@ -73,7 +226,7 @@ pub(crate) async fn list_trash(
             encrypted_meta_b64: B64_STANDARD.encode(&r.encrypted_meta),
             version: r.version,
             deleted_at: r.deleted_at.timestamp(),
-            expires_at: expires_at(r.deleted_at),
+            expires_at: expires_at(r.deleted_at, retention.trash_days),
         })
         .collect();
     Ok(Json(items))
@@ -178,6 +331,11 @@ pub(crate) async fn purge_node(
     Path(node_id): Path<Uuid>,
 ) -> Result<Json<PurgeResponse>, AppError> {
     let mut tx = state.pool.begin().await?;
+    // Held until this transaction ends, so GC cannot delete a blob between the check and commit.
+    sqlx::query("SELECT pg_advisory_xact_lock_shared($1)")
+        .bind(GC_LOCK_KEY)
+        .execute(&mut *tx)
+        .await?;
     lock_trash(&mut tx).await?;
 
     let nodes = subtree(&mut tx, node_id).await?;
@@ -241,41 +399,54 @@ async fn purge(conn: &mut PgConnection, ids: &[Uuid]) -> Result<(), sqlx::Error>
     Ok(())
 }
 
-/// Drop trash and replaced versions older than [`RETENTION_DAYS`], returning how many of each.
+/// Drop trash and replaced versions older than the account's chosen retention, returning how many
+/// of each. `None` keeps that kind forever.
 ///
 /// A folder stays while anything in it is live or restorable, so restoring an item can always
-/// restore the folders above it.
+/// restore the folders above it. The shared GC lock keeps blob deletion out while references are
+/// removed, and the trash lock serializes with restores and manual purges.
 pub(crate) async fn expire(pool: &PgPool) -> Result<(u64, u64), sqlx::Error> {
     let mut tx = pool.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock_shared($1)")
+        .bind(GC_LOCK_KEY)
+        .execute(&mut *tx)
+        .await?;
     lock_trash(&mut tx).await?;
+    let retention = load_retention(&mut tx).await?;
 
     let mut purged = 0;
-    loop {
-        let ids: Vec<Uuid> = sqlx::query_scalar(
-            r#"
-            SELECT id FROM nodes n
-            WHERE deleted_at < NOW() - make_interval(days => $1) AND purged_at IS NULL
-              AND NOT EXISTS (
-                  SELECT 1 FROM nodes c WHERE c.parent_id = n.id AND c.purged_at IS NULL
-              )
-            "#,
-        )
-        .bind(RETENTION_DAYS)
-        .fetch_all(&mut *tx)
-        .await?;
-        if ids.is_empty() {
-            break;
+    if let Some(days) = retention.trash_days {
+        loop {
+            let ids: Vec<Uuid> = sqlx::query_scalar(
+                r#"
+                SELECT id FROM nodes n
+                WHERE deleted_at < NOW() - make_interval(days => $1) AND purged_at IS NULL
+                  AND NOT EXISTS (
+                      SELECT 1 FROM nodes c WHERE c.parent_id = n.id AND c.purged_at IS NULL
+                  )
+                "#,
+            )
+            .bind(days)
+            .fetch_all(&mut *tx)
+            .await?;
+            if ids.is_empty() {
+                break;
+            }
+            purge(&mut tx, &ids).await?;
+            purged += ids.len() as u64;
         }
-        purge(&mut tx, &ids).await?;
-        purged += ids.len() as u64;
     }
 
-    let versions =
-        sqlx::query("DELETE FROM node_versions WHERE replaced_at < NOW() - make_interval(days => $1)")
-            .bind(RETENTION_DAYS)
-            .execute(&mut *tx)
-            .await?
-            .rows_affected();
+    let versions = match retention.versions_days {
+        Some(days) => sqlx::query(
+            "DELETE FROM node_versions WHERE replaced_at < NOW() - make_interval(days => $1)",
+        )
+        .bind(days)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected(),
+        None => 0,
+    };
     tx.commit().await?;
     Ok((purged, versions))
 }
@@ -317,7 +488,7 @@ pub(crate) async fn keep_version(
 /// Also wakes the devices waiting in [`crate::live`], once the transaction commits.
 pub(crate) async fn lock_events(conn: &mut PgConnection) -> Result<(), sqlx::Error> {
     sqlx::query("SELECT pg_advisory_xact_lock($1)")
-        .bind(0x6f70_7364_6576_i64)
+        .bind(EVENTS_LOCK_KEY)
         .execute(&mut *conn)
         .await?;
     sqlx::query("SELECT pg_notify($1, '')")
@@ -367,10 +538,12 @@ pub(crate) async fn list_versions(
         created_at: DateTime<Utc>,
         replaced_at: DateTime<Utc>,
     }
+    let mut conn = state.pool.acquire().await?;
+    let retention = load_retention(&mut conn).await?;
     let exists: bool =
         sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM nodes WHERE id = $1 AND purged_at IS NULL)")
             .bind(node_id)
-            .fetch_one(&state.pool)
+            .fetch_one(&mut *conn)
             .await?;
     if !exists {
         return Err(AppError::NotFound(format!("node {node_id} not found")));
@@ -384,7 +557,7 @@ pub(crate) async fn list_versions(
         "#,
     )
     .bind(node_id)
-    .fetch_all(&state.pool)
+    .fetch_all(&mut *conn)
     .await?;
 
     let versions = rows
@@ -395,7 +568,7 @@ pub(crate) async fn list_versions(
             encrypted_meta_b64: B64_STANDARD.encode(&r.encrypted_meta),
             created_at: r.created_at.timestamp(),
             replaced_at: r.replaced_at.timestamp(),
-            expires_at: expires_at(r.replaced_at),
+            expires_at: expires_at(r.replaced_at, retention.versions_days),
         })
         .collect();
     Ok(Json(versions))
@@ -436,4 +609,39 @@ pub(crate) async fn get_version(
     .fetch_all(&state.pool)
     .await?;
     Ok(Json(build_node_response(node, chunks)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retention_accepts_only_the_offered_periods() {
+        for versions in [None, Some(30), Some(90), Some(365)] {
+            for trash in [None, Some(30), Some(90)] {
+                assert!(validate_retention(RetentionSettings {
+                    versions_days: versions,
+                    trash_days: trash,
+                })
+                .is_ok());
+            }
+        }
+        for settings in [
+            RetentionSettings { versions_days: Some(31), trash_days: Some(30) },
+            RetentionSettings { versions_days: Some(30), trash_days: Some(365) },
+            RetentionSettings { versions_days: Some(0), trash_days: Some(0) },
+        ] {
+            assert!(validate_retention(settings).is_err());
+        }
+    }
+
+    #[test]
+    fn forever_expiry_is_marked_never() {
+        let now = Utc::now();
+        assert_eq!(
+            expires_at(now, Some(30)),
+            (now + Duration::days(30)).timestamp()
+        );
+        assert_eq!(expires_at(now, None), NEVER_EXPIRES_AT);
+    }
 }

@@ -4,7 +4,9 @@
 #![cfg_attr(not(target_os = "android"), allow(dead_code))]
 
 mod errors;
+mod account;
 mod app_lock;
+mod find;
 mod navigation;
 mod documents;
 mod offline;
@@ -13,6 +15,7 @@ mod platform;
 mod preview;
 mod session;
 mod share;
+mod sharing;
 mod state;
 mod transfers;
 mod worker;
@@ -126,12 +129,16 @@ impl Controller {
         if !self.state.status.is_empty() {
             return;
         }
+        if form == Form::SignIn {
+            account::submit_sign_in(self, server, email, password);
+            return;
+        }
         let auth = match form {
-            Form::SignIn => Auth::SignIn,
             Form::Create => Auth::Register,
             Form::Recover => Auth::Recover {
                 recovery_key: app.get_given_key().trim().to_string(),
             },
+            Form::SignIn => return,
         };
         self.send(Job::Authenticate { auth, server, email, password });
     }
@@ -145,7 +152,10 @@ impl Controller {
         self.epoch += 1;
         app_lock::forget();
         if let Some(app) = self.app.upgrade() {
+            find::forget(&app);
             photo_backup::signed_out(&app);
+            account::signed_out(&app);
+            sharing::sign_out(&app);
         }
         transfers::cancel_all();
         if let Some(preview) = &self.preview {
@@ -201,7 +211,6 @@ impl Controller {
                 self.state.status = done.into();
                 self.list();
             }
-            Reply::Shared(url) => self.show(platform::share_link(&url)),
             Reply::Uploaded => {
                 self.state.status = "Uploaded.".into();
                 self.list();
@@ -269,8 +278,14 @@ impl Controller {
             lock.set_settings_open(false);
             return true;
         }
+        if app.global::<Finder>().get_shown() {
+            return app.global::<Finder>().invoke_back();
+        }
         // The recovery key must be dealt with first.
         if !self.state.recovery_key.is_empty() {
+            return true;
+        }
+        if account::back(app) {
             return true;
         }
         if let Some(preview) = &self.preview
@@ -285,6 +300,10 @@ impl Controller {
         }
         if !self.state.signed_in && app.get_form() != Form::SignIn {
             app.set_form(Form::SignIn);
+            return true;
+        }
+        if app.global::<Sharing>().get_visible() {
+            sharing::close(app);
             return true;
         }
         let (offline, transfers) = (app.global::<Offline>(), app.global::<Transfers>());
@@ -303,6 +322,7 @@ impl Controller {
             || app.get_menu_open() != state.selected.is_some();
         app.set_restoring(state.restoring);
         app.set_signed_in(state.signed_in);
+        if !state.signed_in { account::locked(app); }
         app.set_busy(state.busy > 0);
         app.set_transfers(state.transfers as i32);
         app.set_status(state.status.as_str().into());
@@ -427,9 +447,9 @@ fn connect(app: &App) {
         update(Controller::answer);
     });
     app.on_share(|| {
-        update(|c, _| {
-            if let (Some(id), Some(drive)) = (c.state.selected.take(), c.drive.clone()) {
-                c.send(Job::Share { drive, id });
+        update(|c, app| {
+            if let Some(id) = c.state.selected.take() {
+                sharing::open_for(app, &id);
             }
         });
     });
@@ -476,7 +496,10 @@ pub fn run() {
     controller.borrow_mut().state.navigation = remembered.navigation;
     controller.borrow_mut().preview = Some(preview::init(&app));
     RUNNING.set(Some(controller));
+    find::install(&app, client.clone(), nodes.clone());
+    sharing::install(&app, client.clone(), nodes.clone());
     offline::install(&app, client, nodes, selected);
+    account::install(&app);
     connect(&app);
     app_lock::install(&app);
     photo_backup::attach(&app);

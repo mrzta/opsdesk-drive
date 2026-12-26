@@ -204,13 +204,13 @@ curl -sf http://127.0.0.1:8080/healthz
 
 ### Background Garbage Collection
 
-`drive-server` runs a background sweep every `GC_INTERVAL_SECS` (default `3600` seconds; set `0` to disable). It first drops trash and replaced file versions older than 30 days. It then queries PostgreSQL for all `blob_id`s referenced by files (including those in the trash) and kept versions, protects any blob or staging `.tmp` file newer than `GC_GRACE_SECS` (default `604800` seconds, 7 days), and deletes only confirmed orphans while logging reclaimed bytes. References are re-checked under a PostgreSQL advisory lock shared with commits, so a sweep cannot delete a chunk that is being committed.
+`drive-server` runs a background sweep every `GC_INTERVAL_SECS` (default `3600` seconds; set `0` to disable). It first drops trash and replaced file versions older than the account's chosen retention (30 days by default). It then queries PostgreSQL for all `blob_id`s referenced by files (including those in the trash) and kept versions, protects any blob or staging `.tmp` file newer than `GC_GRACE_SECS` (default `604800` seconds, 7 days), and deletes only confirmed orphans while logging reclaimed bytes. References are re-checked under a PostgreSQL advisory lock shared with commits, so a sweep cannot delete a chunk that is being committed.
 
 Chunks are unreferenced until their upload completes, so keep `GC_GRACE_SECS` longer than your slowest upload. If chunks do expire, the commit is rejected with `409` and nothing is saved; upload again with `--resume` to send only the missing chunks.
 
 ### Trash and Versions
 
-Deleted items and replaced versions of files stay restorable for 30 days, and use disk space until then. They expire during the garbage collection sweep, so with `GC_INTERVAL_SECS=0` they are kept forever.
+Deleted items and replaced versions of files stay restorable for the account's chosen period, and use disk space until then. Old versions can be kept 30, 90 or 365 days or always, and the trash 30 or 90 days or always (`GET`/`PUT /api/v1/retention`, or Settings in the app). They expire during the garbage collection sweep, so with `GC_INTERVAL_SECS=0` they are kept forever.
 
 - **Restoring from the trash** (`POST /api/v1/trash/{id}/restore`) keeps the node's ID and version, and also restores any folders above it that are in the trash. `?contents=true` restores everything in the trash below a folder. Each restored node gets an `UPSERT` sync event: a client that saw it deleted must treat it as live again.
 - **Deleting for good** (`DELETE /api/v1/trash/{id}`) includes everything below a folder, and is refused with `409` while something in it is not in the trash. The server keeps only the fact that the node was deleted, so `GET /api/v1/nodes/{id}` still returns `deleted_at` to devices that were offline.

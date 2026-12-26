@@ -13,6 +13,7 @@ const NAME: &str = "[name]";
 const ID: &str = "[id]";
 const TOKEN: &str = "[token]";
 const REMOVED: &str = "[removed]";
+const PLACEHOLDERS: [&str; 7] = [EMAIL, SERVER, PATH, NAME, ID, TOKEN, REMOVED];
 
 const ACTIVITY_VERBS: [&str; 6] = ["Hidden ", "Updated ", "Moved ", "Added ", "Deleted ", "Removed "];
 const PROBLEM_STEPS: [&str; 12] = [
@@ -343,7 +344,7 @@ fn scrub_fields(text: &str) -> String {
     while i < bytes.len() {
         if is_key_boundary(bytes, i) {
             let mut matched = false;
-            for (field, placeholder) in FIELDS {
+            for &(field, placeholder) in FIELDS {
                 let field_bytes = field.as_bytes();
                 let end = i + field_bytes.len();
                 if end > bytes.len() || !bytes[i..end].eq_ignore_ascii_case(field_bytes) {
@@ -391,6 +392,15 @@ fn scrub_fields(text: &str) -> String {
                     } else {
                         (k, bytes.len(), bytes.len())
                     }
+                } else if field.eq_ignore_ascii_case("authorization") {
+                    // An Authorization value is two words: `Bearer <token>`.
+                    let mut m = k;
+                    while m < bytes.len()
+                        && !matches!(bytes[m], b',' | b';' | b'&' | b')' | b']' | b'}')
+                    {
+                        m += 1;
+                    }
+                    (k, m, m)
                 } else {
                     let mut m = k;
                     while m < bytes.len() && !is_value_delimiter(bytes[m]) {
@@ -613,8 +623,12 @@ fn scrub_relative_paths(text: &str) -> String {
     out
 }
 
+fn contains_placeholder(token: &str) -> bool {
+    PLACEHOLDERS.iter().any(|placeholder| token.contains(*placeholder))
+}
+
 fn redact_relative_token(token: &str) -> String {
-    if token.contains('[') || token.contains(']') {
+    if contains_placeholder(token) {
         return token.to_string();
     }
     let (prefix, core, suffix) = split_edge_punctuation(token);
@@ -655,7 +669,7 @@ fn scrub_tokens(text: &str) -> String {
 }
 
 fn redact_token(token: &str, force_token: bool) -> String {
-    if token.contains('[') || token.contains(']') {
+    if contains_placeholder(token) {
         return token.to_string();
     }
     let (prefix, core, suffix) = split_edge_punctuation(token);
@@ -913,6 +927,30 @@ mod tests {
         let cleaned = redact(raw);
         assert!(cleaned.contains("\r\n"), "{cleaned:?}");
         assert!(cleaned.ends_with("[name]"), "{cleaned:?}");
+    }
+
+    #[test]
+    fn authorization_header_keeps_no_part_of_its_token() {
+        for line in [
+            "Authorization: Bearer short-token",
+            "authorization=Bearer short-token",
+            "authorization: Basic dXNlcjpwYXNz",
+            r#"{"authorization":"Bearer short-token"}"#,
+        ] {
+            let cleaned = redact(line);
+            assert!(!cleaned.contains("short-token"), "{line} -> {cleaned}");
+            assert!(!cleaned.contains("dXNlcjpwYXNz"), "{line} -> {cleaned}");
+            assert!(cleaned.contains("[token]"), "{line} -> {cleaned}");
+        }
+    }
+
+    #[test]
+    fn bracketed_values_are_still_checked() {
+        let raw = "failed for [1b4e9c2a-7d3e-4f5a-9b6c-0123456789ab] in [Docs/secret.txt]";
+        let cleaned = redact(raw);
+        for private in ["1b4e9c2a", "Docs", "secret.txt"] {
+            assert!(!cleaned.contains(private), "{private} leaked in {cleaned}");
+        }
     }
 
     /// Every line the sync program writes today that carries a name.

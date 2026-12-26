@@ -3,33 +3,118 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="referrer" content="no-referrer">
   <title>OpsDesk shared file</title>
   <style nonce="__CSP_NONCE__">
-    body { font: 16px system-ui, sans-serif; margin: 0; min-height: 100vh; display: grid; place-items: center; background: #f5f6f8; color: #1c1d21; }
-    main { background: #fff; padding: 2rem; border-radius: 12px; max-width: 28rem; box-shadow: 0 2px 12px #0002; overflow-wrap: anywhere; }
-    h1 { font-size: 1.25rem; margin-top: 0; }
-    a, button { display: inline-block; padding: .6rem 1rem; border: 0; border-radius: 8px; background: #2257d6; color: #fff; text-decoration: none; font: inherit; cursor: pointer; }
+    :root {
+      color-scheme: light dark;
+      --bg: #f5f6f8;
+      --panel: #fff;
+      --text: #1c1d21;
+      --muted: #575c69;
+      --border: #c4c8d2;
+      --accent: #2257d6;
+      --accent-text: #fff;
+      --code-bg: #f1f3f7;
+      --focus: #d97706;
+      --shadow: #0002;
+    }
+    :root[data-theme="dark"] {
+      color-scheme: dark;
+      --bg: #17181b;
+      --panel: #232529;
+      --text: #eee;
+      --muted: #b9bdc8;
+      --border: #4a4d55;
+      --accent: #6d9dff;
+      --accent-text: #10131a;
+      --code-bg: #1a1b1e;
+      --focus: #ffb84d;
+      --shadow: #0008;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) {
+        color-scheme: dark;
+        --bg: #17181b;
+        --panel: #232529;
+        --text: #eee;
+        --muted: #b9bdc8;
+        --border: #4a4d55;
+        --accent: #6d9dff;
+        --accent-text: #10131a;
+        --code-bg: #1a1b1e;
+        --focus: #ffb84d;
+        --shadow: #0008;
+      }
+    }
+    * { box-sizing: border-box; }
+    body { font: 16px/1.5 system-ui, sans-serif; margin: 0; min-height: 100vh; background: var(--bg); color: var(--text); }
+    .page { width: min(100% - 2rem, 60rem); margin: 0 auto; padding: 1rem 0 3rem; }
+    .topbar { display: flex; align-items: center; justify-content: space-between; gap: .75rem; margin-bottom: .85rem; }
+    .brand { font-weight: 600; color: var(--muted); }
+    main { background: var(--panel); padding: clamp(1rem, 4vw, 2rem); border-radius: 12px; box-shadow: 0 2px 12px var(--shadow); overflow-wrap: anywhere; }
+    h1 { font-size: clamp(1.15rem, 4vw, 1.4rem); margin: 0 0 .5rem; line-height: 1.25; }
+    #status { margin: .5rem 0 0; color: var(--muted); }
+    #status.error { color: #b00020; }
+    :root[data-theme="dark"] #status.error { color: #ff8a9a; }
+    @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) #status.error { color: #ff8a9a; } }
+    a, button { display: inline-flex; align-items: center; justify-content: center; padding: .6rem 1rem; border: 0; border-radius: 8px; background: var(--accent); color: var(--accent-text); text-decoration: none; font: inherit; cursor: pointer; line-height: 1.2; }
+    button:disabled { opacity: .55; cursor: default; }
+    button.theme-toggle { background: transparent; color: var(--text); border: 1px solid var(--border); padding: .45rem .8rem; }
+    #files { display: grid; gap: .5rem; margin-top: 1rem; }
+    #files > button { justify-content: flex-start; text-align: left; width: 100%; background: transparent; color: var(--text); border: 1px solid var(--border); overflow-wrap: anywhere; }
+    #files > button:hover { border-color: var(--accent); }
+    .actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: 1rem; }
+    .pager { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-top: 1rem; }
+    #page-info { color: var(--muted); }
     [hidden] { display: none !important; }
-    form { display: grid; gap: .6rem; margin-top: 1rem; }
-    input { font: inherit; padding: .55rem .7rem; border: 1px solid #b9bcc4; border-radius: 8px; background: #fff; color: inherit; }
-    @media (prefers-color-scheme: dark) { body { background: #17181b; color: #eee; } main { background: #232529; } input { background: #1a1b1e; border-color: #4a4d55; } }
+    form { display: grid; gap: .6rem; margin-top: 1rem; max-width: 24rem; }
+    input { font: inherit; padding: .6rem .75rem; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); color: inherit; }
+    progress { display: block; width: 100%; height: .65rem; margin-top: .75rem; accent-color: var(--accent); }
+    #preview { margin-top: 1.25rem; }
+    #preview img, #preview video { display: block; max-width: 100%; max-height: 75vh; height: auto; border-radius: 8px; background: var(--code-bg); }
+    #preview audio { display: block; width: 100%; }
+    #preview pre { margin: 0; padding: 1rem; max-height: 70vh; overflow: auto; border: 1px solid var(--border); border-radius: 8px; background: var(--code-bg); color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; font: .9rem/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    a:focus-visible, button:focus-visible, input:focus-visible, #preview pre:focus-visible, #preview audio:focus-visible, #preview video:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+    @media (max-width: 600px) {
+      .page { width: 100%; padding: 0 0 2rem; }
+      .topbar { padding: .6rem .75rem 0; }
+      main { border-radius: 0; padding: 1rem; box-shadow: none; }
+      a, button { min-height: 44px; }
+      .actions > * { flex: 1 1 auto; }
+      #preview pre { max-height: 60vh; }
+    }
   </style>
 </head>
 <body>
-  <main>
-    <h1 id="title">Loading shared file...</h1>
-    <p id="status">Decrypting share metadata.</p>
-    <form id="password-form" hidden>
-      <label for="password">This link is password protected.</label>
-      <input id="password" type="password" autocomplete="off" autofocus>
-      <button id="unlock" type="submit">Unlock</button>
-    </form>
-    <div id="files" hidden></div>
-    <p id="page-info" hidden></p>
-    <button id="prev" hidden>Previous</button>
-    <button id="next" hidden>Next</button>
-    <a id="download" hidden>Download</a>
-  </main>
+  <div class="page">
+    <header class="topbar">
+      <span class="brand">OpsDesk Drive</span>
+      <button id="theme-toggle" type="button" class="theme-toggle" aria-label="Switch to dark mode">Dark mode</button>
+    </header>
+    <main>
+      <h1 id="title">Loading shared file...</h1>
+      <p id="status" role="status" aria-live="polite">Decrypting share metadata.</p>
+      <progress id="progress" max="1" value="0" aria-label="Download progress" hidden></progress>
+      <form id="password-form" hidden>
+        <label for="password">This link is password protected.</label>
+        <input id="password" type="password" autocomplete="off" autofocus>
+        <button id="unlock" type="submit">Unlock</button>
+      </form>
+      <div id="files" hidden></div>
+      <nav class="pager" aria-label="Folder pages">
+        <button id="prev" type="button" hidden>Previous</button>
+        <span id="page-info" hidden></span>
+        <button id="next" type="button" hidden>Next</button>
+      </nav>
+      <div class="actions">
+        <a id="download" hidden>Download</a>
+        <button id="download-all" type="button" hidden>Download all (.zip)</button>
+      </div>
+      <section id="preview" hidden aria-label="File preview"></section>
+    </main>
+  </div>
   <script nonce="__CSP_NONCE__">
     "use strict";
 
@@ -97,12 +182,58 @@
       );
     }
 
+    const FETCH_RETRIES = 4;
+    const RETRY_DELAY_MS = 200;
+    const TEXT_PREVIEW_LIMIT = 2 * 1024 * 1024;
+    const IMAGE_MIMES = new Set([
+      "image/jpeg", "image/png", "image/gif", "image/webp",
+      "image/bmp", "image/avif", "image/x-icon", "image/vnd.microsoft.icon"
+    ]);
+    const AUDIO_MIMES = new Set([
+      "audio/mpeg", "audio/mp3", "audio/ogg", "audio/wav", "audio/x-wav",
+      "audio/webm", "audio/mp4", "audio/aac", "audio/flac"
+    ]);
+    const VIDEO_MIMES = new Set([
+      "video/mp4", "video/webm", "video/ogg", "video/quicktime"
+    ]);
+    const TEXT_MIMES = new Set([
+      "text/plain", "text/markdown", "text/csv", "text/tab-separated-values",
+      "text/x-log", "application/json", "application/x-ndjson"
+    ]);
+    // Active formats are never rendered or given an active type, even if a name and type disagree.
+    const ACTIVE_EXTENSIONS = new Set(["html", "htm", "xhtml", "xht", "svg", "svgz", "xml", "xsl", "xslt"]);
+    const EXTENSION_MIMES = {
+      jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", gif: "image/gif",
+      webp: "image/webp", bmp: "image/bmp", avif: "image/avif", ico: "image/x-icon",
+      txt: "text/plain", text: "text/plain", md: "text/markdown", markdown: "text/markdown",
+      csv: "text/csv", tsv: "text/tab-separated-values", json: "application/json",
+      log: "text/plain", yaml: "text/plain", yml: "text/plain", toml: "text/plain",
+      ini: "text/plain", conf: "text/plain", cfg: "text/plain", rst: "text/plain",
+      rs: "text/plain", py: "text/plain", js: "text/plain", mjs: "text/plain",
+      cjs: "text/plain", ts: "text/plain", tsx: "text/plain", jsx: "text/plain",
+      css: "text/plain", c: "text/plain", h: "text/plain", cpp: "text/plain",
+      java: "text/plain", go: "text/plain", sh: "text/plain", sql: "text/plain",
+      mp3: "audio/mpeg", ogg: "audio/ogg", oga: "audio/ogg", opus: "audio/ogg",
+      wav: "audio/wav", m4a: "audio/mp4", flac: "audio/flac", aac: "audio/aac",
+      mp4: "video/mp4", m4v: "video/mp4", webm: "video/webm", ogv: "video/ogg",
+      mov: "video/quicktime"
+    };
+
     let pending = null;
     let manifest = null;
     let unlocking = false;
     let shareKey = null;
+    let currentObjectUrl = null;
+    let folderPayload = null;
+    let folderPageIndex = 0;
+    let folderPageCount = 0;
+    let folderButtons = [];
+    let pagesCache = new Map();
+    let zipRunning = false;
+    let themeChoice = null;
 
-    function sizeText(bytes) {
+    function sizeText(value) {
+      let bytes = Number(value) || 0;
       const units = ["bytes", "KB", "MB", "GB", "TB"];
       let unit = 0;
       while (bytes >= 1024 && unit < units.length - 1) {
@@ -110,6 +241,255 @@
         unit++;
       }
       return (unit ? bytes.toFixed(1) : bytes) + " " + units[unit];
+    }
+
+    function sleep(ms) {
+      return new Promise(resolve => setTimeout(resolve, ms));
+    }
+
+    function setProgress(done, total, label) {
+      const status = document.getElementById("status");
+      if (status) {
+        if (total > 0) {
+          const percent = Math.floor(Math.min(done, total) * 100 / total);
+          status.textContent = label + " " + sizeText(done) + " of " + sizeText(total) + " (" + percent + "%)";
+        } else {
+          status.textContent = label;
+        }
+      }
+      const bar = document.getElementById("progress");
+      if (bar) {
+        bar.hidden = false;
+        bar.max = Math.max(total, 1);
+        bar.value = Math.min(Math.max(done, 0), Math.max(total, 1));
+      }
+    }
+
+    function hideProgress() {
+      const bar = document.getElementById("progress");
+      if (bar) {
+        bar.hidden = true;
+        bar.value = 0;
+      }
+    }
+
+    async function fetchWithRetry(url, options, description, read) {
+      let lastError = null;
+      for (let attempt = 0; attempt <= FETCH_RETRIES; attempt++) {
+        try {
+          const response = await fetch(url, options);
+          if (!response.ok) {
+            let detail = "";
+            try { detail = await response.text(); } catch (_ignore) {}
+            const error = new Error(detail || (description + " (HTTP " + response.status + ")"));
+            error.permanent = response.status >= 400 && response.status < 500 &&
+              response.status !== 408 && response.status !== 429;
+            throw error;
+          }
+          return await read(response);
+        } catch (error) {
+          if (error && error.permanent) throw error;
+          lastError = error;
+          if (attempt < FETCH_RETRIES) {
+            const status = document.getElementById("status");
+            if (status) {
+              status.textContent = "Connection lost. Retrying (" + (attempt + 1) + "/" + FETCH_RETRIES + ")...";
+            }
+            await sleep(RETRY_DELAY_MS * Math.pow(2, attempt));
+          }
+        }
+      }
+      throw lastError instanceof Error ? lastError : new Error(description);
+    }
+
+    function fetchBytes(url, options, description) {
+      return fetchWithRetry(url, options, description, async response =>
+        new Uint8Array(await response.arrayBuffer())
+      );
+    }
+
+    function fetchJson(url, options, description) {
+      return fetchWithRetry(url, options, description, async response => response.json());
+    }
+
+    function normalizeMime(value) {
+      const mime = String(value || "").split(";")[0].trim().toLowerCase();
+      if (mime === "image/jpg") return "image/jpeg";
+      if (mime === "audio/mp3") return "audio/mpeg";
+      return mime;
+    }
+
+    function extensionOf(name) {
+      const clean = String(name || "").split(/[?#]/)[0];
+      const dot = clean.lastIndexOf(".");
+      return dot > 0 && dot < clean.length - 1 ? clean.slice(dot + 1).toLowerCase() : "";
+    }
+
+    function isActiveMime(mime) {
+      return mime === "text/html" || mime === "application/xhtml+xml" ||
+        mime === "image/svg+xml" || mime === "application/xml" ||
+        mime === "text/xml" || mime.endsWith("+xml") ||
+        mime === "application/javascript" || mime === "text/javascript" ||
+        mime === "application/ecmascript" || mime === "text/ecmascript" ||
+        mime === "application/x-shockwave-flash";
+    }
+
+    function safeDownloadMime(mimeRaw, name) {
+      const mime = normalizeMime(mimeRaw);
+      const ext = extensionOf(name);
+      if (isActiveMime(mime) || ACTIVE_EXTENSIONS.has(ext)) return "application/octet-stream";
+      if (IMAGE_MIMES.has(mime) || AUDIO_MIMES.has(mime) ||
+          VIDEO_MIMES.has(mime) || TEXT_MIMES.has(mime)) return mime;
+      const inferred = EXTENSION_MIMES[ext];
+      return inferred || "application/octet-stream";
+    }
+
+    function previewType(mimeRaw, name) {
+      const mime = normalizeMime(mimeRaw);
+      const ext = extensionOf(name);
+      if (isActiveMime(mime) || ACTIVE_EXTENSIONS.has(ext)) {
+        return { kind: "none", mime: "application/octet-stream" };
+      }
+      if (IMAGE_MIMES.has(mime)) return { kind: "image", mime };
+      if (AUDIO_MIMES.has(mime)) return { kind: "audio", mime };
+      if (VIDEO_MIMES.has(mime)) return { kind: "video", mime };
+      if (TEXT_MIMES.has(mime)) return { kind: "text", mime: "text/plain" };
+      if (!mime || mime === "application/octet-stream") {
+        const inferred = EXTENSION_MIMES[ext];
+        if (inferred) {
+          if (IMAGE_MIMES.has(inferred)) return { kind: "image", mime: inferred };
+          if (AUDIO_MIMES.has(inferred)) return { kind: "audio", mime: inferred };
+          if (VIDEO_MIMES.has(inferred)) return { kind: "video", mime: inferred };
+          if (TEXT_MIMES.has(inferred)) return { kind: "text", mime: "text/plain" };
+        }
+      }
+      return { kind: "none", mime: safeDownloadMime(mimeRaw, name) };
+    }
+
+    function clearPreview() {
+      const preview = document.getElementById("preview");
+      if (!preview) return;
+      if (typeof preview.replaceChildren === "function") preview.replaceChildren();
+      else preview.children = [];
+      preview.hidden = true;
+      preview.dataset.kind = "none";
+    }
+
+    function renderPreview(name, mimeRaw, chunks, blobUrl) {
+      const preview = document.getElementById("preview");
+      if (!preview) return;
+      if (typeof preview.replaceChildren === "function") preview.replaceChildren();
+      else preview.children = [];
+      const type = previewType(mimeRaw, name);
+      if (type.kind === "text") {
+        const bytes = concatBytes(chunks);
+        let text;
+        if (bytes.length > TEXT_PREVIEW_LIMIT) {
+          text = new TextDecoder("utf-8").decode(bytes.subarray(0, TEXT_PREVIEW_LIMIT)) +
+            "\n\n[Preview shows the first " + sizeText(TEXT_PREVIEW_LIMIT) +
+            ". Download the file for all " + sizeText(bytes.length) + ".]";
+        } else {
+          text = new TextDecoder("utf-8").decode(bytes);
+        }
+        const pre = document.createElement("pre");
+        pre.textContent = text;
+        pre.tabIndex = 0;
+        pre.setAttribute?.("tabindex", "0");
+        preview.appendChild(pre);
+        preview.dataset.kind = "text";
+        preview.hidden = false;
+        return;
+      }
+      if (type.kind === "image") {
+        const img = document.createElement("img");
+        img.src = blobUrl;
+        img.alt = name || "Shared picture";
+        img.decoding = "async";
+        preview.appendChild(img);
+        preview.dataset.kind = "image";
+        preview.hidden = false;
+        return;
+      }
+      if (type.kind === "audio" || type.kind === "video") {
+        const media = document.createElement(type.kind);
+        media.controls = true;
+        media.preload = "metadata";
+        media.src = blobUrl;
+        if (type.kind === "video") {
+          media.playsInline = true;
+          media.setAttribute?.("playsinline", "");
+        }
+        media.addEventListener("error", () => {
+          const status = document.getElementById("status");
+          if (status) {
+            status.textContent = "This " + type.kind +
+              " could not be played in this browser. Download it instead.";
+          }
+        });
+        preview.appendChild(media);
+        preview.dataset.kind = type.kind;
+        preview.hidden = false;
+        return;
+      }
+      preview.dataset.kind = "none";
+      preview.hidden = true;
+    }
+
+    function showDownload(name, blob, label) {
+      const url = URL.createObjectURL(blob);
+      if (currentObjectUrl && currentObjectUrl !== url &&
+          typeof URL.revokeObjectURL === "function") {
+        try { URL.revokeObjectURL(currentObjectUrl); } catch (_ignore) {}
+      }
+      currentObjectUrl = url;
+      const link = document.getElementById("download");
+      link.href = url;
+      link.download = name;
+      link.textContent = label || ("Download " + name);
+      link.hidden = false;
+      link.setAttribute?.("download", name);
+      return url;
+    }
+
+    async function importFileKey(fileKeyB64) {
+      const fileKeyBytes = base64ToBytes(fileKeyB64 || "");
+      if (fileKeyBytes.length !== 32) throw new Error("Invalid file key");
+      return crypto.subtle.importKey("raw", fileKeyBytes, "AES-GCM", false, ["decrypt"]);
+    }
+
+    async function decryptChunks(fileId, chunkList, fileKey, chunkVersion, sizeBytes, onProgress) {
+      const chunks = [];
+      let received = 0;
+      const expectedBytes = Number(sizeBytes) || 0;
+      const list = Array.isArray(chunkList) ? chunkList : [];
+      if (onProgress) onProgress(0, expectedBytes);
+      for (let index = 0; index < list.length; index++) {
+        const chunk = list[index];
+        const response = await fetchBytes(
+          "/api/v1/share/" + encodeURIComponent(shareId) +
+          "/blobs/" + encodeURIComponent(chunk.blob_id),
+          { credentials: "omit", cache: "no-store" },
+          "Could not download an encrypted chunk"
+        );
+        const aad = concatBytes([
+          Uint8Array.of(1),
+          textEncoder.encode("opsdesk-chunk-v1"),
+          hexUuidBytes(fileId),
+          uint32be(index),
+          uint64be(chunkVersion)
+        ]);
+        let plaintext;
+        try {
+          plaintext = new Uint8Array(await decryptEnvelopeBytes(fileKey, response, aad));
+        } catch (_error) {
+          throw new Error("This file could not be verified. It may have been changed.");
+        }
+        chunks.push(plaintext);
+        received += plaintext.byteLength;
+        if (onProgress) onProgress(received, expectedBytes);
+      }
+      if (received !== expectedBytes) throw new Error("The server sent an incomplete file");
+      return chunks;
     }
 
     async function main() {
@@ -120,13 +500,10 @@
         const hash = location.hash.slice(1);
         if (!hash) throw new Error("Share key is missing");
 
-        manifest = await fetch("/api/v1/share/" + encodeURIComponent(shareId), {
+        manifest = await fetchJson("/api/v1/share/" + encodeURIComponent(shareId), {
           credentials: "omit",
           cache: "no-store"
-        }).then(async response => {
-          if (!response.ok) throw new Error(await response.text());
-          return response.json();
-        });
+        }, "Could not load this share link");
 
         const payloadBytes = base64ToBytes(manifest.encrypted_payload_b64);
         const linkBytes = base64ToBytes(hash);
@@ -183,6 +560,7 @@
       document.getElementById("status").textContent = "Checking password...";
       // Let the page paint before the synchronous Argon2id work starts.
       await new Promise(resolve => setTimeout(resolve, 0));
+      let payload;
       try {
         const kekBytes = argon2id(
           textEncoder.encode(password),
@@ -202,11 +580,7 @@
         shareKey = key;
         const payloadAad = concatBytes([Uint8Array.of(1), textEncoder.encode(PAYLOAD_AAD)]);
         const payloadPlaintext = await decryptEnvelopeBytes(key, pending.inner, payloadAad);
-        const payload = JSON.parse(new TextDecoder().decode(payloadPlaintext));
-        pending = null;
-        const form = document.getElementById("password-form");
-        if (form) form.hidden = true;
-        await openPayload(payload);
+        payload = JSON.parse(new TextDecoder().decode(payloadPlaintext));
       } catch (_error) {
         if (input) {
           input.disabled = false;
@@ -214,114 +588,360 @@
           if (input.focus) input.focus();
         }
         if (button) button.disabled = false;
+        unlocking = false;
         document.getElementById("title").textContent = "Unable to open share";
         document.getElementById("status").textContent = "Wrong password or damaged link.";
-      } finally {
-        unlocking = false;
+        return;
+      }
+      unlocking = false;
+      if (input) input.disabled = false;
+      if (button) button.disabled = false;
+      pending = null;
+      const form = document.getElementById("password-form");
+      if (form) form.hidden = true;
+      try {
+        await openPayload(payload);
+      } catch (error) {
+        showFailure(error);
       }
     }
 
-    let folderPageIndex = 0;
-    let folderPageCount = 0;
+    const CRC32_TABLE = (() => {
+      const table = new Uint32Array(256);
+      for (let n = 0; n < 256; n++) {
+        let value = n;
+        for (let bit = 0; bit < 8; bit++) {
+          value = (value & 1) ? (0xedb88320 ^ (value >>> 1)) : (value >>> 1);
+        }
+        table[n] = value >>> 0;
+      }
+      return table;
+    })();
+
+    function crc32(bytes) {
+      let crc = 0xffffffff;
+      for (let i = 0; i < bytes.length; i++) {
+        crc = CRC32_TABLE[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
+      }
+      return (crc ^ 0xffffffff) >>> 0;
+    }
+
+    function dosDateTime(date) {
+      const year = Math.max(1980, date.getFullYear());
+      const time = ((date.getHours() & 31) << 11) |
+        ((date.getMinutes() & 63) << 5) |
+        (Math.floor(date.getSeconds() / 2) & 31);
+      const day = (((year - 1980) & 127) << 9) |
+        (((date.getMonth() + 1) & 15) << 5) |
+        (date.getDate() & 31);
+      return { time, day };
+    }
+
+    function normalizeZipPath(path) {
+      const segments = String(path || "").replace(/\\/g, "/").split("/")
+        .filter(part => part !== "" && part !== ".")
+        .map(part => (part === ".." ? "_" : part.replace(/[\u0000-\u001f]/g, "_")));
+      return segments.length ? segments.join("/") : "file";
+    }
+
+    function createZipWriter() {
+      const parts = [];
+      const central = [];
+      const { time, day } = dosDateTime(new Date());
+      let offset = 0;
+      let count = 0;
+
+      function push(bytes) {
+        parts.push(bytes);
+        offset += bytes.length;
+      }
+
+      function checkLarge() {
+        if (offset > 0xffffffff) {
+          throw new Error("This folder is too large for a zip made in the browser.");
+        }
+      }
+
+      function addFile(name, data) {
+        if (count >= 0xffff || data.length > 0xffffffff) {
+          throw new Error("This folder is too large for a zip made in the browser.");
+        }
+        checkLarge();
+        const nameBytes = textEncoder.encode(name);
+        if (!nameBytes.length) throw new Error("A file in this folder has no name.");
+        const checksum = crc32(data);
+        const header = new Uint8Array(30 + nameBytes.length);
+        const view = new DataView(header.buffer);
+        view.setUint32(0, 0x04034b50, true);
+        view.setUint16(4, 20, true);
+        view.setUint16(6, 0x0800, true);
+        view.setUint16(8, 0, true);
+        view.setUint16(10, time, true);
+        view.setUint16(12, day, true);
+        view.setUint32(14, checksum, true);
+        view.setUint32(18, data.length, true);
+        view.setUint32(22, data.length, true);
+        view.setUint16(26, nameBytes.length, true);
+        view.setUint16(28, 0, true);
+        header.set(nameBytes, 30);
+        const localOffset = offset;
+        push(header);
+        push(data);
+        central.push({ nameBytes, checksum, size: data.length, offset: localOffset });
+        count++;
+      }
+
+      function finish() {
+        const centralOffset = offset;
+        for (const entry of central) {
+          const record = new Uint8Array(46 + entry.nameBytes.length);
+          const view = new DataView(record.buffer);
+          view.setUint32(0, 0x02014b50, true);
+          view.setUint16(4, 20, true);
+          view.setUint16(6, 20, true);
+          view.setUint16(8, 0x0800, true);
+          view.setUint16(10, 0, true);
+          view.setUint16(12, time, true);
+          view.setUint16(14, day, true);
+          view.setUint32(16, entry.checksum, true);
+          view.setUint32(20, entry.size, true);
+          view.setUint32(24, entry.size, true);
+          view.setUint16(28, entry.nameBytes.length, true);
+          view.setUint16(30, 0, true);
+          view.setUint16(32, 0, true);
+          view.setUint16(34, 0, true);
+          view.setUint16(36, 0, true);
+          view.setUint32(38, 0, true);
+          view.setUint32(42, entry.offset, true);
+          record.set(entry.nameBytes, 46);
+          push(record);
+        }
+        const centralSize = offset - centralOffset;
+        if (offset > 0xffffffff || centralSize > 0xffffffff) {
+          throw new Error("This folder is too large for a zip made in the browser.");
+        }
+        const end = new Uint8Array(22);
+        const view = new DataView(end.buffer);
+        view.setUint32(0, 0x06054b50, true);
+        view.setUint16(4, 0, true);
+        view.setUint16(6, 0, true);
+        view.setUint16(8, count, true);
+        view.setUint16(10, count, true);
+        view.setUint32(12, centralSize, true);
+        view.setUint32(16, centralOffset, true);
+        view.setUint16(20, 0, true);
+        push(end);
+        return new Blob(parts, { type: "application/zip" });
+      }
+
+      return { addFile, finish };
+    }
 
     async function openFolderPayload(payload) {
-      folderPageCount = payload.page_count;
+      folderPayload = payload;
+      pagesCache = new Map();
+      folderButtons = [];
+      folderPageIndex = 0;
+      folderPageCount = Number(payload.page_count) || 0;
+      clearPreview();
       document.getElementById("title").textContent = payload.name || "Shared folder";
       document.getElementById("status").textContent =
-        payload.file_count + " files, " + sizeText(payload.total_bytes);
+        String(payload.file_count) + " files, " + sizeText(payload.total_bytes);
       const files = document.getElementById("files");
       files.hidden = false;
       files.dataset.kind = "folder";
+      if (typeof files.replaceChildren === "function") files.replaceChildren();
+      const downloadAll = document.getElementById("download-all");
+      const hasFiles = Number(payload.file_count) > 0 && folderPageCount > 0;
+      if (downloadAll) downloadAll.hidden = !hasFiles;
       if (folderPageCount === 0) {
+        const pageInfo = document.getElementById("page-info");
+        if (pageInfo) pageInfo.hidden = true;
+        const prev = document.getElementById("prev");
+        if (prev) prev.hidden = true;
+        const next = document.getElementById("next");
+        if (next) next.hidden = true;
         files.textContent = "This folder is empty.";
         return;
       }
-      document.getElementById("page-info").hidden = false;
+      const pageInfo = document.getElementById("page-info");
+      if (pageInfo) pageInfo.hidden = false;
       await renderFolderPage(0);
     }
 
-    async function renderFolderPage(index) {
-      if (index < 0 || index >= folderPageCount) return;
-      folderPageIndex = index;
-      const response = await fetch(
-        "/api/v1/share/" + encodeURIComponent(shareId) +
-        "/pages/" + index,
-        { credentials: "omit", cache: "no-store" }
+    async function loadFolderPage(index) {
+      if (pagesCache.has(index)) return pagesCache.get(index);
+      const encrypted = await fetchBytes(
+        "/api/v1/share/" + encodeURIComponent(shareId) + "/pages/" + index,
+        { credentials: "omit", cache: "no-store" },
+        "Could not download the folder page"
       );
-      if (!response.ok) throw new Error("Could not download the folder page");
-      const encrypted = new Uint8Array(await response.arrayBuffer());
       const aad = concatBytes([
         Uint8Array.of(1),
         textEncoder.encode("opsdesk-share-page-v1"),
         uint32be(index)
       ]);
-      const plain = await decryptEnvelopeBytes(shareKey, encrypted, aad);
+      let plain;
+      try {
+        plain = await decryptEnvelopeBytes(shareKey, encrypted, aad);
+      } catch (_error) {
+        throw new Error("The folder page could not be verified.");
+      }
       const page = JSON.parse(new TextDecoder().decode(plain));
+      const list = Array.isArray(page.files) ? page.files : [];
+      pagesCache.set(index, list);
+      return list;
+    }
+
+    async function renderFolderPage(index) {
+      if (index < 0 || index >= folderPageCount) return;
+      const pageFiles = await loadFolderPage(index);
+      folderPageIndex = index;
       const files = document.getElementById("files");
-      files.replaceChildren();
-      for (const file of page.files) {
+      if (typeof files.replaceChildren === "function") files.replaceChildren();
+      else files.children = [];
+      folderButtons = [];
+      for (let i = 0; i < pageFiles.length; i++) {
+        const file = pageFiles[i];
         const button = document.createElement("button");
+        button.type = "button";
         button.dataset.fileId = file.id;
         button.dataset.name = file.name;
         button.dataset.path = file.path;
         button.textContent = file.path + " (" + sizeText(file.size_bytes) + ")";
         button.addEventListener("click", async () => {
-          document.getElementById("status").textContent = "Downloading " + file.name;
           try {
-            await downloadFolderFile(file);
+            await openFolderFile(file);
           } catch (error) {
-            document.getElementById("status").textContent = "Could not download this file. " + error.message;
+            hideProgress();
+            document.getElementById("status").textContent =
+              "Could not download this file. " +
+              (error instanceof Error ? error.message : String(error));
+          }
+        });
+        button.addEventListener("keydown", event => {
+          const key = event?.key;
+          let target = null;
+          if (key === "ArrowDown") target = folderButtons[Math.min(folderButtons.length - 1, i + 1)];
+          else if (key === "ArrowUp") target = folderButtons[Math.max(0, i - 1)];
+          else if (key === "Home") target = folderButtons[0];
+          else if (key === "End") target = folderButtons[folderButtons.length - 1];
+          if (target) {
+            if (target !== button || key === "Home" || key === "End") {
+              event.preventDefault?.();
+              target.focus?.();
+            }
           }
         });
         files.appendChild(button);
+        folderButtons.push(button);
       }
-      document.getElementById("page-info").textContent =
-        "Page " + (index + 1) + " of " + folderPageCount;
-      document.getElementById("prev").hidden = index === 0;
-      document.getElementById("next").hidden = index + 1 >= folderPageCount;
+      const pageInfo = document.getElementById("page-info");
+      if (pageInfo) pageInfo.textContent = "Page " + (index + 1) + " of " + folderPageCount;
+      const prev = document.getElementById("prev");
+      if (prev) prev.hidden = index === 0;
+      const next = document.getElementById("next");
+      if (next) next.hidden = index + 1 >= folderPageCount;
     }
 
-    async function downloadFolderFile(file) {
-      const fileKeyBytes = base64ToBytes(file.file_key_b64);
-      if (fileKeyBytes.length !== 32) throw new Error("Invalid file key");
-      const fileKey = await crypto.subtle.importKey("raw", fileKeyBytes, "AES-GCM", false, ["decrypt"]);
-      const manifestResponse = await fetch(
+    async function openFolderFile(file) {
+      const name = file.name || "shared file";
+      const sizeBytes = Number(file.size_bytes) || 0;
+      clearPreview();
+      const fileKey = await importFileKey(file.file_key_b64);
+      const fileManifest = await fetchJson(
         "/api/v1/share/" + encodeURIComponent(shareId) +
         "/files/" + encodeURIComponent(file.id),
-        { credentials: "omit", cache: "no-store" }
+        { credentials: "omit", cache: "no-store" },
+        "Could not open this file"
       );
-      if (!manifestResponse.ok) throw new Error("Could not open this file");
-      const fileManifest = await manifestResponse.json();
-      const chunks = [];
-      let received = 0;
-      for (const [index, chunk] of fileManifest.chunks.entries()) {
-        const response = await fetch(
-          "/api/v1/share/" + encodeURIComponent(shareId) +
-          "/blobs/" + encodeURIComponent(chunk.blob_id),
-          { credentials: "omit", cache: "no-store" }
-        );
-        if (!response.ok) throw new Error("Could not download an encrypted chunk");
-        const encoded = new Uint8Array(await response.arrayBuffer());
-        const aad = concatBytes([
-          Uint8Array.of(1),
-          textEncoder.encode("opsdesk-chunk-v1"),
-          hexUuidBytes(file.id),
-          uint32be(index),
-          uint64be(file.chunk_version)
-        ]);
-        const plaintext = await decryptEnvelopeBytes(fileKey, encoded, aad);
-        chunks.push(plaintext);
-        received += plaintext.byteLength;
+      const chunks = await decryptChunks(
+        file.id,
+        fileManifest.chunks || [],
+        fileKey,
+        file.chunk_version,
+        sizeBytes,
+        received => setProgress(received, sizeBytes, "Downloading " + name)
+      );
+      const blob = new Blob(chunks, {
+        type: safeDownloadMime(file.mime_type, file.name || file.path || name)
+      });
+      const url = showDownload(file.name || "shared-file", blob, "Download " + name);
+      renderPreview(file.name || file.path || name, file.mime_type, chunks, url);
+      hideProgress();
+      document.getElementById("status").textContent =
+        "Ready. " + sizeText(sizeBytes) + " (" + sizeBytes + " bytes).";
+    }
+
+    async function fetchFolderFileBytes(file, onProgress) {
+      const fileKey = await importFileKey(file.file_key_b64);
+      const fileManifest = await fetchJson(
+        "/api/v1/share/" + encodeURIComponent(shareId) +
+        "/files/" + encodeURIComponent(file.id),
+        { credentials: "omit", cache: "no-store" },
+        "Could not open this file"
+      );
+      const chunks = await decryptChunks(
+        file.id,
+        fileManifest.chunks || [],
+        fileKey,
+        file.chunk_version,
+        Number(file.size_bytes) || 0,
+        onProgress
+      );
+      return concatBytes(chunks);
+    }
+
+    async function downloadAllZip() {
+      if (!folderPayload || zipRunning) return;
+      const count = Number(folderPayload.file_count) || 0;
+      if (count === 0 || folderPageCount === 0) return;
+      zipRunning = true;
+      const button = document.getElementById("download-all");
+      if (button) button.disabled = true;
+      try {
+        const allFiles = [];
+        for (let pageIndex = 0; pageIndex < folderPageCount; pageIndex++) {
+          const pageFiles = await loadFolderPage(pageIndex);
+          for (const file of pageFiles) allFiles.push(file);
+        }
+        if (allFiles.length !== count) {
+          throw new Error("The folder listing is incomplete.");
+        }
+        const totalBytes = Number(folderPayload.total_bytes) ||
+          allFiles.reduce((sum, file) => sum + (Number(file.size_bytes) || 0), 0);
+        const zip = createZipWriter();
+        let done = 0;
+        for (let i = 0; i < allFiles.length; i++) {
+          const file = allFiles[i];
+          const label = "Downloading " + (file.path || file.name) +
+            " (" + (i + 1) + " of " + allFiles.length + ")";
+          setProgress(done, totalBytes, label);
+          const bytes = await fetchFolderFileBytes(file, received => {
+            setProgress(done + received, totalBytes, label);
+          });
+          zip.addFile(normalizeZipPath(file.path || file.name || "file-" + (i + 1)), bytes);
+          done += bytes.byteLength;
+        }
+        setProgress(totalBytes, totalBytes, "Building zip");
+        const zipBlob = zip.finish();
+        const baseName = String(folderPayload.name || "shared-folder")
+          .replace(/[\\/:*?"<>|\u0000-\u001f]+/g, "_").trim() || "shared-folder";
+        const zipName = baseName + ".zip";
+        showDownload(zipName, zipBlob, "Download " + zipName);
+        hideProgress();
+        document.getElementById("status").textContent =
+          "Ready. Zip with " + allFiles.length + " files, " +
+          sizeText(totalBytes) + " (" + totalBytes + " bytes).";
+      } catch (error) {
+        hideProgress();
+        document.getElementById("status").textContent =
+          "Could not make the zip. " +
+          (error instanceof Error ? error.message : String(error));
+      } finally {
+        zipRunning = false;
+        if (button) button.disabled = false;
       }
-      if (received !== file.size_bytes) throw new Error("The server sent an incomplete file");
-      const blob = new Blob(chunks, { type: file.mime_type || "application/octet-stream" });
-      const url = URL.createObjectURL(blob);
-      const link = document.getElementById("download");
-      link.href = url;
-      link.download = file.name || "shared-file";
-      link.hidden = false;
-      link.textContent = "Download " + (file.name || "shared file");
-      document.getElementById("status").textContent = "Ready. " + sizeText(file.size_bytes);
     }
 
     async function openPayload(payload) {
@@ -329,72 +949,106 @@
         await openFolderPayload(payload);
         return;
       }
-      const fileKeyBytes = base64ToBytes(payload.file_key_b64);
-      if (fileKeyBytes.length !== 32) throw new Error("Invalid file key");
-      const fileKey = await crypto.subtle.importKey(
-        "raw",
-        fileKeyBytes,
-        "AES-GCM",
-        false,
-        ["decrypt"]
+      const name = payload.name || "Shared file";
+      const sizeBytes = Number(payload.size_bytes) || 0;
+      document.getElementById("title").textContent = name;
+      const fileKey = await importFileKey(payload.file_key_b64);
+      const chunks = await decryptChunks(
+        manifest.node_id,
+        manifest.chunks || [],
+        fileKey,
+        payload.chunk_version,
+        sizeBytes,
+        received => setProgress(received, sizeBytes, "Downloading " + name)
       );
-
-      document.getElementById("title").textContent = payload.name || "Shared file";
-      document.getElementById("status").textContent =
-        "Downloading and decrypting " + payload.size_bytes + " bytes.";
-
-      const chunks = [];
-      let received = 0;
-      for (const [index, chunk] of manifest.chunks.entries()) {
-        const response = await fetch(
-          "/api/v1/share/" + encodeURIComponent(shareId) +
-          "/blobs/" + encodeURIComponent(chunk.blob_id),
-          { credentials: "omit", cache: "no-store" }
-        );
-        if (!response.ok) throw new Error("Could not download an encrypted chunk");
-        const encoded = new Uint8Array(await response.arrayBuffer());
-
-        const chunkDomain = textEncoder.encode("opsdesk-chunk-v1");
-        const aad = concatBytes([
-          Uint8Array.of(1),
-          chunkDomain,
-          hexUuidBytes(manifest.node_id),
-          uint32be(index),
-          uint64be(payload.chunk_version)
-        ]);
-        const plaintext = await decryptEnvelopeBytes(fileKey, encoded, aad);
-        chunks.push(plaintext);
-        received += plaintext.byteLength;
-      }
-      if (received !== payload.size_bytes) throw new Error("The server sent an incomplete file");
-
       const blob = new Blob(chunks, {
-        type: payload.mime_type || "application/octet-stream"
+        type: safeDownloadMime(payload.mime_type, payload.name || name)
       });
-      const url = URL.createObjectURL(blob);
-      const link = document.getElementById("download");
-      link.href = url;
-      link.download = payload.name || "shared-file";
-      link.hidden = false;
-      link.textContent = "Download " + (payload.name || "shared file");
+      const url = showDownload(
+        payload.name || "shared-file",
+        blob,
+        "Download " + (payload.name || "shared file")
+      );
+      renderPreview(payload.name || name, payload.mime_type, chunks, url);
+      hideProgress();
       document.getElementById("status").textContent =
-        "Ready. " + payload.size_bytes + " bytes.";
+        "Ready. " + sizeText(sizeBytes) + " (" + sizeBytes + " bytes).";
     }
 
     function showFailure(error) {
+      hideProgress();
       document.getElementById("title").textContent = "Unable to open share";
       document.getElementById("status").textContent =
         error instanceof Error ? error.message : "Unknown error";
     }
 
+    function preferredDark() {
+      try {
+        return !!globalThis.matchMedia?.("(prefers-color-scheme: dark)").matches;
+      } catch (_error) {
+        return false;
+      }
+    }
+
+    function applyTheme(theme) {
+      const root = document.documentElement;
+      if (root) {
+        if (theme) root.setAttribute?.("data-theme", theme);
+        else root.removeAttribute?.("data-theme");
+      }
+      const button = document.getElementById("theme-toggle");
+      if (button) {
+        const dark = theme ? theme === "dark" : preferredDark();
+        button.textContent = dark ? "Light mode" : "Dark mode";
+        button.setAttribute?.("aria-label", dark ? "Switch to light mode" : "Switch to dark mode");
+        button.setAttribute?.("aria-pressed", dark ? "true" : "false");
+      }
+    }
+
+    function initTheme() {
+      try {
+        const saved = globalThis.localStorage?.getItem("opsdesk-share-theme");
+        if (saved === "dark" || saved === "light") themeChoice = saved;
+      } catch (_error) {
+        // Private mode or a mock browser without storage: use the system preference.
+      }
+      applyTheme(themeChoice);
+      const button = document.getElementById("theme-toggle");
+      if (button && typeof button.addEventListener === "function") {
+        button.addEventListener("click", () => {
+          const dark = themeChoice ? themeChoice === "dark" : preferredDark();
+          themeChoice = dark ? "light" : "dark";
+          applyTheme(themeChoice);
+          try {
+            globalThis.localStorage?.setItem("opsdesk-share-theme", themeChoice);
+          } catch (_error) {
+            // The toggle still works for this page view.
+          }
+        });
+      }
+    }
+
+    initTheme();
     const passwordForm = document.getElementById("password-form");
     if (passwordForm && typeof passwordForm.addEventListener === "function") {
       passwordForm.addEventListener("submit", onPasswordSubmit);
     }
     const prev = document.getElementById("prev");
     const next = document.getElementById("next");
-    if (prev) prev.addEventListener("click", () => renderFolderPage(folderPageIndex - 1));
-    if (next) next.addEventListener("click", () => renderFolderPage(folderPageIndex + 1));
+    if (prev) {
+      prev.addEventListener("click", () =>
+        renderFolderPage(folderPageIndex - 1).catch(error => showFailure(error))
+      );
+    }
+    if (next) {
+      next.addEventListener("click", () =>
+        renderFolderPage(folderPageIndex + 1).catch(error => showFailure(error))
+      );
+    }
+    const downloadAllButton = document.getElementById("download-all");
+    if (downloadAllButton && typeof downloadAllButton.addEventListener === "function") {
+      downloadAllButton.addEventListener("click", () => downloadAllZip());
+    }
 
     // --- Argon2id (v1.3, 1 lane) matching drive-core's derive_kek; only used for password links. ---
     const MASK64 = (1n << 64n) - 1n;

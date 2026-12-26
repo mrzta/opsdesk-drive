@@ -136,6 +136,8 @@ pub async fn run_gc_once(
         UNION
         SELECT b.blob_id FROM share_blobs b JOIN active_shares s ON s.id = b.share_id
         UNION
+        SELECT b.blob_id FROM people_share_chunks b JOIN active_people_shares s ON s.id = b.share_id
+        UNION
         SELECT blob_id FROM file_request_upload_chunks
         "#,
     )
@@ -193,6 +195,9 @@ async fn reclaim_batch(
         SELECT blob_id FROM node_version_chunks WHERE blob_id = ANY($1)
         UNION
         SELECT b.blob_id FROM share_blobs b JOIN active_shares s ON s.id = b.share_id
+        WHERE b.blob_id = ANY($1)
+        UNION
+        SELECT b.blob_id FROM people_share_chunks b JOIN active_people_shares s ON s.id = b.share_id
         WHERE b.blob_id = ANY($1)
         UNION
         SELECT blob_id FROM file_request_upload_chunks WHERE blob_id = ANY($1)

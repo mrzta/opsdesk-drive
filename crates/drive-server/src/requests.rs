@@ -4,7 +4,7 @@ use axum::{
     http::{header, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, post, put},
-    Json, Router,
+    Extension, Json, Router,
 };
 use base64::{
     engine::general_purpose::{STANDARD as B64_STANDARD, URL_SAFE_NO_PAD as B64_URL},
@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 use uuid::Uuid;
 
-use crate::{error::AppError, routes::AppState};
+use crate::{error::AppError, quota::QuotaLimit, routes::AppState};
 
 const CSP_TEMPLATE: &str = "default-src 'none'; script-src 'nonce-{}'; style-src 'nonce-{}'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'";
 
@@ -338,6 +338,7 @@ async fn public_request(
 async fn create_upload(
     State(state): State<AppState>,
     Path(request_id): Path<Uuid>,
+    Extension(quota): Extension<QuotaLimit>,
     Json(req): Json<CreateUploadRequest>,
 ) -> Result<(StatusCode, Json<CreateUploadResponse>), AppError> {
     let encrypted_meta = B64_STANDARD
@@ -359,6 +360,12 @@ async fn create_upload(
         .map_err(|_| AppError::BadRequest("file is too large".to_string()))?;
     let chunk_count = i32::try_from(req.chunk_count)
         .map_err(|_| AppError::BadRequest("file is too large".to_string()))?;
+    // Every chunk has the same envelope overhead, so the declared plaintext size predicts the
+    // exact number of bytes that will be stored, which lets the quota be reserved at upload start.
+    let expected_encrypted_bytes = u64::from(req.chunk_count)
+        .checked_mul(ENVELOPE_OVERHEAD)
+        .and_then(|overhead| req.size_bytes.checked_add(overhead))
+        .ok_or_else(|| AppError::BadRequest("file is too large".to_string()))?;
 
     let mut tx = state.pool.begin().await?;
     let request: Option<LockedRequestRow> = sqlx::query_as(
@@ -418,6 +425,8 @@ async fn create_upload(
             "an upload with this id already exists".to_string(),
         ));
     }
+
+    crate::quota::reserve_upload(&mut tx, quota.0, req.id, expected_encrypted_bytes).await?;
 
     sqlx::query(
         r#"
@@ -565,6 +574,7 @@ async fn put_upload_chunk(
 async fn complete_upload(
     State(state): State<AppState>,
     Path((request_id, upload_id)): Path<(Uuid, Uuid)>,
+    Extension(quota): Extension<QuotaLimit>,
 ) -> Result<StatusCode, AppError> {
     let mut tx = state.pool.begin().await?;
     let upload: Option<LockedUploadRow> = sqlx::query_as(
@@ -628,6 +638,14 @@ async fn complete_upload(
         .bind(upload_id)
         .execute(&mut *tx)
         .await?;
+    if quota.0 > 0 {
+        let quota_check = crate::quota::check_commit(&mut tx, quota.0, &[upload_id]).await;
+        if let Err(err) = quota_check {
+            tx.rollback().await?;
+            crate::quota::release_reservation(&state.pool, upload_id).await;
+            return Err(err);
+        }
+    }
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }

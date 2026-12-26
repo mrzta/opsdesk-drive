@@ -37,7 +37,7 @@ pub fn set_android_files_dir(dir: PathBuf) {
     let _ = ANDROID_FILES.set(dir);
 }
 
-fn data_dir() -> PathBuf {
+pub(crate) fn data_dir() -> PathBuf {
     if let Some(dir) = ANDROID_FILES.get() {
         return dir.clone();
     }

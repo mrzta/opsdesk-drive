@@ -103,6 +103,7 @@ public sealed partial class MainWindow
             // An item whose folder is missing is shown at the top, so that it can still be reached.
             : _all.Where(i => (i.ParentId is not null && byId.ContainsKey(i.ParentId) ? i.ParentId : null) == _folder);
         ShowItems(Sort(items).ToList());
+        FilesGrid.SetFolder(_folder, search);
 
         EmptyState.Visibility = VisibleIf(_shown.Count == 0);
         EmptyStateTitle.Text = search.Length > 0 ? "Nothing found" : "Drop files here";
@@ -304,9 +305,15 @@ public sealed partial class MainWindow
 
     private void OnFileContextRequested(UIElement sender, ContextRequestedEventArgs e)
     {
-        var item = (e.OriginalSource as FrameworkElement)?.DataContext as DriveItemViewModel
-            // From the keyboard the row itself is the source.
-            ?? (e.OriginalSource as ListViewItem)?.Content as DriveItemViewModel;
+        var item = (e.OriginalSource as FrameworkElement)?.DataContext switch
+        {
+            DriveItemViewModel direct => direct,
+            GridTile tile => tile.Item,
+            _ => (e.OriginalSource as GridViewItem)?.Content is GridTile gridTile
+                ? gridTile.Item
+                : (e.OriginalSource as ListViewItem)?.Content as DriveItemViewModel,
+        };
+        var anchor = sender as ListViewBase ?? FilesListView;
         var menu = new MenuFlyout();
         void Add(string text, string glyph, RoutedEventHandler click)
         {
@@ -339,9 +346,9 @@ public sealed partial class MainWindow
             menu.Items.Add(new MenuFlyoutSeparator());
             Add("Move to trash", "\uE74D", OnDeleteClick);
         }
-        if (e.TryGetPosition(FilesListView, out Point at))
+        if (e.TryGetPosition(anchor, out Point at))
         {
-            menu.ShowAt(FilesListView, at);
+            menu.ShowAt(anchor, at);
         }
         else
         {

@@ -26,6 +26,10 @@ public static class PresentationFormat
 
     public static string FormatDaysLeft(long expiresAtUnix, long nowUnix)
     {
+        if (expiresAtUnix == long.MaxValue)
+        {
+            return "Never";
+        }
         var remaining = (expiresAtUnix - nowUnix) / 86400;
         return remaining > 0 ? remaining.ToString() : "Today";
     }

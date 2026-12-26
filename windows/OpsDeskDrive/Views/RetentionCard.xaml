@@ -1,0 +1,73 @@
+<UserControl
+    x:Class="OpsDeskDrive.Views.RetentionCard"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <Border Style="{StaticResource CardStyle}">
+        <StackPanel Spacing="12">
+            <Grid ColumnSpacing="18">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <FontIcon Glyph="&#xE81C;" FontSize="20" VerticalAlignment="Top" Margin="0,6,0,0" />
+                <StackPanel Grid.Column="1" Spacing="2">
+                    <TextBlock Text="Version history and trash" />
+                    <TextBlock
+                        Text="Choose how long old versions and deleted items stay restorable. Changes apply at the next cleanup."
+                        Style="{StaticResource FaintTextStyle}"
+                        TextWrapping="Wrap" />
+                </StackPanel>
+            </Grid>
+
+            <Grid ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <ComboBox
+                    x:Name="VersionsComboBox"
+                    Grid.Column="0"
+                    Header="Old versions"
+                    AutomationProperties.Name="How long old versions are kept"
+                    HorizontalAlignment="Stretch">
+                    <ComboBoxItem Content="30 days" Tag="30" />
+                    <ComboBoxItem Content="90 days" Tag="90" />
+                    <ComboBoxItem Content="365 days" Tag="365" />
+                    <ComboBoxItem Content="Always" Tag="always" />
+                </ComboBox>
+                <ComboBox
+                    x:Name="TrashComboBox"
+                    Grid.Column="1"
+                    Header="Trash"
+                    AutomationProperties.Name="How long the trash is kept"
+                    HorizontalAlignment="Stretch">
+                    <ComboBoxItem Content="30 days" Tag="30" />
+                    <ComboBoxItem Content="90 days" Tag="90" />
+                    <ComboBoxItem Content="Always" Tag="always" />
+                </ComboBox>
+            </Grid>
+
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <Button
+                    x:Name="SaveButton"
+                    Content="Save"
+                    AutomationProperties.Name="Save retention settings"
+                    AccessKey="V"
+                    Click="OnSaveClick" />
+                <ProgressRing
+                    x:Name="BusyRing"
+                    Width="20"
+                    Height="20"
+                    IsActive="False"
+                    Visibility="Collapsed" />
+            </StackPanel>
+
+            <InfoBar
+                x:Name="StatusBar"
+                IsOpen="False"
+                IsClosable="True"
+                AutomationProperties.LiveSetting="Polite" />
+        </StackPanel>
+    </Border>
+</UserControl>

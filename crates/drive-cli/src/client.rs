@@ -12,6 +12,33 @@ use uuid::Uuid;
 /// exceed the default 30 seconds.
 const NODE_REQUEST_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
+/// Request payload for `POST /api/v1/admin/invites`.
+#[derive(Debug, Clone, Serialize)]
+pub struct CreateInviteRequest {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expires_in: Option<u64>,
+}
+
+/// Response from `POST /api/v1/admin/invites`; `code` is shown only once.
+#[derive(Debug, Clone, Deserialize)]
+pub struct CreatedInviteResponse {
+    pub id: Uuid,
+    pub code: String,
+    pub expires_at: i64,
+}
+
+/// Entry returned by `GET /api/v1/admin/invites`.
+#[derive(Debug, Clone, Deserialize)]
+pub struct InviteSummaryResponse {
+    pub id: Uuid,
+    pub expires_at: i64,
+    pub used_at: Option<i64>,
+    pub revoked_at: Option<i64>,
+    pub active: bool,
+}
+
 /// Encrypted key bundle stored under `/api/v1/keystore/{id}`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KeyStoreDto {
@@ -369,6 +396,38 @@ impl DriveApiClient {
 
     pub fn revoke_share(&self, share_id: Uuid) -> Result<(), ApiError> {
         let url = format!("{}/api/v1/shares/{share_id}", self.base_url);
+        let resp = self.with_auth(self.http.delete(&url)).send()?;
+        check_response(resp)?;
+        Ok(())
+    }
+
+    /// Create a single-use invitation code through the admin endpoint.
+    pub fn create_invite(
+        &self,
+        expires_at: Option<i64>,
+        expires_in: Option<u64>,
+    ) -> Result<CreatedInviteResponse, ApiError> {
+        let url = format!("{}/api/v1/admin/invites", self.base_url);
+        let req = CreateInviteRequest {
+            expires_at,
+            expires_in,
+        };
+        let resp = self.with_auth(self.http.post(&url)).json(&req).send()?;
+        let resp = check_response(resp)?;
+        Ok(resp.json()?)
+    }
+
+    /// List invitation metadata; plaintext codes are never returned again.
+    pub fn list_invites(&self) -> Result<Vec<InviteSummaryResponse>, ApiError> {
+        let url = format!("{}/api/v1/admin/invites", self.base_url);
+        let resp = self.with_auth(self.http.get(&url)).send()?;
+        let resp = check_response(resp)?;
+        Ok(resp.json()?)
+    }
+
+    /// Revoke an invitation so it cannot be used.
+    pub fn revoke_invite(&self, invite_id: Uuid) -> Result<(), ApiError> {
+        let url = format!("{}/api/v1/admin/invites/{invite_id}", self.base_url);
         let resp = self.with_auth(self.http.delete(&url)).send()?;
         check_response(resp)?;
         Ok(())

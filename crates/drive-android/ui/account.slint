@@ -1,0 +1,674 @@
+import { ListView, Palette, ProgressIndicator, ScrollView } from "std-widgets.slint";
+
+export enum AccountPanel { none, code, versions, devices, password, move, two-step }
+
+export struct AccountVersion {
+    node-id: string,
+    version: string,
+    title: string,
+    detail: string,
+}
+
+export struct AccountDevice {
+    device-id: string,
+    title: string,
+    detail: string,
+    is-current: bool,
+}
+
+export struct AccountFolder {
+    folder-id: string,
+    title: string,
+    depth: float,
+}
+
+global AccountLook {
+    out property <bool> dark: Palette.color-scheme == ColorScheme.dark;
+    out property <color> back: dark ? #111318 : #f5f7fb;
+    out property <color> card: dark ? #1d2027 : #ffffff;
+    out property <color> line: dark ? #2d313b : #e1e5ee;
+    out property <color> text: dark ? #eceef4 : #14171f;
+    out property <color> faint: dark ? #9aa1b1 : #5d6475;
+    out property <color> accent: dark ? #6ea8ff : #2563eb;
+    out property <color> on-accent: dark ? #0b1220 : #ffffff;
+    out property <color> danger: dark ? #ff8f8f : #c62828;
+}
+
+export global AccountUI {
+    in-out property <AccountPanel> panel: AccountPanel.none;
+    in property <bool> busy;
+    in-out property <string> message;
+    in property <bool> failed;
+
+    in-out property <string> sign-in-code;
+    in property <string> code-message;
+    in property <bool> code-busy;
+
+    in property <string> versions-title;
+    in property <[AccountVersion]> versions;
+
+    in property <[AccountDevice]> devices;
+    in-out property <string> confirm-device-id;
+    in-out property <string> confirm-device-title;
+
+    in-out property <string> current-password;
+    in-out property <string> new-password;
+    in-out property <string> confirm-password;
+
+    in property <string> move-node-id;
+    in property <string> move-from;
+    in property <string> move-title;
+    in property <[AccountFolder]> folders;
+    in-out property <string> move-destination;
+
+    in property <bool> two-step-enabled;
+    in property <bool> two-step-ready;
+    in-out property <int> two-step-stage;
+    in property <string> two-step-summary;
+    in property <string> two-step-secret;
+    in property <string> two-step-uri;
+    in-out property <string> two-step-password;
+    in-out property <string> two-step-code;
+    in property <[string]> backup-codes;
+
+    callback open-versions(string);
+    callback versions-restore(string, string);
+    callback open-devices();
+    callback devices-sign-out(string);
+    callback open-change-password();
+    callback change-password();
+    callback open-move(string);
+    callback move-confirm(string, string);
+    callback open-two-step();
+    callback two-step-begin();
+    callback two-step-setup-confirm();
+    callback two-step-disable();
+    callback two-step-saved();
+    callback two-step-share-setup();
+    callback two-step-share-codes();
+    callback code-submit(string);
+    callback close();
+}
+
+component AccountText inherits Text {
+    color: AccountLook.text;
+    font-size: 15px;
+    wrap: word-wrap;
+}
+
+component AccountFaint inherits Text {
+    color: AccountLook.faint;
+    font-size: 13px;
+    wrap: word-wrap;
+}
+
+component AccountField inherits VerticalLayout {
+    in property <string> label;
+    in property <bool> secret;
+    in-out property <string> text <=> input.text;
+    callback accepted;
+    spacing: 6px;
+
+    AccountFaint { text: root.label; }
+
+    Rectangle {
+        height: 50px;
+        border-radius: 12px;
+        border-width: input.has-focus ? 2px : 1px;
+        border-color: input.has-focus ? AccountLook.accent : AccountLook.line;
+        background: AccountLook.card;
+        TouchArea { clicked => { input.focus(); } }
+        input := TextInput {
+            x: 14px;
+            width: parent.width - 28px;
+            height: parent.height;
+            vertical-alignment: center;
+            single-line: true;
+            font-size: 16px;
+            color: AccountLook.text;
+            selection-background-color: AccountLook.accent;
+            input-type: root.secret ? InputType.password : InputType.text;
+            accessible-label: root.label;
+            accepted => { root.accepted(); }
+        }
+    }
+}
+
+component AccountButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> quiet;
+    in property <bool> danger;
+    in property <bool> enabled: true;
+    callback clicked;
+    height: 50px;
+    border-radius: 12px;
+    opacity: enabled ? 1 : 0.5;
+    background: quiet ? transparent : danger ? AccountLook.danger : AccountLook.accent;
+    accessible-role: button;
+    accessible-label: label;
+    accessible-action-default => { root.clicked(); }
+
+    AccountText {
+        width: parent.width;
+        height: parent.height;
+        text: root.label;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        font-weight: 600;
+        color: root.quiet ? (root.danger ? AccountLook.danger : AccountLook.accent) : AccountLook.on-accent;
+    }
+    TouchArea {
+        enabled: root.enabled;
+        clicked => { if root.enabled { root.clicked(); } }
+    }
+}
+
+export component AccountSettings inherits VerticalLayout {
+    spacing: 6px;
+
+    AccountButton { label: "Two-step sign-in"; quiet: true; clicked => { AccountUI.open-two-step(); } }
+    AccountButton { label: "Signed-in devices"; quiet: true; clicked => { AccountUI.open-devices(); } }
+    AccountButton { label: "Change password"; quiet: true; clicked => { AccountUI.open-change-password(); } }
+}
+
+export component AccountOverlay inherits Rectangle {
+    visible: AccountUI.panel != AccountPanel.none;
+    background: AccountLook.back;
+    // Keeps taps from reaching the screen underneath.
+    TouchArea { }
+
+    VerticalLayout {
+        padding: 16px;
+        spacing: 12px;
+
+        HorizontalLayout {
+            spacing: 8px;
+            AccountButton {
+                label: AccountUI.panel == AccountPanel.code ? "Cancel" : "Back";
+                quiet: true;
+                width: 92px;
+                height: 46px;
+                enabled: !AccountUI.busy && !AccountUI.code-busy
+                    && !(AccountUI.panel == AccountPanel.two-step && AccountUI.two-step-stage == 3);
+                clicked => { AccountUI.close(); }
+            }
+            AccountText {
+                text: AccountUI.panel == AccountPanel.code ? "Two-step sign-in"
+                    : AccountUI.panel == AccountPanel.versions ? "Version history"
+                    : AccountUI.panel == AccountPanel.devices ? "Signed-in devices"
+                    : AccountUI.panel == AccountPanel.password ? "Change password"
+                    : AccountUI.panel == AccountPanel.move ? "Move to folder"
+                    : "Two-step sign-in";
+                font-size: 22px;
+                font-weight: 700;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                wrap: no-wrap;
+                overflow: elide;
+            }
+        }
+
+        if AccountUI.panel != AccountPanel.code && AccountUI.message != "": AccountText {
+            text: AccountUI.message;
+            color: AccountUI.failed ? AccountLook.danger : AccountLook.faint;
+            font-size: 14px;
+        }
+        if AccountUI.panel != AccountPanel.code && AccountUI.busy: ProgressIndicator {
+            height: 3px;
+            indeterminate: true;
+        }
+
+        Rectangle {
+            vertical-stretch: 1;
+
+            if AccountUI.panel == AccountPanel.code: ScrollView {
+                width: 100%;
+                height: 100%;
+                VerticalLayout {
+                    spacing: 14px;
+                    AccountFaint {
+                        text: "Enter the six-digit code from your authenticator app, or one unused backup code.";
+                        font-size: 14px;
+                    }
+                    if AccountUI.code-message != "": AccountText {
+                        text: AccountUI.code-message;
+                        color: AccountLook.danger;
+                        font-size: 14px;
+                    }
+                    AccountField {
+                        label: "Authenticator or backup code";
+                        text <=> AccountUI.sign-in-code;
+                        accepted => { AccountUI.code-submit(AccountUI.sign-in-code); }
+                    }
+                    AccountButton {
+                        label: AccountUI.code-busy ? "Verifying…" : "Verify";
+                        enabled: !AccountUI.code-busy;
+                        clicked => { AccountUI.code-submit(AccountUI.sign-in-code); }
+                    }
+                }
+            }
+
+            if AccountUI.panel == AccountPanel.versions: VerticalLayout {
+                width: 100%;
+                height: 100%;
+                spacing: 10px;
+                AccountText {
+                    text: AccountUI.versions-title;
+                    font-size: 16px;
+                    font-weight: 600;
+                    wrap: no-wrap;
+                    overflow: elide;
+                }
+                AccountFaint {
+                    text: "Restoring keeps the current version too. Earlier versions are kept for 30 days.";
+                }
+                if !AccountUI.busy && AccountUI.versions.length == 0 && AccountUI.message == "": AccountFaint {
+                    text: "There are no kept earlier versions.";
+                    font-size: 14px;
+                    horizontal-alignment: center;
+                }
+                ListView {
+                    vertical-stretch: 1;
+                    for row in AccountUI.versions: Rectangle {
+                        height: 74px;
+                        HorizontalLayout {
+                            padding-left: 4px;
+                            padding-right: 4px;
+                            spacing: 10px;
+                            VerticalLayout {
+                                alignment: center;
+                                spacing: 2px;
+                                horizontal-stretch: 1;
+                                AccountText {
+                                    text: row.title;
+                                    font-size: 16px;
+                                    font-weight: 600;
+                                    wrap: no-wrap;
+                                    overflow: elide;
+                                }
+                                AccountFaint {
+                                    text: row.detail;
+                                    wrap: no-wrap;
+                                    overflow: elide;
+                                }
+                            }
+                            AccountButton {
+                                label: "Restore";
+                                width: 96px;
+                                height: 44px;
+                                enabled: !AccountUI.busy;
+                                clicked => { AccountUI.versions-restore(row.node-id, row.version); }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if AccountUI.panel == AccountPanel.devices: VerticalLayout {
+                width: 100%;
+                height: 100%;
+                spacing: 10px;
+                AccountFaint {
+                    text: "Devices signed in to your account. Signing one out makes it need your password again.";
+                }
+                if AccountUI.confirm-device-id != "": VerticalLayout {
+                    spacing: 8px;
+                    AccountText {
+                        text: "Sign out " + AccountUI.confirm-device-title + "?";
+                        font-size: 16px;
+                        font-weight: 600;
+                    }
+                    AccountFaint {
+                        text: "It will need your email and password to connect again. Files already downloaded to it stay there.";
+                        font-size: 14px;
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        AccountButton {
+                            label: "Sign out";
+                            danger: true;
+                            horizontal-stretch: 1;
+                            enabled: !AccountUI.busy;
+                            clicked => { AccountUI.devices-sign-out(AccountUI.confirm-device-id); }
+                        }
+                        AccountButton {
+                            label: "Cancel";
+                            quiet: true;
+                            horizontal-stretch: 1;
+                            enabled: !AccountUI.busy;
+                            clicked => {
+                                AccountUI.confirm-device-id = "";
+                                AccountUI.confirm-device-title = "";
+                            }
+                        }
+                    }
+                }
+                if !AccountUI.busy && AccountUI.devices.length == 0 && AccountUI.message == "": AccountFaint {
+                    text: "No signed-in devices were found.";
+                    font-size: 14px;
+                    horizontal-alignment: center;
+                }
+                ListView {
+                    vertical-stretch: 1;
+                    for device in AccountUI.devices: Rectangle {
+                        height: 82px;
+                        HorizontalLayout {
+                            padding-left: 4px;
+                            padding-right: 4px;
+                            spacing: 10px;
+                            VerticalLayout {
+                                alignment: center;
+                                spacing: 2px;
+                                horizontal-stretch: 1;
+                                AccountText {
+                                    text: device.title;
+                                    font-size: 16px;
+                                    font-weight: 600;
+                                    wrap: no-wrap;
+                                    overflow: elide;
+                                }
+                                AccountFaint {
+                                    text: device.detail;
+                                    wrap: no-wrap;
+                                    overflow: elide;
+                                }
+                            }
+                            if device.is-current: AccountText {
+                                text: "This device";
+                                color: AccountLook.accent;
+                                font-size: 13px;
+                                vertical-alignment: center;
+                            }
+                            if !device.is-current: AccountButton {
+                                label: "Sign out";
+                                quiet: true;
+                                danger: true;
+                                width: 96px;
+                                height: 44px;
+                                enabled: !AccountUI.busy;
+                                clicked => {
+                                    AccountUI.confirm-device-id = device.device-id;
+                                    AccountUI.confirm-device-title = device.title;
+                                }
+                            }
+                        }
+                    }
+                }
+                if !AccountUI.busy: AccountButton {
+                    label: "Refresh";
+                    quiet: true;
+                    clicked => { AccountUI.open-devices(); }
+                }
+            }
+
+            if AccountUI.panel == AccountPanel.password: ScrollView {
+                width: 100%;
+                height: 100%;
+                VerticalLayout {
+                    spacing: 14px;
+                    AccountFaint {
+                        text: "Your other devices are signed out and need the new password. Your files and recovery key stay as they are.";
+                        font-size: 14px;
+                    }
+                    AccountField {
+                        label: "Current password";
+                        secret: true;
+                        text <=> AccountUI.current-password;
+                        accepted => { AccountUI.change-password(); }
+                    }
+                    AccountField {
+                        label: "New password";
+                        secret: true;
+                        text <=> AccountUI.new-password;
+                        accepted => { AccountUI.change-password(); }
+                    }
+                    AccountField {
+                        label: "Confirm new password";
+                        secret: true;
+                        text <=> AccountUI.confirm-password;
+                        accepted => { AccountUI.change-password(); }
+                    }
+                    AccountButton {
+                        label: AccountUI.busy ? "Changing…" : "Change password";
+                        enabled: !AccountUI.busy;
+                        clicked => { AccountUI.change-password(); }
+                    }
+                }
+            }
+
+            if AccountUI.panel == AccountPanel.move: VerticalLayout {
+                width: 100%;
+                height: 100%;
+                spacing: 10px;
+                AccountText {
+                    text: "Move " + AccountUI.move-title + " to:";
+                    font-size: 16px;
+                    font-weight: 600;
+                    wrap: no-wrap;
+                    overflow: elide;
+                }
+                AccountFaint { text: "Choose a destination folder."; }
+                ListView {
+                    vertical-stretch: 1;
+                    for folder in AccountUI.folders: Rectangle {
+                        height: 48px;
+                        border-radius: 10px;
+                        background: AccountUI.move-destination == folder.folder-id
+                            ? AccountLook.accent.with-alpha(0.14) : transparent;
+                        HorizontalLayout {
+                            padding-left: 12px + 18px * folder.depth;
+                            padding-right: 12px;
+                            spacing: 8px;
+                            AccountText {
+                                text: folder.title;
+                                font-size: 16px;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                                wrap: no-wrap;
+                                overflow: elide;
+                            }
+                            if AccountUI.move-destination == folder.folder-id: AccountText {
+                                text: "Selected";
+                                color: AccountLook.accent;
+                                font-size: 13px;
+                                vertical-alignment: center;
+                            }
+                        }
+                        TouchArea { clicked => { AccountUI.move-destination = folder.folder-id; } }
+                    }
+                }
+                AccountButton {
+                    label: AccountUI.busy ? "Moving…" : "Move here";
+                    enabled: !AccountUI.busy && AccountUI.move-destination != AccountUI.move-from;
+                    clicked => { AccountUI.move-confirm(AccountUI.move-node-id, AccountUI.move-destination); }
+                }
+            }
+
+            if AccountUI.panel == AccountPanel.two-step: ScrollView {
+                width: 100%;
+                height: 100%;
+                VerticalLayout {
+                    spacing: 14px;
+                    AccountFaint {
+                        text: "When two-step sign-in is on, signing in also asks for a six-digit code from an authenticator app. You get ten one-time backup codes in case you lose it.";
+                        font-size: 14px;
+                    }
+
+                    if AccountUI.two-step-stage == 0: VerticalLayout {
+                        spacing: 12px;
+                        AccountText {
+                            text: AccountUI.two-step-summary;
+                            font-size: 18px;
+                            font-weight: 600;
+                        }
+                        if !AccountUI.busy && AccountUI.two-step-ready && AccountUI.two-step-enabled: AccountButton {
+                            label: "Turn off two-step sign-in";
+                            danger: true;
+                            clicked => {
+                                AccountUI.message = "";
+                                AccountUI.failed = false;
+                                AccountUI.two-step-password = "";
+                                AccountUI.two-step-code = "";
+                                AccountUI.two-step-stage = 4;
+                            }
+                        }
+                        if !AccountUI.busy && AccountUI.two-step-ready && !AccountUI.two-step-enabled: AccountButton {
+                            label: "Set up two-step sign-in";
+                            clicked => {
+                                AccountUI.message = "";
+                                AccountUI.failed = false;
+                                AccountUI.two-step-password = "";
+                                AccountUI.two-step-code = "";
+                                AccountUI.two-step-stage = 1;
+                            }
+                        }
+                        if !AccountUI.busy && !AccountUI.two-step-ready && AccountUI.two-step-summary == "Unavailable": AccountButton {
+                            label: "Try again";
+                            quiet: true;
+                            clicked => { AccountUI.open-two-step(); }
+                        }
+                    }
+
+                    if AccountUI.two-step-stage == 1: VerticalLayout {
+                        spacing: 12px;
+                        AccountText { text: "Enter your current password to start setting up an authenticator app."; font-size: 14px; }
+                        AccountField {
+                            label: "Current password";
+                            secret: true;
+                            text <=> AccountUI.two-step-password;
+                            accepted => { AccountUI.two-step-begin(); }
+                        }
+                        AccountButton {
+                            label: AccountUI.busy ? "Please wait…" : "Continue";
+                            enabled: !AccountUI.busy;
+                            clicked => { AccountUI.two-step-begin(); }
+                        }
+                        AccountButton {
+                            label: "Cancel";
+                            quiet: true;
+                            enabled: !AccountUI.busy;
+                            clicked => {
+                                AccountUI.two-step-stage = 0;
+                                AccountUI.two-step-password = "";
+                                AccountUI.two-step-code = "";
+                                AccountUI.message = "";
+                                AccountUI.failed = false;
+                            }
+                        }
+                    }
+
+                    if AccountUI.two-step-stage == 2: VerticalLayout {
+                        spacing: 12px;
+                        AccountText {
+                            text: "Add this setup key to your authenticator app, then enter the code it shows.";
+                            font-size: 14px;
+                        }
+                        AccountFaint { text: "Setup key"; }
+                        AccountText {
+                            text: AccountUI.two-step-secret;
+                            color: AccountLook.accent;
+                            font-size: 18px;
+                            font-weight: 700;
+                            wrap: char-wrap;
+                        }
+                        AccountFaint { text: "Setup URI"; }
+                        AccountText {
+                            text: AccountUI.two-step-uri;
+                            font-size: 12px;
+                            wrap: char-wrap;
+                        }
+                        AccountButton {
+                            label: "Share setup key";
+                            quiet: true;
+                            clicked => { AccountUI.two-step-share-setup(); }
+                        }
+                        AccountField {
+                            label: "Code from the authenticator app";
+                            text <=> AccountUI.two-step-code;
+                            accepted => { AccountUI.two-step-setup-confirm(); }
+                        }
+                        AccountButton {
+                            label: AccountUI.busy ? "Checking…" : "Confirm";
+                            enabled: !AccountUI.busy;
+                            clicked => { AccountUI.two-step-setup-confirm(); }
+                        }
+                        AccountButton {
+                            label: "Start again";
+                            quiet: true;
+                            enabled: !AccountUI.busy;
+                            clicked => {
+                                AccountUI.two-step-stage = 1;
+                                AccountUI.two-step-password = "";
+                                AccountUI.two-step-code = "";
+                                AccountUI.message = "";
+                                AccountUI.failed = false;
+                            }
+                        }
+                    }
+
+                    if AccountUI.two-step-stage == 3: VerticalLayout {
+                        spacing: 12px;
+                        AccountText { text: "Save your backup codes"; font-size: 18px; font-weight: 700; }
+                        AccountText {
+                            text: "Each code works once if you lose your authenticator app. They are shown only now.";
+                            font-size: 14px;
+                        }
+                        for code in AccountUI.backup-codes: Text {
+                            text: code;
+                            color: AccountLook.accent;
+                            font-size: 16px;
+                            font-weight: 600;
+                            horizontal-alignment: center;
+                        }
+                        AccountButton {
+                            label: "Share backup codes";
+                            quiet: true;
+                            clicked => { AccountUI.two-step-share-codes(); }
+                        }
+                        AccountButton {
+                            label: "I have saved them";
+                            clicked => { AccountUI.two-step-saved(); }
+                        }
+                    }
+
+                    if AccountUI.two-step-stage == 4: VerticalLayout {
+                        spacing: 12px;
+                        AccountText {
+                            text: "Enter your current password and an authenticator code or unused backup code to turn it off.";
+                            font-size: 14px;
+                        }
+                        AccountField {
+                            label: "Current password";
+                            secret: true;
+                            text <=> AccountUI.two-step-password;
+                            accepted => { AccountUI.two-step-disable(); }
+                        }
+                        AccountField {
+                            label: "Authenticator or backup code";
+                            text <=> AccountUI.two-step-code;
+                            accepted => { AccountUI.two-step-disable(); }
+                        }
+                        AccountButton {
+                            label: AccountUI.busy ? "Turning off…" : "Turn off";
+                            danger: true;
+                            enabled: !AccountUI.busy;
+                            clicked => { AccountUI.two-step-disable(); }
+                        }
+                        AccountButton {
+                            label: "Cancel";
+                            quiet: true;
+                            enabled: !AccountUI.busy;
+                            clicked => {
+                                AccountUI.two-step-stage = 0;
+                                AccountUI.two-step-password = "";
+                                AccountUI.two-step-code = "";
+                                AccountUI.message = "";
+                                AccountUI.failed = false;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

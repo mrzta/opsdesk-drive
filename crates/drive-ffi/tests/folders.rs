@@ -79,4 +79,11 @@ fn scenario(server: &str, dir: &Path) {
         (moved.name.as_str(), moved.parent_id.as_deref(), moved.is_dir),
         ("moved.txt", Some(archive.as_str()), false)
     );
+
+    // A rename or move keeps the old chunks, and they must still decrypt at the new version.
+    let restored = dir.join("moved.txt");
+    client
+        .download_file(file, restored.to_string_lossy().into_owned())
+        .unwrap();
+    assert_eq!(std::fs::read(restored).unwrap(), b"folder rename test");
 }

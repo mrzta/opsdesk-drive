@@ -276,7 +276,7 @@ pub fn complete_two_step_sign_in(
     let resp = http
         .post(format!("{base}/api/v1/auth/two-step/verify"))
         .json(&VerifyRequest {
-            challenge_token,
+            challenge_token: challenge_token.trim().to_string(),
             code,
         })
         .send()?;

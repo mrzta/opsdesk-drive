@@ -122,6 +122,7 @@ fn lock(context: &Context) {
         controller.state.sign_out("");
         controller.drive = None;
         controller.epoch += 1;
+        crate::sharing::sign_out(app);
         app.set_password("".into());
         app.set_confirm("".into());
         app.set_given_key("".into());

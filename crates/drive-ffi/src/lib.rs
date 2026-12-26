@@ -11,13 +11,15 @@ pub use activity::{ActivityEntry, ActivityList};
 mod share_links;
 mod shares;
 pub use shares::{ShareResult, ShareSummary};
+mod people;
+pub use people::{OutgoingPersonShare, PersonKey, PersonShare, SharedWithMe};
 mod requests;
 pub use requests::{FileRequestResult, FileRequestSummary, ReceivedFile};
 mod preview;
 pub use preview::FilePreview;
 
 use drive_core::{
-    authenticate_metadata, decode_b64, decrypt_chunk, decrypt_metadata, decrypt_metadata_pq,
+    authenticate_metadata, decode_b64, decrypt_stored_chunk, decrypt_metadata, decrypt_metadata_pq,
     decrypt_node_metadata, decrypt_node_metadata_pq, decrypt_pq_secret_key, derive_account_id,
     derive_kek, derive_split_auth_keys, encode_b64, encrypt_chunk, encrypt_metadata,
     encrypt_metadata_pq, encrypt_node_metadata, encrypt_node_metadata_pq, encrypt_pq_secret_key,
@@ -42,6 +44,8 @@ pub mod two_step;
 pub use devices::DeviceSummary;
 mod usage;
 pub use usage::UsageSummary;
+mod retention;
+pub use retention::RetentionSettings;
 mod move_node;
 mod stars;
 
@@ -83,6 +87,9 @@ pub enum DriveError {
 
     #[error("integrity verification failed: {message}")]
     Integrity { message: String },
+
+    #[error("public key changed: {message}")]
+    KeyChanged { message: String },
 
     #[error("transfer cancelled")]
     Cancelled,
@@ -430,6 +437,8 @@ pub struct DriveClient {
     auth_mode: VaultAuthMode,
     http: Client,
     vault_cache: Mutex<Option<Arc<UnlockedVault>>>,
+    people_trust: Mutex<drive_core::PeopleTrust>,
+    people_trust_path: Mutex<Option<PathBuf>>,
 }
 
 /// Follows no redirects, which could send the sign-in elsewhere.
@@ -618,6 +627,8 @@ impl DriveClient {
             auth_mode: VaultAuthMode::LegacyPassword(Zeroizing::new(password)),
             http,
             vault_cache: Mutex::new(None),
+            people_trust: Mutex::new(drive_core::PeopleTrust::default()),
+            people_trust_path: Mutex::new(None),
         }))
     }
 
@@ -651,6 +662,8 @@ impl DriveClient {
             auth_mode: VaultAuthMode::SessionKek(SecretKey::from_bytes(kek_bytes)),
             http,
             vault_cache: Mutex::new(None),
+            people_trust: Mutex::new(drive_core::PeopleTrust::default()),
+            people_trust_path: Mutex::new(None),
         }))
     }
 
@@ -958,7 +971,7 @@ impl DriveClient {
 
                 report(progress.as_ref(), total_written, metadata.size_bytes)?;
                 let encrypted = self.get_blob(chunk.blob_id)?;
-                let plaintext = Zeroizing::new(decrypt_chunk(
+                let plaintext = Zeroizing::new(decrypt_stored_chunk(
                     &metadata.file_key,
                     node.id,
                     chunk_index,
@@ -1366,6 +1379,8 @@ impl DriveClient {
                 verified,
             )?;
             metadata.name = new_name;
+            // Renaming reuses the old chunks, so keep the version they were encrypted under.
+            metadata.content_version = Some(metadata.chunk_version(binding.version));
             let aad = node_metadata_aad(parsed_id, new_version, NodeKind::File.as_u8());
             match &vault.pq_keypair {
                 Some(kp) => encrypt_metadata_pq(&kp.public, &metadata, &aad)?,

@@ -1,7 +1,7 @@
 //! Preview a file without writing plaintext to disk. Returns the authenticated details and
 //! decrypted bytes in memory, capped so a large file cannot exhaust the client.
 
-use drive_core::{decrypt_chunk, FileMetadata, CHUNK_SIZE};
+use drive_core::{decrypt_stored_chunk, FileMetadata, CHUNK_SIZE};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
@@ -118,7 +118,7 @@ where
         }
 
         let encrypted = load_blob(chunk.blob_id)?;
-        let plaintext = Zeroizing::new(decrypt_chunk(
+        let plaintext = Zeroizing::new(decrypt_stored_chunk(
             &metadata.file_key,
             node_id,
             chunk_index,

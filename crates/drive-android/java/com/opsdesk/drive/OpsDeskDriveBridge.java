@@ -183,6 +183,20 @@ public final class OpsDeskDriveBridge extends NativeActivity {
         return "";
     }
 
+    public static String copyText(String text) {
+        try {
+            if (appContext == null) return "failed";
+            android.content.ClipboardManager clipboard = (android.content.ClipboardManager)
+                appContext.getSystemService(Context.CLIPBOARD_SERVICE);
+            if (clipboard == null) return "failed";
+            clipboard.setPrimaryClip(ClipData.newPlainText("OpsDesk Drive link", text));
+            return "";
+        } catch (Exception e) {
+            Log.w(TAG, "could not copy the link: " + e.getClass().getSimpleName());
+            return "failed";
+        }
+    }
+
     public static String encryptSecret(String plain) throws Exception {
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(Cipher.ENCRYPT_MODE, keystoreKey());

@@ -53,10 +53,9 @@ pub fn limit_log_tail(log: &str, max_bytes: usize) -> String {
         start += 1;
     }
     if let Some(newline) = log[start..].find('\n') {
-        let next = start + newline + 1;
-        if next < log.len() {
-            start = next;
-        }
+        start += newline + 1;
+    } else {
+        start = log.len();
     }
     let mut out = String::with_capacity(LOG_OMITTED.len() + log.len() - start);
     out.push_str(LOG_OMITTED);
@@ -81,10 +80,11 @@ pub fn read_file_tail(path: &Path, max_bytes: usize) -> io::Result<String> {
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes)?;
     let mut text = String::from_utf8_lossy(&bytes).into_owned();
-    if let Some(newline) = text.find('\n')
-        && newline + 1 < text.len() {
-            text.drain(..=newline);
-        }
+    if let Some(newline) = text.find('\n') {
+        text.drain(..=newline);
+    } else {
+        text.clear();
+    }
     let mut out = String::with_capacity(LOG_OMITTED.len() + text.len());
     out.push_str(LOG_OMITTED);
     out.push_str(&text);
@@ -295,6 +295,34 @@ mod tests {
         assert!(!tail.contains("old 0\n"), "{tail:?}");
         assert!(!tail.contains("old 50\n"), "{tail:?}");
         assert!(tail.contains("old 99\n"), "{tail:?}");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn log_tail_never_starts_in_the_middle_of_a_line() {
+        for log in [
+            format!("{}secret-name\n", "a".repeat(200)),
+            format!("{}secret-name", "a".repeat(200)),
+            format!("old line\n{}secret-name", "a".repeat(200)),
+        ] {
+            let limited = limit_log_tail(&log, 80);
+            assert!(limited.len() <= 80, "{} bytes", limited.len());
+            assert!(!limited.contains("secret-name"), "{limited:?}");
+            assert!(!limited.contains("aaaa"), "{limited:?}");
+        }
+    }
+
+    #[test]
+    fn file_tail_never_starts_in_the_middle_of_a_line() {
+        let dir = std::env::temp_dir().join(format!("report-test-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("sync.log");
+        let log = format!("old line\n{}secret-name\n", "b".repeat(200));
+        fs::write(&path, log).unwrap();
+        let tail = read_file_tail(&path, 80).unwrap();
+        assert!(tail.len() <= 80, "{} bytes", tail.len());
+        assert!(!tail.contains("secret-name"), "{tail:?}");
+        assert!(!tail.contains("bbbb"), "{tail:?}");
         fs::remove_dir_all(dir).unwrap();
     }
 

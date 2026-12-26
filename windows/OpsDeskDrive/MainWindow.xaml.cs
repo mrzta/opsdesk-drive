@@ -46,6 +46,7 @@ public sealed partial class MainWindow : Window
 
         AutoUpdateToggle.IsOn = _settings.AutoDownloadUpdates;
         FilesListView.ItemsSource = _shown;
+        InitializeFilesGrid();
         ShowFolder(null);
         InitDetailsPane();
         SyncCard.HeadlineChanged += headline => SyncLineText.Text = headline;
@@ -68,6 +69,7 @@ public sealed partial class MainWindow : Window
             }
         };
         DevicesPageControl.Initialize(_vault, OnSessionEnded);
+        RetentionCardControl.Initialize(_vault, OnSessionEnded);
         ActivityPageControl.Initialize(_vault, OnSessionEnded);
         ConflictsPageControl.Initialize(_vault, OnSessionEnded);
         ImportPageControl.Initialize(_vault, AppWindow.Id, OnSessionEnded);
@@ -77,6 +79,7 @@ public sealed partial class MainWindow : Window
             WindowMemoryService.Save(this, _settings);
             ImportPageControl.CancelImport();
             TransfersPanelControl.StopAll();
+            FilesGrid.Dispose();
             InstallDownloadedUpdateOnClose();
             _lifecycleCts.Cancel();
             _lifecycleCts.Dispose();
@@ -350,6 +353,7 @@ public sealed partial class MainWindow : Window
         }
         FilesPage.Visibility = VisibleIf(page == "Files");
         RecentPageControl.Visibility = VisibleIf(page == "Recent");
+        FilesGrid.SetPageVisible(page == "Files");
         StarredPageControl.Visibility = VisibleIf(page == "Starred");
         SharedLinksPage.Visibility = VisibleIf(page == "SharedLinks");
         FileRequestsPageControl.Visibility = VisibleIf(page == "FileRequests");
@@ -398,6 +402,7 @@ public sealed partial class MainWindow : Window
                 break;
             case "Settings":
                 _ = RefreshTwoStepStatusAsync();
+                _ = RetentionCardControl.RefreshAsync();
                 break;
         }
     }

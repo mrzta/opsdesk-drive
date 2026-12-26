@@ -13,7 +13,7 @@ use std::{
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use drive_core::{
     seal_share,
-    authenticate_metadata, decode_b64, decrypt_bytes, decrypt_chunk, decrypt_metadata, decrypt_metadata_pq,
+    authenticate_metadata, decode_b64, decrypt_bytes, decrypt_chunk, decrypt_stored_chunk, decrypt_metadata, decrypt_metadata_pq,
     decrypt_node_metadata, decrypt_node_metadata_pq, decrypt_pq_secret_key, derive_kek, encode_b64,
     encrypt_bytes, encrypt_chunk, encrypt_metadata, encrypt_metadata_pq, encrypt_node_metadata,
     encrypt_node_metadata_pq, generate_key, node_metadata_aad, read_chunk_into, unwrap_master_key,
@@ -467,7 +467,7 @@ impl Vault {
                     Ok(req.send()?)
                 })?;
                 let sealed = self.limits.read_download(check(response)?)?;
-                let plain = Zeroizing::new(decrypt_chunk(
+                let plain = Zeroizing::new(decrypt_stored_chunk(
                     &file.file_key,
                     node.id,
                     *index as u32,
@@ -1147,7 +1147,7 @@ fn load_resume(
         let _ = fs::remove_file(path);
         return None;
     }
-    let mut ends_newline = true;
+    let mut offset = line.len() as u64;
     let header: ResumeHeader = match open_line(key, &line) {
         Ok(header) => header,
         Err(_) => {
@@ -1174,20 +1174,37 @@ fn load_resume(
     let file_key = SecretKey::from_bytes(raw_key);
     let mut chunks = HashMap::new();
     let mut reserved = HashSet::new();
+    let mut needs_newline = false;
     loop {
+        let line_start = offset;
         line.clear();
-        match reader.read_until(b'\n', &mut line) {
+        let read = match reader.read_until(b'\n', &mut line) {
             Ok(0) => break,
-            Ok(_) if line.last() == Some(&b'\n') => {}
-            Ok(_) | Err(_) => {
+            Ok(read) => read,
+            Err(_) => {
                 drop(reader);
                 let _ = fs::remove_file(path);
                 return None;
             }
-        }
-        ends_newline = line.last() == Some(&b'\n');
+        };
+        offset += read as u64;
+        let complete_line = line.last() == Some(&b'\n');
         let record: ResumeChunk = match open_line(key, &line) {
             Ok(record) => record,
+            Err(_) if !complete_line => {
+                // A crash can leave a partial last line: drop just that unfinished
+                // record so the chunks before it stay resumable.
+                drop(reader);
+                let truncated = OpenOptions::new()
+                    .write(true)
+                    .open(path)
+                    .and_then(|file| file.set_len(line_start));
+                if truncated.is_err() {
+                    let _ = fs::remove_file(path);
+                    return None;
+                }
+                break;
+            }
             Err(_) => {
                 drop(reader);
                 let _ = fs::remove_file(path);
@@ -1216,13 +1233,17 @@ fn load_resume(
             return None;
         }
         chunks.insert(record.index, record);
+        if !complete_line {
+            needs_newline = true;
+            break;
+        }
     }
     Some(LoadedResume {
         node_id: header.node_id,
         file_key,
         chunks,
         reserved,
-        needs_newline: !ends_newline,
+        needs_newline,
     })
 }
 
@@ -1352,5 +1373,101 @@ mod tests {
         drop(file);
         assert!(load_resume(&path, &key, 1, stamp).is_none());
         assert!(!path.exists());
+    }
+
+    #[test]
+    #[cfg(not(windows))]
+    fn resume_journal_accepts_a_complete_final_line_without_newline() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("resume.jsonl");
+        let key = SecretKey::from_bytes([11u8; KEY_LEN]);
+        let stamp = FileStamp { size: 10, modified: 20 };
+        let active = create_journal(
+            &path,
+            &key,
+            &ResumeHeader {
+                node_id: Uuid::new_v4(),
+                version: 1,
+                file_key_b64: encode_b64(&[12u8; KEY_LEN]),
+                stamp,
+            },
+        )
+        .unwrap();
+        drop(active.file);
+        let first = ResumeChunk {
+            index: 0,
+            blob_id: Uuid::new_v4(),
+            hash: "hash-0".to_string(),
+            nonce_b64: encode_b64(&[1u8; NONCE_LEN]),
+            size_bytes: 50,
+        };
+        let second = ResumeChunk {
+            index: 1,
+            blob_id: Uuid::new_v4(),
+            hash: "hash-1".to_string(),
+            nonce_b64: encode_b64(&[2u8; NONCE_LEN]),
+            size_bytes: 50,
+        };
+        let mut line = seal_line(&key, &first).unwrap();
+        assert_eq!(line.pop(), Some(b'\n'));
+        let mut file = OpenOptions::new().append(true).open(&path).unwrap();
+        file.write_all(&line).unwrap();
+        drop(file);
+        let loaded = load_resume(&path, &key, 1, stamp).unwrap();
+        assert_eq!(loaded.chunks.len(), 1);
+        assert!(loaded.needs_newline);
+        let mut file = open_append(&path, loaded.needs_newline).unwrap();
+        file.write_all(&seal_line(&key, &second).unwrap()).unwrap();
+        drop(file);
+        let loaded = load_resume(&path, &key, 1, stamp).unwrap();
+        assert_eq!(loaded.chunks.len(), 2);
+        assert!(!loaded.needs_newline);
+    }
+
+    #[test]
+    #[cfg(not(windows))]
+    fn resume_journal_drops_an_unfinished_final_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("resume.jsonl");
+        let key = SecretKey::from_bytes([13u8; KEY_LEN]);
+        let stamp = FileStamp { size: 10, modified: 20 };
+        let active = create_journal(
+            &path,
+            &key,
+            &ResumeHeader {
+                node_id: Uuid::new_v4(),
+                version: 1,
+                file_key_b64: encode_b64(&[14u8; KEY_LEN]),
+                stamp,
+            },
+        )
+        .unwrap();
+        drop(active.file);
+        let first = ResumeChunk {
+            index: 0,
+            blob_id: Uuid::new_v4(),
+            hash: "hash-0".to_string(),
+            nonce_b64: encode_b64(&[3u8; NONCE_LEN]),
+            size_bytes: 50,
+        };
+        let second = ResumeChunk {
+            index: 1,
+            blob_id: Uuid::new_v4(),
+            hash: "hash-1".to_string(),
+            nonce_b64: encode_b64(&[4u8; NONCE_LEN]),
+            size_bytes: 50,
+        };
+        let mut file = OpenOptions::new().append(true).open(&path).unwrap();
+        file.write_all(&seal_line(&key, &first).unwrap()).unwrap();
+        file.write_all(b"partial").unwrap();
+        drop(file);
+        let loaded = load_resume(&path, &key, 1, stamp).unwrap();
+        assert_eq!(loaded.chunks.len(), 1);
+        assert!(!loaded.needs_newline);
+        let mut file = open_append(&path, loaded.needs_newline).unwrap();
+        file.write_all(&seal_line(&key, &second).unwrap()).unwrap();
+        drop(file);
+        let loaded = load_resume(&path, &key, 1, stamp).unwrap();
+        assert_eq!(loaded.chunks.len(), 2);
     }
 }

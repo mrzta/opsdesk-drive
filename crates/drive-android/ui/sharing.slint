@@ -1,0 +1,313 @@
+import { Button, Palette, ProgressIndicator, ScrollView } from "std-widgets.slint";
+
+export struct ShareLinkRow {
+    share-id: string,
+    title: string,
+    detail: string,
+    link: string,
+}
+
+export struct FileRequestRow {
+    request-id: string,
+    title: string,
+    detail: string,
+    link: string,
+    active: bool,
+    can-collect: bool,
+}
+
+export global Sharing {
+    in-out property <bool> visible;
+    in property <bool> has-target;
+    in property <string> target-name;
+    in property <bool> target-is-folder;
+    in-out property <string> share-password;
+    in-out property <string> share-expiry;
+    in-out property <string> request-size-mb: "100";
+    in-out property <string> request-max-files: "10";
+    in-out property <string> request-expiry;
+    in property <string> link-label;
+    in property <string> link-url;
+    in property <bool> busy;
+    in property <string> message;
+    in property <[ShareLinkRow]> links;
+    in property <[FileRequestRow]> requests;
+
+    callback opened();
+    callback refresh();
+    callback close();
+    callback create-share();
+    callback create-request();
+    callback copy-link(string);
+    callback share-link(string);
+    callback turn-off-share(string);
+    callback turn-off-request(string);
+    callback collect-request(string);
+}
+
+component SharingField inherits VerticalLayout {
+    in property <string> label;
+    in property <bool> secret;
+    in-out property <string> text <=> input.text;
+    property <bool> dark: Palette.color-scheme == ColorScheme.dark;
+    spacing: 4px;
+
+    Text {
+        text: root.label;
+        font-size: 13px;
+        color: dark ? #9aa1b1 : #5d6475;
+    }
+    Rectangle {
+        height: 44px;
+        border-radius: 8px;
+        border-width: 1px;
+        border-color: dark ? #2d313b : #e1e5ee;
+        background: dark ? #1d2027 : #ffffff;
+        input := TextInput {
+            x: 10px;
+            width: parent.width - 20px;
+            height: parent.height;
+            vertical-alignment: center;
+            single-line: true;
+            font-size: 15px;
+            color: dark ? #eceef4 : #14171f;
+            input-type: root.secret ? InputType.password : InputType.text;
+            accessible-label: root.label;
+        }
+    }
+}
+
+export component SharingScreen inherits Rectangle {
+    property <bool> dark: Palette.color-scheme == ColorScheme.dark;
+    property <color> text-color: dark ? #eceef4 : #14171f;
+    property <color> faint-color: dark ? #9aa1b1 : #5d6475;
+    property <color> line-color: dark ? #2d313b : #e1e5ee;
+    background: dark ? #111318 : #f5f7fb;
+
+    TouchArea { }
+
+    VerticalLayout {
+        padding: 16px;
+        spacing: 12px;
+
+        HorizontalLayout {
+            spacing: 8px;
+            Button { text: "Back"; clicked => { Sharing.close(); } }
+            Text {
+                text: "Sharing and requests";
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+                font-size: 20px;
+                font-weight: 700;
+                color: root.text-color;
+                overflow: elide;
+            }
+            Button {
+                text: "Refresh";
+                enabled: !Sharing.busy;
+                clicked => { Sharing.refresh(); }
+            }
+        }
+
+        if Sharing.busy: ProgressIndicator { indeterminate: true; height: 4px; }
+
+        if Sharing.message != "": Text {
+            text: Sharing.message;
+            wrap: word-wrap;
+            color: root.text-color;
+            font-size: 14px;
+        }
+
+        ScrollView {
+            vertical-stretch: 1;
+            VerticalLayout {
+                alignment: start;
+                spacing: 12px;
+                padding-bottom: 24px;
+
+                Text {
+                    text: "Create a share link";
+                    font-size: 17px;
+                    font-weight: 700;
+                    color: root.text-color;
+                }
+                if Sharing.has-target && Sharing.target-is-folder: Text {
+                    text: "Folder: " + Sharing.target-name;
+                    color: root.faint-color;
+                    wrap: word-wrap;
+                }
+                if Sharing.has-target && !Sharing.target-is-folder: Text {
+                    text: "File: " + Sharing.target-name;
+                    color: root.faint-color;
+                    wrap: word-wrap;
+                }
+                if !Sharing.has-target: Text {
+                    text: "To create a link or file request, open Files, press and hold a file or folder, and choose Share.";
+                    color: root.faint-color;
+                    wrap: word-wrap;
+                }
+                if Sharing.has-target: VerticalLayout {
+                    spacing: 8px;
+                    SharingField {
+                        label: "Password (optional)";
+                        secret: true;
+                        text <=> Sharing.share-password;
+                    }
+                    SharingField {
+                        label: "End date (YYYY-MM-DD, UTC, optional)";
+                        text <=> Sharing.share-expiry;
+                    }
+                    Button {
+                        text: Sharing.busy ? "Working..." : "Create share link";
+                        enabled: !Sharing.busy;
+                        clicked => { Sharing.create-share(); }
+                    }
+                }
+
+                if Sharing.has-target && Sharing.target-is-folder: VerticalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: "Request files";
+                        font-size: 17px;
+                        font-weight: 700;
+                        color: root.text-color;
+                    }
+                    Text {
+                        text: "Anyone with the link can send files into this folder.";
+                        color: root.faint-color;
+                        wrap: word-wrap;
+                        font-size: 13px;
+                    }
+                    SharingField {
+                        label: "Largest file (MB)";
+                        text <=> Sharing.request-size-mb;
+                    }
+                    SharingField {
+                        label: "Most files";
+                        text <=> Sharing.request-max-files;
+                    }
+                    SharingField {
+                        label: "End date (YYYY-MM-DD, UTC, optional)";
+                        text <=> Sharing.request-expiry;
+                    }
+                    Button {
+                        text: "Create file request";
+                        enabled: !Sharing.busy;
+                        clicked => { Sharing.create-request(); }
+                    }
+                }
+
+                if Sharing.link-url != "": VerticalLayout {
+                    spacing: 6px;
+                    Text {
+                        text: Sharing.link-label;
+                        font-weight: 700;
+                        color: root.text-color;
+                    }
+                    Text {
+                        text: Sharing.link-url;
+                        wrap: char-wrap;
+                        font-size: 13px;
+                        color: root.text-color;
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Button {
+                            text: "Copy link";
+                            clicked => { Sharing.copy-link(Sharing.link-url); }
+                        }
+                        Button {
+                            text: "Share";
+                            clicked => { Sharing.share-link(Sharing.link-url); }
+                        }
+                    }
+                }
+
+                Rectangle { height: 1px; background: root.line-color; }
+
+                Text {
+                    text: "Active share links";
+                    font-size: 17px;
+                    font-weight: 700;
+                    color: root.text-color;
+                }
+                if Sharing.links.length == 0: Text {
+                    text: "No active share links.";
+                    color: root.faint-color;
+                }
+                for row in Sharing.links: VerticalLayout {
+                    spacing: 4px;
+                    Text {
+                        text: row.title;
+                        font-weight: 600;
+                        color: root.text-color;
+                        wrap: word-wrap;
+                    }
+                    Text {
+                        text: row.detail;
+                        font-size: 13px;
+                        color: root.faint-color;
+                        wrap: word-wrap;
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        if row.link != "": Button {
+                            text: "Copy";
+                            clicked => { Sharing.copy-link(row.link); }
+                        }
+                        Button {
+                            text: "Turn off";
+                            enabled: !Sharing.busy;
+                            clicked => { Sharing.turn-off-share(row.share-id); }
+                        }
+                    }
+                }
+
+                Rectangle { height: 1px; background: root.line-color; }
+
+                Text {
+                    text: "File requests";
+                    font-size: 17px;
+                    font-weight: 700;
+                    color: root.text-color;
+                }
+                if Sharing.requests.length == 0: Text {
+                    text: "No active file requests.";
+                    color: root.faint-color;
+                }
+                for row in Sharing.requests: VerticalLayout {
+                    spacing: 4px;
+                    Text {
+                        text: row.title;
+                        font-weight: 600;
+                        color: root.text-color;
+                        wrap: word-wrap;
+                    }
+                    Text {
+                        text: row.detail;
+                        font-size: 13px;
+                        color: root.faint-color;
+                        wrap: word-wrap;
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        if row.link != "": Button {
+                            text: "Copy";
+                            clicked => { Sharing.copy-link(row.link); }
+                        }
+                        if row.can-collect: Button {
+                            text: "Collect";
+                            enabled: !Sharing.busy;
+                            clicked => { Sharing.collect-request(row.request-id); }
+                        }
+                        if row.active: Button {
+                            text: "Turn off";
+                            enabled: !Sharing.busy;
+                            clicked => { Sharing.turn-off-request(row.request-id); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

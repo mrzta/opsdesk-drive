@@ -9,7 +9,7 @@ use std::{
 
 use drive_ffi::{
     account::{create_recovery_key, recover_account},
-    register_account, sign_in_account, AuthSessionInfo, DriveClient, DriveError, NodeSummary,
+    register_account, AuthSessionInfo, DriveClient, DriveError, NodeSummary,
     TrashItem,
 };
 
@@ -19,7 +19,6 @@ use crate::{
 };
 
 pub enum Auth {
-    SignIn,
     Register,
     Recover { recovery_key: String },
 }
@@ -38,7 +37,6 @@ pub enum Job {
     SignOut(Option<Arc<DriveClient>>),
     List { drive: Arc<DriveClient>, with_trash: bool },
     Change { drive: Arc<DriveClient>, change: Change },
-    Share { drive: Arc<DriveClient>, id: String },
     Upload { drive: Arc<DriveClient>, path: PathBuf, parent: Option<String> },
     Download { drive: Arc<DriveClient>, node: NodeSummary },
 }
@@ -56,7 +54,6 @@ pub enum Reply {
     SignedOut,
     Listed { nodes: Vec<NodeSummary>, trash: Option<Vec<TrashItem>> },
     Changed(&'static str),
-    Shared(String),
     Uploaded,
     Downloaded(PathBuf),
     Failed(String),
@@ -109,11 +106,6 @@ fn run(job: Job) -> Reply {
             |(nodes, trash)| Reply::Listed { nodes, trash },
         ),
         Job::Change { drive, change } => apply(&drive, change),
-        Job::Share { drive, id } => result(
-            drive.share_file(id, None),
-            "Couldn't share",
-            |share| Reply::Shared(share.url),
-        ),
         Job::Upload { drive, path, parent } => {
             let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
             let local = path.to_string_lossy().into_owned();
@@ -184,7 +176,6 @@ fn apply(drive: &DriveClient, change: Change) -> Reply {
 fn authenticate(auth: Auth, server: String, email: String, password: String) -> Reply {
     let registering = matches!(auth, Auth::Register);
     let signed: Result<AuthSessionInfo, DriveError> = match auth {
-        Auth::SignIn => sign_in_account(server.clone(), email.clone(), password.clone()),
         Auth::Register => register_account(server.clone(), email.clone(), password.clone()),
         Auth::Recover { recovery_key } => {
             recover_account(server.clone(), email.clone(), recovery_key, password.clone())

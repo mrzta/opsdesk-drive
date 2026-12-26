@@ -41,5 +41,7 @@
              Link="Linked\AppSettingsService.cs" />
     <Compile Include="..\OpsDeskDrive\Ffi\drive_ffi.cs"
              Link="Linked\drive_ffi.cs" />
+    <Compile Include="..\OpsDeskDrive\Services\ThumbnailRules.cs"
+             Link="Linked\ThumbnailRules.cs" />
   </ItemGroup>
 </Project>

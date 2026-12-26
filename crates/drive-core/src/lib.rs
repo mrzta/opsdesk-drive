@@ -6,6 +6,7 @@ pub mod keys;
 pub mod manifest;
 pub mod metadata;
 pub mod node_auth;
+pub mod people;
 pub mod pq;
 pub mod recovery;
 pub mod request;
@@ -16,7 +17,7 @@ pub mod sync;
 pub mod tree;
 
 pub use chunker::{
-    blake3_hex, decrypt_chunk, decrypt_stream, encrypt_chunk, encrypt_stream, encrypt_stream_each,
+    blake3_hex, decrypt_chunk, decrypt_stored_chunk, decrypt_stream, encrypt_chunk, encrypt_stream, encrypt_stream_each,
     read_chunk_into, ChunkEncryptor, ChunkStreamSummary, EncryptedChunk, EncryptedStream,
     CHUNK_SIZE,
 };
@@ -45,6 +46,10 @@ pub use metadata::{
 };
 pub use node_auth::{
     authenticate_metadata, verify_metadata, NodeBinding, SealedMetadata, AUTH_ENVELOPE_MAGIC,
+};
+pub use people::{
+    open_person_share, person_share_aad, safety_number, seal_person_share, validate_account_id,
+    PeopleError, PeopleTrust, PinnedKey, SharedFilePayload,
 };
 pub use pq::{
     decrypt_pq_secret_key, encrypt_pq_secret_key, generate_pq_keypair, pq_decapsulate,

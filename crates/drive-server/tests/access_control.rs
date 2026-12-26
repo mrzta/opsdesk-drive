@@ -54,6 +54,8 @@ async fn every_api_route_requires_the_exact_token() {
         (Method::DELETE, trashed.as_str()),
         (Method::POST, restore.as_str()),
         (Method::GET, "/api/v1/sync/changes"),
+        (Method::GET, "/api/v1/retention"),
+        (Method::PUT, "/api/v1/retention"),
         (Method::GET, "/api/v1/usage"),
         (Method::GET, blob.as_str()),
         (Method::HEAD, blob.as_str()),

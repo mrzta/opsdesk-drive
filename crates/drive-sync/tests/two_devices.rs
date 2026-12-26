@@ -301,6 +301,82 @@ async fn saving_by_replacing_the_file_keeps_its_history(pool: PgPool) {
     .await;
 }
 
+#[sqlx::test(migrations = "../drive-server/migrations")]
+#[ignore = "needs PostgreSQL (set DATABASE_URL)"]
+async fn case_and_windows_forms_keep_stored_names(pool: PgPool) {
+    with_server(pool, |Setup { vault, a, b, _data, .. }| {
+        let put = |id: u128, name: &str| {
+            let id = Uuid::from_u128(id);
+            vault.put_file(id, None, 1, name, name.as_bytes(), || true).unwrap();
+        };
+        let stored = || {
+            let nodes = vault.list().unwrap().0;
+            let mut names: Vec<String> = nodes.into_values().map(|n| n.name).collect();
+            names.sort();
+            names
+        };
+        put(1, "Same.txt");
+        put(2, "same.txt");
+        put(3, "a:b.txt");
+        a.settle();
+        b.settle();
+        assert_eq!(a.paths(), ["Same.txt", "a_b.txt", "same (2).txt"]);
+
+        // Saved by writing a new file and deleting the old one.
+        a.mv("a_b.txt", "a_b.txt.tmp");
+        a.write("a_b.txt", b"saved");
+        a.delete("a_b.txt.tmp");
+        a.settle();
+        assert_eq!(stored(), ["Same.txt", "a:b.txt", "same.txt"]);
+        assert_eq!(vault.node(Uuid::from_u128(3)).unwrap().version, 2);
+
+        // Renames that change only case, made on either device, for files and folders.
+        a.mkdir("work");
+        a.write("work/notes.txt", b"n");
+        a.settle();
+        b.settle();
+        a.mv("work", "Work");
+        a.settle();
+        b.settle();
+        b.mv("Work/notes.txt", "Work/Notes.txt");
+        b.settle();
+        a.settle();
+        assert_eq!(a.paths(), b.paths());
+        assert!(a.paths().contains(&"Work/Notes.txt".to_string()));
+        assert_eq!(a.read("Work/Notes.txt"), b"n");
+        assert_eq!(stored(), ["Notes.txt", "Same.txt", "Work", "a:b.txt", "same.txt"]);
+    })
+    .await;
+}
+
+#[sqlx::test(migrations = "../drive-server/migrations")]
+#[ignore = "needs PostgreSQL (set DATABASE_URL)"]
+async fn folders_moved_into_each_other_stay_reachable(pool: PgPool) {
+    with_server(pool, |Setup { vault, a, b, _data, .. }| {
+        a.mkdir("One");
+        a.mkdir("Two");
+        a.write("One/1.txt", b"1");
+        a.write("Two/2.txt", b"2");
+        a.settle();
+        b.settle();
+
+        // What both devices send if neither has heard of the other's move.
+        let nodes = vault.list().unwrap().0;
+        let find = |name: &str| nodes.values().find(|n| n.name == name).unwrap();
+        let (one, two) = (find("One"), find("Two"));
+        vault.relocate(one, Some(two.id), "One").unwrap();
+        vault.relocate(two, Some(one.id), "Two").unwrap();
+
+        a.settle();
+        b.settle();
+        a.settle();
+        assert_eq!(a.paths().len(), 4);
+        assert_eq!(a.paths(), b.paths());
+        assert_eq!(vault.list().unwrap().0.values().filter(|n| n.parent.is_none()).count(), 1);
+    })
+    .await;
+}
+
 struct Rng(u64);
 
 impl Rng {
@@ -328,9 +404,12 @@ async fn random_changes_on_three_devices_lose_nothing(pool: PgPool) {
         let devices = [Device::new(&vault), Device::new(&vault), Device::new(&vault)];
         let mut expected: HashSet<Vec<u8>> = HashSet::new();
         let settle = || {
+            let mut last = Vec::new();
             for _ in 0..12 {
+                last.clear();
                 let quiet = devices.iter().fold(true, |quiet, device| {
                     let report = device.sync();
+                    last.push(format!("{report:?}"));
                     assert!(report.problems.is_empty(), "seed {seed}: {report:?}");
                     quiet && !report.again && report.activity.is_empty()
                 });
@@ -338,7 +417,7 @@ async fn random_changes_on_three_devices_lose_nothing(pool: PgPool) {
                     return;
                 }
             }
-            panic!("seed {seed}: never settled");
+            panic!("seed {seed}: never settled: {last:#?}");
         };
 
         for step in 0..250 {
@@ -404,7 +483,16 @@ async fn random_changes_on_three_devices_lose_nothing(pool: PgPool) {
             tree.sort();
             tree
         };
-        assert!(tree(a) == tree(b) && tree(a) == tree(c), "seed {seed}: devices differ");
+        for other in [b, c] {
+            let (one, two) = (tree(a), tree(other));
+            let differ: Vec<_> = one
+                .iter()
+                .filter(|t| !two.contains(t))
+                .chain(two.iter().filter(|t| !one.contains(t)))
+                .map(|t| (t, vault.node(t.0).map(|n| (n.name, n.version, n.parent))))
+                .collect();
+            assert!(differ.is_empty(), "seed {seed}: devices differ: {differ:#?}");
+        }
         assert_eq!(tree(a).len(), vault.list().unwrap().0.len(), "seed {seed}");
         let is_file = |p: &String| !a.items.borrow()[Path::new(p)].is_dir;
         let files: Vec<String> = a.paths().into_iter().filter(is_file).collect();

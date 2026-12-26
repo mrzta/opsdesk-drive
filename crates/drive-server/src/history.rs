@@ -313,9 +313,15 @@ pub(crate) async fn keep_version(
 
 /// Take before adding to `sync_events`. Without it a change with a lower number could appear after a
 /// higher one, and a client that had already read the higher one would never notice it.
+///
+/// Also wakes the devices waiting in [`crate::live`], once the transaction commits.
 pub(crate) async fn lock_events(conn: &mut PgConnection) -> Result<(), sqlx::Error> {
     sqlx::query("SELECT pg_advisory_xact_lock($1)")
         .bind(0x6f70_7364_6576_i64)
+        .execute(&mut *conn)
+        .await?;
+    sqlx::query("SELECT pg_notify($1, '')")
+        .bind(crate::live::CHANNEL)
         .execute(conn)
         .await
         .map(drop)

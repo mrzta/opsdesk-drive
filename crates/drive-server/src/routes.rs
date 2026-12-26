@@ -31,6 +31,7 @@ use crate::{
     gc::GC_LOCK_KEY,
     history,
     limits::{limit_sign_in, SignInLimiter},
+    live::{self, Live},
     recovery,
     storage::{BlobCheck, BlobStore},
     upgrade,
@@ -72,6 +73,7 @@ pub fn build_router(state: AppState) -> Router {
 pub struct Access {
     pub registration_closed: bool,
     pub limiter: SignInLimiter,
+    pub live: Live,
 }
 
 /// [`build_router`] with settings other than the defaults.
@@ -124,6 +126,7 @@ pub fn build_router_with(state: AppState, access: Access) -> Router {
         )
         .route("/api/v1/sync/changes", get(get_sync_changes))
         .route("/api/v1/usage", get(crate::usage::get_usage))
+        .merge(crate::devices::routes())
         .layer(RequestBodyLimitLayer::new(MAX_JSON_BODY_BYTES));
 
     let commit_routes = Router::new()
@@ -135,6 +138,7 @@ pub fn build_router_with(state: AppState, access: Access) -> Router {
         .merge(commit_routes)
         .merge(blob_routes)
         .merge(crate::shares::protected_routes())
+        .merge(live::routes(access.live))
         .layer(middleware::from_fn_with_state(
             state.clone(),
             require_api_token,
@@ -203,6 +207,7 @@ async fn require_api_token(
                     .execute(&state.pool)
                     .await?;
             }
+            crate::devices::touch(&state.pool, &token_hash).await?;
             return Ok(next.run(req).await);
         }
     }

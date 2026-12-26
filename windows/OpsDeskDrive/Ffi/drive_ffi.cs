@@ -874,6 +874,12 @@ static class _UniFFILib {
     
     
     
+    
+    
+    
+    
+    
+    
 
     static _UniFFILib() {
         _UniFFILib.uniffiCheckContractApiVersion();
@@ -1099,6 +1105,39 @@ static class _UniFFILib {
     public static extern
 #endif
      RustBuffer uniffi_drive_ffi_fn_method_driveclient_upload_file(ulong @ptr,RustBuffer @localPath,RustBuffer @fileName,RustBuffer @mimeType,RustBuffer @parentId,sbyte @resume,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     RustBuffer uniffi_drive_ffi_fn_method_driveclient_list_devices(ulong @ptr,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     void uniffi_drive_ffi_fn_method_driveclient_register_device(ulong @ptr,RustBuffer @name,RustBuffer @platform,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     void uniffi_drive_ffi_fn_method_driveclient_sign_out_device(ulong @ptr,RustBuffer @deviceId,ref UniffiRustCallStatus _uniffi_out_err
     );
 
     #if NET8_0_OR_GREATER
@@ -2022,6 +2061,39 @@ static class _UniFFILib {
     [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_list_devices(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_register_device(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_sign_out_device(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
      ushort uniffi_drive_ffi_checksum_method_driveclient_get_usage(
     );
 
@@ -2203,6 +2275,24 @@ static class _UniFFILib {
             var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_upload_file();
             if (checksum != 5567) {
                 throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_upload_file` checksum `5567`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_list_devices();
+            if (checksum != 57704) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_list_devices` checksum `57704`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_register_device();
+            if (checksum != 26875) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_register_device` checksum `26875`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_sign_out_device();
+            if (checksum != 30519) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_sign_out_device` checksum `30519`, library returned `{checksum}`");
             }
         }
         {
@@ -2516,6 +2606,21 @@ internal interface IDriveClient {
     /// </summary>
     /// <exception cref="DriveException"></exception>
     UploadResult UploadFile(string @localPath, string @fileName, string @mimeType, string? @parentId, bool @resume);
+    /// <summary>
+    /// Every device signed in to the account. Needs a session, not the server's API token.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    DeviceSummary[] ListDevices();
+    /// <summary>
+    /// Set the name and platform that the list shows for this device.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    void RegisterDevice(string @name, string @platform);
+    /// <summary>
+    /// Sign a device out. It needs the password to connect again.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    void SignOutDevice(string @deviceId);
     /// <summary>
     /// Fetch storage usage from `GET /api/v1/usage`.
     /// </summary>
@@ -2835,6 +2940,44 @@ internal class DriveClient : IDriveClient, IDisposable {
     
     
     /// <summary>
+    /// Every device signed in to the account. Needs a session, not the server's API token.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public DeviceSummary[] ListDevices() {
+        return CallWithPointer(thisPtr => FfiConverterSequenceTypeDeviceSummary.INSTANCE.Lift(
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_list_devices(thisPtr,  ref _status)
+)));
+    }
+    
+    
+    /// <summary>
+    /// Set the name and platform that the list shows for this device.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public void RegisterDevice(string @name, string @platform) {
+        CallWithPointer(thisPtr =>
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_register_device(thisPtr, FfiConverterString.INSTANCE.Lower(@name), FfiConverterString.INSTANCE.Lower(@platform), ref _status)
+));
+    }
+    
+    
+    
+    /// <summary>
+    /// Sign a device out. It needs the password to connect again.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public void SignOutDevice(string @deviceId) {
+        CallWithPointer(thisPtr =>
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_sign_out_device(thisPtr, FfiConverterString.INSTANCE.Lower(@deviceId), ref _status)
+));
+    }
+    
+    
+    
+    /// <summary>
     /// Fetch storage usage from `GET /api/v1/usage`.
     /// </summary>
     /// <exception cref="DriveException"></exception>
@@ -2923,6 +3066,67 @@ class FfiConverterTypeAuthSessionInfo: FfiConverterRustBuffer<AuthSessionInfo> {
             FfiConverterString.INSTANCE.Write(value.SessionToken, stream);
             FfiConverterString.INSTANCE.Write(value.KekB64, stream);
             FfiConverterInt64.INSTANCE.Write(value.ExpiresAt, stream);
+    }
+}
+
+
+
+/// <summary>
+/// A device that is signed in to the account.
+/// </summary>
+/// <param name="Name">
+/// `None` if the device has not said, or what it said cannot be read with this vault's key.
+/// </param>
+/// <param name="IsCurrent">
+/// The device making this request.
+/// </param>
+internal record DeviceSummary (
+    string DeviceId, 
+    /// <summary>
+    /// `None` if the device has not said, or what it said cannot be read with this vault's key.
+    /// </summary>
+    string? Name, 
+    string? Platform, 
+    long CreatedAt, 
+    long? LastUsedAt, 
+    /// <summary>
+    /// The device making this request.
+    /// </summary>
+    bool IsCurrent
+) {
+}
+
+class FfiConverterTypeDeviceSummary: FfiConverterRustBuffer<DeviceSummary> {
+    public static FfiConverterTypeDeviceSummary INSTANCE = new FfiConverterTypeDeviceSummary();
+
+    public override DeviceSummary Read(BigEndianStream stream) {
+        return new DeviceSummary(
+            DeviceId: FfiConverterString.INSTANCE.Read(stream),
+            Name: FfiConverterOptionalString.INSTANCE.Read(stream),
+            Platform: FfiConverterOptionalString.INSTANCE.Read(stream),
+            CreatedAt: FfiConverterInt64.INSTANCE.Read(stream),
+            LastUsedAt: FfiConverterOptionalInt64.INSTANCE.Read(stream),
+            IsCurrent: FfiConverterBoolean.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(DeviceSummary value) {
+        return 0
+            + FfiConverterString.INSTANCE.AllocationSize(value.DeviceId)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.Name)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.Platform)
+            + FfiConverterInt64.INSTANCE.AllocationSize(value.CreatedAt)
+            + FfiConverterOptionalInt64.INSTANCE.AllocationSize(value.LastUsedAt)
+            + FfiConverterBoolean.INSTANCE.AllocationSize(value.IsCurrent);
+    }
+
+    public override void Write(DeviceSummary value, BigEndianStream stream) {
+            FfiConverterString.INSTANCE.Write(value.DeviceId, stream);
+            FfiConverterOptionalString.INSTANCE.Write(value.Name, stream);
+            FfiConverterOptionalString.INSTANCE.Write(value.Platform, stream);
+            FfiConverterInt64.INSTANCE.Write(value.CreatedAt, stream);
+            FfiConverterOptionalInt64.INSTANCE.Write(value.LastUsedAt, stream);
+            FfiConverterBoolean.INSTANCE.Write(value.IsCurrent, stream);
     }
 }
 
@@ -3751,6 +3955,52 @@ class FfiConverterSequenceString: FfiConverterRustBuffer<string[]> {
 
         stream.WriteInt(value.Length);
         var writerFn = FfiConverterString.INSTANCE.Write;
+        value.ForEach(item => writerFn(item, stream));
+    }
+}
+
+
+
+
+class FfiConverterSequenceTypeDeviceSummary: FfiConverterRustBuffer<DeviceSummary[]> {
+    public static FfiConverterSequenceTypeDeviceSummary INSTANCE = new FfiConverterSequenceTypeDeviceSummary();
+
+    public override DeviceSummary[]  Read(BigEndianStream stream) {
+        var length = stream.ReadInt();
+        if (length == 0) {
+            return [];
+        }
+
+        var result = new DeviceSummary[length];
+        var readFn = FfiConverterTypeDeviceSummary.INSTANCE.Read;
+        for (int i = 0; i < length; i++) {
+            result[i] = readFn(stream);
+        }
+        return result;
+    }
+
+    public override int AllocationSize(DeviceSummary[]  value) {
+        var sizeForLength = 4;
+
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            return sizeForLength;
+        }
+
+        var allocationSizeFn = FfiConverterTypeDeviceSummary.INSTANCE.AllocationSize;
+        var sizeForItems = value.Sum(item => allocationSizeFn(item));
+        return sizeForLength + sizeForItems;
+    }
+
+    public override void Write(DeviceSummary[] value, BigEndianStream stream) {
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            stream.WriteInt(0);
+            return;
+        }
+
+        stream.WriteInt(value.Length);
+        var writerFn = FfiConverterTypeDeviceSummary.INSTANCE.Write;
         value.ForEach(item => writerFn(item, stream));
     }
 }

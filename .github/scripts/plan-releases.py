@@ -33,8 +33,8 @@ else:
     merged = set(git("tag", "--merged", "HEAD"))
     tagged = [t for t in tags if t in merged]
     published = git("release", "list", "--limit", "1000", "--json", "tagName", "--jq", ".[].tagName", program="gh")
-    # Older tags without a release were left that way on purpose.
-    failed = [t for t in tagged if t not in published and version(t) >= (0, 1, 10)]
+    # Older tags without a release stay that way: v0.1.12 cannot be built from its commit.
+    failed = [t for t in tagged if t not in published and version(t) >= (0, 1, 13)]
     before = dict(zip(tags[1:], tags))
     releases = [{"sha": git("rev-parse", f"{t}^{{commit}}")[0], "tag": t, "prev": before.get(t, "")} for t in failed]
     commits = git("rev-list", "--reverse", f"{tagged[-1]}..HEAD") if tagged else [head]

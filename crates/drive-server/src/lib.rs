@@ -1,9 +1,11 @@
 pub mod config;
+pub mod devices;
 pub mod dto;
 pub mod error;
 pub mod gc;
 pub mod history;
 pub mod limits;
+pub mod live;
 pub mod recovery;
 pub mod routes;
 pub mod shares;

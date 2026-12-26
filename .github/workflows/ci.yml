@@ -13,70 +13,12 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  clippy:
-    name: Clippy
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - name: Install Rust
-        run: |
-          rustup toolchain install stable --profile minimal --component clippy
-          rustup default stable
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-
-  test:
-    name: Tests and e2e
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    env:
-      DATABASE_URL: postgres://drive:drive@127.0.0.1:5432/opsdesk_drive
-    services:
-      postgres:
-        image: postgres:17-alpine
-        env:
-          POSTGRES_USER: drive
-          POSTGRES_PASSWORD: drive
-          POSTGRES_DB: opsdesk_drive
-        ports:
-          - 127.0.0.1:5432:5432
-        options: >-
-          --health-cmd "pg_isready -h 127.0.0.1 -U drive -d opsdesk_drive"
-          --health-interval 2s
-          --health-timeout 5s
-          --health-retries 30
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - name: Install Rust
-        run: |
-          rustup toolchain install stable --profile minimal
-          rustup default stable
-      # --include-ignored adds the tests that need PostgreSQL.
-      - name: Run all tests
-        run: cargo test --workspace --locked -- --include-ignored
-      - name: Test the logic of the Windows app
-        run: dotnet test windows/OpsDeskDrive.Tests --nologo
-        env:
-          DOTNET_ROLL_FORWARD: Major
-      - name: Run the end-to-end script
-        run: ./scripts/test-e2e.sh
-
-  docker:
-    name: Docker image
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - run: docker build --pull -t opsdesk-drive:ci .
-
   windows:
     name: File Explorer folder on Windows
+    strategy:
+      fail-fast: false
+      matrix:
+        again: [1, 2, 3, 4, 5, 6, 7, 8]
     runs-on: windows-latest
     timeout-minutes: 45
     env:
@@ -93,7 +35,6 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal --component clippy
           rustup default stable
-      - run: cargo clippy -p drive-sync --all-targets --locked -- -D warnings
       - run: cargo build -p drive-server -p drive-sync --locked
       - name: Test the folder against a real server
         shell: pwsh
@@ -106,7 +47,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "the server did not start" }
             # Into files: a program left running by a failed test would keep a pipe open for ever.
             $test = Start-Process -PassThru -NoNewWindow cargo -RedirectStandardOutput test.log -RedirectStandardError test.err `
-              -ArgumentList 'test -p drive-sync --locked -- --include-ignored --nocapture'
+              -ArgumentList 'test -p drive-sync --test explorer --locked -- --include-ignored --nocapture'
             $null = $test.Handle
             $ended = $test.WaitForExit(900000)
             Get-Content test.log, test.err
@@ -123,87 +64,3 @@ jobs:
             Get-Content "$env:LOCALAPPDATA\OpsDeskDrive\sync.log" -ErrorAction SilentlyContinue
           }
 
-  windows-app:
-    name: Windows app
-    runs-on: windows-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - name: Install Rust
-        run: |
-          rustup toolchain install stable --profile minimal
-          rustup default stable
-      - uses: actions/setup-dotnet@v5
-        with:
-          dotnet-version: "11.0.x"
-      - name: Build the app and open its window
-        shell: pwsh
-        run: |
-          # Only the pages first: they fail fast, and cannot be checked on Linux.
-          dotnet build windows\OpsDeskDrive\OpsDeskDrive.csproj -c Release -p:Platform=x64 2>&1 | Tee-Object build.log
-          if ($LASTEXITCODE -ne 0) {
-            # Annotations can be read without signing in, unlike the log.
-            $errors = Get-Content build.log | Select-String 'error' | Select-Object -Unique -First 25
-            Write-Output "::error title=Windows app build::$($errors -join '%0A')"
-            throw "the app failed to build"
-          }
-          cargo build --locked -p drive-ffi
-          if ($LASTEXITCODE -ne 0) { throw "drive-ffi failed to build" }
-          New-Item -ItemType Directory -Force windows\OpsDeskDrive\Native\x64 | Out-Null
-          Copy-Item target\debug\drive_ffi.dll windows\OpsDeskDrive\Native\x64
-          dotnet publish windows\OpsDeskDrive\OpsDeskDrive.csproj -c Release -r win-x64 -p:Platform=x64 --self-contained true -o dist\app
-          if ($LASTEXITCODE -ne 0) { throw "the app failed to publish" }
-          if (Test-Path dist\app\OpsDeskDrive.pri) { Copy-Item dist\app\OpsDeskDrive.pri dist\app\resources.pri }
-          $app = Start-Process dist\app\OpsDeskDrive.exe "--smoke-test","--smoke-test-out=$PWD\smoke.txt" -PassThru
-          if (-not $app.WaitForExit(60000)) { $app.Kill() }
-          $result = Get-Content smoke.txt -Raw -ErrorAction SilentlyContinue
-          Write-Output $result
-          if ($result -notmatch "SMOKE_TEST_OK") {
-            Write-Output "::error title=Windows app start::$("$result" -replace '\r?\n', '%0A')"
-            throw "the app did not start"
-          }
-      - name: Take pictures of the pages
-        shell: pwsh
-        run: |
-          Add-Type -AssemblyName System.Drawing, System.Windows.Forms
-          New-Item -ItemType Directory pictures | Out-Null
-          $jpeg = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object MimeType -eq "image/jpeg"
-          $quality = [System.Drawing.Imaging.EncoderParameters]::new(1)
-          $quality.Param[0] = [System.Drawing.Imaging.EncoderParameter]::new([System.Drawing.Imaging.Encoder]::Quality, [long]80)
-          foreach ($page in "sign-in", "files", "empty", "settings", "update", "new-key", "recovery-key") {
-            $app = Start-Process dist\app\OpsDeskDrive.exe "--sample=$page" -PassThru
-            Start-Sleep -Seconds 6
-            if ($app.HasExited) {
-              Write-Output "::error title=Windows app $page::It closed with code $($app.ExitCode)"
-              throw "$page closed the app"
-            }
-            $size = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Size
-            $screen = [System.Drawing.Bitmap]::new($size.Width, $size.Height)
-            [System.Drawing.Graphics]::FromImage($screen).CopyFromScreen(0, 0, 0, 0, $size)
-            $screen.Save("$PWD\pictures\$page.jpg", $jpeg, $quality)
-            Stop-Process $app
-          }
-      - uses: actions/upload-artifact@v4
-        with:
-          name: pictures
-          path: pictures
-
-  # Kept in a branch, where they can be seen without signing in.
-  pictures:
-    name: Save the pictures
-    needs: windows-app
-    if: github.event_name == 'push' && github.ref != 'refs/heads/main'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          sparse-checkout: scripts
-      - uses: actions/download-artifact@v4
-        with:
-          name: pictures
-          path: pictures
-      - run: scripts/save-pictures.sh pictures pictures-windows

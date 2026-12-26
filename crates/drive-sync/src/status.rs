@@ -24,7 +24,7 @@ pub const FILE_NAME: &str = "status.json";
 
 #[derive(Serialize)]
 pub struct StatusFile<'a> {
-    /// `starting`, `syncing`, `up_to_date`, `paused` or `problem`.
+    /// `starting`, `syncing`, `up_to_date`, `paused`, `needs_attention` or `problem`.
     pub state: &'a str,
     pub message: &'a str,
     /// Newest first.

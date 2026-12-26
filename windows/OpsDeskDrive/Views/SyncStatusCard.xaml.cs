@@ -47,6 +47,7 @@ public sealed partial class SyncStatusCard : UserControl
         HeadlineText.Text = !running ? "Syncing is not running"
             : status is null ? "Checking"
             : status.State == "problem" ? "Sync problem"
+            : status.State == "needs_attention" ? "Needs attention"
             : status.State == "up_to_date" && status.FilesLeft > 0 ? "Waiting to upload"
             : status.Message;
         HeadlineChanged?.Invoke(HeadlineText.Text);
@@ -63,6 +64,11 @@ public sealed partial class SyncStatusCard : UserControl
         if (status?.State == "problem")
         {
             details.Add(status.Message);
+        }
+        if (status?.State == "needs_attention")
+        {
+            details.Add(status.Message);
+            details.Add("Open the tray menu to choose Delete them everywhere or Put them back.");
         }
         if (status is { FilesLeft: > 0 })
         {

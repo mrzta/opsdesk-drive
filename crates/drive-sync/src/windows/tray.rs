@@ -50,6 +50,8 @@ const PAUSE: usize = 3;
 const SETTINGS: usize = 4;
 const QUIT: usize = 5;
 const RESUME: usize = 6;
+const DELETE_EVERYWHERE: usize = 7;
+const PUT_BACK: usize = 8;
 
 struct Tray {
     shared: Arc<Shared>,
@@ -148,6 +150,7 @@ impl Window {
                     State::UpToDate => [22, 163, 74],
                     State::Starting | State::Syncing => [14, 165, 233],
                     State::Paused => [120, 120, 120],
+                    State::NeedsAttention => [217, 119, 6],
                     State::Problem => [220, 38, 38],
                 };
                 tray.icon = icon::load(colour).ok().map(|icon| (status.state, icon));
@@ -200,6 +203,11 @@ impl Window {
             add(0, &status.message)?;
             line()?;
             add(OPEN, "Open folder")?;
+            if status.state == State::NeedsAttention {
+                line()?;
+                add(DELETE_EVERYWHERE, "Delete them everywhere")?;
+                add(PUT_BACK, "Put them back")?;
+            }
             add(SYNC, "Sync now")?;
             add(PAUSE, if paused { "Resume syncing" } else { "Pause syncing" })?;
             if !status.activity.is_empty() {
@@ -225,6 +233,8 @@ impl Window {
             OPEN => self.open_folder(),
             SYNC => events.send(Event::SyncNow)?,
             PAUSE => events.send(Event::SetPaused(!paused))?,
+            DELETE_EVERYWHERE => events.send(Event::DeleteEverywhere)?,
+            PUT_BACK => events.send(Event::PutBack)?,
             SETTINGS => open(&std::env::current_exe()?.with_file_name("OpsDeskDrive.exe")),
             QUIT => unsafe { DestroyWindow(self.hwnd()) }?,
             _ => {}

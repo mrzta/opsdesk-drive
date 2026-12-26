@@ -3,6 +3,7 @@
 //! [`engine`] decides what to do and is independent of the operating system. The Windows binary
 //! supplies the folder: a File Explorer sync root whose files download when they are opened.
 
+pub mod delete_guard;
 pub mod engine;
 pub mod icon;
 pub mod names;

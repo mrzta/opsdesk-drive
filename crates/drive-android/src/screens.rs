@@ -31,7 +31,7 @@ fn draw(window: &MinimalSoftwareWindow, name: &str) {
     if let Some(dir) = std::env::var_os("OPS_DESK_SHOTS") {
         let mut file = format!("P6 {WIDTH} {HEIGHT} 255\n").into_bytes();
         file.extend(pixels.iter().flat_map(|p| [p.red, p.green, p.blue]));
-        std::fs::write(PathBuf::from(dir).join(format!("{name}.ppm")), file).unwrap();
+        std::fs::write(std::path::PathBuf::from(dir).join(format!("{name}.ppm")), file).unwrap();
     }
 }
 
@@ -46,7 +46,7 @@ fn every_screen_can_be_shown() {
     app.set_version("v0.1.14".into());
     draw(&window, "start");
 
-    let mut c = Controller::new(&app);
+    let mut c = Controller::new(&app, Default::default(), Default::default(), Default::default());
     c.state.restoring = false;
     c.render(&app);
     app.set_email("me@example.com".into());
@@ -77,6 +77,14 @@ fn every_screen_can_be_shown() {
     );
     c.render(&app);
     draw(&window, "files");
+    let preview = app.global::<PreviewState>();
+    preview.set_showing(true);
+    preview.set_title("Notes.txt".into());
+    preview.set_kind("text".into());
+    preview.set_body("A small text preview.\nSecond line.".into());
+    preview.set_has_file(true);
+    draw(&window, "preview");
+    preview.set_showing(false);
     c.state.select("4");
     c.render(&app);
     draw(&window, "menu");

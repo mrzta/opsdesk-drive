@@ -8,7 +8,9 @@ use crate::{
     crypto::{decrypt_bytes_with_aad, encrypt_bytes_with_aad, node_metadata_aad, SecretKey},
     error::CoreError,
     keys::Keyring,
-    metadata::{pad_metadata, unpad_metadata, FileMetadata},
+    metadata::{
+        deserialize_starred, pad_metadata, serialize_starred, unpad_metadata, FileMetadata,
+    },
     pq::{pq_open_with_aad, pq_seal_with_aad, PqPublicKey, PqSecretKey},
 };
 
@@ -35,6 +37,14 @@ pub struct DirectoryMetadata {
     pub name: String,
     pub created_at: i64,
     pub updated_at: i64,
+    /// Whether the owner starred this folder. Always serialized with the same length for either
+    /// value so sealed sizes cannot reveal it; defaults to false for older metadata.
+    #[serde(
+        default,
+        serialize_with = "serialize_starred",
+        deserialize_with = "deserialize_starred"
+    )]
+    pub starred: bool,
 }
 
 /// Encrypted payload representing either a file or a directory in the virtual tree.

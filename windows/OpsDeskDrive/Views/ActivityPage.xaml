@@ -24,6 +24,8 @@
                 x:Name="RefreshButton"
                 Grid.Column="1"
                 Content="Refresh"
+                AutomationProperties.Name="Refresh activity"
+                AccessKey="R"
                 Click="OnRefreshClick" />
         </Grid>
 
@@ -36,7 +38,8 @@
             <Grid>
                 <ListView
                     x:Name="ActivityListView"
-                    SelectionMode="None">
+                    SelectionMode="None"
+                    AutomationProperties.Name="Recent activity">
                     <ListView.ItemTemplate>
                         <DataTemplate x:DataType="views:ActivityRowViewModel">
                             <StackPanel>
@@ -84,6 +87,8 @@
             x:Name="LoadMoreButton"
             Grid.Row="2"
             Content="Load older activity"
+            AutomationProperties.Name="Load older activity"
+            AccessKey="L"
             HorizontalAlignment="Center"
             Visibility="Collapsed"
             Click="OnLoadMoreClick" />
@@ -92,6 +97,7 @@
             x:Name="PageStatus"
             Grid.Row="3"
             IsOpen="False"
+            AutomationProperties.LiveSetting="Polite"
             IsClosable="True" />
     </Grid>
 </UserControl>

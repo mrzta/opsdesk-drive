@@ -529,6 +529,7 @@ fn cmd_upload(
         file_key,
         blake3_hash: blake3_hash.clone(),
         content_version: None,
+        starred: false,
     };
 
     let aad = node_metadata_aad(node_id, version, NodeKind::File.as_u8());
@@ -1416,6 +1417,7 @@ mod tests {
             file_key: generate_key(),
             blake3_hash: blake3::hash(b"").to_hex().to_string(),
             content_version: None,
+            starred: false,
         };
         let aad = node_metadata_aad(id, 1, NodeKind::File.as_u8());
         NodeResponse {

@@ -1,0 +1,52 @@
+<UserControl
+    x:Class="OpsDeskDrive.Views.AboutSection"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Border Style="{StaticResource CardStyle}">
+        <StackPanel Spacing="14">
+            <Grid ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0" Spacing="3">
+                    <TextBlock
+                        x:Name="VersionText"
+                        Text="OpsDesk Drive"
+                        FontWeight="SemiBold" />
+                    <TextBlock
+                        Text="Keep your data private while syncing across devices."
+                        Style="{StaticResource FaintTextStyle}" />
+                </StackPanel>
+                <Button
+                    Grid.Column="1"
+                    Content="Check for updates"
+                    VerticalAlignment="Center"
+                    Click="OnCheckForUpdatesClick" />
+            </Grid>
+
+            <StackPanel Spacing="5">
+                <TextBlock Text="What the server can see" FontWeight="SemiBold" />
+                <TextBlock
+                    Text="The server can see your account email and basic storage and connection information. It stores the encrypted data for your account but cannot read it."
+                    TextWrapping="Wrap" />
+                <TextBlock
+                    Text="It cannot see your password, password-derived keys, file names, folder names, or file contents."
+                    TextWrapping="Wrap" />
+            </StackPanel>
+
+            <StackPanel Spacing="5">
+                <TextBlock Text="Licence" FontWeight="SemiBold" />
+                <TextBlock
+                    Text="OpsDesk Drive Proprietary Free-Use License Agreement, version 1.0. Copyright 2026 OpsDesk (mrzta). All rights reserved."
+                    TextWrapping="Wrap" />
+                <TextBlock
+                    Text="This licence permits free, personal, non-commercial use of unmodified copies on devices and servers you control. Commercial use, organizational use, redistribution, modification, and reverse engineering are not permitted."
+                    TextWrapping="Wrap" />
+                <TextBlock
+                    Text="The complete terms are in the LICENSE file distributed with the app."
+                    Style="{StaticResource FaintTextStyle}" />
+            </StackPanel>
+        </StackPanel>
+    </Border>
+</UserControl>

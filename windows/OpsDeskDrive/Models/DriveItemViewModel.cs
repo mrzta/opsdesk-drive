@@ -1,4 +1,5 @@
 using Microsoft.UI.Xaml.Media;
+using OpsDeskDrive.Services;
 using Windows.UI;
 
 namespace OpsDeskDrive.Models;
@@ -21,6 +22,21 @@ public sealed record DriveItemViewModel(
     public string? Shown { get; init; }
 
     public string Title => Shown ?? Name;
+
+    public string KindLabel => IsDir
+        ? "Folder"
+        : Kind switch
+        {
+            "picture" => "Picture",
+            "video" => "Video",
+            "music" => "Music",
+            "archive" => "Archive",
+            "pdf" => "PDF",
+            "sheet" => "Sheet",
+            "program" => "Program",
+            "text" => "Text",
+            _ => "File",
+        };
 
     private string Kind => IsDir
         ? "folder"
@@ -63,9 +79,9 @@ public sealed record DriveItemViewModel(
         _ => Color.FromArgb(255, 0x8A, 0x93, 0xA6),
     });
 
-    public string FormattedSize => IsDir ? "" : Format.Size(SizeBytes);
+    public string FormattedSize => IsDir ? "\u2014" : PresentationFormat.FormatBytes(SizeBytes);
 
-    public string FormattedUpdatedAt => Format.When(UpdatedAtUnix);
+    public string FormattedUpdatedAt => PresentationFormat.FormatUnixDate(UpdatedAtUnix);
 }
 
 public static class Format

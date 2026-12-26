@@ -8,8 +8,11 @@ use std::{
 };
 mod activity;
 pub use activity::{ActivityEntry, ActivityList};
+mod share_links;
 mod shares;
 pub use shares::{ShareResult, ShareSummary};
+mod requests;
+pub use requests::{FileRequestResult, FileRequestSummary, ReceivedFile};
 mod preview;
 pub use preview::FilePreview;
 
@@ -21,7 +24,7 @@ use drive_core::{
     generate_key, generate_pq_keypair, generate_salt, node_metadata_aad, read_chunk_into,
     unwrap_master_key, unwrap_master_key_with_kek,
     verify_metadata, wrap_master_key, wrap_master_key_with_kek, EncryptedMasterKey, FileMetadata,
-    DirectoryMetadata, NodeBinding, NodeKind, NodeMetadata, PqKeyPair, PqPublicKey,
+    DirectoryMetadata, FolderShareEntry, NodeBinding, NodeKind, NodeMetadata, PqKeyPair, PqPublicKey,
     SealedMetadata, SecretKey, CHUNK_SIZE, KEY_LEN, PQ_CIPHER_SUITE, PQ_ENVELOPE_MAGIC, SALT_LEN,
 };
 use reqwest::{
@@ -35,9 +38,12 @@ use zeroize::Zeroizing;
 
 pub mod account;
 mod devices;
+pub mod two_step;
 pub use devices::DeviceSummary;
 mod usage;
 pub use usage::UsageSummary;
+mod move_node;
+mod stars;
 
 uniffi::setup_scaffolding!();
 
@@ -77,6 +83,27 @@ pub enum DriveError {
 
     #[error("integrity verification failed: {message}")]
     Integrity { message: String },
+
+    #[error("transfer cancelled")]
+    Cancelled,
+}
+
+/// Watches an upload or download. It only ever sees byte counts.
+#[uniffi::export(with_foreign)]
+pub trait TransferProgress: Send + Sync {
+    /// Called between chunks on the transferring thread. Return `false` to cancel.
+    fn on_progress(&self, done_bytes: u64, total_bytes: u64) -> bool;
+}
+
+fn report(
+    progress: Option<&Arc<dyn TransferProgress>>,
+    done: u64,
+    total: u64,
+) -> Result<(), DriveError> {
+    match progress {
+        Some(progress) if !progress.on_progress(done, total) => Err(DriveError::Cancelled),
+        _ => Ok(()),
+    }
 }
 
 impl From<drive_core::CoreError> for DriveError {
@@ -234,6 +261,26 @@ struct AuthResponseDto {
     session_token: String,
     expires_at: i64,
     keystore: KeyStoreDto,
+    #[serde(default)]
+    two_step_disabled: bool,
+    #[serde(default)]
+    notice: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct LoginResponseDto {
+    #[serde(default)]
+    session_token: Option<String>,
+    #[serde(default)]
+    expires_at: Option<i64>,
+    #[serde(default)]
+    keystore: Option<KeyStoreDto>,
+    #[serde(default)]
+    two_step_required: bool,
+    #[serde(default)]
+    challenge_token: Option<String>,
+    #[serde(default)]
+    challenge_expires_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -510,9 +557,27 @@ pub fn sign_in_account(
             auth_key_b64: encode_b64(split.auth_key.as_bytes()),
         })
         .send()?;
-    let auth: AuthResponseDto = check_response(login_resp)?.json()?;
+    let login: LoginResponseDto = check_response(login_resp)?.json()?;
+    let Some(session_token) = login.session_token else {
+        if login.two_step_required || login.challenge_token.is_some() {
+            return Err(DriveError::Unauthorized {
+                message: "two-step sign-in is turned on for this account; enter your authenticator \
+                          or backup code to finish signing in"
+                    .to_string(),
+            });
+        }
+        return Err(DriveError::Integrity {
+            message: "the server returned neither a session nor a two-step challenge".to_string(),
+        });
+    };
+    let expires_at = login.expires_at.ok_or_else(|| DriveError::Integrity {
+        message: "the server response is missing the session expiry".to_string(),
+    })?;
+    let keystore = login.keystore.ok_or_else(|| DriveError::Integrity {
+        message: "the server response is missing the key bundle".to_string(),
+    })?;
 
-    let returned_salt = decode_b64(&auth.keystore.salt_b64)?;
+    let returned_salt = decode_b64(&keystore.salt_b64)?;
     if returned_salt.as_slice() != salt.as_slice() {
         return Err(DriveError::Integrity {
             message: "auth challenge salt does not match the returned key bundle salt".to_string(),
@@ -520,12 +585,12 @@ pub fn sign_in_account(
     }
 
     // Verify local KEK unwraps the returned keystore before accepting the session.
-    let _ = unlock_vault_with_kek(&auth.keystore, &split.kek)?;
+    let _ = unlock_vault_with_kek(&keystore, &split.kek)?;
 
     Ok(AuthSessionInfo {
-        session_token: auth.session_token,
+        session_token,
         kek_b64: encode_b64(split.kek.as_bytes()),
-        expires_at: auth.expires_at,
+        expires_at,
     })
 }
 
@@ -663,6 +728,26 @@ impl DriveClient {
         parent_id: Option<String>,
         resume: bool,
     ) -> Result<UploadResult, DriveError> {
+        self.upload_file_with_progress(
+            local_path,
+            file_name,
+            mime_type,
+            parent_id,
+            resume,
+            None,
+        )
+    }
+
+    /// [`DriveClient::upload_file`] with progress and cancellation. Cancelling commits nothing.
+    pub fn upload_file_with_progress(
+        &self,
+        local_path: String,
+        file_name: String,
+        mime_type: String,
+        parent_id: Option<String>,
+        resume: bool,
+        progress: Option<Arc<dyn TransferProgress>>,
+    ) -> Result<UploadResult, DriveError> {
         if file_name.trim().is_empty() {
             return Err(DriveError::InvalidArgument {
                 message: "file_name must not be empty".to_string(),
@@ -680,12 +765,16 @@ impl DriveClient {
             mime_type
         };
 
+        let total = fs::metadata(path)?.len();
+        report(progress.as_ref(), 0, total)?;
+
         let vault = self.fetch_and_unlock_vault()?;
         let version = DEFAULT_FILE_VERSION;
 
         let (node_id, file_key, resume_digest) = if resume {
             let (digest, _) = hash_file_bounded(path)?;
-            let (nid, fkey) = self.plan_resume(&vault, &digest, version, &file_name)?;
+            let (nid, fkey) =
+                self.plan_resume(&vault, &digest, version, &file_name, parsed_parent)?;
             (nid, fkey, Some(digest))
         } else {
             (Uuid::new_v4(), generate_key(), None)
@@ -701,6 +790,7 @@ impl DriveClient {
         let mut skipped_chunks: u32 = 0;
 
         loop {
+            report(progress.as_ref(), total_plaintext_bytes, total)?;
             let filled = read_chunk_into(&mut reader, chunk_buf.as_mut_slice())?;
             if filled == 0 {
                 break;
@@ -757,6 +847,7 @@ impl DriveClient {
             file_key,
             blake3_hash: blake3_hash.clone(),
             content_version: None,
+            starred: false,
         };
 
         let aad = node_metadata_aad(node_id, version, NodeKind::File.as_u8());
@@ -783,6 +874,9 @@ impl DriveClient {
             chunks,
         };
 
+        // Last chance to cancel: once the commit is sent the file may exist.
+        report(progress.as_ref(), total_plaintext_bytes, total)?;
+
         let url = format!("{}/api/v1/nodes", self.base_url);
         let resp = self.with_auth(self.http.post(&url)).json(&req).timeout(NODE_REQUEST_TIMEOUT).send()?;
         let stored: NodeResponse = check_response(resp)?.json()?;
@@ -796,11 +890,25 @@ impl DriveClient {
             blake3_hash,
         })
     }
+}
 
+#[uniffi::export]
+impl DriveClient {
     /// Fetch node metadata + chunks, decrypt with AAD verification, stream plaintext into
     /// `<dest_path>.tmp`, verify full BLAKE3 hash and byte count, and atomically rename to
     /// `dest_path`. Cleans up `<dest_path>.tmp` on any failure.
     pub fn download_file(&self, node_id: String, dest_path: String) -> Result<(), DriveError> {
+        self.download_file_with_progress(node_id, dest_path, None)
+    }
+
+    /// [`DriveClient::download_file`] with progress and cancellation. Cancelling leaves
+    /// `dest_path` as it was.
+    pub fn download_file_with_progress(
+        &self,
+        node_id: String,
+        dest_path: String,
+        progress: Option<Arc<dyn TransferProgress>>,
+    ) -> Result<(), DriveError> {
         let parsed_id = parse_uuid(&node_id, "node_id")?;
         let vault = self.fetch_and_unlock_vault()?;
 
@@ -848,6 +956,7 @@ impl DriveClient {
                     });
                 }
 
+                report(progress.as_ref(), total_written, metadata.size_bytes)?;
                 let encrypted = self.get_blob(chunk.blob_id)?;
                 let plaintext = Zeroizing::new(decrypt_chunk(
                     &metadata.file_key,
@@ -883,6 +992,8 @@ impl DriveClient {
                     ),
                 });
             }
+
+            report(progress.as_ref(), total_written, metadata.size_bytes)?;
 
             // On Windows `fs::rename` fails if destination exists; remove existing destination
             // right before rename when replacing an existing file.
@@ -1123,6 +1234,7 @@ impl DriveClient {
             name,
             created_at: now,
             updated_at: now,
+            starred: false,
         });
         let sealed_meta = match &vault.pq_keypair {
             Some(kp) => encrypt_node_metadata_pq(&kp.public, node_id, version, &metadata)?,
@@ -1296,40 +1408,16 @@ impl DriveClient {
         node_id: String,
         expires_at: Option<i64>,
     ) -> Result<ShareResult, DriveError> {
-        let parsed_id = parse_uuid(&node_id, "node_id")?;
-        let vault = self.fetch_and_unlock_vault()?;
-        let url = format!("{}/api/v1/nodes/{parsed_id}", self.base_url);
-        let resp = self.with_auth(self.http.get(&url)).send()?;
-        let node: NodeResponse = check_response(resp)?.json()?;
-        if node.is_dir {
-            return Err(DriveError::InvalidArgument {
-                message: format!("node {parsed_id} is a directory, not a file"),
-            });
-        }
-        let node_version =
-            u64::try_from(node.version).map_err(|_| DriveError::Integrity {
-                message: "negative node version from server".to_string(),
-            })?;
-        let metadata = open_verified_file_metadata(&vault, &node)?;
-        let sealed = drive_core::seal_share(&metadata, node_version)?;
+        self.share_node(node_id, expires_at, None)
+    }
 
-        let request = crate::shares::ShareCreateRequestDto {
-            node_id: parsed_id,
-            encrypted_payload_b64: sealed.encrypted_payload_b64,
-            expires_at,
-        };
-        let url = format!("{}/api/v1/shares", self.base_url);
-        let resp = self
-            .with_auth(self.http.post(&url))
-            .json(&request)
-            .send()?;
-        let created: crate::shares::ShareCreateResponseDto = check_response(resp)?.json()?;
-        let link = format!("{}/s/{}#{}", self.base_url, created.id, sealed.link_key);
-        Ok(ShareResult {
-            share_id: created.id.to_string(),
-            url: link,
-            expires_at: created.expires_at,
-        })
+    /// Create a zero-knowledge public link for a folder.
+    pub fn share_folder(
+        &self,
+        node_id: String,
+        expires_at: Option<i64>,
+    ) -> Result<ShareResult, DriveError> {
+        self.share_node(node_id, expires_at, None)
     }
 
     /// Revoke a previously created public share.
@@ -1360,6 +1448,126 @@ impl DriveClient {
 }
 
 impl DriveClient {
+    pub(crate) fn share_node(
+        &self,
+        node_id: String,
+        expires_at: Option<i64>,
+        password: Option<&str>,
+    ) -> Result<ShareResult, DriveError> {
+        let parsed_id = parse_uuid(&node_id, "node_id")?;
+        let vault = self.fetch_and_unlock_vault()?;
+        let node: NodeResponse = self.get_json(&format!("nodes/{parsed_id}"))?;
+        if node.deleted_at.is_some() {
+            return Err(DriveError::NotFound {
+                message: format!("node {parsed_id} is in the trash"),
+            });
+        }
+        if node.is_dir {
+            let nodes: Vec<NodeResponse> = self.get_json("nodes")?;
+            let root_meta = open_verified_node_metadata(&vault, &node)?;
+            let folder_name = match root_meta {
+                NodeMetadata::Directory(dir) => dir.name,
+                _ => return Err(DriveError::InvalidArgument {
+                    message: format!("node {parsed_id} is not a directory"),
+                }),
+            };
+            let mut children: HashMap<Uuid, Vec<&NodeResponse>> = HashMap::new();
+            for item in &nodes {
+                if let Some(parent) = item.parent_id {
+                    children.entry(parent).or_default().push(item);
+                }
+            }
+            let mut entries = Vec::new();
+            let mut visited = HashSet::from([node.id]);
+            let mut stack = vec![(node.id, String::new())];
+            while let Some((directory_id, directory_path)) = stack.pop() {
+                let Some(items) = children.get(&directory_id) else { continue };
+                for &child in items {
+                    if !visited.insert(child.id) {
+                        return Err(DriveError::Integrity {
+                            message: "folder tree contains a cycle".to_string(),
+                        });
+                    }
+                    // Files are stored in an older form than folders.
+                    let meta = if child.is_dir {
+                        open_verified_node_metadata(&vault, child)?
+                    } else {
+                        NodeMetadata::File(open_verified_file_metadata(&vault, child)?)
+                    };
+                    match meta {
+                        NodeMetadata::Directory(dir) => {
+                            let path = if directory_path.is_empty() {
+                                dir.name
+                            } else {
+                                format!("{directory_path}/{}", dir.name)
+                            };
+                            stack.push((child.id, path));
+                        }
+                        NodeMetadata::File(file) => {
+                            let version = u64::try_from(child.version).map_err(|_| DriveError::Integrity {
+                                message: "negative node version from server".to_string(),
+                            })?;
+                            let relative_path = if directory_path.is_empty() {
+                                file.name.clone()
+                            } else {
+                                format!("{directory_path}/{}", file.name)
+                            };
+                            entries.push(FolderShareEntry {
+                                node_id: child.id,
+                                relative_path,
+                                metadata: file,
+                                node_version: version,
+                            });
+                        }
+                    }
+                }
+            }
+            entries.sort_by(|a, b| a.relative_path.cmp(&b.relative_path).then_with(|| a.node_id.cmp(&b.node_id)));
+            let sealed = drive_core::seal_folder_share_with_password(&folder_name, &entries, password)?;
+            let created = self.create_share_record(parsed_id, sealed.encrypted_payload_b64, expires_at)?;
+            for (index, page) in sealed.encrypted_pages_b64.iter().enumerate() {
+                let url = format!("{}/api/v1/shares/{}/pages/{index}", self.base_url, created.id);
+                let resp = self.with_auth(self.http.put(&url))
+                    .json(&crate::shares::SharePageUploadDto { encrypted_page_b64: page.clone() })
+                    .send()?;
+                if let Err(err) = check_response(resp) {
+                    let _ = self.with_auth(
+                        self.http.delete(format!("{}/api/v1/shares/{}", self.base_url, created.id))
+                    ).send();
+                    return Err(err);
+                }
+            }
+            return Ok(ShareResult {
+                share_id: created.id.to_string(),
+                url: format!("{}/s/{}#{}", self.base_url, created.id, sealed.link_key),
+                expires_at: created.expires_at,
+            });
+        }
+        let version = u64::try_from(node.version).map_err(|_| DriveError::Integrity {
+            message: "negative node version from server".to_string(),
+        })?;
+        let metadata = open_verified_file_metadata(&vault, &node)?;
+        let sealed = drive_core::seal_share_with_password(&metadata, version, password)?;
+        let created = self.create_share_record(parsed_id, sealed.encrypted_payload_b64, expires_at)?;
+        Ok(ShareResult {
+            share_id: created.id.to_string(),
+            url: format!("{}/s/{}#{}", self.base_url, created.id, sealed.link_key),
+            expires_at: created.expires_at,
+        })
+    }
+
+    fn create_share_record(
+        &self,
+        node_id: Uuid,
+        encrypted_payload_b64: String,
+        expires_at: Option<i64>,
+    ) -> Result<crate::shares::ShareCreateResponseDto, DriveError> {
+        let request = crate::shares::ShareCreateRequestDto { node_id, encrypted_payload_b64, expires_at };
+        let resp = self.with_auth(self.http.post(format!("{}/api/v1/shares", self.base_url)))
+            .json(&request).send()?;
+        Ok(check_response(resp)?.json()?)
+    }
+
     fn with_auth(&self, builder: RequestBuilder) -> RequestBuilder {
         match self.api_token.as_deref() {
             Some(token) => builder.bearer_auth(token),
@@ -1397,6 +1605,7 @@ impl DriveClient {
         digest: &[u8; 32],
         version: u64,
         file_name: &str,
+        parent_id: Option<Uuid>,
     ) -> Result<(Uuid, SecretKey), DriveError> {
         let mut session: Option<String> = None;
         loop {
@@ -1424,6 +1633,13 @@ impl DriveClient {
                         "identical content is already stored as '{stored_name}'; \
                          turn resume off to store a separate copy"
                     ),
+                });
+            }
+            if node.parent_id != parent_id {
+                return Err(DriveError::InvalidArgument {
+                    message: "identical content is already stored in a different folder; \
+                              turn resume off to store a separate copy"
+                        .to_string(),
                 });
             }
             return Ok((node_id, file_key));
@@ -1620,6 +1836,33 @@ fn node_binding(node: &NodeResponse) -> Result<NodeBinding, DriveError> {
             NodeKind::File
         },
     })
+}
+
+/// Decrypt and authenticate directory or file node metadata.
+fn open_verified_node_metadata(
+    vault: &UnlockedVault,
+    node: &NodeResponse,
+) -> Result<NodeMetadata, DriveError> {
+    let binding = node_binding(node)?;
+    let raw = decode_b64(&node.encrypted_meta_b64)?;
+    let sealed = match verify_metadata(&vault.master_key, &binding, &raw)? {
+        SealedMetadata::Verified(sealed) => sealed,
+        SealedMetadata::Unverified(_) => return Err(DriveError::Integrity {
+            message: format!("node {} has no authenticated details", node.id),
+        }),
+    };
+    if sealed.starts_with(PQ_ENVELOPE_MAGIC) {
+        let kp = vault.pq_keypair.as_ref().ok_or_else(|| DriveError::Integrity {
+            message: "node metadata is PQ-sealed, but keystore has no PQ secret key".to_string(),
+        })?;
+        Ok(decrypt_node_metadata_pq(
+            &kp.secret, node.id, binding.version, binding.kind, sealed,
+        )?)
+    } else {
+        Ok(decrypt_node_metadata(
+            &vault.master_key, node.id, binding.version, binding.kind, sealed,
+        )?)
+    }
 }
 
 /// Decrypt a file's details, refusing any that are not authenticated.
@@ -1927,6 +2170,46 @@ mod tests {
     use super::*;
 
     #[test]
+    fn create_folder_rejects_empty_names_before_network_access() {
+        let client = DriveClient::new(
+            "https://drive.local".into(),
+            Some("token".into()),
+            "strong-password".into(),
+        )
+        .unwrap();
+        assert!(matches!(
+            client.create_folder("  ".into(), None),
+            Err(DriveError::InvalidArgument { .. })
+        ));
+    }
+
+    #[test]
+    fn rename_node_rejects_empty_names_and_invalid_ids_before_network_access() {
+        let client = DriveClient::new(
+            "https://drive.local".into(),
+            Some("token".into()),
+            "strong-password".into(),
+        )
+        .unwrap();
+        assert!(matches!(
+            client.rename_node(Uuid::new_v4().to_string(), "  ".into(), None),
+            Err(DriveError::InvalidArgument { .. })
+        ));
+        assert!(matches!(
+            client.rename_node("not-a-uuid".into(), "new-name".into(), None),
+            Err(DriveError::InvalidArgument { .. })
+        ));
+        assert!(matches!(
+            client.rename_node(
+                Uuid::new_v4().to_string(),
+                "new-name".into(),
+                Some("not-a-uuid".into()),
+            ),
+            Err(DriveError::InvalidArgument { .. })
+        ));
+    }
+
+    #[test]
     fn auth_session_debug_redacts_secrets() {
         let session = AuthSessionInfo {
             session_token: "opsd_secret-session".into(),
@@ -2047,6 +2330,7 @@ mod tests {
             file_key: generate_key(),
             blake3_hash: blake3::hash(b"").to_hex().to_string(),
             content_version: None,
+            starred: false,
         };
         let aad = node_metadata_aad(id, 1, NodeKind::File.as_u8());
         NodeResponse {

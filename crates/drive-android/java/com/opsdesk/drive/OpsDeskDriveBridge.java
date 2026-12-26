@@ -32,20 +32,46 @@ public final class OpsDeskDriveBridge extends NativeActivity {
     private static final int PICK_FILE = 6001;
     private static final ConcurrentLinkedQueue<String> picked = new ConcurrentLinkedQueue<>();
     private static volatile OpsDeskDriveBridge activity;
+    private static volatile boolean pickingAllowed;
+    private static volatile Context appContext;
 
     @Override
     protected void onCreate(Bundle state) {
+        AppLock.onCreate(this);
         // Plaintext copies left by an earlier run are of no further use.
         if (activity == null) delete(new File(getCacheDir(), "picked"));
         // Set first: super.onCreate starts the Rust thread, which may call straight back.
         activity = this;
+        appContext = getApplicationContext();
         super.onCreate(state);
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            requestPermissions(new String[] {"android.permission.POST_NOTIFICATIONS"}, 6002);
+        }
+    }
+
+    public static String transferNotice(String text) {
+        TransferService.show(appContext, text);
+        return "";
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        AppLock.onStart();
+    }
+
+    @Override
+    protected void onStop() {
+        AppLock.onStop();
+        super.onStop();
     }
 
     // Each method below takes and returns a string, so that Rust needs one way to call them. For
     // actions, an empty answer means success.
 
     public static String pickFile(String unused) {
+        pickingAllowed = true;
+        AppLock.picking = true;
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType("*/*");
@@ -63,6 +89,10 @@ public final class OpsDeskDriveBridge extends NativeActivity {
         return all.toString();
     }
 
+    public static String photoBackup(String command) {
+        return PhotoBackupJob.command(activity, command);
+    }
+
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
@@ -75,33 +105,45 @@ public final class OpsDeskDriveBridge extends NativeActivity {
     }
 
     private static void copyPicked(Context context, Uri uri) {
-        // Its own folder, so that a file name can never replace anything else in the cache.
-        File folder = new File(new File(context.getCacheDir(), "picked"), UUID.randomUUID().toString());
-        try (InputStream input = context.getContentResolver().openInputStream(uri)) {
-            String name = null;
-            try (Cursor cursor = context.getContentResolver().query(uri, null, null, null, null)) {
-                if (cursor != null && cursor.moveToFirst()) {
-                    int index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
-                    if (index >= 0) name = cursor.getString(index);
+        synchronized (OpsDeskDriveBridge.class) {
+            if (!pickingAllowed) return;
+            // Its own folder, so that a file name can never replace anything else in the cache.
+            File folder = new File(new File(context.getCacheDir(), "picked"), UUID.randomUUID().toString());
+            try (InputStream input = context.getContentResolver().openInputStream(uri)) {
+                String name = null;
+                try (Cursor cursor = context.getContentResolver().query(uri, null, null, null, null)) {
+                    if (cursor != null && cursor.moveToFirst()) {
+                        int index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                        if (index >= 0) name = cursor.getString(index);
+                    }
                 }
+                // The name comes from another app and must stay a single path component.
+                if (name != null) name = name.replaceAll("[/\\p{Cntrl}]", "_");
+                if (name == null || name.isEmpty() || name.equals(".") || name.equals("..")) name = "picked-file";
+                if (!folder.mkdirs()) throw new java.io.IOException("no folder");
+                File out = new File(folder, name);
+                try (OutputStream output = new FileOutputStream(out)) {
+                    byte[] buffer = new byte[65536];
+                    int read;
+                    while ((read = input.read(buffer)) >= 0) output.write(buffer, 0, read);
+                }
+                picked.add(out.getAbsolutePath());
+            } catch (Exception e) {
+                // A partial copy must not be uploaded. The message may hold the file name, so it is not logged.
+                delete(folder);
+                picked.add("?");
+                Log.w(TAG, "could not read the picked file: " + e.getClass().getSimpleName());
             }
-            // The name comes from another app and must stay a single path component.
-            if (name != null) name = name.replaceAll("[/\\p{Cntrl}]", "_");
-            if (name == null || name.isEmpty() || name.equals(".") || name.equals("..")) name = "picked-file";
-            if (!folder.mkdirs()) throw new java.io.IOException("no folder");
-            File out = new File(folder, name);
-            try (OutputStream output = new FileOutputStream(out)) {
-                byte[] buffer = new byte[65536];
-                int read;
-                while ((read = input.read(buffer)) >= 0) output.write(buffer, 0, read);
-            }
-            picked.add(out.getAbsolutePath());
-        } catch (Exception e) {
-            // A partial copy must not be uploaded. The message may hold the file name, so it is not logged.
-            delete(folder);
-            picked.add("?");
-            Log.w(TAG, "could not read the picked file: " + e.getClass().getSimpleName());
         }
+    }
+
+    public static String clearSession(String unused) {
+        synchronized (OpsDeskDriveBridge.class) {
+            pickingAllowed = false;
+            if (activity != null) delete(new File(activity.getCacheDir(), "picked"));
+        }
+        picked.clear();
+        return "";
     }
 
     private static void delete(File file) {
@@ -148,7 +190,11 @@ public final class OpsDeskDriveBridge extends NativeActivity {
     public static String decryptSecret(String encoded) throws Exception {
         byte[] packet = Base64.getDecoder().decode(encoded);
         ByteBuffer buffer = ByteBuffer.wrap(packet);
+        if (packet.length < 4) throw new java.io.IOException("invalid sealed secret");
         int ivLength = buffer.getInt();
+        if (ivLength < 12 || ivLength > 1024 || packet.length - 4 < ivLength + 16) {
+            throw new java.io.IOException("invalid sealed secret");
+        }
         byte[] iv = new byte[ivLength];
         buffer.get(iv);
         byte[] ciphertext = new byte[buffer.remaining()];

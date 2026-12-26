@@ -1,0 +1,40 @@
+<ContentDialog
+    x:Class="OpsDeskDrive.Views.WelcomeStepsDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Style="{StaticResource DefaultContentDialogStyle}"
+    Title="Welcome to OpsDesk Drive"
+    PrimaryButtonText="Get started"
+    CloseButtonText="Skip"
+    DefaultButton="Primary">
+    <StackPanel Spacing="16" Width="440">
+        <TextBlock
+            Text="You are ready. Here are three things to know."
+            Style="{StaticResource FaintTextStyle}" />
+
+        <Border Style="{StaticResource CardStyle}">
+            <StackPanel Spacing="14">
+                <StackPanel Spacing="4">
+                    <TextBlock Text="1. Your folder" FontWeight="SemiBold" />
+                    <TextBlock
+                        Text="Open OpsDesk Drive in File Explorer. Add, edit, or remove files there."
+                        Style="{StaticResource FaintTextStyle}" />
+                </StackPanel>
+
+                <StackPanel Spacing="4">
+                    <TextBlock Text="2. The clock area" FontWeight="SemiBold" />
+                    <TextBlock
+                        Text="Look for the OpsDesk Drive icon near the clock. It shows whether syncing is working."
+                        Style="{StaticResource FaintTextStyle}" />
+                </StackPanel>
+
+                <StackPanel Spacing="4">
+                    <TextBlock Text="3. Your recovery key" FontWeight="SemiBold" />
+                    <TextBlock
+                        Text="Save the recovery key in Settings. It lets you regain access if you forget your password."
+                        Style="{StaticResource FaintTextStyle}" />
+                </StackPanel>
+            </StackPanel>
+        </Border>
+    </StackPanel>
+</ContentDialog>

@@ -24,8 +24,8 @@ use uuid::Uuid;
 use crate::{
     dto::{
         AuthResponse, AuthStatusResponse, BlobUploadResponse, ChallengeRequest, ChallengeResponse,
-        ChangesResponse, ChunkRefDto, CommitNodeRequest, KeyStoreDto, LoginRequest, NodeResponse,
-        RegisterRequest, SyncEventDto,
+        ChangesResponse, ChunkRefDto, CommitNodeRequest, KeyStoreDto, LoginRequest, LoginResponse,
+        NodeResponse, RegisterRequest, SyncEventDto, TwoStepChallengeResponse,
     },
     error::AppError,
     gc::GC_LOCK_KEY,
@@ -97,6 +97,7 @@ pub fn build_router_with(state: AppState, access: Access) -> Router {
         .route("/api/v1/auth/login", post(auth_login))
         .route("/api/v1/auth/recovery/start", post(recovery::recovery_start))
         .route("/api/v1/auth/recovery/finish", post(recovery::recovery_finish))
+        .merge(crate::two_step::public_routes())
         .layer(RequestBodyLimitLayer::new(MAX_JSON_BODY_BYTES))
         .layer(middleware::from_fn_with_state(access.limiter, limit_sign_in));
 
@@ -128,6 +129,7 @@ pub fn build_router_with(state: AppState, access: Access) -> Router {
         .route("/api/v1/usage", get(crate::usage::get_usage))
         .merge(crate::activity::routes())
         .merge(crate::devices::routes())
+        .merge(crate::two_step::routes())
         .layer(RequestBodyLimitLayer::new(MAX_JSON_BODY_BYTES));
 
     let commit_routes = Router::new()
@@ -139,6 +141,7 @@ pub fn build_router_with(state: AppState, access: Access) -> Router {
         .merge(commit_routes)
         .merge(blob_routes)
         .merge(crate::shares::protected_routes())
+        .merge(crate::requests::protected_routes())
         .merge(live::routes(access.live))
         .layer(middleware::from_fn_with_state(
             state.clone(),
@@ -151,6 +154,7 @@ pub fn build_router_with(state: AppState, access: Access) -> Router {
         .merge(public_auth_routes)
         .merge(api_routes)
         .merge(crate::shares::public_routes())
+        .merge(crate::requests::public_routes())
         .layer(TraceLayer::new_for_http())
         .with_state(state)
 }
@@ -407,6 +411,8 @@ async fn auth_register(
                 updated_at: Some(updated_at.timestamp()),
                 ..req.keystore
             },
+            two_step_disabled: false,
+            notice: None,
         }),
     ))
 }
@@ -435,12 +441,12 @@ async fn auth_challenge(
     }))
 }
 
-/// `POST /api/v1/auth/login` — verify the client's split `auth_key` in constant time and issue a
-/// revocable 30-day session token alongside the encrypted keystore.
+/// `POST /api/v1/auth/login` — verify the client's split `auth_key` in constant time. When two-step
+/// sign-in is on, returns a short-lived challenge instead of a session until the code is verified.
 async fn auth_login(
     State(state): State<AppState>,
     Json(req): Json<LoginRequest>,
-) -> Result<Json<AuthResponse>, AppError> {
+) -> Result<Json<LoginResponse>, AppError> {
     let account_id = validate_account_id(&req.account_id)?;
     let auth_key = decode_b64(&req.auth_key_b64, "auth_key_b64")?;
     if auth_key.len() != 32 {
@@ -471,15 +477,29 @@ async fn auth_login(
     }
 
     let mut tx = state.pool.begin().await?;
+    if crate::two_step::is_enabled(&mut tx, user.id).await? {
+        let (challenge_token, expires_at) = crate::two_step::create_challenge(&mut tx, user.id)
+            .await?;
+        tx.commit().await?;
+        return Ok(Json(LoginResponse::TwoStepRequired(
+            TwoStepChallengeResponse {
+                two_step_required: true,
+                challenge_token,
+                challenge_expires_at: expires_at.timestamp(),
+            },
+        )));
+    }
     let (session_token, expires_at) = insert_session(&mut tx, user.id).await?;
     let keystore = fetch_keystore_row(&mut tx, &user.keystore_id).await?;
     tx.commit().await?;
 
-    Ok(Json(AuthResponse {
+    Ok(Json(LoginResponse::Session(AuthResponse {
         session_token,
         expires_at: expires_at.timestamp(),
         keystore,
-    }))
+        two_step_disabled: false,
+        notice: None,
+    })))
 }
 
 /// `POST /api/v1/auth/logout` — revoke the caller's session token.
@@ -750,6 +770,8 @@ async fn put_blob(
             SELECT 1 FROM node_version_chunks WHERE blob_id = $1
             UNION ALL
             SELECT 1 FROM share_blobs WHERE blob_id = $1
+            UNION ALL
+            SELECT 1 FROM file_request_upload_chunks WHERE blob_id = $1
         )
         "#,
     )
@@ -916,6 +938,38 @@ async fn commit_node(
         .bind(GC_LOCK_KEY)
         .execute(&mut *tx)
         .await?;
+
+    if let Some(parent_id) = req.parent_id {
+        if parent_id == req.id {
+            return Err(AppError::BadRequest(
+                "a node cannot be its own parent".to_string(),
+            ));
+        }
+        let parent: Option<(bool, Option<DateTime<Utc>>)> =
+            sqlx::query_as(
+                r#"
+                SELECT is_dir, purged_at
+                FROM nodes
+                WHERE id = $1
+                FOR UPDATE
+                "#,
+            )
+            .bind(parent_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+        let Some((is_dir, purged_at)) = parent else {
+            return Err(AppError::BadRequest(
+                "invalid parent_id foreign key reference".to_string(),
+            ));
+        };
+        if !is_dir || purged_at.is_some() {
+            return Err(AppError::BadRequest(
+                "parent_id must reference a folder that has not been purged".to_string(),
+            ));
+        }
+        // A folder moved into one that another device just moved into it is let through: the
+        // apps notice such a loop and take it apart, and refusing would leave them stuck.
+    }
 
     let expected_blobs = req
         .chunks

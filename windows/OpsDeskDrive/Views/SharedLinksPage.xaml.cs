@@ -28,6 +28,7 @@ public sealed partial class SharedLinksPage : UserControl
 {
     private readonly ObservableCollection<SharedLinkRowViewModel> _links = new();
     private DriveVaultService? _vault;
+    private Action? _sessionEnded;
     private bool _loading;
 
     public SharedLinksPage()
@@ -36,10 +37,10 @@ public sealed partial class SharedLinksPage : UserControl
         LinksListView.ItemsSource = _links;
     }
 
-    public DriveVaultService? Vault
+    public void Initialize(DriveVaultService vault, Action sessionEnded)
     {
-        get => _vault;
-        set => _vault = value;
+        _vault = vault;
+        _sessionEnded = sessionEnded;
     }
 
     public async Task LoadAsync()
@@ -77,9 +78,14 @@ public sealed partial class SharedLinksPage : UserControl
         }
         catch (Exception ex)
         {
+            if (DriveVaultService.IsUnauthorized(ex))
+            {
+                _sessionEnded?.Invoke();
+                return;
+            }
             PageStatus.Severity = InfoBarSeverity.Error;
             PageStatus.Title = "Could not load shared links";
-            PageStatus.Message = DriveVaultService.FormatError(ex);
+            PageStatus.Message = ErrorText.FormatError(ex);
             PageStatus.IsOpen = true;
         }
         finally
@@ -113,10 +119,15 @@ public sealed partial class SharedLinksPage : UserControl
         }
         catch (Exception ex)
         {
+            if (DriveVaultService.IsUnauthorized(ex))
+            {
+                _sessionEnded?.Invoke();
+                return;
+            }
             button.IsEnabled = true;
             PageStatus.Severity = InfoBarSeverity.Error;
             PageStatus.Title = "Could not turn off link";
-            PageStatus.Message = DriveVaultService.FormatError(ex);
+            PageStatus.Message = ErrorText.FormatError(ex);
             PageStatus.IsOpen = true;
         }
     }

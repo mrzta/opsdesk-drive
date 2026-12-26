@@ -1,0 +1,91 @@
+import { Button } from "std-widgets.slint";
+
+export global PreviewState {
+    in-out property <bool> showing;
+    in-out property <string> title;
+    in-out property <string> kind;
+    in-out property <image> picture;
+    in-out property <string> body;
+    in-out property <string> message;
+    in-out property <float> zoom: 1.0;
+    in-out property <bool> has-previous;
+    in-out property <bool> has-next;
+    in-out property <bool> has-file;
+    in-out property <int> serial;
+
+    callback previous();
+    callback next();
+    callback close();
+    callback open-external();
+    callback share();
+}
+
+export component PreviewPage inherits VerticalLayout {
+    spacing: 8px;
+    padding: 8px;
+    property <int> serial: PreviewState.serial;
+
+    HorizontalLayout {
+        spacing: 8px;
+        Button { text: "Close"; clicked => { PreviewState.close(); } }
+        Text { text: PreviewState.title; horizontal-stretch: 1; vertical-alignment: center; overflow: elide; font-size: 18px; font-weight: 700; }
+        Button { text: "Share"; enabled: PreviewState.has-file; clicked => { PreviewState.share(); } }
+    }
+    if PreviewState.message != "": Text { text: PreviewState.message; wrap: word-wrap; }
+
+    area := Rectangle {
+        vertical-stretch: 1;
+        clip: true;
+        if PreviewState.kind == "image": Flickable {
+            property <float> fit: min(self.width / (max(1, PreviewState.picture.width) * 1px),
+                                      self.height / (max(1, PreviewState.picture.height) * 1px));
+            content-width: max(self.width, picture.width);
+            content-height: max(self.height, picture.height);
+            property <int> shown: PreviewState.serial;
+            changed shown => { self.content-x = 0px; self.content-y = 0px; }
+            picture := Image {
+                source: PreviewState.picture;
+                width: PreviewState.picture.width * 1px * fit * PreviewState.zoom;
+                height: PreviewState.picture.height * 1px * fit * PreviewState.zoom;
+                x: max(0px, (parent.width - self.width) / 2);
+                y: max(0px, (parent.height - self.height) / 2);
+            }
+        }
+        if PreviewState.kind == "text": Flickable {
+            content-width: self.width;
+            content-height: max(self.height, content.preferred-height + 16px);
+            property <int> shown: PreviewState.serial;
+            changed shown => { self.content-y = 0px; }
+            content := Text {
+                x: 8px;
+                y: 8px;
+                width: parent.width - 16px;
+                height: self.preferred-height;
+                text: PreviewState.body;
+                wrap: word-wrap;
+                font-size: 14px * PreviewState.zoom;
+            }
+        }
+        if PreviewState.kind == "external": Text {
+            text: "This file opens in another app.";
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            wrap: word-wrap;
+        }
+    }
+
+    HorizontalLayout {
+        spacing: 8px;
+        Button { text: "Previous"; enabled: PreviewState.has-previous; clicked => { PreviewState.previous(); } }
+        if PreviewState.kind == "image" || PreviewState.kind == "text": Button {
+            text: "-"; enabled: PreviewState.zoom > 0.75;
+            clicked => { PreviewState.zoom /= 1.5; }
+        }
+        if PreviewState.kind == "image" || PreviewState.kind == "text": Button {
+            text: "+"; enabled: PreviewState.zoom < 5;
+            clicked => { PreviewState.zoom *= 1.5; }
+        }
+        if PreviewState.has-file: Button { text: "Open with"; clicked => { PreviewState.open-external(); } }
+        Button { text: "Next"; enabled: PreviewState.has-next; clicked => { PreviewState.next(); } }
+    }
+}

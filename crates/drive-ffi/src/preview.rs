@@ -200,6 +200,7 @@ mod tests {
             file_key,
             blake3_hash: blake3::hash(&contents).to_hex().to_string(),
             content_version: Some(2),
+            starred: false,
         };
         TestFile {
             node_id,
@@ -282,5 +283,35 @@ mod tests {
         )
         .unwrap();
         assert!(data.is_empty());
+    }
+
+    #[test]
+    fn preview_rejects_non_contiguous_or_extra_chunks() {
+        let file = test_file(&[b"hello"]);
+        let mut non_contiguous = file.chunks.clone();
+        non_contiguous[0].chunk_index = 1;
+        let result = decrypt_chunks_in_memory(
+            file.node_id,
+            1,
+            &file.metadata,
+            &non_contiguous,
+            |id| Ok(file.blobs[&id].clone()),
+        );
+        assert!(matches!(result, Err(DriveError::Integrity { .. })));
+
+        let mut extra = file.chunks.clone();
+        extra.push(ChunkRefDto {
+            chunk_index: 1,
+            blob_id: Uuid::new_v4(),
+            size_bytes: 1,
+        });
+        let result = decrypt_chunks_in_memory(
+            file.node_id,
+            1,
+            &file.metadata,
+            &extra,
+            |_| Ok(Vec::new()),
+        );
+        assert!(matches!(result, Err(DriveError::Integrity { .. })));
     }
 }

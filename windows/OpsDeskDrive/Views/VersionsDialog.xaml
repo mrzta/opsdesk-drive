@@ -43,6 +43,7 @@
                     x:Name="VersionsListView"
                     Grid.Row="1"
                     SelectionMode="Single"
+                    AutomationProperties.Name="File versions"
                     MaxHeight="320"
                     SelectionChanged="OnVersionSelectionChanged">
                     <ListView.ItemTemplate>
@@ -72,6 +73,7 @@
             x:Name="RestoreStatusBar"
             IsOpen="False"
             IsClosable="False"
+            AutomationProperties.LiveSetting="Polite"
             Severity="Informational" />
     </StackPanel>
 </ContentDialog>

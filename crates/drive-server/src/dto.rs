@@ -171,12 +171,40 @@ pub struct LoginRequest {
     pub auth_key_b64: String,
 }
 
-/// Response payload for `POST /api/v1/auth/register` and `POST /api/v1/auth/login`.
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+/// Response payload for `POST /api/v1/auth/register`, `POST /api/v1/auth/login` and the recovery
+/// and two-step flows.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AuthResponse {
     pub session_token: String,
     pub expires_at: i64,
     pub keystore: KeyStoreDto,
+    /// Set when a recovery-key password reset turned off two-step sign-in.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub two_step_disabled: bool,
+    /// Plain-language account of what a recovery changed, when there is something to say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice: Option<String>,
+}
+
+/// What the password step of `POST /api/v1/auth/login` returns. Accounts without two-step sign-in
+/// keep the original response shape.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum LoginResponse {
+    Session(AuthResponse),
+    TwoStepRequired(TwoStepChallengeResponse),
+}
+
+/// Returned by `POST /api/v1/auth/login` when a code is needed before a session is issued.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TwoStepChallengeResponse {
+    pub two_step_required: bool,
+    pub challenge_token: String,
+    pub challenge_expires_at: i64,
 }
 
 /// The vault's keys wrapped under a new password, plus what signs in with that password.
@@ -216,6 +244,10 @@ pub struct RecoveryBundleResponse {
     pub wrapped_master_key_b64: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wrapped_pq_secret_key_b64: Option<String>,
+    /// Whether this recovery will turn two-step sign-in off.
+    pub two_step_enabled: bool,
+    /// Plain-language account of what the recovery is about to do.
+    pub notice: String,
 }
 
 /// Request payload for `POST /api/v1/auth/recovery/finish`.

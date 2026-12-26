@@ -242,6 +242,7 @@ mod tests {
             file_key: generate_key(),
             blake3_hash: String::new(),
             content_version,
+            starred: false,
         };
         let public = &vault.pq_keypair.as_ref().unwrap().public;
         let aad = node_metadata_aad(node_id, version as u64, NodeKind::File.as_u8());
@@ -291,6 +292,31 @@ mod tests {
         assert_eq!(classify_kind("UPSERT", Some("UPSERT"), false, true), "restored");
         assert_eq!(classify_kind("UPSERT", Some("DELETE"), false, false), "restored");
         assert_eq!(classify_kind("DELETE", Some("UPSERT"), false, false), "deleted");
+        assert_eq!(classify_kind("delete", None, false, false), "deleted");
+    }
+
+    #[test]
+    fn deleted_and_unavailable_entries_do_not_expose_node_ids() {
+        let vault = UnlockedVault {
+            master_key: generate_key(),
+            pq_keypair: Some(generate_pq_keypair()),
+        };
+        let node_id = Uuid::new_v4();
+        let deleted = build_entry(
+            &vault,
+            &event(node_id, "DELETE", None, Some("UPSERT"), None),
+        );
+        assert_eq!(deleted.kind, "deleted");
+        assert_eq!(deleted.name, "Deleted item");
+        assert!(!deleted.name.contains(&node_id.to_string()));
+
+        let unavailable = build_entry(
+            &vault,
+            &event(node_id, "UPSERT", None, Some("UPSERT"), None),
+        );
+        assert_eq!(unavailable.kind, "changed");
+        assert_eq!(unavailable.name, "Item no longer available");
+        assert!(!unavailable.name.contains(&node_id.to_string()));
     }
 
     #[test]

@@ -16,7 +16,11 @@ report() {
   exit 1
 }
 
-timeout 300 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
+if ! timeout 480 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'; then
+  lines=$(tail -n 25 emulator.log | cut -c1-240 || true)
+  echo "::error title=The emulator did not start::${lines//$'\n'/%0A}"
+  exit 1
+fi
 adb install "$1"
 adb logcat -c
 adb shell am start -W -n "$app/.OpsDeskDriveBridge"

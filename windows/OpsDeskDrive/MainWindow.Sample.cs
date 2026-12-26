@@ -71,7 +71,7 @@ public sealed partial class MainWindow
             if (name == "recovery-key")
             {
                 const string key = "ABCD-EFGH-JKLM-NPQR-STUV-WXYZ-2345-6789-ABCD-EFGH-JKLM-NPQR";
-                _ = new Views.RecoveryKeyDialog(key, AppWindow.Id) { XamlRoot = Content.XamlRoot }.ShowAsync();
+                _ = Views.DialogForm.ShowAsync(new Views.RecoveryKeyDialog(key, AppWindow.Id) { XamlRoot = Content.XamlRoot });
             }
             _lastUpdateCheck = DateTime.Now;
             ShowUpdateState(UpdateState.UpToDate);

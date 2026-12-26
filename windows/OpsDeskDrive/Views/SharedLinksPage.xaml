@@ -23,6 +23,8 @@
                 x:Name="RefreshButton"
                 Grid.Column="1"
                 Content="Refresh"
+                AutomationProperties.Name="Refresh shared links"
+                AccessKey="R"
                 Click="OnRefreshClick" />
         </Grid>
 
@@ -56,7 +58,8 @@
                 <ListView
                     x:Name="LinksListView"
                     Grid.Row="1"
-                    SelectionMode="None">
+                    SelectionMode="None"
+                    AutomationProperties.Name="Active shared links">
                     <ListView.ItemTemplate>
                         <DataTemplate x:DataType="views:SharedLinkRowViewModel">
                             <Grid Padding="4,8" ColumnSpacing="8">
@@ -75,6 +78,8 @@
                                 <Button
                                     Grid.Column="3"
                                     Content="Turn off"
+                                    AutomationProperties.Name="Turn off shared link"
+                                    AccessKey="O"
                                     HorizontalAlignment="Right"
                                     Click="OnTurnOffClick" />
                             </Grid>
@@ -96,6 +101,7 @@
             x:Name="PageStatus"
             Grid.Row="2"
             IsOpen="False"
+            AutomationProperties.LiveSetting="Polite"
             IsClosable="True" />
     </Grid>
 </UserControl>

@@ -144,6 +144,7 @@ fn commit_version_2(server: &str, id: Uuid, name: &str, contents: &[u8]) {
         file_key: generate_key(),
         blake3_hash: blake3::hash(contents).to_hex().to_string(),
         content_version: None,
+        starred: false,
     };
     let (blob, chunk) = (
         Uuid::new_v4(),

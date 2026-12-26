@@ -6,7 +6,7 @@
     xmlns:views="using:OpsDeskDrive.Views"
     Title="OpsDesk Drive">
 
-    <Grid>
+    <Grid x:Name="RootGrid">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
@@ -24,6 +24,8 @@
                 <AutoSuggestBox
                     x:Name="SearchBox"
                     Width="420"
+                    AutomationProperties.Name="Search in Drive"
+                    AccessKey="S"
                     PlaceholderText="Search in Drive"
                     QueryIcon="Find"
                     VerticalAlignment="Center"
@@ -34,6 +36,8 @@
                 <Button
                     x:Name="RestartToUpdateButton"
                     Content="Restart to update"
+                    AutomationProperties.Name="Install and restart update"
+                    AccessKey="I"
                     Style="{StaticResource AccentButtonStyle}"
                     Visibility="Collapsed"
                     Click="OnRestartToUpdateClick" />
@@ -100,12 +104,16 @@
                         <TextBox
                             x:Name="AuthEmailBox"
                             Header="Email"
+                            AutomationProperties.Name="Email"
+                            AccessKey="E"
                             PlaceholderText="you@example.com"
                             KeyDown="OnAuthKeyDown" />
 
                         <PasswordBox
                             x:Name="AuthPasswordBox"
                             Header="Password"
+                            AutomationProperties.Name="Password"
+                            AccessKey="P"
                             PlaceholderText="Enter your password"
                             KeyDown="OnAuthKeyDown" />
 
@@ -116,6 +124,8 @@
                             <PasswordBox
                                 x:Name="AuthConfirmPasswordBox"
                                 Header="Confirm password"
+                                AutomationProperties.Name="Confirm password"
+                                AccessKey="C"
                                 PlaceholderText="Re-enter your password"
                                 KeyDown="OnAuthKeyDown" />
                         </StackPanel>
@@ -123,6 +133,8 @@
                         <CheckBox
                             x:Name="KeepSignedInCheckBox"
                             Content="Keep me signed in"
+                            AutomationProperties.Name="Keep me signed in"
+                            AccessKey="K"
                             IsChecked="True" />
 
                         <Grid ColumnSpacing="10">
@@ -230,6 +242,9 @@
                     <NavigationViewItem x:Name="FilesNavItem" Content="My Drive" Tag="Files">
                         <NavigationViewItem.Icon><FontIcon Glyph="&#xE8B7;" /></NavigationViewItem.Icon>
                     </NavigationViewItem>
+                    <NavigationViewItem Content="Starred" Tag="Starred">
+                        <NavigationViewItem.Icon><FontIcon Glyph="&#xE734;" /></NavigationViewItem.Icon>
+                    </NavigationViewItem>
                     <NavigationViewItem Content="Shared links" Tag="SharedLinks">
                         <NavigationViewItem.Icon><FontIcon Glyph="&#xE71B;" /></NavigationViewItem.Icon>
                     </NavigationViewItem>
@@ -244,21 +259,24 @@
                     </NavigationViewItem>
                 </NavigationView.MenuItems>
                 <NavigationView.FooterMenuItems>
-                    <NavigationViewItem x:Name="SettingsNavItem" Content="Settings" Tag="Settings">
+                    <NavigationViewItem x:Name="SettingsNavItem" Content="Settings" Tag="Settings" AutomationProperties.Name="Settings" AccessKey="G">
                         <NavigationViewItem.Icon><FontIcon Glyph="&#xE713;" /></NavigationViewItem.Icon>
                     </NavigationViewItem>
                 </NavigationView.FooterMenuItems>
                 <NavigationView.PaneFooter>
-                    <StackPanel Orientation="Horizontal" Spacing="10" Margin="18,4,8,14">
-                        <FontIcon
-                            Glyph="&#xE753;"
-                            FontSize="14"
-                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                        <TextBlock
-                            x:Name="SyncLineText"
-                            MaxWidth="160"
-                            TextTrimming="CharacterEllipsis"
-                            Style="{StaticResource FaintTextStyle}" />
+                    <StackPanel Margin="18,4,12,14" Spacing="8">
+                        <StackPanel Orientation="Horizontal" Spacing="10">
+                            <FontIcon
+                                Glyph="&#xE753;"
+                                FontSize="14"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            <TextBlock
+                                x:Name="SyncLineText"
+                                MaxWidth="160"
+                                TextTrimming="CharacterEllipsis"
+                                Style="{StaticResource FaintTextStyle}" />
+                        </StackPanel>
+                        <views:StorageUsageView x:Name="StorageUsageFooter" />
                     </StackPanel>
                 </NavigationView.PaneFooter>
 
@@ -301,6 +319,27 @@
                                     <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                                         <Button Content="Change password" Click="OnChangePasswordClick" />
                                     </StackPanel>
+                                </Grid>
+                            </Border>
+
+                            <Border Style="{StaticResource CardStyle}">
+                                <Grid ColumnSpacing="18">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <FontIcon Glyph="&#xE8EA;" FontSize="20" />
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                                        <TextBlock Text="Two-step sign-in" />
+                                        <TextBlock x:Name="TwoStepStatusText" Text="Checking" Style="{StaticResource FaintTextStyle}" />
+                                    </StackPanel>
+                                    <Button
+                                        x:Name="TwoStepActionButton"
+                                        Grid.Column="2"
+                                        VerticalAlignment="Center"
+                                        Content="Set up"
+                                        Click="OnTwoStepActionClick" />
                                 </Grid>
                             </Border>
 
@@ -436,6 +475,10 @@
                                     </StackPanel>
                                 </Grid>
                             </Border>
+
+                            <TextBlock Text="About" Style="{StaticResource BodyStrongTextBlockStyle}" Margin="0,16,0,4" />
+                            <views:AboutSection x:Name="AboutSectionControl" />
+                            <Button Content="Save problem report" Margin="0,8,0,0" Click="OnSaveProblemReportClick" />
                         </StackPanel>
                     </ScrollViewer>
 
@@ -485,6 +528,12 @@
                                 </Button>
                                 <Button x:Name="RenameButton" Style="{StaticResource SubtleButtonStyle}" ToolTipService.ToolTip="Rename" AutomationProperties.Name="Rename" Click="OnRenameClick">
                                     <FontIcon Glyph="&#xE8AC;" FontSize="16" />
+                                </Button>
+                                <Button x:Name="MoveButton" Style="{StaticResource SubtleButtonStyle}" ToolTipService.ToolTip="Move to" AutomationProperties.Name="Move to" Click="OnMoveClick">
+                                    <FontIcon Glyph="&#xE8DE;" FontSize="16" />
+                                </Button>
+                                <Button x:Name="StarButton" Style="{StaticResource SubtleButtonStyle}" ToolTipService.ToolTip="Star or remove star" AutomationProperties.Name="Star or remove star" Click="OnStarClick">
+                                    <FontIcon Glyph="&#xE734;" FontSize="16" />
                                 </Button>
                                 <Button x:Name="VersionsButton" Style="{StaticResource SubtleButtonStyle}" ToolTipService.ToolTip="Version history" AutomationProperties.Name="Version history" Click="OnVersionHistoryClick">
                                     <FontIcon Glyph="&#xE81C;" FontSize="16" />
@@ -596,6 +645,7 @@
                     <Grid x:Name="TrashPage" Visibility="Collapsed">
                         <views:TrashView x:Name="TrashPageControl" />
                     </Grid>
+                    <views:StarredPage x:Name="StarredPageControl" Visibility="Collapsed" />
                     <views:SharedLinksPage x:Name="SharedLinksPage" Visibility="Collapsed" />
                     <views:DevicesPage x:Name="DevicesPageControl" Visibility="Collapsed" />
                     <views:ActivityPage x:Name="ActivityPageControl" Visibility="Collapsed" />

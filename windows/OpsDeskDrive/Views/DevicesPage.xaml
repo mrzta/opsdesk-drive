@@ -23,6 +23,8 @@
                 x:Name="RefreshButton"
                 Grid.Column="1"
                 Content="Refresh"
+                AutomationProperties.Name="Refresh devices"
+                AccessKey="R"
                 Click="OnRefreshClick" />
         </Grid>
 
@@ -34,7 +36,8 @@
             BorderThickness="1">
             <ListView
                 x:Name="DevicesListView"
-                SelectionMode="None">
+                SelectionMode="None"
+                AutomationProperties.Name="Signed-in devices">
                 <ListView.ItemTemplate>
                     <DataTemplate x:DataType="views:DeviceRowViewModel">
                         <Grid Padding="4,8" ColumnSpacing="12">
@@ -60,6 +63,8 @@
                             <Button
                                 Grid.Column="1"
                                 Content="Sign out"
+                                AutomationProperties.Name="Sign out this device"
+                                AccessKey="X"
                                 VerticalAlignment="Center"
                                 Visibility="{x:Bind SignOutVisibility}"
                                 Click="OnSignOutDeviceClick" />
@@ -73,6 +78,7 @@
             x:Name="PageStatus"
             Grid.Row="2"
             IsOpen="False"
+            AutomationProperties.LiveSetting="Polite"
             IsClosable="True" />
     </Grid>
 </UserControl>

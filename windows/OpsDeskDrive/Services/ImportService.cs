@@ -17,7 +17,23 @@ public sealed record ImportScanResult(
     IReadOnlyList<ImportFile> OnlineOnlyFiles,
     ulong TotalBytes,
     ulong OnlineOnlyBytes,
-    IReadOnlyList<string> UnreadableFolders);
+    IReadOnlyList<string> UnreadableFolders)
+{
+    public IReadOnlyList<string> Folders { get; init; } = Array.Empty<string>();
+
+    public ImportScanResult(
+        string RootPath,
+        IReadOnlyList<ImportFile> Files,
+        IReadOnlyList<ImportFile> OnlineOnlyFiles,
+        ulong TotalBytes,
+        ulong OnlineOnlyBytes,
+        IReadOnlyList<string> UnreadableFolders,
+        IReadOnlyList<string>? folders)
+        : this(RootPath, Files, OnlineOnlyFiles, TotalBytes, OnlineOnlyBytes, UnreadableFolders)
+    {
+        Folders = folders ?? Array.Empty<string>();
+    }
+}
 
 public enum ImportItemOutcome
 {
@@ -136,6 +152,7 @@ public static class ImportService
         }
 
         var files = new List<ImportFile>();
+        var folders = new List<string>();
         var unreadable = new List<string>();
         var pending = new Stack<string>();
         pending.Push(root);
@@ -171,6 +188,7 @@ public static class ImportService
                     {
                         continue;
                     }
+                    folders.Add(Path.GetRelativePath(root, fullPath));
                     pending.Push(fullPath);
                     continue;
                 }
@@ -191,6 +209,7 @@ public static class ImportService
 
         files.Sort((left, right) =>
             StringComparer.OrdinalIgnoreCase.Compare(left.RelativePath, right.RelativePath));
+        folders.Sort(StringComparer.OrdinalIgnoreCase);
 
         ulong totalBytes = 0;
         ulong onlineOnlyBytes = 0;
@@ -211,7 +230,8 @@ public static class ImportService
             onlineOnly,
             totalBytes,
             onlineOnlyBytes,
-            unreadable);
+            unreadable,
+            folders);
     }
 
     public static async Task<ImportRunSummary> RunAsync(
@@ -223,22 +243,32 @@ public static class ImportService
         CancellationToken cancellationToken)
     {
         var knownNodeIds = new HashSet<string>(StringComparer.Ordinal);
-        var existingEmptyRootNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var existingLocations = new HashSet<(string? ParentId, string Name)>(
+            FolderLocationComparer.Instance);
+        var existingNames = new HashSet<string>(StringComparer.Ordinal);
+        var folders = new Dictionary<(string? ParentId, string Name), string>(
+            FolderLocationComparer.Instance);
 
-        if (scan.Files.Count > 0)
+        foreach (var node in await vault.ListNodesAsync())
         {
-            foreach (var node in await vault.ListNodesAsync())
+            if (node.IsDir)
             {
-                if (node.IsDir)
-                {
-                    continue;
-                }
-                knownNodeIds.Add(node.NodeId);
-                if (node.SizeBytes == 0 && node.ParentId is null)
-                {
-                    existingEmptyRootNames.Add(node.Name);
-                }
+                folders.TryAdd((node.ParentId, node.Name), node.NodeId);
             }
+            else
+            {
+                knownNodeIds.Add(node.NodeId);
+                existingLocations.Add((node.ParentId, node.Name));
+                existingNames.Add(node.Name);
+            }
+        }
+
+        foreach (var relativeFolder in scan.Folders)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            await pause.WaitIfPausedAsync(cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            await EnsureFolderPathAsync(vault, relativeFolder, folders);
         }
 
         var imported = 0;
@@ -265,11 +295,54 @@ public static class ImportService
             ImportItemOutcome outcome;
             string message;
 
-            if (file.SizeBytes == 0 && existingEmptyRootNames.Contains(file.FileName))
+            string? targetParentId;
+            try
+            {
+                targetParentId = await EnsureFolderPathAsync(
+                    vault,
+                    Path.GetDirectoryName(file.RelativePath),
+                    folders);
+            }
+            catch (Exception ex) when (DriveVaultService.IsUnauthorized(ex))
+            {
+                results?.Report(new ImportItemResult(
+                    file.RelativePath,
+                    file.SizeBytes,
+                    ImportItemOutcome.Failed,
+                    "Sign in again to finish importing"));
+                throw;
+            }
+            catch (Exception ex)
+            {
+                failed++;
+                outcome = ImportItemOutcome.Failed;
+                message = FormatError(ex);
+                bytesProcessed += file.SizeBytes;
+                results?.Report(new ImportItemResult(
+                    file.RelativePath,
+                    file.SizeBytes,
+                    outcome,
+                    message));
+                progress?.Report(new ImportProgress(
+                    index + 1,
+                    totalFiles,
+                    bytesProcessed,
+                    totalBytes,
+                    string.Empty));
+                continue;
+            }
+
+            if (existingLocations.Contains((targetParentId, file.FileName)))
             {
                 skipped++;
                 outcome = ImportItemOutcome.Skipped;
-                message = "Already in your drive with the same contents";
+                message = "A file with this name is already in this folder";
+            }
+            else if (existingNames.Contains(file.FileName))
+            {
+                skipped++;
+                outcome = ImportItemOutcome.Skipped;
+                message = "A file with this name is already in your drive";
             }
             else
             {
@@ -281,16 +354,14 @@ public static class ImportService
                         file.FullPath,
                         file.FileName,
                         mimeType: string.Empty,
-                        parentId: null,
+                        parentId: targetParentId,
                         resume: true);
 
                     if (knownNodeIds.Add(upload.NodeId))
                     {
                         imported++;
-                        if (file.SizeBytes == 0)
-                        {
-                            existingEmptyRootNames.Add(file.FileName);
-                        }
+                        existingLocations.Add((targetParentId, file.FileName));
+                        existingNames.Add(file.FileName);
                         outcome = ImportItemOutcome.Imported;
                         message = "Copied into your drive";
                     }
@@ -339,6 +410,58 @@ public static class ImportService
         }
 
         return new ImportRunSummary(imported, skipped, failed, bytesProcessed);
+    }
+
+    private static async Task<string?> EnsureFolderPathAsync(
+        DriveVaultService vault,
+        string? relativeFolder,
+        Dictionary<(string? ParentId, string Name), string> folders)
+    {
+        if (string.IsNullOrWhiteSpace(relativeFolder) || relativeFolder is ".")
+        {
+            return null;
+        }
+
+        string? parentId = null;
+        foreach (var segment in relativeFolder
+            .Replace('/', '\\')
+            .Split('\\', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var key = (ParentId: parentId, Name: segment);
+            if (!folders.TryGetValue(key, out var folderId))
+            {
+                folderId = await vault.CreateFolderAsync(segment, parentId);
+                folders[key] = folderId;
+            }
+            parentId = folderId;
+        }
+        return parentId;
+    }
+
+    private sealed class FolderLocationComparer
+        : IEqualityComparer<(string? ParentId, string Name)>
+    {
+        public static FolderLocationComparer Instance { get; } = new();
+
+        public bool Equals(
+            (string? ParentId, string Name) left,
+            (string? ParentId, string Name) right) =>
+            StringComparer.Ordinal.Equals(left.ParentId, right.ParentId)
+            && StringComparer.OrdinalIgnoreCase.Equals(left.Name, right.Name);
+
+        public int GetHashCode((string? ParentId, string Name) value)
+        {
+            unchecked
+            {
+                var hash = value.ParentId is null
+                    ? 0
+                    : StringComparer.Ordinal.GetHashCode(value.ParentId);
+                return (hash * 397)
+                    ^ (value.Name is null
+                        ? 0
+                        : StringComparer.OrdinalIgnoreCase.GetHashCode(value.Name));
+            }
+        }
     }
 
     /// <summary>Plain-language failure text for the import list, without server ids or internals.</summary>

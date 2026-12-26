@@ -98,13 +98,20 @@ impl Throttle {
 
     /// Wait until `bytes` may be transferred at the configured rate.
     pub fn acquire(&self, bytes: u64) {
+        let now = Instant::now();
         let wait = self
             .bucket
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .take(bytes, Instant::now());
+            .take(bytes, now);
         if !wait.is_zero() {
             thread::sleep(wait);
+            // Update the bucket after the waited reservation is eligible to transfer. Without
+            // this, later callers keep charging elapsed time against the same stale debt.
+            self.bucket
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take(0, Instant::now());
         }
     }
 }
@@ -169,5 +176,17 @@ mod tests {
         let began = Instant::now();
         throttle.acquire(2_000);
         assert!(began.elapsed() >= Duration::from_millis(180));
+    }
+
+    #[test]
+    fn acquire_refreshes_the_bucket_after_waiting() {
+        let throttle = Throttle::new(1_000);
+        throttle.acquire(1_000);
+        throttle.acquire(1_000);
+
+        let mut bucket = throttle.bucket.lock().unwrap();
+        let now = Instant::now();
+        let wait = bucket.take(0, now);
+        assert_eq!(wait, Duration::ZERO);
     }
 }

@@ -767,6 +767,7 @@ mod tests {
             file_key: file_key.clone(),
             blake3_hash: blake3::hash(data).to_hex().to_string(),
             content_version: None,
+            starred: false,
         };
         let mut blobs = HashMap::new();
         let chunks = encrypt_chunks(id, &file_key, data, 1, &mut blobs);
@@ -849,6 +850,7 @@ mod tests {
             file_key: file_key.clone(),
             blake3_hash: blake3::hash(b"different bytes").to_hex().to_string(),
             content_version: None,
+            starred: false,
         };
         let mut blobs = HashMap::new();
         let chunks = encrypt_chunks(id, &file_key, data, 1, &mut blobs);
@@ -904,6 +906,7 @@ mod tests {
             file_key: file_key.clone(),
             blake3_hash: blake3::hash(data).to_hex().to_string(),
             content_version: Some(1),
+            starred: false,
         };
         let mut blobs = HashMap::new();
         let chunks = encrypt_chunks(id, &file_key, data, 1, &mut blobs);
@@ -920,6 +923,7 @@ mod tests {
             name: "Docs".to_string(),
             created_at: 1,
             updated_at: 2,
+            starred: false,
         });
         let public = &vault.pq_keypair.as_ref().unwrap().public;
         let sealed = encrypt_node_metadata_pq(public, id, 1, &meta).unwrap();

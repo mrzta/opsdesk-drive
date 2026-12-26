@@ -6,6 +6,7 @@
 //! - `stop`: close the running copy, for updates.
 //! - `copy-share-link <file>`: what File Explorer's right-click menu runs.
 //! - `sync-now`, `pause`, `resume`: ask the running copy, for the app's Settings page.
+//! - `problem-report <zip> [app version] [Windows version]`: write a cleaned report to show and save.
 //! - `uninstall`: also forget the sign-in and take the folder out of File Explorer.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
@@ -61,6 +62,7 @@ mod app {
             None => run(true),
             Some("run") => run(false),
             Some("sign-in") => sign_in(),
+            Some("problem-report") => problem_report(),
             Some("stop") => stop(),
             Some("copy-share-link") => {
                 // Not `args`, which panics on a file name that is not valid Unicode.
@@ -257,6 +259,24 @@ mod app {
         if let Ok(dir) = data_dir() {
             let _ = std::fs::remove_file(dir.join(status::FILE_NAME));
         }
+    }
+
+    fn problem_report() -> Result<()> {
+        let mut args = std::env::args_os().skip(2);
+        let path = args.next().context("no output file given")?;
+        let app_version = args
+            .next()
+            .map(|value| value.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "unknown".to_string());
+        let windows_version = args
+            .next()
+            .map(|value| value.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "unknown".to_string());
+        drive_sync::windows::report::write(
+            std::path::Path::new(&path),
+            &app_version,
+            &windows_version,
+        )
     }
 
     fn ask(request: RunningCopy) -> Result<()> {

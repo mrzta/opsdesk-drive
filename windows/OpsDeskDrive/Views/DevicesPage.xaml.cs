@@ -125,7 +125,7 @@ public sealed partial class DevicesPage : UserControl
                 CloseButtonText = "Cancel",
                 DefaultButton = ContentDialogButton.Close,
             };
-            if (await confirm.ShowAsync() != ContentDialogResult.Primary)
+            if (await DialogForm.ShowAsync(confirm) != ContentDialogResult.Primary)
             {
                 return;
             }
@@ -162,7 +162,7 @@ public sealed partial class DevicesPage : UserControl
 
         PageStatus.Severity = InfoBarSeverity.Error;
         PageStatus.Title = title;
-        PageStatus.Message = DriveVaultService.FormatError(ex);
+        PageStatus.Message = ErrorText.FormatError(ex);
         PageStatus.IsOpen = true;
     }
 }

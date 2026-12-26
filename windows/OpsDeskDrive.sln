@@ -4,6 +4,8 @@ VisualStudioVersion = 17.10.35027.167
 MinimumVisualStudioVersion = 10.0.40219.1
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "OpsDeskDrive", "OpsDeskDrive\OpsDeskDrive.csproj", "{7F5D8C1A-4E2B-4F9A-9D1C-3B8E6A2C5F01}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "OpsDeskDrive.Tests", "OpsDeskDrive.Tests\OpsDeskDrive.Tests.csproj", "{F38A9D44-7F6C-4A1E-BE37-0C2A4A8B61D3}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|x64 = Debug|x64
@@ -14,6 +16,10 @@ Global
 		{7F5D8C1A-4E2B-4F9A-9D1C-3B8E6A2C5F01}.Debug|x64.Build.0 = Debug|x64
 		{7F5D8C1A-4E2B-4F9A-9D1C-3B8E6A2C5F01}.Release|x64.ActiveCfg = Release|x64
 		{7F5D8C1A-4E2B-4F9A-9D1C-3B8E6A2C5F01}.Release|x64.Build.0 = Release|x64
+		{F38A9D44-7F6C-4A1E-BE37-0C2A4A8B61D3}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{F38A9D44-7F6C-4A1E-BE37-0C2A4A8B61D3}.Debug|x64.Build.0 = Debug|Any CPU
+		{F38A9D44-7F6C-4A1E-BE37-0C2A4A8B61D3}.Release|x64.ActiveCfg = Release|Any CPU
+		{F38A9D44-7F6C-4A1E-BE37-0C2A4A8B61D3}.Release|x64.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

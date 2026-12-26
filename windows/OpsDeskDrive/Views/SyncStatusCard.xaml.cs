@@ -120,7 +120,7 @@ public sealed partial class SyncStatusCard : UserControl
         {
             _pauseRequested = false;
             _error = ex is InvalidOperationException
-                ? ex.Message
+                ? ErrorText.FormatError(ex)
                 : "That did not work. Reinstall OpsDesk Drive if it keeps happening.";
         }
         finally

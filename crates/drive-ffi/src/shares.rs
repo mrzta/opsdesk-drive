@@ -16,6 +16,11 @@ pub struct ShareCreateResponseDto {
     pub expires_at: Option<i64>,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct SharePageUploadDto {
+    pub encrypted_page_b64: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct ShareResult {
     pub share_id: String,

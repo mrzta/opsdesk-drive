@@ -370,7 +370,7 @@ public static class AutoUpdateService
                 UpdateCheckStatus.Error,
                 current,
                 null,
-                $"Could not check for updates: {ex.Message}");
+                ErrorText.FormatError(ex));
         }
     }
 

@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.Windows.Storage.Pickers;
@@ -51,9 +52,15 @@ public sealed partial class MainWindow
         {
             return;
         }
+        _ = StorageUsageFooter.LoadAsync();
+        var sessionToken = _vault.SessionToken;
         try
         {
             await LoadNodesInternalAsync();
+            if (_vault.SessionToken != sessionToken)
+            {
+                ClearFiles();
+            }
         }
         catch
         {
@@ -247,9 +254,10 @@ public sealed partial class MainWindow
             var files = Selected.All(i => !i.IsDir);
             if (one) Add("Open", "\uE8E5", (_, _) => Open(item));
             if (one && files) Add("Preview", "\uE890", (_, _) => _ = PreviewDialog.OpenAsync(_vault, _shown, item.NodeId, Content.XamlRoot));
-            if (one && files) Add("Share link", "\uE71B", OnShareLinkClick);
+            if (one) Add("Share link", "\uE71B", OnShareLinkClick);
             if (files) Add("Download", "\uE896", OnDownloadClick);
             if (one) Add("Rename", "\uE8AC", OnRenameClick);
+            Add("Move to", "\uE8DE", OnMoveClick);
             if (one && files) Add("Version history", "\uE81C", OnVersionHistoryClick);
             menu.Items.Add(new MenuFlyoutSeparator());
             Add("Move to trash", "\uE74D", OnDeleteClick);
@@ -337,7 +345,7 @@ public sealed partial class MainWindow
         }
         catch (Exception ex)
         {
-            SetStatus(InfoBarSeverity.Error, "Could not open the file picker", ex.Message);
+            SetStatus(InfoBarSeverity.Error, "Could not open the file picker", ErrorText.FormatError(ex));
             return null;
         }
     }
@@ -351,7 +359,7 @@ public sealed partial class MainWindow
         }
         catch (Exception ex)
         {
-            SetStatus(InfoBarSeverity.Error, "Could not open the file picker", ex.Message);
+            SetStatus(InfoBarSeverity.Error, "Could not open the file picker", ErrorText.FormatError(ex));
         }
     }
 
@@ -386,7 +394,7 @@ public sealed partial class MainWindow
         }
         catch (Exception ex)
         {
-            SetStatus(InfoBarSeverity.Error, "Could not read what was dropped", ex.Message);
+            SetStatus(InfoBarSeverity.Error, "Could not read what was dropped", ErrorText.FormatError(ex));
         }
     }
 
@@ -430,7 +438,7 @@ public sealed partial class MainWindow
                 }
                 catch (Exception ex) when (!DriveVaultService.IsUnauthorized(ex))
                 {
-                    problems.Add($"{name}: {DriveVaultService.FormatError(ex)}");
+                    problems.Add($"{name}: {ErrorText.FormatError(ex)}");
                 }
             }
 
@@ -485,9 +493,41 @@ public sealed partial class MainWindow
         }
     }
 
+    private async void OnMoveClick(object sender, RoutedEventArgs e)
+    {
+        var items = Selected;
+        if (items.Count == 0)
+        {
+            return;
+        }
+
+        var dialog = new MoveDialog(_all, items, _folder) { XamlRoot = Content.XamlRoot };
+        if (await DialogForm.AskAsync(
+            dialog,
+            Content.XamlRoot,
+            dialog.ProblemBar,
+            dialog.BusyBar,
+            dialog.CheckDestination,
+            async () =>
+            {
+                await RunBusyAsync("Moving", async () =>
+                {
+                    foreach (var item in items)
+                    {
+                        await _vault.MoveAsync(item, dialog.SelectedFolderId);
+                    }
+                    await LoadNodesInternalAsync();
+                });
+            }))
+        {
+            FilesListView.SelectedItems.Clear();
+        }
+    }
+
     private async Task<string?> AskNameAsync(string title, string action, string name)
     {
         var box = new TextBox { Text = name, MinWidth = 340 };
+        AutomationProperties.SetName(box, title == "Rename" ? "New file or folder name" : "File or folder name");
         var dialog = new ContentDialog
         {
             Title = title,
@@ -505,7 +545,7 @@ public sealed partial class MainWindow
             box.Select(0, stem > 0 ? stem : name.Length);
         };
         box.TextChanged += (_, _) => dialog.IsPrimaryButtonEnabled = box.Text.Trim().Length > 0;
-        return await dialog.ShowAsync() == ContentDialogResult.Primary ? box.Text.Trim() : null;
+        return await DialogForm.ShowAsync(dialog) == ContentDialogResult.Primary ? box.Text.Trim() : null;
     }
 
     // -------------------------------------------------------------------------
@@ -589,7 +629,7 @@ public sealed partial class MainWindow
         }
 
         var dialog = new VersionsDialog(_vault, file.NodeId, file.Name) { XamlRoot = Content.XamlRoot };
-        if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+        if (await DialogForm.ShowAsync(dialog) == ContentDialogResult.Primary)
         {
             await RunBusyAsync("Refreshing", LoadNodesInternalAsync);
         }
@@ -597,9 +637,9 @@ public sealed partial class MainWindow
 
     private async void OnShareLinkClick(object sender, RoutedEventArgs e)
     {
-        if (Selected is [{ IsDir: false } file])
+        if (Selected is [var item])
         {
-            await new ShareLinkDialog(file.Name, file.NodeId, _vault) { XamlRoot = Content.XamlRoot }.ShowAsync();
+            await DialogForm.ShowAsync(new ShareLinkDialog(item.Name, item.NodeId, item.IsDir, _vault) { XamlRoot = Content.XamlRoot });
         }
     }
 
@@ -619,9 +659,11 @@ public sealed partial class MainWindow
         NewButton.IsEnabled = ready;
         RefreshButton.IsEnabled = ready;
         SelectionBar.Visibility = VisibleIf(selected.Count > 0);
-        ShareButton.IsEnabled = ready && oneFile;
+        ShareButton.IsEnabled = ready && selected.Count == 1;
+        StarButton.IsEnabled = ready && selected.Count > 0;
         DownloadButton.IsEnabled = ready && selected.Any(i => !i.IsDir);
         RenameButton.IsEnabled = ready && selected.Count == 1;
+        MoveButton.IsEnabled = ready;
         VersionsButton.IsEnabled = ready && oneFile;
         DeleteButton.IsEnabled = ready;
     }
@@ -651,7 +693,7 @@ public sealed partial class MainWindow
         }
         catch (Exception ex)
         {
-            SetStatus(InfoBarSeverity.Error, "That did not work", DriveVaultService.FormatError(ex));
+            SetStatus(InfoBarSeverity.Error, "That did not work", ErrorText.FormatError(ex));
         }
         finally
         {

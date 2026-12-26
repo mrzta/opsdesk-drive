@@ -9,6 +9,17 @@ public sealed record AuthStatusViewModel(bool HasUsers, bool HasKeystore);
 public sealed record ServerUrlCheck(bool IsValid, bool UsesInsecureHttp, string? Host, string? ErrorMessage);
 
 public sealed record SignedInResult(string SessionToken, string Email, string KekBase64, string CipherSuite);
+public sealed record TwoStepSignInResult(
+    SignedInResult? Session,
+    bool TwoStepRequired,
+    string? ChallengeToken,
+    long? ChallengeExpiresAt);
+public sealed record TwoStepStatusViewModel(bool Enabled, bool SetupPending, uint BackupCodesRemaining);
+public sealed record TwoStepSetupViewModel(string SecretBase32, string OtpauthUri, long ExpiresAt);
+public sealed record RecoveryOutcomeViewModel(
+    SignedInResult Session,
+    bool TwoStepDisabled,
+    string Notice);
 public sealed record FileVersionViewModel(ulong Version, ulong SizeBytes, long ReplacedAtUnix);
 
 public sealed record ShareResultViewModel(string ShareId, string Url, long? ExpiresAt);
@@ -167,6 +178,96 @@ public sealed partial class DriveVaultService : IDisposable
             return new SignedInResult(session.SessionToken, normalizedEmail, session.KekB64, suite);
         });
 
+    public Task<TwoStepSignInResult> BeginTwoStepSignInAsync(string serverUrl, string email, string password) =>
+        Task.Run(() =>
+        {
+            var trimmedUrl = serverUrl.Trim();
+            var normalizedEmail = email.Trim().ToLowerInvariant();
+            var result = DriveFfiMethods.BeginTwoStepSignIn(trimmedUrl, normalizedEmail, password);
+            if (!result.TwoStepRequired || result.Session is null)
+            {
+                var session = result.Session
+                    ?? throw new InvalidOperationException("The sign-in server returned no session.");
+                var suite = AttachSessionClient(trimmedUrl, session.SessionToken, normalizedEmail, session.KekB64);
+                return new TwoStepSignInResult(
+                    new SignedInResult(session.SessionToken, normalizedEmail, session.KekB64, suite),
+                    false,
+                    null,
+                    null);
+            }
+            return new TwoStepSignInResult(
+                null,
+                true,
+                result.ChallengeToken,
+                result.ChallengeExpiresAt);
+        });
+
+    public Task<SignedInResult> CompleteTwoStepSignInAsync(
+        string serverUrl,
+        string email,
+        string password,
+        string challengeToken,
+        string code) =>
+        Task.Run(() =>
+        {
+            var trimmedUrl = serverUrl.Trim();
+            var normalizedEmail = email.Trim().ToLowerInvariant();
+            var session = DriveFfiMethods.CompleteTwoStepSignIn(
+                trimmedUrl, normalizedEmail, password, challengeToken, code);
+            var suite = AttachSessionClient(trimmedUrl, session.SessionToken, normalizedEmail, session.KekB64);
+            return new SignedInResult(session.SessionToken, normalizedEmail, session.KekB64, suite);
+        });
+
+    public Task<TwoStepStatusViewModel> GetTwoStepStatusAsync(string serverUrl, string sessionToken) =>
+        Task.Run(() =>
+        {
+            var status = DriveFfiMethods.GetTwoStepStatus(serverUrl.Trim(), sessionToken);
+            return new TwoStepStatusViewModel(
+                status.Enabled,
+                status.SetupPending,
+                status.BackupCodesRemaining);
+        });
+
+    public Task<TwoStepSetupViewModel> StartTwoStepSetupAsync(
+        string serverUrl,
+        string sessionToken,
+        string email,
+        string password) =>
+        Task.Run(() =>
+        {
+            var setup = DriveFfiMethods.StartTwoStepSetup(
+                serverUrl.Trim(),
+                sessionToken,
+                email.Trim().ToLowerInvariant(),
+                password);
+            return new TwoStepSetupViewModel(
+                setup.SecretBase32,
+                setup.OtpauthUri,
+                setup.ExpiresAt);
+        });
+
+    public Task<string[]> ConfirmTwoStepSetupAsync(
+        string serverUrl,
+        string sessionToken,
+        string code) =>
+        Task.Run(() => DriveFfiMethods.ConfirmTwoStepSetup(
+            serverUrl.Trim(),
+            sessionToken,
+            code).ToArray());
+
+    public Task DisableTwoStepAsync(
+        string serverUrl,
+        string sessionToken,
+        string email,
+        string password,
+        string code) =>
+        Task.Run(() => DriveFfiMethods.DisableTwoStep(
+            serverUrl.Trim(),
+            sessionToken,
+            email.Trim().ToLowerInvariant(),
+            password,
+            code));
+
     public Task<string> CreateRecoveryKeyAsync(
         string serverUrl,
         string sessionToken,
@@ -199,6 +300,32 @@ public sealed partial class DriveVaultService : IDisposable
                 normalizedEmail,
                 session.KekB64);
             return new SignedInResult(session.SessionToken, normalizedEmail, session.KekB64, suite);
+        });
+
+    public Task<RecoveryOutcomeViewModel> RecoverAccountWithNoticeAsync(
+        string serverUrl,
+        string email,
+        string recoveryKey,
+        string newPassword) =>
+        Task.Run(() =>
+        {
+            var trimmedUrl = serverUrl.Trim();
+            var normalizedEmail = email.Trim().ToLowerInvariant();
+            var outcome = DriveFfiMethods.RecoverAccountWithNotice(
+                trimmedUrl,
+                normalizedEmail,
+                recoveryKey,
+                newPassword);
+            var session = outcome.Session;
+            var suite = AttachSessionClient(
+                trimmedUrl,
+                session.SessionToken,
+                normalizedEmail,
+                session.KekB64);
+            return new RecoveryOutcomeViewModel(
+                new SignedInResult(session.SessionToken, normalizedEmail, session.KekB64, suite),
+                outcome.TwoStepDisabled,
+                outcome.Notice);
         });
 
     public Task<SignedInResult> ChangePasswordAsync(
@@ -261,7 +388,6 @@ public sealed partial class DriveVaultService : IDisposable
                 current = _client;
                 _client = null;
                 _signedInEmail = null;
-                _sessionToken = null;
                 _sessionToken = null;
             }
 
@@ -348,12 +474,14 @@ public sealed partial class DriveVaultService : IDisposable
         return Task.Run(() => client.DownloadFile(nodeId, destPath));
     }
 
-    public Task<ShareResultViewModel> ShareFileAsync(string nodeId, long? expiresAt)
+    public Task<ShareResultViewModel> ShareAsync(string nodeId, bool isDir, long? expiresAt, string? password = null)
     {
         var client = RequireClient();
         return Task.Run(() =>
         {
-            var result = client.ShareFile(nodeId, expiresAt);
+            var result = isDir
+                ? client.ShareFolderWithPassword(nodeId, expiresAt, password)
+                : client.ShareFileWithPassword(nodeId, expiresAt, password);
             return new ShareResultViewModel(result.ShareId, result.Url, result.ExpiresAt);
         });
     }
@@ -416,6 +544,12 @@ public sealed partial class DriveVaultService : IDisposable
         return Task.Run(() => client.RenameNode(item.NodeId, newName, item.ParentId));
     }
 
+    public Task MoveAsync(DriveItemViewModel item, string? parentId)
+    {
+        var client = RequireClient();
+        return Task.Run(() => client.MoveNode(item.NodeId, parentId));
+    }
+
     public Task<IReadOnlyList<FileVersionViewModel>> ListVersionsAsync(string nodeId)
     {
         var client = RequireClient();
@@ -436,20 +570,7 @@ public sealed partial class DriveVaultService : IDisposable
 
     public static bool IsUnauthorized(Exception ex) => ex is DriveException.Unauthorized;
 
-    public static string FormatError(Exception ex) =>
-        ex switch
-        {
-            DriveException.Unauthorized => "Incorrect email or password (or session expired).",
-            DriveException.NotFound e => e.message,
-            DriveException.KeystoreAlreadyExists => "A vault already exists on this server.",
-            DriveException.Crypto e => $"Decryption failed (check password): {e.message}",
-            DriveException.Integrity e => $"Integrity verification failed: {e.message}",
-            DriveException.Network e => $"Could not reach server: {e.message}",
-            DriveException.Server e => $"Server error (HTTP {e.status}): {e.message}",
-            DriveException.InvalidArgument e => e.message,
-            DriveException.Io e => $"File I/O error: {e.message}",
-            _ => ex.Message,
-        };
+    public static string FormatError(Exception ex) => ErrorText.FormatError(ex);
 
     private DriveClient RequireClient()
     {

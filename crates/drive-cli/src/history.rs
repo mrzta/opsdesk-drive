@@ -215,6 +215,7 @@ mod tests {
             file_key: generate_key(),
             blake3_hash: String::new(),
             content_version: None,
+            starred: false,
         };
         let first = meta("old name.txt");
         let chunk = encrypt_chunk(&first.file_key, id, 0, 1, b"one").unwrap();

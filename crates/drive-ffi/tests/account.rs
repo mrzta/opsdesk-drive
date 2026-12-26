@@ -72,10 +72,15 @@ async fn a_lost_password_is_replaced_without_losing_files(pool: PgPool) {
             change_password(server.into(), token, EMAIL.into(), current.into(), new.into())
         };
         assert!(change("wrong password", "third password").is_err());
-        change("second password", "third password").unwrap();
+        let extra = sign_in(server, "second password").unwrap();
+        let third = change("second password", "third password").unwrap();
+        assert_eq!(third.session_token, second.session_token);
         assert!(sign_in(server, "second password").is_err());
-        let third = sign_in(server, "third password").unwrap();
         assert_eq!(read(&client(server, &third), dir, &id), CONTENTS);
+        let devices = client(server, &third).list_devices().unwrap();
+        assert_eq!(devices.len(), 1);
+        assert!(devices[0].is_current);
+        assert!(client(server, &extra).list_nodes().is_err());
 
         // The recovery key outlives a password change.
         let fourth = recover(&key, "fourth password").unwrap();

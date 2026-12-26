@@ -1,0 +1,19 @@
+<ContentDialog
+    x:Class="OpsDeskDrive.Views.TwoStepSignInDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Style="{StaticResource DefaultContentDialogStyle}"
+    Title="Two-step sign-in"
+    PrimaryButtonText="Verify"
+    CloseButtonText="Cancel"
+    DefaultButton="Primary">
+    <StackPanel Spacing="12" Width="400">
+        <TextBlock
+            Text="Enter the six-digit authenticator code or one unused backup code."
+            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+            TextWrapping="Wrap" />
+        <TextBox x:Name="CodeBox" Header="Code" PlaceholderText="123456 or backup code" />
+        <ProgressBar x:Name="BusyBar" IsIndeterminate="True" Visibility="Collapsed" />
+        <InfoBar x:Name="ProblemBar" IsOpen="False" IsClosable="False" />
+    </StackPanel>
+</ContentDialog>

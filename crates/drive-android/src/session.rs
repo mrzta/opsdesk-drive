@@ -68,7 +68,9 @@ fn write_private(path: &Path, contents: &str) -> io::Result<()> {
     options.write(true).create(true).truncate(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    options.open(&tmp)?.write_all(contents.as_bytes())?;
+    let mut file = options.open(&tmp)?;
+    file.write_all(contents.as_bytes())?;
+    file.sync_all()?;
     fs::rename(&tmp, path)
 }
 
@@ -101,6 +103,8 @@ pub fn clear_session() {
     let _ = fs::remove_file(data_dir().join("session.json"));
     let _ = fs::remove_dir_all(cache_dir().join("open"));
     let _ = fs::remove_dir_all(cache_dir().join("picked"));
+    #[cfg(target_os = "android")]
+    platform::clear_android_cache();
 }
 
 pub fn load_remembered() -> Remembered {
@@ -123,10 +127,30 @@ pub fn open_path(node_id: &str, name: &str) -> PathBuf {
 }
 
 pub fn safe_name(name: &str) -> String {
-    let clean: String = name
+    let mut clean: String = name
         .chars()
         .map(|c| if c.is_control() || c == '/' || c == '\\' { '_' } else { c })
         .collect();
+    if clean.len() > 240 {
+        let dot = clean.rfind('.').filter(|dot| *dot > 0 && clean.len() - dot < 32);
+        let (stem, ext) = dot.map_or((String::new(), String::new()), |dot| {
+            let (stem, ext) = clean.split_at(dot);
+            (stem.to_string(), ext.to_string())
+        });
+        let budget = 240usize.saturating_sub(ext.len());
+        let stem: String = stem
+            .chars()
+            .scan(0usize, |used, c| {
+                if *used + c.len_utf8() <= budget {
+                    *used += c.len_utf8();
+                    Some(c)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        clean = stem + &ext;
+    }
     match clean.as_str() {
         "" | "." | ".." => "file".into(),
         _ => clean,
@@ -154,6 +178,8 @@ mod tests {
         assert_eq!(safe_name("../report.pdf"), ".._report.pdf");
         assert_eq!(safe_name(".."), "file");
         assert_eq!(safe_name(""), "file");
+        let long = format!("{}.{}", "a".repeat(300), "txt");
+        assert!(safe_name(&long).len() <= 240);
     }
 
     #[test]

@@ -11,6 +11,32 @@ namespace OpsDeskDrive.Views;
 internal static class DialogForm
 {
     public const int ShortestPassword = 8;
+    private static readonly object DialogGate = new();
+    private static bool _dialogOpen;
+
+    public static async Task<ContentDialogResult> ShowAsync(ContentDialog dialog)
+    {
+        lock (DialogGate)
+        {
+            if (_dialogOpen)
+            {
+                return ContentDialogResult.None;
+            }
+            _dialogOpen = true;
+        }
+
+        try
+        {
+            return await dialog.ShowAsync();
+        }
+        finally
+        {
+            lock (DialogGate)
+            {
+                _dialogOpen = false;
+            }
+        }
+    }
 
     /// <param name="check">What is missing or wrong with the input, or null.</param>
     /// <returns>Whether it worked, rather than being cancelled.</returns>
@@ -24,6 +50,7 @@ internal static class DialogForm
     {
         var done = false;
         var running = false;
+        AccessibilityService.Configure(dialog);
 
         void Report(string message)
         {
@@ -58,7 +85,7 @@ internal static class DialogForm
             {
                 Report(DriveVaultService.IsUnauthorized(ex)
                     ? "That is not right. Check what you typed and try again."
-                    : DriveVaultService.FormatError(ex));
+                    : ErrorText.FormatError(ex));
             }
             finally
             {
@@ -75,7 +102,7 @@ internal static class DialogForm
         dialog.Closing += (_, args) => args.Cancel = running;
 
         dialog.XamlRoot = root;
-        await dialog.ShowAsync();
+        await ShowAsync(dialog);
         return done;
     }
 

@@ -22,6 +22,8 @@
                 x:Name="RestoreButton"
                 Grid.Column="2"
                 Content="Restore"
+                AutomationProperties.Name="Restore selected item"
+                AccessKey="R"
                 Style="{StaticResource AccentButtonStyle}"
                 IsEnabled="False"
                 Click="OnRestoreClick" />
@@ -29,6 +31,8 @@
                 x:Name="DeleteForeverButton"
                 Grid.Column="3"
                 Content="Delete forever"
+                AutomationProperties.Name="Delete selected item forever"
+                AccessKey="D"
                 IsEnabled="False"
                 Click="OnDeleteForeverClick" />
             <ProgressRing
@@ -70,6 +74,7 @@
                     x:Name="TrashListView"
                     Grid.Row="1"
                     SelectionMode="Single"
+                    AutomationProperties.Name="Deleted files"
                     SelectionChanged="OnTrashSelectionChanged">
                     <ListView.ItemTemplate>
                         <DataTemplate x:DataType="views:TrashItemViewModel">
@@ -104,6 +109,7 @@
             Grid.Row="1"
             IsOpen="False"
             IsClosable="True"
+            AutomationProperties.LiveSetting="Polite"
             VerticalAlignment="Bottom"
             HorizontalAlignment="Stretch"
             Margin="12" />

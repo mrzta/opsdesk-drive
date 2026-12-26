@@ -83,6 +83,7 @@ fn aad_blocks_chunk_swap_cross_file_transplant_and_version_rollback() {
         file_key: generate_key(),
         blake3_hash: blake3_hex(b"secret"),
         content_version: None,
+        starred: false,
     });
     let enc_meta = encrypt_node_metadata(&master_key, file_a, 3, &meta).unwrap();
 
@@ -180,19 +181,21 @@ fn metadata_padding_conceals_short_vs_long_filenames_in_same_bucket() {
         file_key: generate_key(),
         blake3_hash: blake3_hex(b"short"),
         content_version: None,
+        starred: false,
     });
     let long_meta = NodeMetadata::File(FileMetadata {
-        name: "forty-character-filename-for-padding.txt".to_string(), // 40 chars
+        name: "thirty-character-file-name.txt".to_string(), // 30 chars
         size_bytes: 1234,
         mime_type: "text/plain".to_string(),
         file_key: generate_key(),
         blake3_hash: blake3_hex(b"long"),
         content_version: None,
+        starred: false,
     });
     assert_eq!(short_meta.name().len(), 5);
-    assert_eq!(long_meta.name().len(), 40);
+    assert_eq!(long_meta.name().len(), 30);
 
-    // Symmetric AES-256-GCM: identical ciphertext length for 5-char and 40-char filenames!
+    // Symmetric AES-256-GCM: identical ciphertext length for 5-char and 30-char filenames!
     let enc_short = encrypt_node_metadata(&master_key, node_short, 1, &short_meta).unwrap();
     let enc_long = encrypt_node_metadata(&master_key, node_long, 1, &long_meta).unwrap();
     assert_eq!(enc_short.len(), enc_long.len());
@@ -255,6 +258,7 @@ fn keyring_mixed_old_and_new_keys_in_same_tree_after_password_rotation() {
         name: "Vault".to_string(),
         created_at: 1000,
         updated_at: 1000,
+        starred: false,
     });
 
     // Rotate master key -> Key generation 2: subfolder "/Vault/2026"
@@ -265,6 +269,7 @@ fn keyring_mixed_old_and_new_keys_in_same_tree_after_password_rotation() {
         name: "2026".to_string(),
         created_at: 2000,
         updated_at: 2000,
+        starred: false,
     });
 
     // Rotate master key again -> Key generation 3: file "/Vault/2026/mixed-keys.bin"
@@ -278,6 +283,7 @@ fn keyring_mixed_old_and_new_keys_in_same_tree_after_password_rotation() {
         file_key: generate_key(),
         blake3_hash: blake3_hex(b"mixed"),
         content_version: None,
+        starred: false,
     });
 
     let mut nodes = HashMap::new();

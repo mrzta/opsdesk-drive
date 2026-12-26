@@ -8,6 +8,7 @@ pub mod metadata;
 pub mod node_auth;
 pub mod pq;
 pub mod recovery;
+pub mod request;
 pub mod server_url;
 pub mod share;
 pub mod storage;
@@ -56,8 +57,16 @@ pub use recovery::{
     recovery_key_proof, unwrap_recovery_bundle, wrap_recovery_bundle, RecoveryBundle,
     RecoveryKey, RECOVERY_KEY_LEN, RECOVERY_PROOF_LEN,
 };
+pub use request::{
+    open_request_upload, request_key_fingerprint, request_meta_aad, seal_request_upload,
+    vault_x25519_public_key, RequestUploadMetadata, REQUEST_CHUNK_VERSION,
+    REQUEST_FINGERPRINT_BYTES, REQUEST_META_AAD_DOMAIN, REQUEST_META_MAGIC,
+};
 pub use server_url::{validate_server_url, ServerUrlError, ServerUrlKind, ValidatedServerUrl};
-pub use share::{seal_share, SealedShare};
+pub use share::{
+    seal_folder_share, seal_folder_share_with_password, seal_share, seal_share_with_password,
+    FolderShareEntry, SealedFolderShare, SealedShare, FOLDER_SHARE_PAGE_SIZE,
+};
 pub use storage::{BlobStore, InMemoryBlobStore};
 pub use sync::{
     compact_events, compute_diff, format_conflict_filename, lamport_merge, lamport_tick,
@@ -277,6 +286,7 @@ mod tests {
             file_key: generate_key(),
             blake3_hash: blake3_hex(b"sample-file-content"),
             content_version: None,
+            starred: false,
         };
 
         // Ensure Debug redacts file_key
@@ -395,11 +405,13 @@ mod tests {
             name: "Photos".to_string(),
             created_at: 1_700_000_000,
             updated_at: 1_700_000_000,
+            starred: false,
         });
         let year_meta = NodeMetadata::Directory(DirectoryMetadata {
             name: "2026".to_string(),
             created_at: 1_700_000_100,
             updated_at: 1_700_000_100,
+            starred: false,
         });
         let img_meta = NodeMetadata::File(FileMetadata {
             name: "img.jpg".to_string(),
@@ -408,11 +420,13 @@ mod tests {
             file_key: generate_key(),
             blake3_hash: blake3_hex(b"jpeg-bytes"),
             content_version: None,
+            starred: false,
         });
         let archive_meta = NodeMetadata::Directory(DirectoryMetadata {
             name: "Archive".to_string(),
             created_at: 1_700_000_200,
             updated_at: 1_700_000_200,
+            starred: false,
         });
 
         let mut nodes = HashMap::new();
@@ -559,6 +573,7 @@ mod tests {
             file_key: generate_key(),
             blake3_hash: blake3_hex(b"hello legacy"),
             content_version: None,
+            starred: false,
         };
         let enc_old = encrypt_metadata(&old_key, &old_meta, &aad).unwrap();
 

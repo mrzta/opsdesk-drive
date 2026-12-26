@@ -59,6 +59,14 @@ pub fn plain(problem: &str) -> String {
     if problem.contains("signed out; open OpsDesk Drive") {
         return "You are signed out. Open OpsDesk Drive and sign in again.".to_string();
     }
+    if problem == "Sign in again in OpsDesk Drive" {
+        return problem.to_string();
+    }
+    if problem == "Could not update. Open OpsDesk Drive and try again."
+        || problem == "Could not update every file. Open the folder."
+    {
+        return problem.to_string();
+    }
     if problem == crate::freshness::MESSAGE {
         return problem.to_string();
     }
@@ -167,11 +175,32 @@ impl<F: LocalFolder, R: Fn(usize)> LocalFolder for Progress<'_, F, R> {
     }
 
     fn rename(&self, from: &Path, to: &Path) -> Result<()> {
-        self.folder.rename(from, to)
+        self.folder.rename(from, to)?;
+        self.change(|waiting| {
+            let moving: Vec<(PathBuf, PathBuf)> = waiting
+                .iter()
+                .filter_map(|path| {
+                    path.strip_prefix(from)
+                        .ok()
+                        .map(|rest| (path.clone(), to.join(rest)))
+                })
+                .collect();
+            for (old, new) in moving {
+                waiting.remove(&old);
+                waiting.insert(new);
+            }
+        });
+        Ok(())
     }
 
     fn remove(&self, path: &Path, tag: &Tag) -> Result<()> {
-        self.folder.remove(path, tag)
+        self.folder.remove(path, tag)?;
+        self.change(|waiting| {
+            waiting.retain(|waiting| {
+                waiting != path && !waiting.starts_with(path)
+            });
+        });
+        Ok(())
     }
 }
 
@@ -194,6 +223,14 @@ mod tests {
         assert_eq!(
             plain("Cannot sync: signed out; open OpsDesk Drive to sign in again"),
             "You are signed out. Open OpsDesk Drive and sign in again."
+        );
+        assert_eq!(
+            plain("Could not update. Open OpsDesk Drive and try again."),
+            "Could not update. Open OpsDesk Drive and try again."
+        );
+        assert_eq!(
+            plain("Could not update every file. Open the folder."),
+            "Could not update every file. Open the folder."
         );
         assert_eq!(plain(crate::freshness::MESSAGE), crate::freshness::MESSAGE);
         assert_eq!(
@@ -250,10 +287,10 @@ mod tests {
             Ok(())
         }
         fn rename(&self, _: &Path, _: &Path) -> Result<()> {
-            unimplemented!()
+            Ok(())
         }
         fn remove(&self, _: &Path, _: &Tag) -> Result<()> {
-            unimplemented!()
+            Ok(())
         }
     }
 
@@ -272,5 +309,27 @@ mod tests {
         };
         folder.mark_synced(Path::new("a.txt"), &tag, None).unwrap();
         assert_eq!(left.get(), 1);
+    }
+
+    #[test]
+    fn renames_and_removals_keep_the_waiting_list_current() {
+        let left = Cell::new(0);
+        let folder = Progress::new(&Fake, |n| left.set(n));
+        folder.scan().unwrap();
+        assert_eq!(left.get(), 2);
+
+        folder.rename(Path::new("a.txt"), Path::new("moved.txt")).unwrap();
+        assert_eq!(left.get(), 2);
+        let tag = Tag {
+            id: Uuid::new_v4(),
+            version: 1,
+            content_version: 1,
+            parent: None,
+            name: "moved.txt".into(),
+        };
+        folder.remove(Path::new("moved.txt"), &tag).unwrap();
+        assert_eq!(left.get(), 1);
+        folder.remove(Path::new("b.txt"), &tag).unwrap();
+        assert_eq!(left.get(), 0);
     }
 }

@@ -9,7 +9,9 @@
 
 
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Linq;
 using System.Runtime.CompilerServices;
@@ -767,6 +769,26 @@ static class _UniFFILib {
     public delegate void UniffiForeignFutureCompleteVoid(
         ulong @callbackData,_UniFFILib.UniffiForeignFutureResultVoid @result
     );
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    public delegate void UniffiCallbackInterfaceTransferProgressMethod0(
+        ulong @uniffiHandle,ulong @doneBytes,ulong @totalBytes,IntPtr /*sbyte*/ @uniffiOutReturn,ref UniffiRustCallStatus _uniffi_out_err
+    );
+    [StructLayout(LayoutKind.Sequential)]
+    public struct UniffiVTableCallbackInterfaceTransferProgress
+    {
+        public IntPtr @uniffiFree;
+        public IntPtr @uniffiClone;
+        public IntPtr @onProgress;
+    }
+    
+    
+    
+    
+    
+    
+    
+    
+    
     
     
     
@@ -929,6 +951,7 @@ static class _UniFFILib {
         _UniFFILib.uniffiCheckContractApiVersion();
         _UniFFILib.uniffiCheckApiChecksums();
         
+        UniffiCallbackInterfaceTransferProgress.Register();
         }
 
     #if NET8_0_OR_GREATER
@@ -1028,6 +1051,17 @@ static class _UniFFILib {
     public static extern
 #endif
      void uniffi_drive_ffi_fn_method_driveclient_download_file(ulong @ptr,RustBuffer @nodeId,RustBuffer @destPath,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     void uniffi_drive_ffi_fn_method_driveclient_download_file_with_progress(ulong @ptr,RustBuffer @nodeId,RustBuffer @destPath,RustBuffer @progress,ref UniffiRustCallStatus _uniffi_out_err
     );
 
     #if NET8_0_OR_GREATER
@@ -1182,6 +1216,17 @@ static class _UniFFILib {
     public static extern
 #endif
      RustBuffer uniffi_drive_ffi_fn_method_driveclient_upload_file(ulong @ptr,RustBuffer @localPath,RustBuffer @fileName,RustBuffer @mimeType,RustBuffer @parentId,sbyte @resume,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     RustBuffer uniffi_drive_ffi_fn_method_driveclient_upload_file_with_progress(ulong @ptr,RustBuffer @localPath,RustBuffer @fileName,RustBuffer @mimeType,RustBuffer @parentId,sbyte @resume,RustBuffer @progress,ref UniffiRustCallStatus _uniffi_out_err
     );
 
     #if NET8_0_OR_GREATER
@@ -1358,6 +1403,50 @@ static class _UniFFILib {
     public static extern
 #endif
      RustBuffer uniffi_drive_ffi_fn_method_driveclient_get_usage(ulong @ptr,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ulong uniffi_drive_ffi_fn_clone_transferprogress(ulong @handle,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     void uniffi_drive_ffi_fn_free_transferprogress(ulong @handle,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     void uniffi_drive_ffi_fn_init_callback_vtable_transferprogress(IntPtr /*_UniFFILib.UniffiVTableCallbackInterfaceTransferProgress*/ @vtable
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     sbyte uniffi_drive_ffi_fn_method_transferprogress_on_progress(ulong @ptr,ulong @doneBytes,ulong @totalBytes,ref UniffiRustCallStatus _uniffi_out_err
     );
 
     #if NET8_0_OR_GREATER
@@ -2303,6 +2392,17 @@ static class _UniFFILib {
     [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_download_file_with_progress(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
      ushort uniffi_drive_ffi_checksum_method_driveclient_init_keystore(
     );
 
@@ -2447,6 +2547,17 @@ static class _UniFFILib {
     public static extern
 #endif
      ushort uniffi_drive_ffi_checksum_method_driveclient_upload_file(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_upload_file_with_progress(
     );
 
     #if NET8_0_OR_GREATER
@@ -2633,6 +2744,17 @@ static class _UniFFILib {
     [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
+     ushort uniffi_drive_ffi_checksum_method_transferprogress_on_progress(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
      ushort uniffi_drive_ffi_checksum_constructor_driveclient_from_session(
     );
 
@@ -2782,6 +2904,12 @@ static class _UniFFILib {
             }
         }
         {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_download_file_with_progress();
+            if (checksum != 1721) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_download_file_with_progress` checksum `1721`, library returned `{checksum}`");
+            }
+        }
+        {
             var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_init_keystore();
             if (checksum != 44587) {
                 throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_init_keystore` checksum `44587`, library returned `{checksum}`");
@@ -2863,6 +2991,12 @@ static class _UniFFILib {
             var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_upload_file();
             if (checksum != 5567) {
                 throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_upload_file` checksum `5567`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_upload_file_with_progress();
+            if (checksum != 24564) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_upload_file_with_progress` checksum `24564`, library returned `{checksum}`");
             }
         }
         {
@@ -2959,6 +3093,12 @@ static class _UniFFILib {
             var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_get_usage();
             if (checksum != 54575) {
                 throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_get_usage` checksum `54575`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_transferprogress_on_progress();
+            if (checksum != 58317) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_transferprogress_on_progress` checksum `58317`, library returned `{checksum}`");
             }
         }
         {
@@ -3223,6 +3363,12 @@ internal interface IDriveClient {
     /// <exception cref="DriveException"></exception>
     void DownloadFile(string @nodeId, string @destPath);
     /// <summary>
+    /// [`DriveClient::download_file`] with progress and cancellation. Cancelling leaves
+    /// `dest_path` as it was.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    void DownloadFileWithProgress(string @nodeId, string @destPath, TransferProgress? @progress);
+    /// <summary>
     /// Generate a random 256-bit `master_key` + hybrid PQ keypair (`ML-KEM-1024 + X25519`), wrap
     /// with an Argon2id-derived KEK, and upload to `PUT /api/v1/keystore/default`.
     ///
@@ -3302,6 +3448,11 @@ internal interface IDriveClient {
     /// </summary>
     /// <exception cref="DriveException"></exception>
     UploadResult UploadFile(string @localPath, string @fileName, string @mimeType, string? @parentId, bool @resume);
+    /// <summary>
+    /// [`DriveClient::upload_file`] with progress and cancellation. Cancelling commits nothing.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    UploadResult UploadFileWithProgress(string @localPath, string @fileName, string @mimeType, string? @parentId, bool @resume, TransferProgress? @progress);
     /// <summary>
     /// Newest first activity, paged with `before_seq` (the oldest seq of the previous page).
     /// Names are decrypted here, never sent to the server.
@@ -3549,6 +3700,20 @@ internal class DriveClient : IDriveClient, IDisposable {
     
     
     /// <summary>
+    /// [`DriveClient::download_file`] with progress and cancellation. Cancelling leaves
+    /// `dest_path` as it was.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public void DownloadFileWithProgress(string @nodeId, string @destPath, TransferProgress? @progress) {
+        CallWithPointer(thisPtr =>
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_download_file_with_progress(thisPtr, FfiConverterString.INSTANCE.Lower(@nodeId), FfiConverterString.INSTANCE.Lower(@destPath), FfiConverterOptionalTypeTransferProgress.INSTANCE.Lower(@progress), ref _status)
+));
+    }
+    
+    
+    
+    /// <summary>
     /// Generate a random 256-bit `master_key` + hybrid PQ keypair (`ML-KEM-1024 + X25519`), wrap
     /// with an Argon2id-derived KEK, and upload to `PUT /api/v1/keystore/default`.
     ///
@@ -3726,6 +3891,18 @@ internal class DriveClient : IDriveClient, IDisposable {
         return CallWithPointer(thisPtr => FfiConverterTypeUploadResult.INSTANCE.Lift(
     _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
     _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_upload_file(thisPtr, FfiConverterString.INSTANCE.Lower(@localPath), FfiConverterString.INSTANCE.Lower(@fileName), FfiConverterString.INSTANCE.Lower(@mimeType), FfiConverterOptionalString.INSTANCE.Lower(@parentId), FfiConverterBoolean.INSTANCE.Lower(@resume), ref _status)
+)));
+    }
+    
+    
+    /// <summary>
+    /// [`DriveClient::upload_file`] with progress and cancellation. Cancelling commits nothing.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public UploadResult UploadFileWithProgress(string @localPath, string @fileName, string @mimeType, string? @parentId, bool @resume, TransferProgress? @progress) {
+        return CallWithPointer(thisPtr => FfiConverterTypeUploadResult.INSTANCE.Lift(
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_upload_file_with_progress(thisPtr, FfiConverterString.INSTANCE.Lower(@localPath), FfiConverterString.INSTANCE.Lower(@fileName), FfiConverterString.INSTANCE.Lower(@mimeType), FfiConverterOptionalString.INSTANCE.Lower(@parentId), FfiConverterBoolean.INSTANCE.Lower(@resume), FfiConverterOptionalTypeTransferProgress.INSTANCE.Lower(@progress), ref _status)
 )));
     }
     
@@ -3961,6 +4138,277 @@ class FfiConverterTypeDriveClient: FfiConverter<DriveClient, ulong> {
     }
 
     public override void Write(DriveClient value, BigEndianStream stream) {
+        stream.WriteULong(Lower(value));
+    }
+}
+
+
+
+/// <summary>
+/// Watches an upload or download. It only ever sees byte counts.
+/// </summary>
+internal interface TransferProgress {
+    /// <summary>
+    /// Called between chunks on the transferring thread. Return `false` to cancel.
+    /// </summary>
+    bool OnProgress(ulong @doneBytes, ulong @totalBytes);
+}
+/// <summary>
+/// Watches an upload or download. It only ever sees byte counts.
+/// </summary>
+internal class TransferProgressImpl : TransferProgress, IDisposable {
+    protected ulong pointer;
+    private int _wasDestroyed = 0;
+    private long _callCounter = 1;
+
+    public TransferProgressImpl(ulong pointer) {
+        this.pointer = pointer;
+    }
+
+    ~TransferProgressImpl() {
+        Destroy();
+    }
+
+    protected void FreeRustArcPtr() {
+        _UniffiHelpers.RustCall((ref UniffiRustCallStatus status) => {
+            _UniFFILib.uniffi_drive_ffi_fn_free_transferprogress(this.pointer, ref status);
+        });
+    }
+
+    protected ulong CloneRustArcPtr() {
+        return _UniffiHelpers.RustCall((ref UniffiRustCallStatus status) => {
+            return _UniFFILib.uniffi_drive_ffi_fn_clone_transferprogress(this.pointer, ref status);
+        });
+    }
+
+    public void Destroy()
+    {
+        // Only allow a single call to this method.
+        if (Interlocked.CompareExchange(ref _wasDestroyed, 1, 0) == 0)
+        {
+            // This decrement always matches the initial count of 1 given at creation time.
+            if (Interlocked.Decrement(ref _callCounter) == 0)
+            {
+                FreeRustArcPtr();
+            }
+        }
+    }
+
+    public void Dispose()
+    {
+        Destroy();
+        GC.SuppressFinalize(this); // Suppress finalization to avoid unnecessary GC overhead.
+    }
+
+    private void IncrementCallCounter() 
+    {
+        // Check and increment the call counter, to keep the object alive.
+        // This needs a compare-and-set retry loop in case of concurrent updates.
+        long count;
+        do
+        {
+            count = Interlocked.Read(ref _callCounter);
+            if (count == 0L) throw new System.ObjectDisposedException(String.Format("'{0}' object has already been destroyed", this.GetType().Name));
+            if (count == long.MaxValue) throw new System.OverflowException(String.Format("'{0}' call counter would overflow", this.GetType().Name));
+
+        } while (Interlocked.CompareExchange(ref _callCounter, count + 1, count) != count);
+    }
+
+    private void DecrementCallCounter() 
+    {
+        // This decrement always matches the increment we performed above.
+        if (Interlocked.Decrement(ref _callCounter) == 0) {
+            FreeRustArcPtr();
+        }
+    }
+
+    internal void CallWithPointer(Action<ulong> action)
+    {
+        IncrementCallCounter();
+        try {
+            action(CloneRustArcPtr());
+        }
+        finally {
+            DecrementCallCounter();
+        }
+    }
+
+    internal T CallWithPointer<T>(Func<ulong, T> func)
+    {   
+        IncrementCallCounter();
+        try {
+            return func(CloneRustArcPtr());
+        }
+        finally {
+            DecrementCallCounter();
+        }
+    }
+
+    
+    /// <summary>
+    /// Called between chunks on the transferring thread. Return `false` to cancel.
+    /// </summary>
+    public bool OnProgress(ulong @doneBytes, ulong @totalBytes) {
+        return CallWithPointer(thisPtr => FfiConverterBoolean.INSTANCE.Lift(
+    _UniffiHelpers.RustCall( (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_transferprogress_on_progress(thisPtr, FfiConverterUInt64.INSTANCE.Lower(@doneBytes), FfiConverterUInt64.INSTANCE.Lower(@totalBytes), ref _status)
+)));
+    }
+    
+    
+
+    
+}
+class UniffiCallbackInterfaceTransferProgress {
+    static void OnProgress(ulong @uniffiHandle,ulong @doneBytes,ulong @totalBytes,IntPtr /*sbyte*/ @uniffiOutReturn,ref UniffiRustCallStatus _uniffi_out_err) {
+        var handle = @uniffiHandle;
+        try {
+            if (!FfiConverterTypeTransferProgress.INSTANCE.handleMap.TryGet(handle, out var uniffiObject)) {
+                throw new InternalException($"No callback in handlemap '{handle}'");
+            }
+            var result =
+            uniffiObject.OnProgress(
+                FfiConverterUInt64.INSTANCE.Lift(@doneBytes), 
+                FfiConverterUInt64.INSTANCE.Lift(@totalBytes));
+            unsafe {
+                *(sbyte*)uniffiOutReturn = FfiConverterBoolean.INSTANCE.Lower(result);
+            }
+
+            _uniffi_out_err.code = UniffiCallbackResponseStatus.SUCCESS;
+        }
+        catch (System.Exception e){
+            _uniffi_out_err.code = UniffiCallbackResponseStatus.UNEXPECTED_ERROR;
+            try {
+                _uniffi_out_err.error_buf = FfiConverterString.INSTANCE.Lower(e.Message);
+            }
+            catch {
+            }
+        }
+    }
+
+    static void UniffiFree(ulong @handle) {
+        FfiConverterTypeTransferProgress.INSTANCE.handleMap.Remove(@handle);
+    }
+
+    static ulong UniffiClone(ulong @handle) {
+        try {
+            if (!FfiConverterTypeTransferProgress.INSTANCE.handleMap.TryGet(@handle, out var obj)) {
+                throw new InternalException($"No callback in handlemap '{@handle}'");
+            }
+            return FfiConverterTypeTransferProgress.INSTANCE.handleMap.Insert(obj);
+        } catch (System.Exception) {
+            return 0; // 0 is never a valid handle; ConcurrentHandleMap starts at 1
+        }
+    }
+    static _UniFFILib.UniffiCallbackInterfaceTransferProgressMethod0 _m0 = new _UniFFILib.UniffiCallbackInterfaceTransferProgressMethod0(OnProgress);
+    static _UniFFILib.UniffiCallbackInterfaceFree _callback_interface_free = new _UniFFILib.UniffiCallbackInterfaceFree(UniffiFree);
+    static _UniFFILib.UniffiCallbackInterfaceClone _callback_interface_clone = new _UniFFILib.UniffiCallbackInterfaceClone(UniffiClone);
+
+    private static GCHandle? _vtablePin;
+
+    public static void Register() {
+        if (_vtablePin.HasValue) return;
+        _UniFFILib.UniffiVTableCallbackInterfaceTransferProgress _vtable = new _UniFFILib.UniffiVTableCallbackInterfaceTransferProgress {
+            @onProgress = Marshal.GetFunctionPointerForDelegate(_m0),
+            @uniffiFree = Marshal.GetFunctionPointerForDelegate(_callback_interface_free),
+            @uniffiClone = Marshal.GetFunctionPointerForDelegate(_callback_interface_clone),
+        };
+
+        // Pin the vtable so the GC never moves it. The GCHandle is intentionally never freed —
+        // this pin must remain valid for the process lifetime.
+        _vtablePin = GCHandle.Alloc(_vtable, GCHandleType.Pinned);
+        _UniFFILib.uniffi_drive_ffi_fn_init_callback_vtable_transferprogress(_vtablePin.Value.AddrOfPinnedObject());
+    }
+}
+
+
+
+class ConcurrentHandleMap<T> where T: notnull {
+    readonly ConcurrentDictionary<ulong, T> _map = new();
+
+    // Handles are odd numbers (1, 3, 5, ...) — the lowest bit must always be set.
+    // Rust uses (handle & 1) to distinguish foreign-language handles from Rust Arc
+    // pointers, which are always even due to memory alignment. See uniffi_core/src/ffi/handle.rs.
+    const long HANDLE_INITIAL = 1;
+    const long HANDLE_DELTA = 2;
+    long _currentHandle = HANDLE_INITIAL - HANDLE_DELTA;
+
+    public ulong Insert(T obj) {
+        var handle = (ulong)Interlocked.Add(ref _currentHandle, HANDLE_DELTA);
+        if (!_map.TryAdd(handle, obj)) {
+            throw new InternalException("ConcurrentHandleMap: Duplicate handle");
+        }
+        return handle;
+    }
+
+    public bool TryGet(ulong handle, [NotNullWhen(true)] out T? result) {
+        return _map.TryGetValue(handle, out result);
+    }
+
+    public T Get(ulong handle) {
+        if (_map.TryGetValue(handle, out var result)) {
+            return result;
+        } else {
+            throw new InternalException("ConcurrentHandleMap: Invalid handle");
+        }
+    }
+
+    public bool Remove(ulong handle) {
+        return _map.TryRemove(handle, out _);
+    }
+
+    public bool Remove(ulong handle, [NotNullWhen(true)] out T? result) {
+        return _map.TryRemove(handle, out result);
+    }
+}
+static class UniffiCallbackResponseStatus {
+    public static sbyte SUCCESS = 0;
+    public static sbyte ERROR = 1;
+    public static sbyte UNEXPECTED_ERROR = 2;
+}
+
+class FfiConverterTypeTransferProgress: FfiConverter<TransferProgress, ulong> {
+    public ConcurrentHandleMap<TransferProgress> handleMap = new ConcurrentHandleMap<TransferProgress>();
+    
+    public static FfiConverterTypeTransferProgress INSTANCE = new FfiConverterTypeTransferProgress();
+
+    static FfiConverterTypeTransferProgress() {
+        UniffiCallbackInterfaceTransferProgress.Register();
+    }
+
+    public override ulong Lower(TransferProgress value) {
+        if (value is TransferProgressImpl rustObj) {
+            // Rust-implemented object. Clone the handle and return it.
+            return rustObj.CallWithPointer(thisPtr => thisPtr);
+        } else {
+            // C# object, generate a new handle map entry and return it.
+            return handleMap.Insert(value);
+        }
+    }
+
+    public override TransferProgress Lift(ulong value) {
+        if ((value & 1UL) == 0UL) {
+            // Rust-generated handle, construct a new wrapper.
+            return new TransferProgressImpl(value);
+        } else {
+            // C#-generated handle, retrieve and remove from the handle map.
+            if (handleMap.Remove(value, out var obj)) {
+                return obj;
+            } else {
+                throw new InternalException($"No callback in handlemap '{value}'");
+            }
+        }
+    }
+
+    public override TransferProgress Read(BigEndianStream stream) {
+        return Lift(stream.ReadULong());
+    }
+
+    public override int AllocationSize(TransferProgress value) {
+        return 8;
+    }
+
+    public override void Write(TransferProgress value, BigEndianStream stream) {
         stream.WriteULong(Lower(value));
     }
 }
@@ -5086,6 +5534,11 @@ internal class DriveException: UniffiException {
         }
     }
     
+    public class Cancelled : DriveException {
+        public Cancelled() : base() {}
+    }
+    
+    
 
     
 }
@@ -5123,6 +5576,8 @@ class FfiConverterTypeDriveError : FfiConverterRustBuffer<DriveException>, CallS
             case 9:
                 return new DriveException.Integrity(
                     FfiConverterString.INSTANCE.Read(stream));
+            case 10:
+                return new DriveException.Cancelled();
             default:
                 throw new InternalException(String.Format("invalid error value '{0}' in FfiConverterTypeDriveError.Read()", value));
         }
@@ -5166,6 +5621,9 @@ class FfiConverterTypeDriveError : FfiConverterRustBuffer<DriveException>, CallS
             case DriveException.Integrity variant_value:
                 return 4
                     + FfiConverterString.INSTANCE.AllocationSize(variant_value.@message);
+
+            case DriveException.Cancelled variant_value:
+                return 4;
             default:
                 throw new InternalException(String.Format("invalid error value '{0}' in FfiConverterTypeDriveError.AllocationSize()", value));
         }
@@ -5208,6 +5666,9 @@ class FfiConverterTypeDriveError : FfiConverterRustBuffer<DriveException>, CallS
             case DriveException.Integrity variant_value:
                 stream.WriteInt(9);
                 FfiConverterString.INSTANCE.Write(variant_value.@message, stream);
+                break;
+            case DriveException.Cancelled variant_value:
+                stream.WriteInt(10);
                 break;
             default:
                 throw new InternalException(String.Format("invalid error value '{0}' in FfiConverterTypeDriveError.Write()", value));
@@ -5273,6 +5734,37 @@ class FfiConverterOptionalString: FfiConverterRustBuffer<string?> {
         } else {
             stream.WriteByte(1);
             FfiConverterString.INSTANCE.Write((string)value, stream);
+        }
+    }
+}
+
+
+
+
+class FfiConverterOptionalTypeTransferProgress: FfiConverterRustBuffer<TransferProgress?> {
+    public static FfiConverterOptionalTypeTransferProgress INSTANCE = new FfiConverterOptionalTypeTransferProgress();
+
+    public override TransferProgress? Read(BigEndianStream stream) {
+        if (stream.ReadByte() == 0) {
+            return null;
+        }
+        return FfiConverterTypeTransferProgress.INSTANCE.Read(stream);
+    }
+
+    public override int AllocationSize(TransferProgress? value) {
+        if (value == null) {
+            return 1;
+        } else {
+            return 1 + FfiConverterTypeTransferProgress.INSTANCE.AllocationSize((TransferProgress)value);
+        }
+    }
+
+    public override void Write(TransferProgress? value, BigEndianStream stream) {
+        if (value == null) {
+            stream.WriteByte(0);
+        } else {
+            stream.WriteByte(1);
+            FfiConverterTypeTransferProgress.INSTANCE.Write((TransferProgress)value, stream);
         }
     }
 }

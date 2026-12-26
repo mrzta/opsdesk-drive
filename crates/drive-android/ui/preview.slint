@@ -22,12 +22,13 @@ export global PreviewState {
 
 export component PreviewPage inherits VerticalLayout {
     spacing: 8px;
+    padding: 8px;
     property <int> serial: PreviewState.serial;
 
     HorizontalLayout {
         spacing: 8px;
         Button { text: "Close"; clicked => { PreviewState.close(); } }
-        Text { text: PreviewState.title; horizontal-stretch: 1; vertical-alignment: center; overflow: elide; }
+        Text { text: PreviewState.title; horizontal-stretch: 1; vertical-alignment: center; overflow: elide; font-size: 18px; font-weight: 700; }
         Button { text: "Share"; enabled: PreviewState.has-file; clicked => { PreviewState.share(); } }
     }
     if PreviewState.message != "": Text { text: PreviewState.message; wrap: word-wrap; }
@@ -52,11 +53,13 @@ export component PreviewPage inherits VerticalLayout {
         }
         if PreviewState.kind == "text": Flickable {
             content-width: self.width;
-            content-height: max(self.height, content.preferred-height);
+            content-height: max(self.height, content.preferred-height + 16px);
             property <int> shown: PreviewState.serial;
             changed shown => { self.content-y = 0px; }
             content := Text {
-                width: parent.width;
+                x: 8px;
+                y: 8px;
+                width: parent.width - 16px;
                 height: self.preferred-height;
                 text: PreviewState.body;
                 wrap: word-wrap;

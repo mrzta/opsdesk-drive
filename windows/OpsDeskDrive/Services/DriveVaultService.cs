@@ -474,12 +474,14 @@ public sealed partial class DriveVaultService : IDisposable
         return Task.Run(() => client.DownloadFile(nodeId, destPath));
     }
 
-    public Task<ShareResultViewModel> ShareFileAsync(string nodeId, long? expiresAt, string? password = null)
+    public Task<ShareResultViewModel> ShareAsync(string nodeId, bool isDir, long? expiresAt, string? password = null)
     {
         var client = RequireClient();
         return Task.Run(() =>
         {
-            var result = client.ShareFileWithPassword(nodeId, expiresAt, password);
+            var result = isDir
+                ? client.ShareFolderWithPassword(nodeId, expiresAt, password)
+                : client.ShareFileWithPassword(nodeId, expiresAt, password);
             return new ShareResultViewModel(result.ShareId, result.Url, result.ExpiresAt);
         });
     }

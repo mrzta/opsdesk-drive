@@ -36,7 +36,7 @@
 
         <TextBlock
             x:Name="ResultText"
-            Text="Anyone with the link can open the file, without an account."
+            Text="Anyone with the link can open it, without an account."
             Foreground="{ThemeResource TextFillColorSecondaryBrush}"
             TextWrapping="Wrap" />
         <Grid x:Name="LinkRow" ColumnSpacing="8" Visibility="Collapsed">

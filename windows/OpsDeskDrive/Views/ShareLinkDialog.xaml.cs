@@ -9,14 +9,18 @@ public sealed partial class ShareLinkDialog : ContentDialog
 {
     private readonly DriveVaultService _vault;
     private readonly string _nodeId;
+    private readonly bool _isDir;
+    private string _who = "Anyone who has it can open it, without an account.";
 
     public ShareLinkDialog(
         string fileName,
         string nodeId,
+        bool isDir,
         DriveVaultService vault)
     {
         InitializeComponent();
         _nodeId = nodeId;
+        _isDir = isDir;
         _vault = vault;
         FileNameText.Text = fileName;
     }
@@ -42,12 +46,14 @@ public sealed partial class ShareLinkDialog : ContentDialog
         IsPrimaryButtonEnabled = false;
         try
         {
-            var result = await _vault.ShareFileAsync(_nodeId, expiresAt, password);
+            var result = await _vault.ShareAsync(_nodeId, _isDir, expiresAt, password);
             LinkBox.Text = result.Url;
             LinkRow.Visibility = Visibility.Visible;
-            ResultText.Text = password is null
-                ? "Link copied. Anyone with the link can open the shared item."
-                : "Link copied. The password is required to open the shared item.";
+            if (password is not null)
+            {
+                _who = "It opens only with the password. Send that separately.";
+            }
+
             // One link is enough: more of them would only have to be turned off one by one.
             ExpiryComboBox.IsEnabled = false;
             PrimaryButtonText = string.Empty;
@@ -72,12 +78,12 @@ public sealed partial class ShareLinkDialog : ContentDialog
             var package = new DataPackage();
             package.SetText(LinkBox.Text);
             Clipboard.SetContent(package);
-            ResultText.Text = "Link copied. Anyone who has it can open the file, without an account.";
+            ResultText.Text = "Link copied. " + _who;
         }
         catch
         {
             // Another program can hold the clipboard for a moment.
-            ResultText.Text = "Here is the link. Anyone who has it can open the file, without an account.";
+            ResultText.Text = "Here is the link. " + _who;
         }
     }
 }

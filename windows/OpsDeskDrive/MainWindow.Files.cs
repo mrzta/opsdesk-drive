@@ -254,7 +254,7 @@ public sealed partial class MainWindow
             var files = Selected.All(i => !i.IsDir);
             if (one) Add("Open", "\uE8E5", (_, _) => Open(item));
             if (one && files) Add("Preview", "\uE890", (_, _) => _ = PreviewDialog.OpenAsync(_vault, _shown, item.NodeId, Content.XamlRoot));
-            if (one && files) Add("Share link", "\uE71B", OnShareLinkClick);
+            if (one) Add("Share link", "\uE71B", OnShareLinkClick);
             if (files) Add("Download", "\uE896", OnDownloadClick);
             if (one) Add("Rename", "\uE8AC", OnRenameClick);
             Add("Move to", "\uE8DE", OnMoveClick);
@@ -637,9 +637,9 @@ public sealed partial class MainWindow
 
     private async void OnShareLinkClick(object sender, RoutedEventArgs e)
     {
-        if (Selected is [{ IsDir: false } file])
+        if (Selected is [var item])
         {
-            await DialogForm.ShowAsync(new ShareLinkDialog(file.Name, file.NodeId, _vault) { XamlRoot = Content.XamlRoot });
+            await DialogForm.ShowAsync(new ShareLinkDialog(item.Name, item.NodeId, item.IsDir, _vault) { XamlRoot = Content.XamlRoot });
         }
     }
 
@@ -659,7 +659,7 @@ public sealed partial class MainWindow
         NewButton.IsEnabled = ready;
         RefreshButton.IsEnabled = ready;
         SelectionBar.Visibility = VisibleIf(selected.Count > 0);
-        ShareButton.IsEnabled = ready && oneFile;
+        ShareButton.IsEnabled = ready && selected.Count == 1;
         StarButton.IsEnabled = ready && selected.Count > 0;
         DownloadButton.IsEnabled = ready && selected.Any(i => !i.IsDir);
         RenameButton.IsEnabled = ready && selected.Count == 1;

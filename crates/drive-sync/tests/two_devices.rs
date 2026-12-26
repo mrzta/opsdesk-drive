@@ -349,6 +349,34 @@ async fn case_and_windows_forms_keep_stored_names(pool: PgPool) {
     .await;
 }
 
+#[sqlx::test(migrations = "../drive-server/migrations")]
+#[ignore = "needs PostgreSQL (set DATABASE_URL)"]
+async fn folders_moved_into_each_other_stay_reachable(pool: PgPool) {
+    with_server(pool, |Setup { vault, a, b, _data, .. }| {
+        a.mkdir("One");
+        a.mkdir("Two");
+        a.write("One/1.txt", b"1");
+        a.write("Two/2.txt", b"2");
+        a.settle();
+        b.settle();
+
+        // What both devices send if neither has heard of the other's move.
+        let nodes = vault.list().unwrap().0;
+        let find = |name: &str| nodes.values().find(|n| n.name == name).unwrap();
+        let (one, two) = (find("One"), find("Two"));
+        vault.relocate(one, Some(two.id), "One").unwrap();
+        vault.relocate(two, Some(one.id), "Two").unwrap();
+
+        a.settle();
+        b.settle();
+        a.settle();
+        assert_eq!(a.paths().len(), 4);
+        assert_eq!(a.paths(), b.paths());
+        assert_eq!(vault.list().unwrap().0.values().filter(|n| n.parent.is_none()).count(), 1);
+    })
+    .await;
+}
+
 struct Rng(u64);
 
 impl Rng {
@@ -376,9 +404,12 @@ async fn random_changes_on_three_devices_lose_nothing(pool: PgPool) {
         let devices = [Device::new(&vault), Device::new(&vault), Device::new(&vault)];
         let mut expected: HashSet<Vec<u8>> = HashSet::new();
         let settle = || {
+            let mut last = Vec::new();
             for _ in 0..12 {
+                last.clear();
                 let quiet = devices.iter().fold(true, |quiet, device| {
                     let report = device.sync();
+                    last.push(format!("{report:?}"));
                     assert!(report.problems.is_empty(), "seed {seed}: {report:?}");
                     quiet && !report.again && report.activity.is_empty()
                 });
@@ -386,7 +417,7 @@ async fn random_changes_on_three_devices_lose_nothing(pool: PgPool) {
                     return;
                 }
             }
-            panic!("seed {seed}: never settled");
+            panic!("seed {seed}: never settled: {last:#?}");
         };
 
         for step in 0..250 {
@@ -452,7 +483,16 @@ async fn random_changes_on_three_devices_lose_nothing(pool: PgPool) {
             tree.sort();
             tree
         };
-        assert!(tree(a) == tree(b) && tree(a) == tree(c), "seed {seed}: devices differ");
+        for other in [b, c] {
+            let (one, two) = (tree(a), tree(other));
+            let differ: Vec<_> = one
+                .iter()
+                .filter(|t| !two.contains(t))
+                .chain(two.iter().filter(|t| !one.contains(t)))
+                .map(|t| (t, vault.node(t.0).map(|n| (n.name, n.version, n.parent))))
+                .collect();
+            assert!(differ.is_empty(), "seed {seed}: devices differ: {differ:#?}");
+        }
         assert_eq!(tree(a).len(), vault.list().unwrap().0.len(), "seed {seed}");
         let is_file = |p: &String| !a.items.borrow()[Path::new(p)].is_dir;
         let files: Vec<String> = a.paths().into_iter().filter(is_file).collect();

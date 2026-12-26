@@ -136,6 +136,7 @@ impl<F: LocalFolder> Engine<'_, F> {
         }
 
         run.rescue_orphans();
+        run.break_loops();
 
         let mut untagged = Vec::new();
         let mut gone = Vec::new();
@@ -239,6 +240,38 @@ impl<F: LocalFolder> Run<'_, F> {
                 if let Some(node) = self.attempt("restore", &path, result) {
                     self.remote.insert(node.id, node);
                 }
+            }
+        }
+    }
+
+    /// Two devices can each move a folder into the other's at the same time. Nothing leads to
+    /// such folders any more, so move one of them to the top level.
+    fn break_loops(&mut self) {
+        let mut checked = HashSet::new();
+        let mut loops = Vec::new();
+        for start in self.remote.keys() {
+            let mut trail = Vec::new();
+            let mut next = Some(*start);
+            while let Some(node) = next.and_then(|id| self.remote.get(&id)) {
+                if !checked.insert(node.id) {
+                    // Either known to be fine, or this walk has come back to where it was.
+                    if let Some(at) = trail.iter().position(|id| *id == node.id) {
+                        loops.extend(trail[at..].iter().min().copied());
+                    }
+                    break;
+                }
+                trail.push(node.id);
+                next = node.parent;
+            }
+        }
+        for id in loops {
+            let node = self.remote[&id].clone();
+            let result = self.vault.relocate(&node, None, &node.name);
+            if result.as_ref().is_err_and(|err| err.is::<Conflict>()) {
+                // Another device was first.
+                self.report.again = true;
+            } else if let Some(node) = self.attempt("restore", Path::new(&node.name), result) {
+                self.remote.insert(id, node);
             }
         }
     }

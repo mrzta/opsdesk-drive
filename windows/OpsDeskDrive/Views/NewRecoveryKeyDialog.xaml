@@ -1,0 +1,23 @@
+<ContentDialog
+    x:Class="OpsDeskDrive.Views.NewRecoveryKeyDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Style="{StaticResource DefaultContentDialogStyle}"
+    Title="New recovery key"
+    PrimaryButtonText="Make a new key"
+    CloseButtonText="Cancel"
+    DefaultButton="Primary">
+    <StackPanel Spacing="16" Width="440">
+        <TextBlock
+            Text="A recovery key is a code that lets you choose a new password if you forget yours. Nobody else can reset it for you, not even the server."
+            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+            TextWrapping="Wrap" />
+        <TextBlock
+            Text="The new key is shown once, for you to save. Your old key stops working."
+            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+            TextWrapping="Wrap" />
+        <PasswordBox x:Name="CurrentPasswordBox" Header="Your password, to confirm it is you" />
+        <ProgressBar x:Name="BusyBar" IsIndeterminate="True" Visibility="Collapsed" />
+        <InfoBar x:Name="ProblemBar" IsOpen="False" IsClosable="False" />
+    </StackPanel>
+</ContentDialog>

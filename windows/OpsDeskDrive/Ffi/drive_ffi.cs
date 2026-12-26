@@ -880,6 +880,10 @@ static class _UniFFILib {
     
     
     
+    
+    
+    
+    
 
     static _UniFFILib() {
         _UniFFILib.uniffiCheckContractApiVersion();
@@ -940,6 +944,17 @@ static class _UniFFILib {
     public static extern
 #endif
      RustBuffer uniffi_drive_ffi_fn_method_driveclient_cipher_suite(ulong @ptr,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     RustBuffer uniffi_drive_ffi_fn_method_driveclient_create_folder(ulong @ptr,RustBuffer @name,RustBuffer @parentId,ref UniffiRustCallStatus _uniffi_out_err
     );
 
     #if NET8_0_OR_GREATER
@@ -1039,6 +1054,17 @@ static class _UniFFILib {
     public static extern
 #endif
      RustBuffer uniffi_drive_ffi_fn_method_driveclient_list_versions(ulong @ptr,RustBuffer @nodeId,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     void uniffi_drive_ffi_fn_method_driveclient_rename_node(ulong @ptr,RustBuffer @nodeId,RustBuffer @newName,RustBuffer @parentId,ref UniffiRustCallStatus _uniffi_out_err
     );
 
     #if NET8_0_OR_GREATER
@@ -1896,6 +1922,17 @@ static class _UniFFILib {
     [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_create_folder(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
      ushort uniffi_drive_ffi_checksum_method_driveclient_delete_forever(
     );
 
@@ -1985,6 +2022,17 @@ static class _UniFFILib {
     public static extern
 #endif
      ushort uniffi_drive_ffi_checksum_method_driveclient_list_versions(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_rename_node(
     );
 
     #if NET8_0_OR_GREATER
@@ -2188,6 +2236,12 @@ static class _UniFFILib {
             }
         }
         {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_create_folder();
+            if (checksum != 36645) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_create_folder` checksum `36645`, library returned `{checksum}`");
+            }
+        }
+        {
             var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_delete_forever();
             if (checksum != 64896) {
                 throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_delete_forever` checksum `64896`, library returned `{checksum}`");
@@ -2239,6 +2293,12 @@ static class _UniFFILib {
             var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_list_versions();
             if (checksum != 36619) {
                 throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_list_versions` checksum `36619`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_rename_node();
+            if (checksum != 41589) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_rename_node` checksum `41589`, library returned `{checksum}`");
             }
         }
         {
@@ -2519,6 +2579,11 @@ internal interface IDriveClient {
     /// </summary>
     string CipherSuite();
     /// <summary>
+    /// Create an encrypted directory at `parent_id`.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    string CreateFolder(string @name, string? @parentId);
+    /// <summary>
     /// Permanently delete an item in the trash and everything below it. Returns how many items
     /// were deleted. Fails if a folder still contains items that are not in the trash.
     /// </summary>
@@ -2571,6 +2636,11 @@ internal interface IDriveClient {
     /// </summary>
     /// <exception cref="DriveException"></exception>
     FileVersion[] ListVersions(string @nodeId);
+    /// <summary>
+    /// Rename or move a file or directory with new encrypted metadata.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    void RenameNode(string @nodeId, string @newName, string? @parentId);
     /// <summary>
     /// Take an item out of the trash, along with any folders above it that are in the trash.
     /// With `include_contents`, everything in the trash below a folder comes back too.
@@ -2742,6 +2812,18 @@ internal class DriveClient : IDriveClient, IDisposable {
     
     
     /// <summary>
+    /// Create an encrypted directory at `parent_id`.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public string CreateFolder(string @name, string? @parentId) {
+        return CallWithPointer(thisPtr => FfiConverterString.INSTANCE.Lift(
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_create_folder(thisPtr, FfiConverterString.INSTANCE.Lower(@name), FfiConverterOptionalString.INSTANCE.Lower(@parentId), ref _status)
+)));
+    }
+    
+    
+    /// <summary>
     /// Permanently delete an item in the trash and everything below it. Returns how many items
     /// were deleted. Fails if a folder still contains items that are not in the trash.
     /// </summary>
@@ -2858,6 +2940,19 @@ internal class DriveClient : IDriveClient, IDisposable {
     _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_list_versions(thisPtr, FfiConverterString.INSTANCE.Lower(@nodeId), ref _status)
 )));
     }
+    
+    
+    /// <summary>
+    /// Rename or move a file or directory with new encrypted metadata.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public void RenameNode(string @nodeId, string @newName, string? @parentId) {
+        CallWithPointer(thisPtr =>
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_rename_node(thisPtr, FfiConverterString.INSTANCE.Lower(@nodeId), FfiConverterString.INSTANCE.Lower(@newName), FfiConverterOptionalString.INSTANCE.Lower(@parentId), ref _status)
+));
+    }
+    
     
     
     /// <summary>

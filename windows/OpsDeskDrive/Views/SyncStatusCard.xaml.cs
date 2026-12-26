@@ -18,6 +18,9 @@ public sealed partial class SyncStatusCard : UserControl
     private bool _sending;
     private string? _error;
 
+    /// <summary>The headline, for the line at the bottom of the menu.</summary>
+    public event Action<string>? HeadlineChanged;
+
     public SyncStatusCard()
     {
         InitializeComponent();
@@ -46,6 +49,7 @@ public sealed partial class SyncStatusCard : UserControl
             : status.State == "problem" ? "Sync problem"
             : status.State == "up_to_date" && status.FilesLeft > 0 ? "Waiting to upload"
             : status.Message;
+        HeadlineChanged?.Invoke(HeadlineText.Text);
 
         var details = new List<string>();
         if (_error is not null)

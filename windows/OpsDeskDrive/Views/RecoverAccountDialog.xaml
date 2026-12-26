@@ -2,22 +2,25 @@
     x:Class="OpsDeskDrive.Views.RecoverAccountDialog"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    Title="Recover account"
-    PrimaryButtonText="Recover"
+    Style="{StaticResource DefaultContentDialogStyle}"
+    Title="Forgot your password?"
+    PrimaryButtonText="Set new password"
     CloseButtonText="Cancel"
     DefaultButton="Primary">
-    <StackPanel Spacing="12" MinWidth="420">
+    <StackPanel Spacing="16" Width="440">
         <TextBlock
-            Text="Use a recovery key saved previously. Recovering will sign out all other devices."
+            Text="The recovery key you saved when you made your account lets you choose a new password. Your files stay as they are, and your other devices are signed out."
+            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
             TextWrapping="Wrap" />
         <TextBox x:Name="EmailBox" Header="Email" PlaceholderText="you@example.com" />
         <TextBox
             x:Name="RecoveryKeyBox"
             Header="Recovery key"
-            PlaceholderText="Enter the saved recovery key"
             TextWrapping="Wrap"
-            AcceptsReturn="False" />
-        <PasswordBox x:Name="NewPasswordBox" Header="New password" />
-        <PasswordBox x:Name="ConfirmPasswordBox" Header="Confirm new password" />
+            FontFamily="Consolas" />
+        <PasswordBox x:Name="NewPasswordBox" Header="New password" PlaceholderText="At least 8 characters" />
+        <PasswordBox x:Name="ConfirmPasswordBox" Header="New password again" />
+        <ProgressBar x:Name="BusyBar" IsIndeterminate="True" Visibility="Collapsed" />
+        <InfoBar x:Name="ProblemBar" IsOpen="False" IsClosable="False" />
     </StackPanel>
 </ContentDialog>

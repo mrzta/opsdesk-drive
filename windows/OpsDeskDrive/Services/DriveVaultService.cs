@@ -332,16 +332,16 @@ public sealed partial class DriveVaultService : IDisposable
         return Task.Run(() => client.DeleteForever(nodeId));
     }
 
-    public Task<IReadOnlyList<SyncEventViewModel>> ListChangesAsync(long sinceSeq = 0, uint limit = 100)
+    public Task<string> CreateFolderAsync(string name, string? parentId)
     {
         var client = RequireClient();
-        return Task.Run<IReadOnlyList<SyncEventViewModel>>(() =>
-        {
-            var events = client.ListChanges(sinceSeq, limit);
-            return events
-                .Select(e => new SyncEventViewModel(e.SeqId, e.NodeId, e.Action, e.CreatedAt))
-                .ToList();
-        });
+        return Task.Run(() => client.CreateFolder(name, parentId));
+    }
+
+    public Task RenameAsync(DriveItemViewModel item, string newName)
+    {
+        var client = RequireClient();
+        return Task.Run(() => client.RenameNode(item.NodeId, newName, item.ParentId));
     }
 
     public Task<IReadOnlyList<FileVersionViewModel>> ListVersionsAsync(string nodeId)

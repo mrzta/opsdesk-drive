@@ -22,6 +22,8 @@ public sealed class AppSettings
     public bool AutoDownloadUpdates { get; set; } = true;
     public string GitHubRepo { get; set; } = "mrzta/opsdesk-drive";
     public string? EncryptedGitHubTokenBase64 { get; set; }
+    /// <summary>To notice that an update was installed since the last start.</summary>
+    public string? LastRunVersion { get; set; }
 }
 
 /// <summary>

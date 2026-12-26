@@ -1,0 +1,80 @@
+using Microsoft.UI.Xaml.Controls;
+using OpsDeskDrive.Models;
+
+namespace OpsDeskDrive;
+
+/// <summary>
+/// Pages filled with made-up files, for the pictures the build takes of the app: started with
+/// --sample=NAME, it connects to nothing and saves nothing.
+/// </summary>
+public sealed partial class MainWindow
+{
+    public void ShowSample(string name)
+    {
+        if (name == "sign-in")
+        {
+            return;
+        }
+
+        var now = DateTimeOffset.Now.ToUnixTimeSeconds();
+        DriveItemViewModel Item(string id, string itemName, bool isDir, ulong size, int daysAgo, string? parent = null) =>
+            new(id, parent, isDir, itemName, itemName, size, string.Empty, 1, now - daysAgo * 86400);
+
+        AccountText.Text = "me@example.com";
+        FolderLocationText.Text = @"C:\Users\me\OpsDesk Drive";
+        ShowView(VaultView);
+        if (Content.XamlRoot is null)
+        {
+            // Dialogs need the window to be laid out first.
+            ((Microsoft.UI.Xaml.FrameworkElement)Content).Loaded += (_, _) => ShowSample(name);
+            return;
+        }
+        MainNavigation.SelectedItem = name switch
+        {
+            "settings" or "update" => SettingsNavItem,
+            _ => FilesNavItem,
+        };
+        if (name != "empty")
+        {
+            _all =
+            [
+                Item("1", "Photos", true, 0, 3),
+                Item("2", "Work", true, 0, 12),
+                Item("3", "Invoice December.pdf", false, 1_240_000, 0),
+                Item("4", "Holiday video.mp4", false, 734_000_000, 1),
+                Item("5", "Budget 2027.xlsx", false, 48_200, 5),
+                Item("6", "Garden.jpg", false, 3_900_000, 40),
+                Item("7", "Notes.txt", false, 900, 0),
+                Item("8", "2026", true, 0, 3, "1"),
+            ];
+        }
+        ShowFolder(null);
+        if (name == "files")
+        {
+            FilesListView.SelectedItem = _shown[2];
+            SetStatus(InfoBarSeverity.Success, "1 file uploaded");
+        }
+        if (name == "update")
+        {
+            _pendingUpdate = new("v9.9.9", new Version(9, 9, 9), "", "", "", 70_000_000, "", "", "");
+            ShowUpdateState(UpdateState.Ready);
+            SettingsPage.UpdateLayout();
+            SettingsPage.ChangeView(null, SettingsPage.ScrollableHeight, null, disableAnimation: true);
+        }
+        else
+        {
+            if (name == "new-key")
+            {
+                MainNavigation.SelectedItem = SettingsNavItem;
+                _ = new Views.NewRecoveryKeyDialog().AskAsync(Content.XamlRoot, () => Task.CompletedTask);
+            }
+            if (name == "recovery-key")
+            {
+                const string key = "ABCD-EFGH-JKLM-NPQR-STUV-WXYZ-2345-6789-ABCD-EFGH-JKLM-NPQR";
+                _ = new Views.RecoveryKeyDialog(key, AppWindow.Id) { XamlRoot = Content.XamlRoot }.ShowAsync();
+            }
+            _lastUpdateCheck = DateTime.Now;
+            ShowUpdateState(UpdateState.UpToDate);
+        }
+    }
+}

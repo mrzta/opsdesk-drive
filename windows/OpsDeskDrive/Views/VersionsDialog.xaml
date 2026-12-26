@@ -2,13 +2,14 @@
     x:Class="OpsDeskDrive.Views.VersionsDialog"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Style="{StaticResource DefaultContentDialogStyle}"
     Title="Version history"
     PrimaryButtonText="Restore"
     CloseButtonText="Close"
     DefaultButton="Close"
     PrimaryButtonClick="OnRestoreClick">
 
-    <StackPanel Spacing="12" MinWidth="520">
+    <StackPanel Spacing="12" Width="480">
         <TextBlock
             Text="Restoring keeps the current version too."
             Foreground="{ThemeResource TextFillColorSecondaryBrush}"

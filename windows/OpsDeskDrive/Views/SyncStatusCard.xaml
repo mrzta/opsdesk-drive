@@ -3,22 +3,36 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
-    <Border
-        Padding="18"
-        CornerRadius="8"
-        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-        BorderThickness="1">
-        <StackPanel Spacing="6">
-            <TextBlock Text="Sync" FontWeight="SemiBold" />
-            <TextBlock x:Name="HeadlineText" Text="Checking" TextWrapping="Wrap" />
-            <TextBlock
-                x:Name="DetailText"
-                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                TextWrapping="Wrap"
-                Visibility="Collapsed" />
-
-            <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,8,0,0">
+    <Border Style="{StaticResource CardStyle}">
+        <Grid ColumnSpacing="18">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <FontIcon Glyph="&#xE753;" FontSize="20" VerticalAlignment="Top" Margin="0,6,0,0" />
+            <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                <TextBlock x:Name="HeadlineText" Text="Checking" TextWrapping="Wrap" />
+                <TextBlock
+                    x:Name="DetailText"
+                    Style="{StaticResource FaintTextStyle}"
+                    Visibility="Collapsed" />
+                <TextBlock
+                    x:Name="ActivityHeading"
+                    Text="Recent activity"
+                    Style="{StaticResource FaintTextStyle}"
+                    FontWeight="SemiBold"
+                    Margin="0,8,0,0"
+                    Visibility="Collapsed" />
+                <ItemsControl x:Name="ActivityList">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <TextBlock Text="{Binding}" Style="{StaticResource FaintTextStyle}" />
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </StackPanel>
+            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Top">
                 <Button
                     x:Name="SyncNowButton"
                     Content="Sync now"
@@ -30,23 +44,6 @@
                     IsEnabled="False"
                     Click="OnPauseClick" />
             </StackPanel>
-
-            <TextBlock
-                x:Name="ActivityHeading"
-                Text="Recent activity"
-                FontWeight="SemiBold"
-                Margin="0,8,0,0"
-                Visibility="Collapsed" />
-            <ItemsControl x:Name="ActivityList">
-                <ItemsControl.ItemTemplate>
-                    <DataTemplate>
-                        <TextBlock
-                            Text="{Binding}"
-                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                            TextWrapping="Wrap" />
-                    </DataTemplate>
-                </ItemsControl.ItemTemplate>
-            </ItemsControl>
-        </StackPanel>
+        </Grid>
     </Border>
 </UserControl>

@@ -1,0 +1,259 @@
+name: Android app
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_NDK_VERSION: "4.1.2"
+  # Must be at least as new as the one Skia's ready-made libraries were built with, or the app
+  # closes on start for want of C++ functions.
+  NDK_VERSION: "30.0.16248370"
+  BUILD_TOOLS_VERSION: "35.0.0"
+  PLATFORM_VERSION: "35"
+  MIN_SDK: "26"
+
+jobs:
+  build:
+    name: Build APK (arm64, x86_64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add aarch64-linux-android x86_64-linux-android
+          cargo install cargo-ndk --version "$CARGO_NDK_VERSION" --locked
+
+      # The runner usually has all three already.
+      - name: Check the Android SDK and NDK
+        run: |
+          missing=()
+          [ -d "$ANDROID_HOME/ndk/$NDK_VERSION" ] || missing+=("ndk;$NDK_VERSION")
+          [ -d "$ANDROID_HOME/build-tools/$BUILD_TOOLS_VERSION" ] || missing+=("build-tools;$BUILD_TOOLS_VERSION")
+          [ -d "$ANDROID_HOME/platforms/android-$PLATFORM_VERSION" ] || missing+=("platforms;android-$PLATFORM_VERSION")
+          if [ ${#missing[@]} -gt 0 ]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "${missing[@]}"
+          fi
+          {
+            # cargo-ndk names the oldest supported platform, for which there is no such file here.
+            echo "ANDROID_JAR=$ANDROID_HOME/platforms/android-$PLATFORM_VERSION/android.jar"
+            echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION"
+            echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/$NDK_VERSION"
+          } >> "$GITHUB_ENV"
+
+      # release-windows.yml tags each commit on main within about a minute.
+      - name: Find the version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            version="$GITHUB_REF_NAME"
+          else
+            version=development
+          fi
+          if [ "$GITHUB_REF" = refs/heads/main ]; then
+            for _ in $(seq 20); do
+              tag=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v" --paginate \
+                --jq ".[] | select(.object.sha == \"$GITHUB_SHA\") | .ref | ltrimstr(\"refs/tags/\")" | head -n 1)
+              if [ -n "$tag" ]; then version=$tag; break; fi
+              sleep 10
+            done
+          fi
+          echo "OPS_DESK_RELEASE=$version" >> "$GITHUB_ENV"
+
+      - name: Build the native libraries
+        env:
+          # Devices with 16 KB memory pages need this alignment.
+          RUSTFLAGS: "-C link-arg=-Wl,-z,max-page-size=16384"
+          OPS_DESK_DEFAULT_SERVER_URL: ${{ vars.DEFAULT_SERVER_URL }}
+        run: |
+          set -o pipefail
+          if ! cargo ndk --platform "$MIN_SDK" -t arm64-v8a -t x86_64 -o target/apk/lib \
+            build --release --locked -p drive-android --lib 2>&1 | tee build.log; then
+            # Annotations can be read without signing in, unlike the log.
+            lines=$(grep -vE '^ *(Compiling|Downloaded|Downloading) ' build.log | tail -n 40 | cut -c1-300)
+            echo "::error title=Android build::${lines//$'\n'/%0A}"
+            exit 1
+          fi
+
+          llvm="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64"
+          for pair in arm64-v8a:aarch64-linux-android x86_64:x86_64-linux-android; do
+            lib="target/apk/lib/${pair%:*}/libdrive_android.so"
+            test -f "$lib"
+            # Without this symbol the app installs and then crashes on launch.
+            "$llvm/bin/llvm-nm" -D --defined-only "$lib" | grep -w ANativeActivity_onCreate
+            needed=$("$llvm/bin/llvm-readelf" -d "$lib")
+            if grep -q 'libc++_shared.so' <<< "$needed"; then
+              cp "$llvm/sysroot/usr/lib/${pair#*:}/libc++_shared.so" "target/apk/lib/${pair%:*}/"
+            elif "$llvm/bin/llvm-nm" -D --undefined-only "$lib" | grep _ZNSt6__ndk1; then
+              echo "::error title=Android build::C++ functions are missing, so the app would close on start. Use a newer NDK."
+              exit 1
+            fi
+          done
+
+      - name: Package the APK
+        run: |
+          tools="$ANDROID_HOME/build-tools/$BUILD_TOOLS_VERSION"
+          android_jar="$ANDROID_HOME/platforms/android-$PLATFORM_VERSION/android.jar"
+          app=crates/drive-android
+          work=target/apk
+          mkdir -p "$work/classes" "$work/dex"
+
+          find "$app/java" -name '*.java' -exec javac --release 11 -classpath "$android_jar" -d "$work/classes" {} +
+
+          find "$work/classes" -name '*.class' -exec \
+            "$tools/d8" --release --min-api "$MIN_SDK" --lib "$android_jar" --output "$work/dex" {} +
+
+          "$tools/aapt2" compile --dir "$app/res" -o "$work/res.zip"
+          "$tools/aapt2" link -I "$android_jar" --manifest "$app/AndroidManifest.xml" \
+            --version-code "$GITHUB_RUN_NUMBER" --version-name "${OPS_DESK_RELEASE#v}" \
+            -o "$work/unaligned.apk" "$work/res.zip"
+          (cd "$work/dex" && zip -q ../unaligned.apk classes*.dex)
+          # Native libraries are stored uncompressed and page aligned, to be loaded in place.
+          (cd "$work" && zip -q -r -0 unaligned.apk lib)
+          "$tools/zipalign" -f -P 16 4 "$work/unaligned.apk" "$work/aligned.apk"
+
+      - name: Sign the APK
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          keystore="$RUNNER_TEMP/signing.keystore"
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            # A half-configured key fails the build rather than falling back to a debug key.
+            : "${KEYSTORE_PASSWORD:?set ANDROID_KEYSTORE_PASSWORD}" "${KEY_ALIAS:?set ANDROID_KEY_ALIAS}"
+            export KEY_PASSWORD="${KEY_PASSWORD:-$KEYSTORE_PASSWORD}"
+            base64 --decode <<< "$KEYSTORE_BASE64" > "$keystore"
+            name=OpsDeskDrive-android.apk
+          else
+            export KEYSTORE_PASSWORD=android KEY_PASSWORD=android KEY_ALIAS=androiddebugkey
+            keytool -genkeypair -keystore "$keystore" -storepass android -keypass android \
+              -alias "$KEY_ALIAS" -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug"
+            name=OpsDeskDrive-android-test.apk
+            echo "::warning::No signing secrets; signed with a new debug key."
+          fi
+          tools="$ANDROID_HOME/build-tools/$BUILD_TOOLS_VERSION"
+          mkdir -p dist
+          "$tools/apksigner" sign --ks "$keystore" --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEY_PASSWORD \
+            --out "dist/$name" target/apk/aligned.apk
+          rm -f "$keystore"
+          "$tools/apksigner" verify --verbose "dist/$name"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: opsdesk-drive-android
+          path: dist/*.apk
+          if-no-files-found: error
+
+  try:
+    name: Open it on an emulator
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: opsdesk-drive-android
+          path: dist
+      - name: Start an emulator
+        run: |
+          sudo chmod 666 /dev/kvm
+          # avdmanager and the emulator do not agree on where test phones are kept.
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          image="system-images;android-35;default;x86_64"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install emulator platform-tools "$image" > /dev/null
+          echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n test -k "$image" -d pixel_6
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          nohup "$ANDROID_HOME/emulator/emulator" -avd test -no-window -no-audio -no-boot-anim -no-snapshot \
+            -gpu swiftshader_indirect > emulator.log 2>&1 &
+      - name: Install and open the app
+        run: bash crates/drive-android/try-on-emulator.sh dist/*.apk
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-pictures
+          path: pictures
+
+  pictures:
+    name: Save the pictures
+    needs: try
+    if: always() && needs.try.result != 'skipped' && github.event_name == 'push' && github.ref != 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          sparse-checkout: scripts
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-pictures
+          path: pictures
+      - run: scripts/save-pictures.sh pictures pictures-android
+
+  # release-windows.yml alone creates releases. This waits for the one for this commit and only adds
+  # a file to it, so the two cannot race.
+  attach:
+    name: Attach APK to the release
+    needs: [build, try]
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: opsdesk-drive-android
+          path: dist
+
+      - name: Wait for the release and upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          deadline=$((SECONDS + 340 * 60))
+          apk=$(ls dist/*.apk)
+          while [ "$SECONDS" -lt "$deadline" ]; do
+            if [ "$GITHUB_REF_TYPE" = tag ]; then
+              tag="$GITHUB_REF_NAME"
+            else
+              tag=$(gh api --paginate "repos/$GH_REPO/git/matching-refs/tags/v" \
+                --jq ".[] | select(.object.sha == \"$GITHUB_SHA\") | .ref | ltrimstr(\"refs/tags/\")" | head -n 1) || tag=""
+            fi
+            # A draft is still being filled by the other workflow.
+            if [ -n "$tag" ] && [ "$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null)" = false ]; then
+              # A re-run leaves the APK people may already have downloaded as it is.
+              if gh release view "$tag" --json assets --jq '.assets[].name' | grep -qxF "$(basename "$apk")"; then
+                echo "$tag already has this APK."
+              else
+                gh release upload "$tag" "$apk"
+              fi
+              exit 0
+            fi
+            sleep 60
+          done
+          echo "::error::No release for $GITHUB_SHA appeared. Check the Release Windows App run, then re-run this job."
+          exit 1

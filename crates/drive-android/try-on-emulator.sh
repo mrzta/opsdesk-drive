@@ -47,10 +47,15 @@ fi
 # Anywhere on the screen in tenths of a percent, so that the size does not matter.
 size=$(adb shell wm size | grep -oE '[0-9]+x[0-9]+' | tail -n 1)
 tap() { adb shell input tap $(( ${size%x*} * $1 / 1000 )) $(( ${size#*x} * $2 / 1000 )); sleep 2; }
-tap 500 390
-# As fast as a quick typist, not all at once.
-adb shell 'for key in n o b o d y @ e x a m p l e . c o m; do input text $key; sleep 0.1; done'
-sleep 1
+# The first picture may be of the app still starting.
+sleep 10
+picture opened
+tap 500 410
+sleep 5
+# "nobody" on the phone's own keyboard, which is how people type.
+for key in "699 840" "849 704" "599 840" "849 704" "299 771" "549 704"; do
+  tap $key
+done
 picture typed
 adb shell input keyevent KEYCODE_BACK
 sleep 2

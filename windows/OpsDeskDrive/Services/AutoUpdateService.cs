@@ -515,7 +515,38 @@ public static class AutoUpdateService
         }
     }
 
-    public static void LaunchSilentInstaller(string verifiedInstallerPath)
+    /// <summary>Install a newer release without showing the app window.</summary>
+    public static async Task UpdateInBackgroundAsync()
+    {
+        var settings = AppSettingsService.Load();
+        if (!settings.AutoCheckUpdates || !settings.AutoDownloadUpdates || AppWindowIsOpen())
+        {
+            return;
+        }
+
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(30));
+        var token = AppSettingsService.GetGitHubToken(settings);
+        var result = await CheckForUpdateAsync(settings.GitHubRepo, token, timeout.Token);
+        if (result.Release is null)
+        {
+            return;
+        }
+
+        var installer = await DownloadAndVerifyInstallerAsync(result.Release, token, null, timeout.Token);
+        // An open window installs the update itself, when it is not in use.
+        if (!AppWindowIsOpen())
+        {
+            LaunchSilentInstaller(installer, openAppAfterwards: false);
+        }
+    }
+
+    private static bool AppWindowIsOpen()
+    {
+        using var self = Process.GetCurrentProcess();
+        return Process.GetProcessesByName(self.ProcessName).Any(p => p.Id != self.Id);
+    }
+
+    public static void LaunchSilentInstaller(string verifiedInstallerPath, bool openAppAfterwards = true)
     {
         if (!File.Exists(verifiedInstallerPath))
         {
@@ -525,7 +556,9 @@ public static class AutoUpdateService
         var psi = new ProcessStartInfo
         {
             FileName = verifiedInstallerPath,
-            Arguments = "/SILENT /CLOSEAPPLICATIONS /NORESTART /SUPPRESSMSGBOXES /LaunchAfterUpdate=1",
+            Arguments = openAppAfterwards
+                ? "/SILENT /CLOSEAPPLICATIONS /NORESTART /SUPPRESSMSGBOXES /LaunchAfterUpdate=1"
+                : "/VERYSILENT /CLOSEAPPLICATIONS /NORESTART /SUPPRESSMSGBOXES",
             UseShellExecute = true,
         };
 

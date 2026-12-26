@@ -22,6 +22,7 @@ public sealed partial class MainWindow : Window
     private ReleaseUpdateInfo? _pendingUpdate;
     private string? _downloadedInstallerPath;
     private bool _updateOperationRunning;
+    private bool _windowIsActive;
     private bool _createAccountMode;
     private bool _isBusy;
 
@@ -51,8 +52,10 @@ public sealed partial class MainWindow : Window
         FilesListView.ItemsSource = _items;
         TrashPageControl.Initialize(_vault);
         SharedLinksPage.Vault = _vault;
+        Activated += (_, e) => _windowIsActive = e.WindowActivationState != WindowActivationState.Deactivated;
         Closed += (_, _) =>
         {
+            InstallDownloadedUpdateOnClose();
             _lifecycleCts.Cancel();
             _lifecycleCts.Dispose();
             _vault.Dispose();
@@ -1004,11 +1007,23 @@ public sealed partial class MainWindow : Window
             await Task.Delay(TimeSpan.FromSeconds(3), ct);
             await CheckForUpdatesInternalAsync(interactive: false, ct);
 
-            using var timer = new PeriodicTimer(TimeSpan.FromHours(6));
+            var lastCheck = DateTimeOffset.UtcNow;
+            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(30));
             while (await timer.WaitForNextTickAsync(ct))
             {
-                if (_settings.AutoCheckUpdates)
+                if (UpdateIsReady && WindowIsIdle())
                 {
+                    // Not tried again if it fails; the button stays for that.
+                    var installer = _downloadedInstallerPath!;
+                    _downloadedInstallerPath = null;
+                    AutoUpdateService.LaunchSilentInstaller(installer);
+                    Application.Current.Exit();
+                    return;
+                }
+
+                if (_settings.AutoCheckUpdates && DateTimeOffset.UtcNow - lastCheck > TimeSpan.FromHours(4))
+                {
+                    lastCheck = DateTimeOffset.UtcNow;
                     await CheckForUpdatesInternalAsync(interactive: false, ct);
                 }
             }
@@ -1016,6 +1031,34 @@ public sealed partial class MainWindow : Window
         catch (OperationCanceledException)
         {
             // Window closed.
+        }
+    }
+
+    private bool UpdateIsReady =>
+        _settings.AutoDownloadUpdates && !_updateOperationRunning && File.Exists(_downloadedInstallerPath);
+
+    /// <summary>Nobody is using the window, and restarting it loses nothing.</summary>
+    private bool WindowIsIdle() =>
+        !_windowIsActive &&
+        !_isBusy &&
+        !AuthBusyRing.IsActive &&
+        AuthPasswordBox.Password.Length == 0 &&
+        VisualTreeHelper.GetOpenPopupsForXamlRoot(Content.XamlRoot).Count == 0;
+
+    private void InstallDownloadedUpdateOnClose()
+    {
+        if (!UpdateIsReady)
+        {
+            return;
+        }
+
+        try
+        {
+            AutoUpdateService.LaunchSilentInstaller(_downloadedInstallerPath!, openAppAfterwards: false);
+        }
+        catch
+        {
+            // The tray program tries again later.
         }
     }
 
@@ -1118,7 +1161,7 @@ public sealed partial class MainWindow : Window
             ShowUpdateBanner(
                 InfoBarSeverity.Success,
                 $"OpsDesk Drive {release.TagName} is ready to install",
-                "The update is ready. Restart to install.",
+                "It installs by itself when you are not using this window, or now with the button.",
                 "Restart & Update",
                 buttonEnabled: true);
         }
@@ -1170,7 +1213,9 @@ public sealed partial class MainWindow : Window
                 return;
             }
 
-            AutoUpdateService.LaunchSilentInstaller(_downloadedInstallerPath);
+            var installer = _downloadedInstallerPath;
+            _downloadedInstallerPath = null;
+            AutoUpdateService.LaunchSilentInstaller(installer);
             Application.Current.Exit();
         }
         catch (Exception ex)
@@ -1193,14 +1238,14 @@ public sealed partial class MainWindow : Window
         var autoCheckToggle = new ToggleSwitch
         {
             Header = "Check for updates automatically",
-            OnContent = "On (startup & every 6 hours)",
+            OnContent = "On (at startup and every 4 hours)",
             OffContent = "Off",
             IsOn = _settings.AutoCheckUpdates,
         };
 
         var autoDownloadToggle = new ToggleSwitch
         {
-            Header = "Download updates in the background",
+            Header = "Install updates automatically",
             OnContent = "On",
             OffContent = "Off",
             IsOn = _settings.AutoDownloadUpdates,

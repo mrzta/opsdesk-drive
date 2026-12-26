@@ -131,7 +131,7 @@ fn works_like_a_normal_folder() {
     put(&vault, big_id, 2, "big.bin", b"smaller now");
     sync();
     assert_eq!(fs::metadata(root.join("big.bin")).unwrap().len(), 11);
-    cmd(&root, r#"findstr /c:"smaller now" big.bin"#);
+    cmd(&root, r#"findstr /offline /c:"smaller now" big.bin"#);
 
     println!("-- keep on this device, and free up space");
     cmd(&root, "attrib -p +u big.bin");
@@ -175,7 +175,7 @@ fn works_like_a_normal_folder() {
     assert!(sign_in.wait().unwrap().success());
     let root = home.join("OpsDesk Drive");
     wait_for("the folder to fill", || root.join("hello.txt").exists());
-    cmd(&root, "findstr hello hello.txt");
+    cmd(&root, "findstr /offline hello hello.txt");
     cmd(&root, "echo new> new.txt");
     wait_for("the upload", || find(&vault, "new.txt").is_some());
     cmd(&root, "del hello.txt");

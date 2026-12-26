@@ -114,6 +114,7 @@ mod app {
             let (shared, sender) = (shared.clone(), sender.clone());
             thread::spawn(move || runner::run(&account, &shared, &events, &sender))
         };
+        drive_sync::windows::update::start();
         window.run(shared, sender.clone());
         let _ = sender.send(Event::Quit);
         // Give the current step a moment. Stopping halfway is safe: the next start carries on.

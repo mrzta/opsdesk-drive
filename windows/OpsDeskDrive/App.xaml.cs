@@ -8,12 +8,15 @@ public partial class App : Application
 {
     private MainWindow? _window;
     private readonly bool _smokeTest;
+    private readonly bool _backgroundUpdate;
     private readonly string? _smokeTestOut;
 
     public App()
     {
         var args = Environment.GetCommandLineArgs();
         _smokeTest = args.Any(a => string.Equals(a, "--smoke-test", StringComparison.OrdinalIgnoreCase));
+        // Started now and then by the tray program, which has no update code of its own.
+        _backgroundUpdate = args.Contains("--background-update", StringComparer.OrdinalIgnoreCase);
         _smokeTestOut = args
             .FirstOrDefault(a => a.StartsWith("--smoke-test-out=", StringComparison.OrdinalIgnoreCase))
             ?.Substring("--smoke-test-out=".Length);
@@ -33,8 +36,22 @@ public partial class App : Application
         }
     }
 
-    protected override void OnLaunched(LaunchActivatedEventArgs args)
+    protected override async void OnLaunched(LaunchActivatedEventArgs args)
     {
+        if (_backgroundUpdate)
+        {
+            try
+            {
+                await AutoUpdateService.UpdateInBackgroundAsync();
+            }
+            catch (Exception ex)
+            {
+                LogCrash("Background update failed", ex);
+            }
+            Environment.Exit(0);
+            return;
+        }
+
         try
         {
             _window = new MainWindow(forceOnboardingForSmokeTest: _smokeTest);

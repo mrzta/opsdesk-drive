@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using OpsDeskDrive.Models;
 
@@ -58,11 +59,13 @@ public sealed partial class ChooseFoldersDialog : ContentDialog
             var box = new CheckBox
             {
                 Content = folder.Name,
+                Name = $"FolderCheckBox_{folder.NodeId}",
                 IsChecked = !effectiveHidden,
                 Tag = folder.NodeId,
                 Margin = new Thickness(depth * 20, 0, 0, 0),
                 MinHeight = 32,
             };
+            AutomationProperties.SetName(box, folder.Name);
             box.Checked += OnFolderToggled;
             box.Unchecked += OnFolderToggled;
             _boxes[folder.NodeId] = box;

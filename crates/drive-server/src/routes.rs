@@ -917,6 +917,38 @@ async fn commit_node(
         .execute(&mut *tx)
         .await?;
 
+    if let Some(parent_id) = req.parent_id {
+        if parent_id == req.id {
+            return Err(AppError::BadRequest(
+                "a node cannot be its own parent".to_string(),
+            ));
+        }
+        let parent: Option<(bool, Option<DateTime<Utc>>)> =
+            sqlx::query_as(
+                r#"
+                SELECT is_dir, purged_at
+                FROM nodes
+                WHERE id = $1
+                FOR UPDATE
+                "#,
+            )
+            .bind(parent_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+        let Some((is_dir, purged_at)) = parent else {
+            return Err(AppError::BadRequest(
+                "invalid parent_id foreign key reference".to_string(),
+            ));
+        };
+        if !is_dir || purged_at.is_some() {
+            return Err(AppError::BadRequest(
+                "parent_id must reference a folder that has not been purged".to_string(),
+            ));
+        }
+        // A folder moved into one that another device just moved into it is let through: the
+        // apps notice such a loop and take it apart, and refusing would leave them stuck.
+    }
+
     let expected_blobs = req
         .chunks
         .iter()

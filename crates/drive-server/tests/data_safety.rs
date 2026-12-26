@@ -205,6 +205,15 @@ async fn commit_rejects_chunks_that_could_not_be_downloaded(pool: PgPool) {
     assert_eq!(s.event_count().await, 0);
 
     assert_eq!(s.commit(node, 1, "AAAA", &[stored]).await, StatusCode::OK);
+
+    // A child cannot point at a missing node or a file.
+    let mut missing_parent = commit_body(Uuid::new_v4(), 1, "AAAA", &[]);
+    missing_parent["parent_id"] = json!(Uuid::new_v4());
+    assert_eq!(s.commit_raw(missing_parent).await.0, StatusCode::BAD_REQUEST);
+
+    let mut file_parent = commit_body(Uuid::new_v4(), 1, "AAAA", &[]);
+    file_parent["parent_id"] = json!(node);
+    assert_eq!(s.commit_raw(file_parent).await.0, StatusCode::BAD_REQUEST);
 }
 
 #[sqlx::test]

@@ -18,6 +18,8 @@
         <ComboBox
             x:Name="ExpiryComboBox"
             Header="Link expires"
+            AutomationProperties.Name="Link expiration"
+            AccessKey="E"
             HorizontalAlignment="Stretch"
             SelectedIndex="0">
             <ComboBoxItem Content="Never" Tag="0" />
@@ -37,7 +39,7 @@
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
             <TextBox x:Name="LinkBox" IsReadOnly="True" AutomationProperties.Name="Link" />
-            <Button Grid.Column="1" Content="Copy" Click="OnCopyClick" />
+            <Button Grid.Column="1" Content="Copy" AutomationProperties.Name="Copy shared link" AccessKey="C" Click="OnCopyClick" />
         </Grid>
         <ProgressBar x:Name="BusyBar" IsIndeterminate="True" Visibility="Collapsed" />
     </StackPanel>

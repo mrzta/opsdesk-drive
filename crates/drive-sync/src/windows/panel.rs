@@ -508,9 +508,9 @@ impl Panel {
         set_text(self.state, &headline);
         set_text(self.detail, &detail);
         let pause = if status.state == State::Paused {
-            "Resume"
+            "Resume updates"
         } else {
-            "Pause"
+            "Pause updates"
         };
         set_text(self.pause, pause);
         let _ = unsafe { InvalidateRect(Some(self.pause), None, true) };
@@ -1116,13 +1116,13 @@ fn fonts_for(dpi: u32) -> Fonts {
 
 fn status_words(status: &Status) -> (String, String) {
     let headline = match status.state {
-        State::Starting => "Starting",
-        State::Syncing => "Syncing",
+        State::Starting => "Getting ready",
+        State::Syncing => "Updating",
         State::UpToDate if status.files_left > 0 => "Waiting to upload",
         State::UpToDate => "Up to date",
         State::Paused => "Paused",
         State::NeedsAttention => "Many files were deleted",
-        State::Problem => "Sync problem",
+        State::Problem => "Could not update",
     };
     let left = |count: usize| {
         if count == 1 {
@@ -1136,15 +1136,15 @@ fn status_words(status: &Status) -> (String, String) {
         State::NeedsAttention => {
             "Right-click the icon to delete them everywhere or put them back.".to_string()
         }
-        State::Starting => "Connecting to your drive.".to_string(),
+        State::Starting => "Getting your drive ready.".to_string(),
         State::Syncing if status.files_left > 0 => left(status.files_left),
-        State::Syncing => "Syncing your files.".to_string(),
+        State::Syncing => "Updating your files.".to_string(),
         State::UpToDate if status.files_left > 0 => left(status.files_left),
         State::UpToDate => "Your files are up to date.".to_string(),
         State::Paused if status.files_left > 0 => {
-            format!("Syncing is paused. {}", left(status.files_left))
+            format!("Updates are paused. {}", left(status.files_left))
         }
-        State::Paused => "Syncing is paused.".to_string(),
+        State::Paused => "Updates are paused.".to_string(),
     };
     (headline.to_string(), detail)
 }
@@ -1402,7 +1402,7 @@ mod tests {
             "Cannot sync: error sending request for url (https://secret.example) secret-detail",
             0,
         ));
-        assert_eq!(title, "Sync problem");
+        assert_eq!(title, "Could not update");
         assert_eq!(
             detail,
             "Cannot reach the server. Syncing will carry on when it can."
@@ -1412,7 +1412,7 @@ mod tests {
         assert_eq!(detail, "2 files left to upload.");
         let (title, detail) = status_words(&status(State::Paused, "Paused", 0));
         assert_eq!(title, "Paused");
-        assert_eq!(detail, "Syncing is paused.");
+        assert_eq!(detail, "Updates are paused.");
     }
 
     #[test]

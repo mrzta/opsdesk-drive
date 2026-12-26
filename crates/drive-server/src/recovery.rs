@@ -194,13 +194,29 @@ pub(crate) async fn change_password(
     State(state): State<AppState>,
     headers: HeaderMap,
     Json(req): Json<ChangePasswordRequest>,
-) -> Result<StatusCode, AppError> {
+) -> Result<Json<AuthResponse>, AppError> {
+    let session_token = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .ok_or(AppError::Unauthorized)?
+        .to_string();
     let mut tx = state.pool.begin().await?;
     let (user, session) = user_with_password(&mut tx, &headers, &req.current_auth_key_b64).await?;
     replace_password(&mut tx, user.id, &user.keystore_id, &req.vault, Some(&session)).await?;
+    let expires_at: chrono::DateTime<chrono::Utc> =
+        sqlx::query_scalar("SELECT expires_at FROM sessions WHERE token_hash = $1")
+            .bind(session.as_slice())
+            .fetch_one(&mut *tx)
+            .await?;
+    let keystore = fetch_keystore_row(&mut tx, &user.keystore_id).await?;
     tx.commit().await?;
     tracing::info!(user_id = %user.id, "password changed");
-    Ok(StatusCode::NO_CONTENT)
+    Ok(Json(AuthResponse {
+        session_token,
+        expires_at: expires_at.timestamp(),
+        keystore,
+    }))
 }
 
 async fn replace_password(

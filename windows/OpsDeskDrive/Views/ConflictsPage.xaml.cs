@@ -25,6 +25,7 @@ public sealed partial class ConflictsPage : UserControl
 {
     private readonly ObservableCollection<ConflictRowViewModel> _items = new();
     private DriveVaultService? _vault;
+    private Action? _sessionEnded;
     private bool _isBusy;
     private bool _loading;
 
@@ -34,9 +35,10 @@ public sealed partial class ConflictsPage : UserControl
         ConflictsListView.ItemsSource = _items;
     }
 
-    public void Initialize(DriveVaultService vault)
+    public void Initialize(DriveVaultService vault, Action sessionEnded)
     {
         _vault = vault;
+        _sessionEnded = sessionEnded;
     }
 
     public async Task LoadAsync()
@@ -182,7 +184,7 @@ public sealed partial class ConflictsPage : UserControl
             CloseButtonText = "Cancel",
             DefaultButton = ContentDialogButton.Close,
         };
-        return await confirm.ShowAsync() == ContentDialogResult.Primary;
+        return await DialogForm.ShowAsync(confirm) == ContentDialogResult.Primary;
     }
 
     private async Task RunBusyAsync(string message, Func<Task> action)
@@ -223,6 +225,12 @@ public sealed partial class ConflictsPage : UserControl
 
     private void ShowError(string title, Exception ex)
     {
+        if (DriveVaultService.IsUnauthorized(ex))
+        {
+            _sessionEnded?.Invoke();
+            return;
+        }
         SetStatus(InfoBarSeverity.Error, title, DriveVaultService.FormatError(ex));
+        SetStatus(InfoBarSeverity.Error, title, ErrorText.FormatError(ex));
     }
 }

@@ -81,7 +81,7 @@ public sealed partial class PreviewDialog : ContentDialog
         XamlRoot xamlRoot)
     {
         var dialog = new PreviewDialog(vault, items, nodeId) { XamlRoot = xamlRoot };
-        await dialog.ShowAsync();
+        await DialogForm.ShowAsync(dialog);
     }
 
     private PreviewDialog(

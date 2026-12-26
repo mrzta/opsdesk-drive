@@ -142,6 +142,10 @@ impl ExplorerFolder {
         std::mem::take(&mut lock(&self.seen).deleted)
     }
 
+    pub fn restore_deleted(&self, ids: HashSet<Uuid>) {
+        lock(&self.seen).deleted.extend(ids);
+    }
+
     /// Carry out "Always keep on this device" and "Free up space".
     pub fn apply_pins(&self) -> Result<()> {
         for item in self.scan()? {

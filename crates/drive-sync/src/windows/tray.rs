@@ -219,8 +219,8 @@ impl Window {
                 add(DELETE_EVERYWHERE, "Delete them everywhere")?;
                 add(PUT_BACK, "Put them back")?;
             }
-            add(SYNC, "Sync now")?;
-            add(PAUSE, if paused { "Resume syncing" } else { "Pause syncing" })?;
+            add(SYNC, "Update now")?;
+            add(PAUSE, if paused { "Resume updates" } else { "Pause updates" })?;
             if !status.activity.is_empty() {
                 line()?;
                 add(0, "Recent activity")?;

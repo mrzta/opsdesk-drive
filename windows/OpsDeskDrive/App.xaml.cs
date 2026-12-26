@@ -55,6 +55,12 @@ public partial class App : Application
             return;
         }
 
+        if (!SingleInstanceService.Acquire())
+        {
+            SingleInstanceService.BringFirstInstanceToFront();
+            return;
+        }
+
         try
         {
             _window = new MainWindow(forceOnboardingForSmokeTest: _smokeTest || _sample is not null);
@@ -188,7 +194,7 @@ public partial class App : Application
         try
         {
             var logPath = Path.Combine(AppSettingsService.AppDataDir, "crash.log");
-            var msg = $"{ex.Message}\n\nDetails were written to:\n{logPath}";
+            var msg = $"{ErrorText.FormatError(ex)}\n\nDetails were written to:\n{logPath}";
             _ = MessageBoxW(IntPtr.Zero, msg, title, 0x00000010); // MB_ICONERROR
         }
         catch

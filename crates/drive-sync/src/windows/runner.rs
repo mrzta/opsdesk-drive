@@ -111,7 +111,7 @@ impl Shared {
         Self {
             status: Mutex::new(Status {
                 state: State::Starting,
-                message: "Starting".to_string(),
+                message: "Getting ready".to_string(),
                 activity: VecDeque::new(),
                 folder: None,
                 files_left: 0,
@@ -240,10 +240,15 @@ pub fn run(account: &Account, shared: &Shared, events: &Receiver<Event>, sender:
                 if paused {
                     shared.set(State::Paused, "Paused");
                 } else {
-                    shared.set(State::Problem, format!("{err:#}"));
-                }
-                if format!("{err:#}").contains("signed out") {
-                    shared.offer(super::notify::Kind::SignIn);
+                    if format!("{err:#}").contains("signed out") {
+                        shared.offer(super::notify::Kind::SignIn);
+                        shared.set(State::Problem, "Sign in again in OpsDesk Drive");
+                    } else {
+                        shared.set(
+                            State::Problem,
+                            "Could not update. Open OpsDesk Drive and try again.",
+                        );
+                    }
                 }
                 shared.observe_problem(true);
                 if wait(shared, events, Duration::from_secs(15), &mut paused) {
@@ -286,7 +291,7 @@ fn session(
     paused: &mut bool,
 ) -> Result<Next> {
     if !*paused {
-        shared.set(State::Starting, "Connecting");
+        shared.set(State::Starting, "Getting ready");
     }
     let vault = Arc::new(Vault::from_session(
         &account.server,
@@ -352,7 +357,7 @@ fn session(
             }
         }
         if due && !stopped {
-            shared.set(State::Syncing, "Syncing");
+            shared.set(State::Syncing, "Updating files");
             if let Err(err) = apply_put_back(&mut guard, &mut deleted, &pending) {
                 log(&format!("could not put deleted items back: {err:#}"));
             }
@@ -379,8 +384,12 @@ fn session(
                 } else {
                     freshness.record(change, &seen)?;
                 }
-                deleted.extend(folder.take_deleted());
-                pending.save(&deleted)?;
+                let taken = folder.take_deleted();
+                deleted.extend(taken.iter().copied());
+                if let Err(err) = pending.save(&deleted) {
+                    folder.restore_deleted(taken);
+                    return Err(err).context("could not save pending deletions");
+                }
                 let counted = Progress::new(&*folder, |left| shared.set_files_left(left));
                 let engine = Engine {
                     vault: &vault,
@@ -417,7 +426,10 @@ fn session(
                                 held.deleted, held.total
                             ),
                         ),
-                        (None, Some(problem)) => (State::Problem, problem.clone()),
+                        (None, Some(_)) => (
+                            State::Problem,
+                            "Could not update every file. Open the folder.".to_string(),
+                        ),
                         (None, None) => (State::UpToDate, "Up to date".to_string()),
                     };
                     shared.update(|status| {
@@ -431,12 +443,16 @@ fn session(
                 }
                 Err(err) => {
                     log(&format!("{err:#}"));
-                    let message = format!("Cannot sync: {err:#}");
-                    if message.contains("signed out") {
+                    if format!("{err:#}").contains("signed out") {
                         shared.offer(super::notify::Kind::SignIn);
+                        shared.set(State::Problem, "Sign in again in OpsDesk Drive");
+                    } else {
+                        shared.set(
+                            State::Problem,
+                            "Could not update. Open OpsDesk Drive and try again.",
+                        );
                     }
                     shared.observe_problem(true);
-                    shared.set(State::Problem, message);
                 }
             }
             retry = if due {

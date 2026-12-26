@@ -50,7 +50,7 @@ public sealed partial class ShareLinkDialog : ContentDialog
         }
         catch (Exception ex)
         {
-            ResultText.Text = DriveVaultService.FormatError(ex);
+            ResultText.Text = ErrorText.FormatError(ex);
         }
         finally
         {

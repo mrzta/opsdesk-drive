@@ -14,6 +14,8 @@
         <Border Style="{StaticResource CardStyle}">
             <TextBlock
                 x:Name="RecoveryKeyText"
+                AutomationProperties.Name="Recovery key"
+                AutomationProperties.LiveSetting="Polite"
                 FontFamily="Consolas"
                 FontSize="17"
                 LineHeight="26"
@@ -26,13 +28,13 @@
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
-            <Button HorizontalAlignment="Stretch" Click="OnSaveClick">
+            <Button HorizontalAlignment="Stretch" AutomationProperties.Name="Save recovery key as file" AccessKey="S" Click="OnSaveClick">
                 <StackPanel Orientation="Horizontal" Spacing="8">
                     <FontIcon Glyph="&#xE74E;" FontSize="14" />
                     <TextBlock Text="Save as a file" />
                 </StackPanel>
             </Button>
-            <Button Grid.Column="1" HorizontalAlignment="Stretch" Click="OnCopyClick">
+            <Button Grid.Column="1" HorizontalAlignment="Stretch" AutomationProperties.Name="Copy recovery key" AccessKey="C" Click="OnCopyClick">
                 <StackPanel Orientation="Horizontal" Spacing="8">
                     <FontIcon Glyph="&#xE8C8;" FontSize="14" />
                     <TextBlock Text="Copy" />
@@ -42,10 +44,12 @@
         <TextBlock
             Text="Keep it somewhere other than this PC and this drive, such as a password manager or on paper."
             Style="{StaticResource FaintTextStyle}" />
-        <InfoBar x:Name="StatusBar" IsOpen="False" IsClosable="False" />
+        <InfoBar x:Name="StatusBar" IsOpen="False" IsClosable="False" AutomationProperties.LiveSetting="Polite" />
         <CheckBox
             x:Name="SavedCheckBox"
             Content="I have saved it"
+            AutomationProperties.Name="I have saved my recovery key"
+            AccessKey="I"
             Checked="OnSavedChanged"
             Unchecked="OnSavedChanged" />
     </StackPanel>

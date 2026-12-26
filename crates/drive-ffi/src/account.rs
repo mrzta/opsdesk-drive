@@ -165,7 +165,7 @@ pub fn change_password(
     check_new_password(&new_password)?;
     let http = client()?;
     let (current, vault) = unlock(&http, &base, &session_token, &email, &current_password)?;
-    let (_, rewrapped) = rewrap(&email, &new_password, &vault.master_key, pq_secret(&vault))?;
+    let (split, rewrapped) = rewrap(&email, &new_password, &vault.master_key, pq_secret(&vault))?;
     let resp = http
         .post(format!("{base}/api/v1/auth/password"))
         .bearer_auth(&session_token)
@@ -174,9 +174,19 @@ pub fn change_password(
             vault: rewrapped,
         })
         .send()?;
-    check_response(resp)?;
-    // Signing in afresh proves that the new password really opens the vault.
-    crate::sign_in_account(base, email, new_password)
+    // Reuse the existing session: signing in again would create a second device row.
+    let resp = check_response(resp)?;
+    if resp.status() == reqwest::StatusCode::NO_CONTENT {
+        // A server from before the session was sent back.
+        return crate::sign_in_account(base, email, new_password);
+    }
+    let auth: AuthResponseDto = check_response(resp)?.json()?;
+    unlock_vault_with_kek(&auth.keystore, &split.kek)?;
+    Ok(AuthSessionInfo {
+        session_token: auth.session_token,
+        kek_b64: encode_b64(split.kek.as_bytes()),
+        expires_at: auth.expires_at,
+    })
 }
 
 /// Give a vault made before accounts existed an owner account, keeping its keys and files.

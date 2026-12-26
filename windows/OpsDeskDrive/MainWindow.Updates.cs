@@ -1,8 +1,10 @@
 using System.Diagnostics;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using OpsDeskDrive.Services;
+using OpsDeskDrive.Views;
 
 namespace OpsDeskDrive;
 
@@ -130,7 +132,7 @@ public sealed partial class MainWindow
         }
         catch (Exception ex)
         {
-            ShowUpdateState(UpdateState.Failed, ex.Message);
+            ShowUpdateState(UpdateState.Failed, ErrorText.FormatError(ex));
         }
     }
 
@@ -175,7 +177,7 @@ public sealed partial class MainWindow
         }
         catch (Exception ex)
         {
-            ShowUpdateState(interactive ? UpdateState.Failed : UpdateState.Idle, ex.Message);
+            ShowUpdateState(interactive ? UpdateState.Failed : UpdateState.Idle, ErrorText.FormatError(ex));
         }
         finally
         {
@@ -203,7 +205,7 @@ public sealed partial class MainWindow
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            ShowUpdateState(UpdateState.Failed, ex.Message);
+            ShowUpdateState(UpdateState.Failed, ErrorText.FormatError(ex));
         }
     }
 
@@ -321,7 +323,7 @@ public sealed partial class MainWindow
             DefaultButton = ContentDialogButton.Close,
             XamlRoot = Content.XamlRoot,
         };
-        if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+        if (await DialogForm.ShowAsync(dialog) == ContentDialogResult.Primary)
         {
             Process.Start(new ProcessStartInfo($"https://github.com/{_settings.GitHubRepo}/releases") { UseShellExecute = true });
         }
@@ -335,6 +337,7 @@ public sealed partial class MainWindow
             Text = _settings.GitHubRepo,
             PlaceholderText = "owner/repo",
         };
+        AutomationProperties.SetName(repoBox, "GitHub repository");
 
         var hasSavedToken = !string.IsNullOrWhiteSpace(_settings.EncryptedGitHubTokenBase64);
         var tokenBox = new PasswordBox
@@ -346,12 +349,14 @@ public sealed partial class MainWindow
                 ? "Leave blank to keep saved token, or paste a new token"
                 : "Fine-grained PAT with Contents: Read-only",
         };
+        AutomationProperties.SetName(tokenBox, "GitHub access token");
 
         var clearTokenCheck = new CheckBox
         {
             Content = "Clear saved GitHub token",
             Visibility = hasSavedToken ? Visibility.Visible : Visibility.Collapsed,
         };
+        AutomationProperties.SetName(clearTokenCheck, "Clear saved GitHub token");
 
         var panel = new StackPanel { Spacing = 12, MinWidth = 420 };
         panel.Children.Add(repoBox);
@@ -368,7 +373,7 @@ public sealed partial class MainWindow
             XamlRoot = Content.XamlRoot,
         };
 
-        var choice = await dialog.ShowAsync();
+        var choice = await DialogForm.ShowAsync(dialog);
         if (choice == ContentDialogResult.None)
         {
             return;

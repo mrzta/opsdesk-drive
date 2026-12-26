@@ -888,6 +888,8 @@ static class _UniFFILib {
     
     
     
+    
+    
 
     static _UniFFILib() {
         _UniFFILib.uniffiCheckContractApiVersion();
@@ -1179,6 +1181,17 @@ static class _UniFFILib {
     public static extern
 #endif
      void uniffi_drive_ffi_fn_method_driveclient_sign_out_device(ulong @ptr,RustBuffer @deviceId,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     void uniffi_drive_ffi_fn_method_driveclient_move_node(ulong @ptr,RustBuffer @nodeId,RustBuffer @parentId,ref UniffiRustCallStatus _uniffi_out_err
     );
 
     #if NET8_0_OR_GREATER
@@ -2179,6 +2192,17 @@ static class _UniFFILib {
     [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_move_node(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
      ushort uniffi_drive_ffi_checksum_method_driveclient_preview_file(
     );
 
@@ -2407,6 +2431,12 @@ static class _UniFFILib {
             var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_sign_out_device();
             if (checksum != 30519) {
                 throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_sign_out_device` checksum `30519`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_move_node();
+            if (checksum != 52794) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_move_node` checksum `52794`, library returned `{checksum}`");
             }
         }
         {
@@ -2778,6 +2808,11 @@ internal interface IDriveClient {
     /// </summary>
     /// <exception cref="DriveException"></exception>
     void SignOutDevice(string @deviceId);
+    /// <summary>
+    /// Move or rename a node using its existing name.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    void MoveNode(string @nodeId, string? @parentId);
     /// <summary>
     /// Fetch a file's authenticated details and decrypt its contents into memory for a preview.
     /// Refuses files larger than 50 MB and anything that fails AAD, chunk, size or BLAKE3 checks.
@@ -3173,6 +3208,19 @@ internal class DriveClient : IDriveClient, IDisposable {
         CallWithPointer(thisPtr =>
     _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
     _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_sign_out_device(thisPtr, FfiConverterString.INSTANCE.Lower(@deviceId), ref _status)
+));
+    }
+    
+    
+    
+    /// <summary>
+    /// Move or rename a node using its existing name.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public void MoveNode(string @nodeId, string? @parentId) {
+        CallWithPointer(thisPtr =>
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_move_node(thisPtr, FfiConverterString.INSTANCE.Lower(@nodeId), FfiConverterOptionalString.INSTANCE.Lower(@parentId), ref _status)
 ));
     }
     

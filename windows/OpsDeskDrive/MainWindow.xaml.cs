@@ -25,6 +25,7 @@ public sealed partial class MainWindow : Window
     public MainWindow(bool forceOnboardingForSmokeTest = false)
     {
         InitializeComponent();
+        RootGrid.Loaded += (_, _) => AccessibilityService.Configure(RootGrid);
 
         if (MicaController.IsSupported())
         {
@@ -33,11 +34,11 @@ public sealed partial class MainWindow : Window
 
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(AppTitleBar);
+        AppWindow.Title = "OpsDesk Drive";
         AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "OpsDeskDrive.ico"));
-        ResizeForScreen(1180, 780);
-
         _settings = AppSettingsService.Load();
+        WindowMemoryService.Restore(this, _settings);
         AuthServerUrlBox.Text = _settings.ServerUrl;
         AuthEmailBox.Text = _settings.Email;
         KeepSignedInCheckBox.IsChecked = _settings.KeepSignedIn;
@@ -46,8 +47,12 @@ public sealed partial class MainWindow : Window
         FilesListView.ItemsSource = _shown;
         ShowFolder(null);
         SyncCard.HeadlineChanged += headline => SyncLineText.Text = headline;
-        TrashPageControl.Initialize(_vault);
-        SharedLinksPage.Vault = _vault;
+        StorageUsageFooter.Vault = _vault;
+        AboutSectionControl.SetVersion(AutoUpdateService.GetCurrentVersionString());
+        AboutSectionControl.CheckForUpdatesRequested += async (_, _) =>
+            await CheckForUpdatesAsync(interactive: true, _lifecycleCts.Token);
+        TrashPageControl.Initialize(_vault, OnSessionEnded);
+        SharedLinksPage.Initialize(_vault, OnSessionEnded);
         Activated += (_, e) =>
         {
             _windowIsActive = e.WindowActivationState != WindowActivationState.Deactivated;
@@ -58,10 +63,11 @@ public sealed partial class MainWindow : Window
         };
         DevicesPageControl.Initialize(_vault, OnSessionEnded);
         ActivityPageControl.Initialize(_vault, OnSessionEnded);
-        ConflictsPageControl.Initialize(_vault);
-        ImportPageControl.Initialize(_vault, AppWindow.Id);
+        ConflictsPageControl.Initialize(_vault, OnSessionEnded);
+        ImportPageControl.Initialize(_vault, AppWindow.Id, OnSessionEnded);
         Closed += (_, _) =>
         {
+            WindowMemoryService.Save(this, _settings);
             ImportPageControl.CancelImport();
             InstallDownloadedUpdateOnClose();
             _lifecycleCts.Cancel();
@@ -137,6 +143,8 @@ public sealed partial class MainWindow : Window
     {
         ShowView(SignInView);
         ImportPageControl.CancelImport();
+        AuthPasswordBox.Password = string.Empty;
+        AuthConfirmPasswordBox.Password = string.Empty;
         SetStatus(null);
         // Nothing of the account may stay readable behind the sign-in page.
         ClearFiles();
@@ -162,6 +170,7 @@ public sealed partial class MainWindow : Window
         FolderLocationText.Text = GetFolderLocation();
         ShowView(VaultView);
         MainNavigation.SelectedItem ??= FilesNavItem;
+        _ = StorageUsageFooter.LoadAsync();
         _ = DevicesPageControl.RegisterThisDeviceAsync();
         UpdateActionButtons();
     }
@@ -232,7 +241,7 @@ public sealed partial class MainWindow : Window
                 SetAuthStatus(
                     InfoBarSeverity.Warning,
                     "Could not auto-sign in",
-                    DriveVaultService.FormatError(ex));
+                    ErrorText.FormatError(ex));
             }
             finally
             {
@@ -362,7 +371,7 @@ public sealed partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            SetStatus(InfoBarSeverity.Error, "Could not open folder", ex.Message);
+            SetStatus(InfoBarSeverity.Error, "Could not open folder", ErrorText.FormatError(ex));
         }
     }
 
@@ -414,7 +423,7 @@ public sealed partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            SetAuthStatus(InfoBarSeverity.Error, "Cannot reach server", DriveVaultService.FormatError(ex));
+            SetAuthStatus(InfoBarSeverity.Error, "Cannot reach server", ErrorText.FormatError(ex));
         }
         finally
         {
@@ -486,14 +495,14 @@ public sealed partial class MainWindow : Window
                     {
                         XamlRoot = Content.XamlRoot,
                     };
-                    if (await keyDialog.ShowAsync() != ContentDialogResult.Primary)
+                    if (await DialogForm.ShowAsync(keyDialog) != ContentDialogResult.Primary)
                     {
                         recoveryKeyProblem = "You closed it without confirming that you saved it.";
                     }
                 }
                 catch (Exception ex)
                 {
-                    recoveryKeyProblem = DriveVaultService.FormatError(ex);
+                    recoveryKeyProblem = ErrorText.FormatError(ex);
                 }
             }
 
@@ -515,7 +524,7 @@ public sealed partial class MainWindow : Window
             SetAuthStatus(
                 InfoBarSeverity.Error,
                 _createAccountMode ? "Could not create account" : "Sign-in failed",
-                DriveVaultService.FormatError(ex));
+                ErrorText.FormatError(ex));
         }
         finally
         {
@@ -532,7 +541,7 @@ public sealed partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            SetStatus(InfoBarSeverity.Warning, "Signed in, but not in File Explorer", ex.Message);
+            SetStatus(InfoBarSeverity.Warning, "Signed in, but not in File Explorer", ErrorText.FormatError(ex));
         }
     }
 
@@ -565,6 +574,7 @@ public sealed partial class MainWindow : Window
         {
             await StartExplorerFolderAsync(serverUrl, signedIn.SessionToken, signedIn.KekBase64);
         }
+        await WelcomeStepsService.ShowOnceAsync(_settings, Content.XamlRoot);
     }
 
     private async void OnChangePasswordClick(object sender, RoutedEventArgs e)
@@ -596,13 +606,13 @@ public sealed partial class MainWindow : Window
             dialog.CurrentPassword)))
         {
             // The old key no longer works, so this one must not be lost: Esc does not close it.
-            await new RecoveryKeyDialog(key, AppWindow.Id) { XamlRoot = Content.XamlRoot }.ShowAsync();
+            await DialogForm.ShowAsync(new RecoveryKeyDialog(key, AppWindow.Id) { XamlRoot = Content.XamlRoot });
         }
     }
 
     private async void OnSignOutClick(object sender, RoutedEventArgs e)
     {
-        if (_isBusy)
+        if (_isBusy || ImportPageControl.IsBusy)
         {
             return;
         }
@@ -616,7 +626,7 @@ public sealed partial class MainWindow : Window
             }
             catch (Exception ex)
             {
-                SetStatus(InfoBarSeverity.Error, "Could not sign out", ex.Message);
+                SetStatus(InfoBarSeverity.Error, "Could not sign out", ErrorText.FormatError(ex));
                 return;
             }
             await _vault.SignOutAsync();

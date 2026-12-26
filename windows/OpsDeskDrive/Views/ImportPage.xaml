@@ -30,11 +30,15 @@
                 x:Name="ChooseFolderButton"
                 Grid.Column="1"
                 Content="Choose folder..."
+                AutomationProperties.Name="Choose folder to import"
+                AccessKey="C"
                 Click="OnChooseFolderClick" />
             <Button
                 x:Name="StartImportButton"
                 Grid.Column="2"
                 Content="Import"
+                AutomationProperties.Name="Start import"
+                AccessKey="I"
                 Style="{StaticResource AccentButtonStyle}"
                 IsEnabled="False"
                 Click="OnStartImportClick" />
@@ -42,12 +46,16 @@
                 x:Name="PauseButton"
                 Grid.Column="3"
                 Content="Pause"
+                AutomationProperties.Name="Pause import"
+                AccessKey="P"
                 IsEnabled="False"
                 Click="OnPauseClick" />
             <Button
                 x:Name="StopButton"
                 Grid.Column="4"
                 Content="Stop"
+                AutomationProperties.Name="Stop import"
+                AccessKey="S"
                 IsEnabled="False"
                 Click="OnStopClick" />
         </Grid>
@@ -71,7 +79,7 @@
                     Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                     TextWrapping="Wrap" />
                 <TextBlock
-                    Text="Originals are never changed, and files already in your drive with the same contents are skipped. Files are copied into the top level of your drive; folders are not recreated yet."
+                    Text="Originals are never changed. Existing folders are reused, and the chosen folder's folders and files are recreated in your drive."
                     Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                     TextWrapping="Wrap"
                     FontSize="12" />
@@ -113,7 +121,8 @@
                 <ListView
                     x:Name="OnlineOnlyListView"
                     MaxHeight="140"
-                    SelectionMode="None">
+                    SelectionMode="None"
+                    AutomationProperties.Name="Online-only files">
                     <ListView.ItemTemplate>
                         <DataTemplate x:DataType="views:OnlineOnlyRowViewModel">
                             <Grid Padding="4,4" ColumnSpacing="12">
@@ -166,7 +175,8 @@
                 <ListView
                     x:Name="ResultsListView"
                     Grid.Row="1"
-                    SelectionMode="None">
+                    SelectionMode="None"
+                    AutomationProperties.Name="Import results">
                     <ListView.ItemTemplate>
                         <DataTemplate x:DataType="views:ImportResultRowViewModel">
                             <Grid Padding="4,8" ColumnSpacing="8">
@@ -208,6 +218,7 @@
             x:Name="StatusBar"
             Grid.Row="5"
             IsOpen="False"
+            AutomationProperties.LiveSetting="Polite"
             IsClosable="True" />
     </Grid>
 </UserControl>

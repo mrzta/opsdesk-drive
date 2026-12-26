@@ -1,4 +1,5 @@
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using OpsDeskDrive.Models;
 using OpsDeskDrive.Services;
@@ -40,7 +41,7 @@ public sealed partial class MainWindow
         }
         catch (Exception ex)
         {
-            SetStatus(InfoBarSeverity.Error, "Could not load folders", DriveVaultService.FormatError(ex));
+            SetStatus(InfoBarSeverity.Error, "Could not load folders", ErrorText.FormatError(ex));
             return;
         }
 
@@ -48,7 +49,7 @@ public sealed partial class MainWindow
         {
             XamlRoot = Content.XamlRoot,
         };
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+        if (await DialogForm.ShowAsync(dialog) != ContentDialogResult.Primary)
         {
             return;
         }
@@ -76,6 +77,7 @@ public sealed partial class MainWindow
             Value = _settings.MaxUploadBytesPerSecond / bytesPerKilobyte,
             SmallChange = 64,
         };
+        AutomationProperties.SetName(uploadBox, "Maximum upload speed");
         var downloadBox = new NumberBox
         {
             Header = "Maximum download speed (KB/s, 0 means no limit)",
@@ -84,6 +86,7 @@ public sealed partial class MainWindow
             Value = _settings.MaxDownloadBytesPerSecond / bytesPerKilobyte,
             SmallChange = 64,
         };
+        AutomationProperties.SetName(downloadBox, "Maximum download speed");
         var meteredToggle = new ToggleSwitch
         {
             Header = "Pause syncing on metered connections",
@@ -91,6 +94,7 @@ public sealed partial class MainWindow
             OffContent = "Off",
             IsOn = _settings.PauseOnMeteredConnections,
         };
+        AutomationProperties.SetName(meteredToggle, "Pause syncing on metered connections");
         var batteryToggle = new ToggleSwitch
         {
             Header = "Pause syncing on battery saver",
@@ -98,6 +102,7 @@ public sealed partial class MainWindow
             OffContent = "Off",
             IsOn = _settings.PauseOnBatterySaver,
         };
+        AutomationProperties.SetName(batteryToggle, "Pause syncing on battery saver");
         var note = new TextBlock
         {
             Text = "Opening a file by hand still downloads it while syncing is paused.",
@@ -122,7 +127,7 @@ public sealed partial class MainWindow
             XamlRoot = Content.XamlRoot,
         };
 
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+        if (await DialogForm.ShowAsync(dialog) != ContentDialogResult.Primary)
         {
             return;
         }

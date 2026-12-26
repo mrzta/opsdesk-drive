@@ -6,6 +6,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Windowing;
 using Microsoft.Windows.Storage.Pickers;
+using OpsDeskDrive.Services;
 using Windows.ApplicationModel.DataTransfer;
 
 namespace OpsDeskDrive.Views;
@@ -52,7 +53,7 @@ public sealed partial class RecoveryKeyDialog : ContentDialog
         {
             StatusBar.Severity = InfoBarSeverity.Error;
             StatusBar.Title = "Could not copy";
-            StatusBar.Message = ex.Message;
+            StatusBar.Message = ErrorText.FormatError(ex);
             StatusBar.IsOpen = true;
         }
     }
@@ -82,7 +83,7 @@ public sealed partial class RecoveryKeyDialog : ContentDialog
         {
             StatusBar.Severity = InfoBarSeverity.Error;
             StatusBar.Title = "Could not save";
-            StatusBar.Message = ex.Message;
+            StatusBar.Message = ErrorText.FormatError(ex);
             StatusBar.IsOpen = true;
         }
     }

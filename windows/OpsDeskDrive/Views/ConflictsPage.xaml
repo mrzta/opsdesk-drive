@@ -33,6 +33,8 @@
                 <Button
                     x:Name="RefreshButton"
                     Content="Refresh"
+                    AutomationProperties.Name="Refresh conflicts"
+                    AccessKey="R"
                     Click="OnRefreshClick" />
                 <ProgressRing
                     x:Name="BusyRing"
@@ -52,7 +54,8 @@
             <Grid>
                 <ListView
                     x:Name="ConflictsListView"
-                    SelectionMode="None">
+                    SelectionMode="None"
+                    AutomationProperties.Name="Conflicting files">
                     <ListView.ItemTemplate>
                         <DataTemplate x:DataType="views:ConflictRowViewModel">
                             <Border
@@ -95,13 +98,19 @@
                                     <StackPanel Orientation="Horizontal" Spacing="8">
                                         <Button
                                             Content="Keep this one"
+                                            AutomationProperties.Name="Keep this conflicting copy"
+                                            AccessKey="T"
                                             Click="OnKeepThisClick" />
                                         <Button
                                             Content="Keep the other"
+                                            AutomationProperties.Name="Keep the original copy"
+                                            AccessKey="O"
                                             IsEnabled="{x:Bind HasOriginal}"
                                             Click="OnKeepOtherClick" />
                                         <Button
                                             Content="Keep both"
+                                            AutomationProperties.Name="Keep both conflicting copies"
+                                            AccessKey="B"
                                             Click="OnKeepBothClick" />
                                     </StackPanel>
                                 </StackPanel>
@@ -122,6 +131,7 @@
             x:Name="PageStatus"
             Grid.Row="2"
             IsOpen="False"
+            AutomationProperties.LiveSetting="Polite"
             IsClosable="True" />
     </Grid>
 </UserControl>

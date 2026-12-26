@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using OpsDesk.Drive.Ffi;
 using OpsDeskDrive.Services;
@@ -15,14 +16,15 @@ public sealed record TrashItemViewModel(
 {
     public string IconGlyph => IsDir ? "\uE8D5" : "\uE8A5";
 
-    public string FormattedSize => IsDir ? "" : Models.Format.Size(SizeBytes);
+    public string FormattedSize => IsDir ? "-" : PresentationFormat.FormatBytes(SizeBytes);
 
     public string DaysLeft
     {
         get
         {
-            var remaining = (ExpiresAtUnix - DateTimeOffset.UtcNow.ToUnixTimeSeconds()) / 86400;
-            return remaining > 0 ? remaining.ToString() : "Today";
+            return PresentationFormat.FormatDaysLeft(
+                ExpiresAtUnix,
+                DateTimeOffset.UtcNow.ToUnixTimeSeconds());
         }
     }
 }
@@ -31,6 +33,7 @@ public sealed partial class TrashView : UserControl
 {
     private readonly ObservableCollection<TrashItemViewModel> _items = new();
     private DriveVaultService? _vault;
+    private Action? _sessionEnded;
     private bool _isBusy;
 
     public TrashView()
@@ -39,9 +42,10 @@ public sealed partial class TrashView : UserControl
         TrashListView.ItemsSource = _items;
     }
 
-    public void Initialize(DriveVaultService vault)
+    public void Initialize(DriveVaultService vault, Action sessionEnded)
     {
         _vault = vault;
+        _sessionEnded = sessionEnded;
     }
 
     public async Task RefreshAsync()
@@ -105,8 +109,10 @@ public sealed partial class TrashView : UserControl
             var choice = new CheckBox
             {
                 Content = "Include everything inside this folder",
+                Name = "IncludeContentsCheckBox",
                 IsChecked = false,
             };
+            AutomationProperties.SetName(choice, "Include everything inside this folder");
             confirm.Content = new StackPanel
             {
                 Spacing = 12,
@@ -120,7 +126,7 @@ public sealed partial class TrashView : UserControl
                     choice,
                 },
             };
-            if (await confirm.ShowAsync() != ContentDialogResult.Primary)
+            if (await DialogForm.ShowAsync(confirm) != ContentDialogResult.Primary)
             {
                 return;
             }
@@ -147,7 +153,7 @@ public sealed partial class TrashView : UserControl
     private async Task<ContentDialogResult> ConfirmWithText(ContentDialog dialog, string text)
     {
         dialog.Content = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap };
-        return await dialog.ShowAsync();
+        return await DialogForm.ShowAsync(dialog);
     }
 
     private async void OnDeleteForeverClick(object sender, RoutedEventArgs e)
@@ -169,7 +175,7 @@ public sealed partial class TrashView : UserControl
             XamlRoot = XamlRoot,
         };
 
-        if (await confirm.ShowAsync() != ContentDialogResult.Primary)
+        if (await DialogForm.ShowAsync(confirm) != ContentDialogResult.Primary)
         {
             return;
         }
@@ -203,7 +209,13 @@ public sealed partial class TrashView : UserControl
         }
         catch (Exception ex)
         {
+            if (DriveVaultService.IsUnauthorized(ex))
+            {
+                _sessionEnded?.Invoke();
+                return;
+            }
             SetStatus(InfoBarSeverity.Error, "Operation failed", DriveVaultService.FormatError(ex));
+            SetStatus(InfoBarSeverity.Error, "Operation failed", ErrorText.FormatError(ex));
         }
         finally
         {

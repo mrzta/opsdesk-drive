@@ -38,6 +38,7 @@ mod devices;
 pub use devices::DeviceSummary;
 mod usage;
 pub use usage::UsageSummary;
+mod move_node;
 
 uniffi::setup_scaffolding!();
 
@@ -685,7 +686,8 @@ impl DriveClient {
 
         let (node_id, file_key, resume_digest) = if resume {
             let (digest, _) = hash_file_bounded(path)?;
-            let (nid, fkey) = self.plan_resume(&vault, &digest, version, &file_name)?;
+            let (nid, fkey) =
+                self.plan_resume(&vault, &digest, version, &file_name, parsed_parent)?;
             (nid, fkey, Some(digest))
         } else {
             (Uuid::new_v4(), generate_key(), None)
@@ -1397,6 +1399,7 @@ impl DriveClient {
         digest: &[u8; 32],
         version: u64,
         file_name: &str,
+        parent_id: Option<Uuid>,
     ) -> Result<(Uuid, SecretKey), DriveError> {
         let mut session: Option<String> = None;
         loop {
@@ -1424,6 +1427,13 @@ impl DriveClient {
                         "identical content is already stored as '{stored_name}'; \
                          turn resume off to store a separate copy"
                     ),
+                });
+            }
+            if node.parent_id != parent_id {
+                return Err(DriveError::InvalidArgument {
+                    message: "identical content is already stored in a different folder; \
+                              turn resume off to store a separate copy"
+                        .to_string(),
                 });
             }
             return Ok((node_id, file_key));
@@ -1925,6 +1935,46 @@ fn guess_mime_type(path: &Path) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn create_folder_rejects_empty_names_before_network_access() {
+        let client = DriveClient::new(
+            "https://drive.local".into(),
+            Some("token".into()),
+            "strong-password".into(),
+        )
+        .unwrap();
+        assert!(matches!(
+            client.create_folder("  ".into(), None),
+            Err(DriveError::InvalidArgument { .. })
+        ));
+    }
+
+    #[test]
+    fn rename_node_rejects_empty_names_and_invalid_ids_before_network_access() {
+        let client = DriveClient::new(
+            "https://drive.local".into(),
+            Some("token".into()),
+            "strong-password".into(),
+        )
+        .unwrap();
+        assert!(matches!(
+            client.rename_node(Uuid::new_v4().to_string(), "  ".into(), None),
+            Err(DriveError::InvalidArgument { .. })
+        ));
+        assert!(matches!(
+            client.rename_node("not-a-uuid".into(), "new-name".into(), None),
+            Err(DriveError::InvalidArgument { .. })
+        ));
+        assert!(matches!(
+            client.rename_node(
+                Uuid::new_v4().to_string(),
+                "new-name".into(),
+                Some("not-a-uuid".into()),
+            ),
+            Err(DriveError::InvalidArgument { .. })
+        ));
+    }
 
     #[test]
     fn auth_session_debug_redacts_secrets() {

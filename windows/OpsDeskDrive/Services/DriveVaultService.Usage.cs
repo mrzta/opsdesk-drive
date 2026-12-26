@@ -1,0 +1,28 @@
+using OpsDesk.Drive.Ffi;
+
+namespace OpsDeskDrive.Services;
+
+public sealed record StorageUsageViewModel(
+    ulong UsedBytes,
+    ulong ReclaimableBytes,
+    ulong FileCount,
+    ulong FolderCount,
+    ulong FreeBytes);
+
+public sealed partial class DriveVaultService
+{
+    public Task<StorageUsageViewModel> GetUsageAsync()
+    {
+        var client = RequireClient();
+        return Task.Run(() =>
+        {
+            UsageSummary usage = client.GetUsage();
+            return new StorageUsageViewModel(
+                usage.UsedBytes,
+                usage.ReclaimableBytes,
+                usage.FileCount,
+                usage.FolderCount,
+                usage.FreeBytes);
+        });
+    }
+}

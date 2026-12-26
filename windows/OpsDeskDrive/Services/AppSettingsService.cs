@@ -17,6 +17,7 @@ public sealed class AppSettings
     public string ServerUrl { get; set; } = AppSettingsService.DefaultServerUrl;
     public string Email { get; set; } = string.Empty;
     public bool KeepSignedIn { get; set; } = true;
+    public bool WelcomeStepsSeen { get; set; }
     public string? EncryptedSessionBase64 { get; set; }
     public bool AutoCheckUpdates { get; set; } = true;
     public bool AutoDownloadUpdates { get; set; } = true;
@@ -30,6 +31,11 @@ public sealed class AppSettings
     public long MaxDownloadBytesPerSecond { get; set; }
     public bool PauseOnMeteredConnections { get; set; } = true;
     public bool PauseOnBatterySaver { get; set; } = true;
+    public int? WindowX { get; set; }
+    public int? WindowY { get; set; }
+    public int? WindowWidth { get; set; }
+    public int? WindowHeight { get; set; }
+    public bool WindowIsMaximized { get; set; }
 }
 
 /// <summary>
@@ -74,16 +80,11 @@ public static class AppSettingsService
             }
 
             // Versions up to 0.1.11 offered 127.0.0.1, which only suits someone signed in there.
-            if (string.IsNullOrWhiteSpace(parsed.ServerUrl) ||
-                (parsed.ServerUrl == "http://127.0.0.1:8080" && string.IsNullOrEmpty(parsed.EncryptedSessionBase64)))
-            {
-                parsed.ServerUrl = DefaultServerUrl;
-            }
-
-            if (string.IsNullOrWhiteSpace(parsed.GitHubRepo))
-            {
-                parsed.GitHubRepo = "mrzta/opsdesk-drive";
-            }
+            parsed.ServerUrl = AppSettingsMigration.MigrateServerUrl(
+                parsed.ServerUrl,
+                parsed.EncryptedSessionBase64,
+                DefaultServerUrl);
+            parsed.GitHubRepo = AppSettingsMigration.MigrateGitHubRepo(parsed.GitHubRepo);
 
             return parsed;
         }

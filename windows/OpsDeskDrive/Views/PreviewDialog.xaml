@@ -38,11 +38,15 @@
                 x:Name="PreviousButton"
                 Grid.Column="0"
                 Content="Previous"
+                AutomationProperties.Name="Previous file"
+                AccessKey="P"
                 Click="OnPreviousClick" />
             <Button
                 x:Name="NextButton"
                 Grid.Column="1"
                 Content="Next"
+                AutomationProperties.Name="Next file"
+                AccessKey="N"
                 Click="OnNextClick" />
             <TextBlock
                 x:Name="PositionText"
@@ -110,6 +114,7 @@
             x:Name="PreviewStatusBar"
             Grid.Row="3"
             IsOpen="False"
+            AutomationProperties.LiveSetting="Polite"
             IsClosable="True"
             Severity="Informational" />
     </Grid>

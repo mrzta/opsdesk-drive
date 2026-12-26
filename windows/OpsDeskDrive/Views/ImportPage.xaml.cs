@@ -24,6 +24,7 @@ public sealed partial class ImportPage : UserControl
     private ImportScanResult? _scan;
     private ImportPauseGate? _pauseGate;
     private CancellationTokenSource? _importCts;
+    private Action? _sessionEnded;
     private bool _isScanning;
     private bool _isImporting;
     private bool _isPaused;
@@ -36,10 +37,11 @@ public sealed partial class ImportPage : UserControl
         Unloaded += OnImportUnloaded;
     }
 
-    public void Initialize(DriveVaultService vault, WindowId windowId)
+    public void Initialize(DriveVaultService vault, WindowId windowId, Action sessionEnded)
     {
         _vault = vault;
         _windowId = windowId;
+        _sessionEnded = sessionEnded;
     }
 
     public void CancelImport()
@@ -47,6 +49,8 @@ public sealed partial class ImportPage : UserControl
         _pauseGate?.Resume();
         _importCts?.Cancel();
     }
+
+    public bool IsBusy => _isScanning || _isImporting;
 
     private async void OnChooseFolderClick(object sender, RoutedEventArgs e)
     {
@@ -63,7 +67,7 @@ public sealed partial class ImportPage : UserControl
         }
         catch (Exception ex)
         {
-            SetStatus(InfoBarSeverity.Error, "Could not open the folder picker", ex.Message);
+            SetStatus(InfoBarSeverity.Error, "Could not open the folder picker", ErrorText.FormatError(ex));
             return;
         }
 
@@ -106,7 +110,7 @@ public sealed partial class ImportPage : UserControl
         {
             FolderPathText.Text = path;
             SummaryText.Text = "This folder could not be read.";
-            SetStatus(InfoBarSeverity.Error, "Could not check the folder", ex.Message);
+            SetStatus(InfoBarSeverity.Error, "Could not check the folder", ErrorText.FormatError(ex));
         }
         finally
         {
@@ -170,7 +174,7 @@ public sealed partial class ImportPage : UserControl
                 CloseButtonText = "Cancel",
                 DefaultButton = ContentDialogButton.Close,
             };
-            if (await confirm.ShowAsync() != ContentDialogResult.Primary)
+            if (await DialogForm.ShowAsync(confirm) != ContentDialogResult.Primary)
             {
                 return;
             }
@@ -191,7 +195,7 @@ public sealed partial class ImportPage : UserControl
         SetStatus(
             InfoBarSeverity.Informational,
             "Importing",
-            "Files are being encrypted and copied into your drive. Originals are not changed.");
+            "Folders and files are being recreated in your drive. Originals are not changed.");
 
         var progress = new Progress<ImportProgress>(UpdateProgress);
         var itemResults = new Progress<ImportItemResult>(AddResult);
@@ -221,6 +225,7 @@ public sealed partial class ImportPage : UserControl
         }
         catch (Exception ex) when (DriveVaultService.IsUnauthorized(ex))
         {
+            _sessionEnded?.Invoke();
             SetStatus(
                 InfoBarSeverity.Error,
                 "Session expired",

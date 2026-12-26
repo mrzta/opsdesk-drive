@@ -55,23 +55,23 @@ impl Notification {
         match kind {
             Kind::ChangedInTwoPlaces => Self {
                 kind,
-                title: "Files changed in two places",
-                message: "A conflict was kept as separate versions. Open OpsDesk Drive to review.",
+                title: "Both versions kept",
+                message: "The file changed in two places. Open the folder to review both versions.",
             },
             Kind::Problem => Self {
                 kind,
-                title: "Sync problem",
-                message: "Syncing has been unable to continue for more than two minutes.",
+                title: "Could not update",
+                message: "Open OpsDesk Drive and try again.",
             },
             Kind::SignIn => Self {
                 kind,
                 title: "Sign in again",
-                message: "Your OpsDesk Drive sign-in has expired. Open OpsDesk Drive to sign in.",
+                message: "Open OpsDesk Drive to sign in again.",
             },
             Kind::ManyDeleted => Self {
                 kind,
                 title: "Many files deleted",
-                message: "More than 50 files were deleted. Open OpsDesk Drive to check the folder.",
+                message: "Open the folder to check what changed.",
             },
             Kind::NeedsAttention => Self {
                 kind,
@@ -232,5 +232,21 @@ mod tests {
             notifier.for_activity(&activity, now),
             vec![Kind::ChangedInTwoPlaces, Kind::ManyDeleted]
         );
+    }
+
+    #[test]
+    fn problem_notifications_give_a_next_step() {
+        assert!(Notification::for_kind(Kind::Problem)
+            .message
+            .contains("Open OpsDesk Drive"));
+        assert!(Notification::for_kind(Kind::SignIn)
+            .message
+            .contains("sign in"));
+        assert!(Notification::for_kind(Kind::ManyDeleted)
+            .message
+            .contains("Open the folder"));
+        assert!(Notification::for_kind(Kind::ChangedInTwoPlaces)
+            .message
+            .contains("Open the folder"));
     }
 }

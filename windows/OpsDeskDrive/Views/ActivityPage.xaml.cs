@@ -162,7 +162,7 @@ public sealed partial class ActivityPage : UserControl
 
         PageStatus.Severity = InfoBarSeverity.Error;
         PageStatus.Title = title;
-        PageStatus.Message = DriveVaultService.FormatError(ex);
+        PageStatus.Message = ErrorText.FormatError(ex);
         PageStatus.IsOpen = true;
     }
 

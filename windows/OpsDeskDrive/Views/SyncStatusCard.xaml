@@ -36,11 +36,15 @@
                 <Button
                     x:Name="SyncNowButton"
                     Content="Sync now"
+                    AutomationProperties.Name="Sync now"
+                    AccessKey="S"
                     IsEnabled="False"
                     Click="OnSyncNowClick" />
                 <Button
                     x:Name="PauseButton"
                     Content="Pause"
+                    AutomationProperties.Name="Pause syncing"
+                    AccessKey="P"
                     IsEnabled="False"
                     Click="OnPauseClick" />
             </StackPanel>

@@ -262,7 +262,6 @@ public sealed partial class DriveVaultService : IDisposable
                 _client = null;
                 _signedInEmail = null;
                 _sessionToken = null;
-                _sessionToken = null;
             }
 
             if (current is not null)
@@ -416,6 +415,12 @@ public sealed partial class DriveVaultService : IDisposable
         return Task.Run(() => client.RenameNode(item.NodeId, newName, item.ParentId));
     }
 
+    public Task MoveAsync(DriveItemViewModel item, string? parentId)
+    {
+        var client = RequireClient();
+        return Task.Run(() => client.MoveNode(item.NodeId, parentId));
+    }
+
     public Task<IReadOnlyList<FileVersionViewModel>> ListVersionsAsync(string nodeId)
     {
         var client = RequireClient();
@@ -436,20 +441,7 @@ public sealed partial class DriveVaultService : IDisposable
 
     public static bool IsUnauthorized(Exception ex) => ex is DriveException.Unauthorized;
 
-    public static string FormatError(Exception ex) =>
-        ex switch
-        {
-            DriveException.Unauthorized => "Incorrect email or password (or session expired).",
-            DriveException.NotFound e => e.message,
-            DriveException.KeystoreAlreadyExists => "A vault already exists on this server.",
-            DriveException.Crypto e => $"Decryption failed (check password): {e.message}",
-            DriveException.Integrity e => $"Integrity verification failed: {e.message}",
-            DriveException.Network e => $"Could not reach server: {e.message}",
-            DriveException.Server e => $"Server error (HTTP {e.status}): {e.message}",
-            DriveException.InvalidArgument e => e.message,
-            DriveException.Io e => $"File I/O error: {e.message}",
-            _ => ex.Message,
-        };
+    public static string FormatError(Exception ex) => ErrorText.FormatError(ex);
 
     private DriveClient RequireClient()
     {

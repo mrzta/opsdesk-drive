@@ -46,7 +46,7 @@ public sealed partial class VersionsDialog : ContentDialog
         }
         catch (Exception ex)
         {
-            EmptyStateText.Text = $"Could not load versions: {DriveVaultService.FormatError(ex)}";
+            EmptyStateText.Text = $"Could not load versions: {ErrorText.FormatError(ex)}";
             EmptyStateText.Visibility = Visibility.Visible;
         }
     }
@@ -92,7 +92,7 @@ public sealed partial class VersionsDialog : ContentDialog
         {
             RestoreStatusBar.Severity = InfoBarSeverity.Error;
             RestoreStatusBar.Title = "Could not restore";
-            RestoreStatusBar.Message = DriveVaultService.FormatError(ex);
+            RestoreStatusBar.Message = ErrorText.FormatError(ex);
         }
         finally
         {
@@ -108,8 +108,8 @@ public sealed partial class VersionsDialog : ContentDialog
     {
         public string VersionLabel => $"v{Version}";
 
-        public string FormattedSize => Models.Format.Size(SizeBytes);
+        public string FormattedSize => PresentationFormat.FormatBytes(SizeBytes);
 
-        public string FormattedReplacedAt => Models.Format.When(ReplacedAtUnix);
+        public string FormattedReplacedAt => PresentationFormat.FormatUnixDate(ReplacedAtUnix);
     }
 }

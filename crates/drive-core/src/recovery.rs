@@ -123,6 +123,9 @@ pub fn parse_recovery_key(formatted: &str) -> Result<RecoveryKey, CoreError> {
     if decoded[32..] != checksum[..2] {
         return Err(CoreError::InvalidRecoveryKey);
     }
+    if base32_encode(&decoded) != compact {
+        return Err(CoreError::InvalidRecoveryKey);
+    }
     Ok(key)
 }
 
@@ -186,6 +189,29 @@ mod tests {
             assert!(parse_recovery_key(&format!("{other}{}", &formatted[1..])).is_err());
         }
         assert!(parse_recovery_key("").is_err());
+
+        let key = generate_recovery_key();
+        let canonical = format_recovery_key(&key);
+        let compact: String = canonical.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+        let canonical_decoded = base32_decode(&compact).unwrap();
+        let mut chars: Vec<char> = compact.chars().collect();
+        let last = chars.len() - 1;
+        for alt in b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567" {
+            chars[last] = *alt as char;
+            let candidate: String = chars.iter().collect();
+            if candidate != compact
+                && base32_decode(&candidate).as_deref() == Some(canonical_decoded.as_slice())
+            {
+                let noncanonical = candidate
+                    .as_bytes()
+                    .chunks(4)
+                    .map(|chunk| std::str::from_utf8(chunk).unwrap())
+                    .collect::<Vec<_>>()
+                    .join("-");
+                assert!(parse_recovery_key(&noncanonical).is_err());
+                break;
+            }
+        }
     }
 
     #[test]

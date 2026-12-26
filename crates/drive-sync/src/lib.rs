@@ -8,6 +8,8 @@ pub mod engine;
 pub mod freshness;
 pub mod icon;
 pub mod names;
+pub mod redact;
+pub mod report;
 pub mod selective;
 pub mod settings;
 pub mod status;

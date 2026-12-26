@@ -662,6 +662,11 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private async void OnSaveProblemReportClick(object sender, RoutedEventArgs e)
+    {
+        await ProblemReportDialog.ShowReportAsync(Content.XamlRoot, AppWindow.Id);
+    }
+
     private async void OnSignOutClick(object sender, RoutedEventArgs e)
     {
         if (_isBusy || ImportPageControl.IsBusy)

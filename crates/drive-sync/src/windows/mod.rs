@@ -7,6 +7,7 @@ pub mod menu;
 pub mod notify;
 pub mod panel;
 pub mod power;
+pub mod report;
 pub mod runner;
 pub mod tray;
 pub mod update;

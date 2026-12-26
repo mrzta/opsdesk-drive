@@ -478,6 +478,7 @@
 
                             <TextBlock Text="About" Style="{StaticResource BodyStrongTextBlockStyle}" Margin="0,16,0,4" />
                             <views:AboutSection x:Name="AboutSectionControl" />
+                            <Button Content="Save problem report" Margin="0,8,0,0" Click="OnSaveProblemReportClick" />
                         </StackPanel>
                     </ScrollViewer>
 

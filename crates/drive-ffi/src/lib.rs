@@ -750,6 +750,23 @@ impl DriveClient {
         resume: bool,
         progress: Option<Arc<dyn TransferProgress>>,
     ) -> Result<UploadResult, DriveError> {
+        self.store_file(local_path, file_name, mime_type, parent_id, resume, None, progress)
+    }
+}
+
+impl DriveClient {
+    /// Upload a file, as `new_id` if that is given and as a fresh random id otherwise.
+    #[allow(clippy::too_many_arguments)]
+    fn store_file(
+        &self,
+        local_path: String,
+        file_name: String,
+        mime_type: String,
+        parent_id: Option<String>,
+        resume: bool,
+        new_id: Option<Uuid>,
+        progress: Option<Arc<dyn TransferProgress>>,
+    ) -> Result<UploadResult, DriveError> {
         if file_name.trim().is_empty() {
             return Err(DriveError::InvalidArgument {
                 message: "file_name must not be empty".to_string(),
@@ -779,7 +796,7 @@ impl DriveClient {
                 self.plan_resume(&vault, &digest, version, &file_name, parsed_parent)?;
             (nid, fkey, Some(digest))
         } else {
-            (Uuid::new_v4(), generate_key(), None)
+            (new_id.unwrap_or_else(Uuid::new_v4), generate_key(), None)
         };
 
         let file = File::open(path)?;

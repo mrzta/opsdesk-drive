@@ -133,3 +133,64 @@ async fn an_upload_link_encrypts_then_the_app_files_it(pool: PgPool) {
     })
     .await;
 }
+
+#[sqlx::test(migrations = "../drive-server/migrations")]
+#[ignore = "needs PostgreSQL (set DATABASE_URL) and Node"]
+async fn a_file_whose_acknowledgement_failed_is_not_stored_twice(pool: PgPool) {
+    sqlx::query("INSERT INTO nodes (id, is_dir, encrypted_meta) VALUES ($1, TRUE, $2)")
+        .bind(Uuid::parse_str(FOLDER_ID).unwrap())
+        .bind(b"folder".to_vec())
+        .execute(&pool)
+        .await
+        .unwrap();
+    // The first two acknowledgements fail. A sequence keeps counting when a transaction fails.
+    for sql in [
+        "CREATE SEQUENCE tries",
+        "CREATE FUNCTION fail_twice() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN \
+         IF nextval('tries') <= 2 THEN RAISE EXCEPTION 'broken'; END IF; RETURN NULL; END $$",
+        "CREATE TRIGGER fail_twice AFTER DELETE ON file_request_upload_chunks \
+         FOR EACH STATEMENT EXECUTE FUNCTION fail_twice()",
+    ] {
+        sqlx::query(sql).execute(&pool).await.unwrap();
+    }
+
+    with_server(pool, |server, dir: &Path| {
+        let session =
+            register_account(server.into(), "owner@example.com".into(), "a password".into()).unwrap();
+        let client =
+            DriveClient::from_session(server.into(), session.session_token, session.kek_b64).unwrap();
+        let request = client
+            .create_file_request(FOLDER_ID.into(), CHUNK_SIZE as u64, 2, None)
+            .unwrap();
+        let source = dir.join("source.txt");
+        std::fs::write(&source, b"sent once").unwrap();
+        let page = run_page(&request.url, Some(source.as_path()), "sent.txt", "text/plain");
+        assert_eq!(page["error"], "", "{page}");
+
+        let fetch = || client.fetch_file_request_uploads(request.request_id.clone());
+        let files = || {
+            let mut nodes = client.list_nodes().unwrap();
+            nodes.retain(|node| node.node_id != FOLDER_ID);
+            nodes
+        };
+        assert!(fetch().is_err());
+        let stored = files();
+        assert_eq!(stored.len(), 1);
+
+        // Renamed meanwhile, which the next try must not undo.
+        let id = stored[0].node_id.clone();
+        client.rename_node(id.clone(), "mine.txt".into(), Some(FOLDER_ID.into())).unwrap();
+        assert!(fetch().is_err());
+        assert_eq!(files().len(), 1);
+
+        // Nor may a file deleted meanwhile come back.
+        client.delete_node(id.clone()).unwrap();
+        let received = fetch().unwrap();
+        assert_eq!(received.len(), 1);
+        assert_eq!(received[0].node_id, id);
+        assert!(files().is_empty());
+        assert_eq!(client.list_trash().unwrap().len(), 1);
+        assert!(fetch().unwrap().is_empty());
+    })
+    .await;
+}

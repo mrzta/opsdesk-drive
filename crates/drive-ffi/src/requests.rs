@@ -10,14 +10,16 @@ use std::{
 
 use drive_core::{
     decode_b64, decrypt_chunk, open_request_upload, request_key_fingerprint,
-    vault_x25519_public_key, CHUNK_SIZE, REQUEST_CHUNK_VERSION,
+    vault_x25519_public_key, SecretKey, CHUNK_SIZE, REQUEST_CHUNK_VERSION,
 };
+use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::{check_response, parse_uuid, DriveClient, DriveError};
 
+const RECEIVED_ID_CONTEXT: &str = "opsdesk-drive v1 received-file-id";
 const MAX_REQUEST_FILE_BYTES: u64 = 1 << 40;
 const MAX_REQUEST_FILES: u32 = 10_000;
 
@@ -251,6 +253,26 @@ impl DriveClient {
                 });
             }
 
+            let node_id = received_node_id(&vault.master_key, parsed_request, upload_id);
+            let ack_url = format!(
+                "{}/api/v1/file-requests/{}/uploads/{}",
+                self.base_url, parsed_request, upload_id
+            );
+            // Stored by an earlier try that could not be acknowledged. It may have been renamed,
+            // moved, edited or deleted since, all of which must be left alone.
+            if self.node_exists(node_id)? {
+                let resp = self.with_auth(self.http.delete(&ack_url)).send()?;
+                check_response(resp)?;
+                received.push(ReceivedFile {
+                    upload_id: upload_id.to_string(),
+                    node_id: node_id.to_string(),
+                    name: meta.name,
+                    size_bytes: meta.size_bytes,
+                    folder_id: folder_id.to_string(),
+                });
+                continue;
+            }
+
             let mut chunks = chunks;
             chunks.sort_by_key(|chunk| chunk.chunk_index);
             if chunks.len() != meta.chunk_count as usize {
@@ -321,20 +343,18 @@ impl DriveClient {
                 return Err(error);
             }
 
-            let filed = self.upload_file(
+            let filed = self.store_file(
                 tmp_path.to_string_lossy().into_owned(),
                 meta.name.clone(),
                 meta.mime_type.clone(),
                 Some(folder_id.to_string()),
                 false,
+                Some(node_id),
+                None,
             );
             let _ = fs::remove_file(&tmp_path);
             let uploaded = filed?;
 
-            let ack_url = format!(
-                "{}/api/v1/file-requests/{}/uploads/{}",
-                self.base_url, parsed_request, upload_id
-            );
             let resp = self.with_auth(self.http.delete(&ack_url)).send()?;
             check_response(resp)?;
 
@@ -349,4 +369,32 @@ impl DriveClient {
 
         Ok(received)
     }
+}
+
+impl DriveClient {
+    /// Whether the server knows the item, including one in the trash or deleted for good.
+    fn node_exists(&self, id: Uuid) -> Result<bool, DriveError> {
+        let url = format!("{}/api/v1/nodes/{id}", self.base_url);
+        let resp = self
+            .with_auth(self.http.get(&url))
+            .timeout(crate::NODE_REQUEST_TIMEOUT)
+            .send()?;
+        if resp.status() == StatusCode::NOT_FOUND {
+            return Ok(false);
+        }
+        check_response(resp)?;
+        Ok(true)
+    }
+}
+
+/// The id a received file is stored under: always the same for one upload, so that it cannot be
+/// stored twice, and not something the server or the sender can work out.
+fn received_node_id(master_key: &SecretKey, request_id: Uuid, upload_id: Uuid) -> Uuid {
+    let key = Zeroizing::new(blake3::derive_key(RECEIVED_ID_CONTEXT, master_key.as_bytes()));
+    let mut hasher = blake3::Hasher::new_keyed(&key);
+    hasher.update(request_id.as_bytes());
+    hasher.update(upload_id.as_bytes());
+    let mut id = [0u8; 16];
+    id.copy_from_slice(&hasher.finalize().as_bytes()[..16]);
+    uuid::Builder::from_random_bytes(id).into_uuid()
 }

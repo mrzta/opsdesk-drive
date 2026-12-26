@@ -1,0 +1,139 @@
+import { LineEdit, Button, CheckBox, StandardListView } from "std-widgets.slint";
+
+export component App inherits Window {
+    title: "OpsDesk Drive";
+    preferred-width: 390px;
+    preferred-height: 760px;
+
+    in-out property <bool> signed-in;
+    in-out property <string> server: "https://us.dev-ops.uk";
+    in-out property <string> email;
+    in-out property <string> password;
+    in-out property <string> status;
+    in-out property <string> folder-name;
+    in-out property <string> rename-name;
+    in-out property <string> recovery-key;
+    in-out property <string> recovery-email;
+    in-out property <string> recovery-password;
+    in-out property <string> new-password;
+    in-out property <bool> trash-screen;
+    in-out property <bool> transfer-active;
+    in-out property <float> transfer-progress;
+    in-out property <string> transfer-label;
+    in-out property <int> trash-selected-index: -1;
+    in-out property <string> path-label: "Drive";
+    in-out property <[StandardListViewItem]> nodes;
+    in-out property <[StandardListViewItem]> trash-nodes;
+
+    callback register();
+    callback sign-in();
+    callback sign-out();
+    callback upload();
+    callback open-folder(int);
+    callback open-file(int);
+    callback go-up();
+    callback refresh();
+    callback create-folder();
+    callback rename-selected();
+    callback trash-selected();
+    callback show-trash();
+    callback show-drive();
+    callback restore-trash();
+    callback delete-trash();
+    callback trash-item-selected(int);
+    callback share-selected();
+    callback forgot-password();
+    callback recover-password();
+
+    VerticalLayout {
+        padding: 14px;
+        spacing: 10px;
+
+        if !signed-in: VerticalLayout {
+            spacing: 10px;
+            Text { text: "OpsDesk Drive"; font-size: 26px; horizontal-alignment: center; }
+            LineEdit { text <=> server; placeholder-text: "Server URL"; }
+            LineEdit { text <=> email; placeholder-text: "Email"; }
+            LineEdit { text <=> password; placeholder-text: "Password"; input-type: InputType.password; }
+            HorizontalLayout {
+                spacing: 10px;
+                Button { text: "Create account"; clicked => register(); }
+                Button { text: "Sign in"; clicked => sign-in(); }
+            }
+            LineEdit { text <=> recovery-email; placeholder-text: "Recovery email"; }
+            LineEdit { text <=> recovery-key; placeholder-text: "Recovery key"; }
+            LineEdit { text <=> new-password; placeholder-text: "New password"; input-type: InputType.password; }
+            Button { text: "Forgot password?"; clicked => forgot-password(); }
+            if new-password != "" && recovery-key != "" && recovery-email != "" : VerticalLayout {
+                Button { text: "Reset password"; clicked => recover-password(); }
+            }
+            Text { text: status; wrap: word-wrap; color: #b44; }
+        }
+
+        if signed-in: VerticalLayout {
+            spacing: 8px;
+            if !trash-screen: VerticalLayout {
+                spacing: 8px;
+                HorizontalLayout {
+                    Button { text: "Back"; clicked => go-up(); }
+                    Text { text: path-label; horizontal-stretch: 1; vertical-alignment: center; }
+                    Button { text: "Trash"; clicked => show-trash(); }
+                    Button { text: "Sign out"; clicked => sign-out(); }
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    LineEdit { text <=> folder-name; placeholder-text: "New folder"; horizontal-stretch: 1; }
+                    Button { text: "Create"; clicked => create-folder(); }
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    Button { text: "Upload"; clicked => upload(); }
+                    Button { text: "Rename"; clicked => rename-selected(); }
+                    Button { text: "Share"; clicked => share-selected(); }
+                    Button { text: "Trash"; clicked => trash-selected(); }
+                    Button { text: "Refresh"; clicked => refresh(); }
+                }
+                LineEdit { text <=> rename-name; placeholder-text: "Selected item new name"; }
+                StandardListView {
+                    current-item-changed(index) => {
+                        if index >= 0 { open-folder(index); }
+                    }
+                    model: nodes;
+                }
+            }
+            if trash-screen: VerticalLayout {
+                spacing: 8px;
+                HorizontalLayout {
+                    Button { text: "Back to Drive"; clicked => show-drive(); }
+                    Text { text: "Trash"; horizontal-stretch: 1; vertical-alignment: center; }
+                    Button { text: "Refresh"; clicked => refresh(); }
+                }
+                StandardListView {
+                    model: trash-nodes;
+                    current-item-changed(index) => trash-item-selected(index);
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Button { text: "Restore"; clicked => restore-trash(); }
+                    Button { text: "Delete forever"; clicked => delete-trash(); }
+                }
+            }
+            if transfer-active : VerticalLayout {
+                Text { text: transfer-label; }
+                Rectangle {
+                    height: 8px;
+                    background: #d8d8d8;
+                    Rectangle {
+                        width: parent.width * transfer-progress;
+                        height: parent.height;
+                        background: #2c7be5;
+                    }
+                }
+            }
+            if recovery-key != "" : VerticalLayout {
+                Text { text: "Recovery key (shown once): " + recovery-key; wrap: word-wrap; color: #a65d00; }
+            }
+            Text { text: status; wrap: word-wrap; }
+        }
+    }
+}

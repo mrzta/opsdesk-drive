@@ -13,11 +13,12 @@ use drive_core::{
     authenticate_metadata, decode_b64, decrypt_chunk, decrypt_metadata, decrypt_metadata_pq,
     decrypt_node_metadata, decrypt_node_metadata_pq, decrypt_pq_secret_key, derive_account_id,
     derive_kek, derive_split_auth_keys, encode_b64, encrypt_chunk, encrypt_metadata,
-    encrypt_metadata_pq, encrypt_pq_secret_key, generate_key, generate_pq_keypair, generate_salt,
-    node_metadata_aad, read_chunk_into, unwrap_master_key, unwrap_master_key_with_kek,
+    encrypt_metadata_pq, encrypt_node_metadata, encrypt_node_metadata_pq, encrypt_pq_secret_key,
+    generate_key, generate_pq_keypair, generate_salt, node_metadata_aad, read_chunk_into,
+    unwrap_master_key, unwrap_master_key_with_kek,
     verify_metadata, wrap_master_key, wrap_master_key_with_kek, EncryptedMasterKey, FileMetadata,
-    NodeBinding, NodeKind, NodeMetadata, PqKeyPair, PqPublicKey, SealedMetadata, SecretKey,
-    CHUNK_SIZE, KEY_LEN, PQ_CIPHER_SUITE, PQ_ENVELOPE_MAGIC, SALT_LEN,
+    DirectoryMetadata, NodeBinding, NodeKind, NodeMetadata, PqKeyPair, PqPublicKey,
+    SealedMetadata, SecretKey, CHUNK_SIZE, KEY_LEN, PQ_CIPHER_SUITE, PQ_ENVELOPE_MAGIC, SALT_LEN,
 };
 use reqwest::{
     blocking::{Client, RequestBuilder, Response},
@@ -1078,6 +1079,202 @@ impl DriveClient {
         let parsed_id = parse_uuid(&node_id, "node_id")?;
         let url = format!("{}/api/v1/nodes/{parsed_id}", self.base_url);
         let resp = self.with_auth(self.http.delete(&url)).send()?;
+        check_response(resp)?;
+        Ok(())
+    }
+
+    /// Create an encrypted directory at `parent_id`.
+    pub fn create_folder(
+        &self,
+        name: String,
+        parent_id: Option<String>,
+    ) -> Result<String, DriveError> {
+        if name.trim().is_empty() {
+            return Err(DriveError::InvalidArgument {
+                message: "folder name must not be empty".to_string(),
+            });
+        }
+        let parsed_parent = match parent_id {
+            Some(pid) if !pid.trim().is_empty() => Some(parse_uuid(&pid, "parent_id")?),
+            _ => None,
+        };
+        let vault = self.fetch_and_unlock_vault()?;
+        let node_id = Uuid::new_v4();
+        let version = DEFAULT_FILE_VERSION;
+        let now = i64::try_from(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs(),
+        )
+        .unwrap_or(0);
+        let metadata = NodeMetadata::Directory(DirectoryMetadata {
+            name,
+            created_at: now,
+            updated_at: now,
+        });
+        let sealed_meta = match &vault.pq_keypair {
+            Some(kp) => encrypt_node_metadata_pq(&kp.public, node_id, version, &metadata)?,
+            None => encrypt_node_metadata(&vault.master_key, node_id, version, &metadata)?,
+        };
+        let binding = NodeBinding {
+            node_id,
+            parent_id: parsed_parent,
+            version,
+            kind: NodeKind::Directory,
+        };
+        let req = CommitNodeRequest {
+            id: node_id,
+            parent_id: parsed_parent,
+            is_dir: true,
+            encrypted_meta_b64: encode_b64(&authenticate_metadata(
+                &vault.master_key,
+                &binding,
+                &sealed_meta,
+            )),
+            version: i64::try_from(version).map_err(|_| DriveError::InvalidArgument {
+                message: "version is out of range".to_string(),
+            })?,
+            chunks: Vec::new(),
+        };
+        let url = format!("{}/api/v1/nodes", self.base_url);
+        let resp = self
+            .with_auth(self.http.post(&url))
+            .json(&req)
+            .timeout(NODE_REQUEST_TIMEOUT)
+            .send()?;
+        let stored: NodeResponse = check_response(resp)?.json()?;
+        Ok(stored.id.to_string())
+    }
+
+    /// Rename or move a file or directory with new encrypted metadata.
+    pub fn rename_node(
+        &self,
+        node_id: String,
+        new_name: String,
+        parent_id: Option<String>,
+    ) -> Result<(), DriveError> {
+        if new_name.trim().is_empty() {
+            return Err(DriveError::InvalidArgument {
+                message: "name must not be empty".to_string(),
+            });
+        }
+        let parsed_id = parse_uuid(&node_id, "node_id")?;
+        let parsed_parent = match parent_id {
+            Some(pid) if !pid.trim().is_empty() => Some(parse_uuid(&pid, "parent_id")?),
+            _ => None,
+        };
+        let vault = self.fetch_and_unlock_vault()?;
+        let url = format!("{}/api/v1/nodes/{parsed_id}", self.base_url);
+        let resp = self.with_auth(self.http.get(&url)).send()?;
+        let current: NodeResponse = check_response(resp)?.json()?;
+        let binding = node_binding(&current)?;
+        let new_version = current
+            .version
+            .checked_add(1)
+            .and_then(|v| u64::try_from(v).ok())
+            .ok_or_else(|| DriveError::Integrity {
+                message: "negative or overflowing node version".to_string(),
+            })?;
+        let raw = decode_b64(&current.encrypted_meta_b64)?;
+        let verified = match verify_metadata(&vault.master_key, &binding, &raw)? {
+            SealedMetadata::Verified(sealed) => sealed,
+            SealedMetadata::Unverified(_) => {
+                return Err(DriveError::Integrity {
+                    message: "node has no authenticated details".to_string(),
+                });
+            }
+        };
+
+        let chunks = current.chunks.clone();
+        let sealed_meta = if current.is_dir {
+            let meta = if verified.starts_with(PQ_ENVELOPE_MAGIC) {
+                let kp = vault.pq_keypair.as_ref().ok_or_else(|| DriveError::Integrity {
+                    message: "node metadata is PQ-sealed, but keystore has no PQ secret key"
+                        .to_string(),
+                })?;
+                let mut meta = decrypt_node_metadata_pq(
+                    &kp.secret,
+                    parsed_id,
+                    binding.version,
+                    NodeKind::Directory,
+                    verified,
+                )?;
+                if let NodeMetadata::Directory(dir) = &mut meta {
+                    dir.name = new_name;
+                    dir.updated_at = i64::try_from(
+                        std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .unwrap_or_default()
+                            .as_secs(),
+                    )
+                    .unwrap_or(dir.updated_at);
+                }
+                meta
+            } else {
+                let mut meta = decrypt_node_metadata(
+                    &vault.master_key,
+                    parsed_id,
+                    binding.version,
+                    NodeKind::Directory,
+                    verified,
+                )?;
+                if let NodeMetadata::Directory(dir) = &mut meta {
+                    dir.name = new_name;
+                    dir.updated_at = i64::try_from(
+                        std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .unwrap_or_default()
+                            .as_secs(),
+                    )
+                    .unwrap_or(dir.updated_at);
+                }
+                meta
+            };
+            match &vault.pq_keypair {
+                Some(kp) => encrypt_node_metadata_pq(&kp.public, parsed_id, new_version, &meta)?,
+                None => encrypt_node_metadata(&vault.master_key, parsed_id, new_version, &meta)?,
+            }
+        } else {
+            let mut metadata = decrypt_node_file_metadata(
+                &vault,
+                parsed_id,
+                binding.version,
+                verified,
+            )?;
+            metadata.name = new_name;
+            let aad = node_metadata_aad(parsed_id, new_version, NodeKind::File.as_u8());
+            match &vault.pq_keypair {
+                Some(kp) => encrypt_metadata_pq(&kp.public, &metadata, &aad)?,
+                None => encrypt_metadata(&vault.master_key, &metadata, &aad)?,
+            }
+        };
+        let new_binding = NodeBinding {
+            node_id: parsed_id,
+            parent_id: parsed_parent,
+            version: new_version,
+            kind: if current.is_dir { NodeKind::Directory } else { NodeKind::File },
+        };
+        let req = CommitNodeRequest {
+            id: parsed_id,
+            parent_id: parsed_parent,
+            is_dir: current.is_dir,
+            encrypted_meta_b64: encode_b64(&authenticate_metadata(
+                &vault.master_key,
+                &new_binding,
+                &sealed_meta,
+            )),
+            version: i64::try_from(new_version).map_err(|_| DriveError::InvalidArgument {
+                message: "version is out of range".to_string(),
+            })?,
+            chunks,
+        };
+        let commit_url = format!("{}/api/v1/nodes", self.base_url);
+        let resp = self
+            .with_auth(self.http.post(&commit_url))
+            .json(&req)
+            .timeout(NODE_REQUEST_TIMEOUT)
+            .send()?;
         check_response(resp)?;
         Ok(())
     }

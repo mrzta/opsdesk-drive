@@ -59,14 +59,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          version=development
-          for _ in $(seq 20); do
-            [ "$GITHUB_REF" = refs/heads/main ] || break
-            tag=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v" --paginate \
-              --jq ".[] | select(.object.sha == \"$GITHUB_SHA\") | .ref | ltrimstr(\"refs/tags/\")" | head -n 1)
-            if [ -n "$tag" ]; then version=$tag; break; fi
-            sleep 10
-          done
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            version="$GITHUB_REF_NAME"
+          else
+            version=development
+          fi
+          if [ "$GITHUB_REF" = refs/heads/main ]; then
+            for _ in $(seq 20); do
+              tag=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v" --paginate \
+                --jq ".[] | select(.object.sha == \"$GITHUB_SHA\") | .ref | ltrimstr(\"refs/tags/\")" | head -n 1)
+              if [ -n "$tag" ]; then version=$tag; break; fi
+              sleep 10
+            done
+          fi
           echo "OPS_DESK_RELEASE=$version" >> "$GITHUB_ENV"
 
       - name: Build the native libraries

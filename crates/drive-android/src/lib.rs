@@ -1,21 +1,30 @@
 //! The Android app. The desktop build of it exists for trying out screens and for tests.
 
+// Off Android only the screens and the logic behind them are built, for tests.
+#![cfg_attr(not(target_os = "android"), allow(dead_code))]
+
 mod errors;
+mod app_lock;
 mod navigation;
+mod documents;
+mod offline;
+mod photo_backup;
 mod platform;
+mod preview;
 mod session;
+mod share;
 mod state;
+mod transfers;
 mod worker;
 
 use std::{
     cell::RefCell,
-    path::PathBuf,
     rc::Rc,
-    sync::{mpsc::Sender, Arc},
+    sync::{mpsc::Sender, Arc, Mutex},
     time::Duration,
 };
 
-use drive_ffi::DriveClient;
+use drive_ffi::{DriveClient, NodeSummary};
 use slint::{ComponentHandle, ModelRc, Timer, TimerMode, VecModel};
 
 use navigation::Screen;
@@ -40,6 +49,10 @@ struct Controller {
     app: slint::Weak<App>,
     state: State,
     drive: Option<Arc<DriveClient>>,
+    client: Arc<Mutex<Option<Arc<DriveClient>>>>,
+    nodes: Arc<Mutex<Vec<NodeSummary>>>,
+    selected: Arc<Mutex<Option<String>>>,
+    preview: Option<preview::Preview>,
     /// Raised at sign-out, so that late results of the earlier session are ignored.
     epoch: u64,
     quick: Sender<(u64, Job)>,
@@ -47,11 +60,16 @@ struct Controller {
 }
 
 impl Controller {
-    fn new(app: &App) -> Self {
+    fn new(app: &App, client: Arc<Mutex<Option<Arc<DriveClient>>>>,
+           nodes: Arc<Mutex<Vec<NodeSummary>>>, selected: Arc<Mutex<Option<String>>>) -> Self {
         Self {
             app: app.as_weak(),
             state: State { restoring: true, ..State::default() },
             drive: None,
+            client,
+            nodes,
+            selected,
+            preview: None,
             epoch: 0,
             quick: worker::lane(deliver),
             transfers: worker::lane(deliver),
@@ -89,7 +107,7 @@ impl Controller {
         } else if let Some(drive) = self.drive.clone() {
             let parent = self.state.navigation.folder().map(Into::into);
             self.state.status = "Uploading…".into();
-            self.send(Job::Upload { drive, path: PathBuf::from(path), parent });
+            transfers::upload(drive, path, parent);
         }
     }
 
@@ -121,8 +139,24 @@ impl Controller {
     /// Forget everything about the account, on screen and on disk.
     fn sign_out(&mut self, why: &str) {
         let drive = self.drive.take();
+        *self.client.lock().unwrap() = None;
+        *self.nodes.lock().unwrap() = Vec::new();
+        *self.selected.lock().unwrap() = None;
         self.epoch += 1;
+        app_lock::forget();
+        if let Some(app) = self.app.upgrade() {
+            photo_backup::signed_out(&app);
+        }
+        transfers::cancel_all();
+        if let Some(preview) = &self.preview {
+            preview.sign_out();
+        }
         self.state.sign_out(why);
+        // Sign-out waits behind downloads and uploads, so an old transfer cannot recreate an
+        // decrypted file after the cache and session are cleared.
+        if let Some(app) = self.app.upgrade() {
+            offline::forget(&app);
+        }
         self.send(Job::SignOut(drive));
     }
 
@@ -136,6 +170,7 @@ impl Controller {
             Reply::Restored(drive) => {
                 self.state.restoring = false;
                 self.state.signed_in = drive.is_some();
+                *self.client.lock().unwrap() = drive.clone();
                 self.drive = drive;
                 self.list();
             }
@@ -143,8 +178,10 @@ impl Controller {
                 self.state.signed_in = true;
                 self.state.recovery_key = recovery_key;
                 self.state.status = note;
-                self.drive = Some(drive);
+                self.drive = Some(drive.clone());
+                *self.client.lock().unwrap() = Some(drive);
                 if let Some(app) = self.app.upgrade() {
+                    offline::forget(&app);
                     for clear in [App::set_password, App::set_confirm, App::set_given_key] {
                         clear(&app, "".into());
                     }
@@ -153,7 +190,13 @@ impl Controller {
                 self.list();
             }
             Reply::SignedOut => {}
-            Reply::Listed { nodes, trash } => self.state.listed(nodes, trash),
+            Reply::Listed { nodes, trash } => {
+                *self.nodes.lock().unwrap() = nodes.clone();
+                if let Some(drive) = self.drive.clone() {
+                    offline::sync(&self.app, &drive, &nodes);
+                }
+                self.state.listed(nodes, trash);
+            }
             Reply::Changed(done) => {
                 self.state.status = done.into();
                 self.list();
@@ -175,9 +218,17 @@ impl Controller {
 
     fn open(&mut self, id: &str) {
         self.state.status.clear();
-        if let (Some(node), Some(drive)) = (self.state.activate(id), self.drive.clone()) {
-            self.state.status = format!("Opening {}…", node.name);
-            self.send(Job::Download { drive, node });
+        let Some(node) = self.state.activate(id) else {
+            return;
+        };
+        match (&self.preview, self.drive.clone()) {
+            (Some(preview), Some(drive)) if preview::can_show(&node.name) => {
+                preview.open(drive, &self.state.nodes, &node.node_id);
+            }
+            _ => {
+                self.state.status = format!("Opening {}…", node.name);
+                offline::open(self.app.clone(), self.client.clone(), node);
+            }
         }
     }
 
@@ -209,8 +260,23 @@ impl Controller {
     }
 
     fn back(&mut self, app: &App) -> bool {
+        let lock = app.global::<AppLock>();
+        if lock.get_locked() {
+            // Nothing behind the lock may react. Android then puts the app away.
+            return false;
+        }
+        if lock.get_settings_open() {
+            lock.set_settings_open(false);
+            return true;
+        }
         // The recovery key must be dealt with first.
         if !self.state.recovery_key.is_empty() {
+            return true;
+        }
+        if let Some(preview) = &self.preview
+            && preview.is_showing()
+        {
+            preview.close();
             return true;
         }
         if app.get_ask() != Ask::Nothing {
@@ -219,6 +285,12 @@ impl Controller {
         }
         if !self.state.signed_in && app.get_form() != Form::SignIn {
             app.set_form(Form::SignIn);
+            return true;
+        }
+        let (offline, transfers) = (app.global::<Offline>(), app.global::<Transfers>());
+        if offline.get_shown() || transfers.get_open() {
+            offline.set_shown(false);
+            transfers.set_open(false);
             return true;
         }
         self.state.status.clear();
@@ -248,8 +320,8 @@ impl Controller {
             .entries()
             .into_iter()
             .map(|e| Entry {
+                title: offline::label(&e.id, e.title),
                 id: e.id.into(),
-                title: e.title.into(),
                 detail: e.detail.into(),
                 is_dir: e.is_dir,
             })
@@ -307,10 +379,16 @@ fn connect(app: &App) {
         });
     });
     app.on_menu(|id| {
-        update(|c, _| c.state.select(&id));
+        update(|c, _| {
+            c.state.select(&id);
+            *c.selected.lock().unwrap() = Some(id.to_string());
+        });
     });
     app.on_close_menu(|| {
-        update(|c, _| c.state.selected = None);
+        update(|c, _| {
+            c.state.selected = None;
+            *c.selected.lock().unwrap() = None;
+        });
     });
     app.on_go(|page| {
         update(|c, app| {
@@ -382,17 +460,28 @@ fn connect(app: &App) {
 
 pub fn run() {
     let app = App::new().expect("the screen could not be opened");
+    transfers::init(&app);
     let remembered = session::load_remembered();
     let server = Some(remembered.server).filter(|s| !s.is_empty());
     app.set_server(server.unwrap_or_else(|| DEFAULT_SERVER.into()).into());
     app.set_email(remembered.email.into());
     app.set_version(env!("OPS_DESK_VERSION").into());
 
-    let controller = Rc::new(RefCell::new(Controller::new(&app)));
+    let client = Arc::new(Mutex::new(None));
+    let nodes = Arc::new(Mutex::new(Vec::new()));
+    let selected = Arc::new(Mutex::new(None));
+    let controller = Rc::new(RefCell::new(Controller::new(
+        &app, client.clone(), nodes.clone(), selected.clone(),
+    )));
     controller.borrow_mut().state.navigation = remembered.navigation;
+    controller.borrow_mut().preview = Some(preview::init(&app));
     RUNNING.set(Some(controller));
+    offline::install(&app, client, nodes, selected);
     connect(&app);
+    app_lock::install(&app);
+    photo_backup::attach(&app);
     update(|c, _| c.send(Job::Restore));
+    let _share_timer = share::install(&app);
 
     let picked = Timer::default();
     picked.start(TimerMode::Repeated, Duration::from_millis(400), || {

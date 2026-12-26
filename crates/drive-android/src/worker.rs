@@ -45,7 +45,7 @@ pub enum Job {
 
 impl Job {
     pub fn is_transfer(&self) -> bool {
-        matches!(self, Job::Upload { .. } | Job::Download { .. })
+        matches!(self, Job::Upload { .. } | Job::Download { .. } | Job::SignOut(_))
     }
 }
 
@@ -118,8 +118,10 @@ fn run(job: Job) -> Reply {
             let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
             let local = path.to_string_lossy().into_owned();
             let uploaded = drive.upload_file(local, name, String::new(), parent, false);
-            session::discard_picked(&path, &session::cache_dir());
-            result(uploaded, "Upload failed", |_| Reply::Uploaded)
+            result(uploaded, "Upload failed", |_| {
+                session::discard_picked(&path, &session::cache_dir());
+                Reply::Uploaded
+            })
         }
         Job::Download { drive, node } => {
             let dest = session::open_path(&node.node_id, &node.name);

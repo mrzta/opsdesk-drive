@@ -1,0 +1,28 @@
+import { CheckBox } from "std-widgets.slint";
+
+export global PhotoBackup {
+    in property <bool> available;
+    in-out property <bool> enabled;
+    in-out property <bool> mobile-data;
+    in-out property <string> status;
+    callback changed();
+}
+
+export component PhotoBackupPanel inherits VerticalLayout {
+    spacing: 6px;
+
+    if PhotoBackup.available: CheckBox {
+        text: "Back up new photos and videos";
+        checked <=> PhotoBackup.enabled;
+        toggled => { PhotoBackup.changed(); }
+    }
+    if PhotoBackup.available && PhotoBackup.enabled: CheckBox {
+        text: "Also use mobile data";
+        checked <=> PhotoBackup.mobile-data;
+        toggled => { PhotoBackup.changed(); }
+    }
+    if PhotoBackup.status != "": Text {
+        text: PhotoBackup.status;
+        wrap: word-wrap;
+    }
+}

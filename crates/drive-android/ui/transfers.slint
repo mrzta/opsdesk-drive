@@ -1,0 +1,48 @@
+import { Button, ProgressIndicator, ScrollView } from "std-widgets.slint";
+
+export struct TransferRow {
+    id: int,
+    name: string,
+    detail: string,
+    progress: float,
+    can-cancel: bool,
+    can-retry: bool,
+}
+
+export global Transfers {
+    in-out property <bool> open;
+    in property <[TransferRow]> rows;
+    callback cancel(int);
+    callback retry(int);
+    callback clear-finished();
+}
+
+export component TransfersScreen inherits VerticalLayout {
+    spacing: 8px;
+    padding: 8px;
+    HorizontalLayout {
+        spacing: 6px;
+        TouchArea { width: 70px; height: 50px; clicked => { Transfers.open = false; } Text { text: "Back"; vertical-alignment: center; } }
+        Text { text: "Transfers"; horizontal-stretch: 1; vertical-alignment: center; font-size: 18px; font-weight: 700; }
+        Button { text: "Clear finished"; clicked => { Transfers.clear-finished(); } }
+    }
+    if Transfers.rows.length == 0: Text { text: "Nothing is being sent or fetched."; horizontal-alignment: center; }
+    ScrollView {
+        vertical-stretch: 1;
+        VerticalLayout {
+            alignment: start;
+            spacing: 12px;
+            for row in Transfers.rows: VerticalLayout {
+                spacing: 4px;
+                Text { text: row.name; overflow: elide; }
+                ProgressIndicator { progress: row.progress; }
+                HorizontalLayout {
+                    spacing: 6px;
+                    Text { text: row.detail; wrap: word-wrap; horizontal-stretch: 1; }
+                    if row.can-cancel: Button { text: "Cancel"; clicked => { Transfers.cancel(row.id); } }
+                    if row.can-retry: Button { text: "Retry"; clicked => { Transfers.retry(row.id); } }
+                }
+            }
+        }
+    }
+}

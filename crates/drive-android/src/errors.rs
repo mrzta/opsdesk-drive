@@ -7,6 +7,7 @@ pub fn plain(error: &DriveError) -> String {
         DriveError::Network { .. } => {
             "Can't reach the server. Check your connection and the server address.".into()
         }
+        DriveError::Cancelled => "Cancelled.".into(),
         DriveError::Unauthorized { .. } => "The email, password or key is not right.".into(),
         DriveError::NotFound { .. } => {
             "That is no longer there. Refresh to see what changed.".into()

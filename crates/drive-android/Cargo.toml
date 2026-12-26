@@ -15,9 +15,13 @@ path = "src/main.rs"
 slint-build = "1.19"
 
 [dependencies]
+blake3 = { workspace = true }
 drive-ffi = { path = "../drive-ffi" }
+jpeg-decoder = { version = "0.3", default-features = false }
+png = "0.18"
 serde = { workspace = true }
 serde_json = { workspace = true }
+uuid = { workspace = true }
 slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2"] }
 
 [target.'cfg(target_os = "android")'.dependencies]

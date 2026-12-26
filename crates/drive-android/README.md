@@ -1,9 +1,12 @@
 # drive-android
 
 The app uses Slint for all screens and `android-activity` for the Android entry point. Rust calls `drive-ffi`
-for authentication, browsing, encryption, uploads and downloads. The only Java code is
-`java/com/opsdesk/drive/OpsDeskDriveBridge.java`, which provides the system file picker, a file
+for authentication, browsing, encryption, uploads and downloads. The Java bridge
+`java/com/opsdesk/drive/OpsDeskDriveBridge.java` provides the system file picker, a file
 view/share intent, and Android Keystore encryption for the saved session token and KEK.
+The Android Storage Access Framework provider in `OpsDeskDocumentsProvider` exposes the encrypted
+drive through the system Files app.
+`java/com/opsdesk/drive/ShareReceiverActivity.java` safely stages files received from other apps.
 
 ## Desktop quick check
 

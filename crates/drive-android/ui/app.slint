@@ -1,4 +1,17 @@
 import { AboutSlint, Palette, ProgressIndicator, ScrollView, ListView } from "std-widgets.slint";
+import { AppLock, LockScreen } from "lock.slint";
+export { AppLock }
+import { Offline, OfflineScreen } from "offline.slint";
+export { Offline }
+import { PhotoBackup, PhotoBackupPanel } from "photo_backup.slint";
+export { PhotoBackup }
+import { ShareUpload, ShareState } from "share.slint";
+
+export { ShareState }
+import { Transfers, TransferRow, TransfersScreen } from "transfers.slint";
+export { Transfers, TransferRow }
+import { PreviewPage, PreviewState } from "preview.slint";
+export { PreviewState }
 
 export struct Entry { id: string, title: string, detail: string, is-dir: bool }
 export enum Form { sign-in, create, recover }
@@ -216,6 +229,8 @@ export component App inherits Window {
     background: Look.back;
 
     in property <bool> restoring: true;
+    // A page of its own covers the files, trash and settings pages.
+    property <bool> elsewhere: Offline.shown || Transfers.open;
     in property <bool> signed-in;
     in property <bool> busy;
     in property <int> transfers;
@@ -332,8 +347,12 @@ export component App inherits Window {
             }
         }
 
-        if !root.restoring && root.signed-in: VerticalLayout {
-            HorizontalLayout {
+        if PreviewState.showing: PreviewPage { }
+
+        if !root.restoring && root.signed-in && !PreviewState.showing: VerticalLayout {
+            if Offline.shown: OfflineScreen { vertical-stretch: 1; }
+            if Transfers.open: TransfersScreen { vertical-stretch: 1; }
+            if !root.elsewhere: HorizontalLayout {
                 padding-left: 16px;
                 padding-right: 8px;
                 height: 60px;
@@ -369,8 +388,8 @@ export component App inherits Window {
                     clicked => { root.refresh(); }
                 }
             }
-            if root.busy || root.transfers > 0: ProgressIndicator { indeterminate: true; height: 3px; }
-            if root.status != "": Label {
+            if !root.elsewhere && (root.busy || root.transfers > 0): ProgressIndicator { indeterminate: true; height: 3px; }
+            if !root.elsewhere && root.status != "": Label {
                 x: 16px;
                 width: parent.width - 32px;
                 height: self.preferred-height + 12px;
@@ -380,7 +399,7 @@ export component App inherits Window {
                 color: Look.faint;
             }
 
-            if root.page != Page.settings: Rectangle {
+            if !root.elsewhere && root.page != Page.settings: Rectangle {
                 vertical-stretch: 1;
                 ListView {
                     for entry in root.entries: Row {
@@ -416,7 +435,7 @@ export component App inherits Window {
                     Main { text: "Upload"; clicked => { root.upload(); } }
                 }
             }
-            if root.page == Page.settings: ScrollView {
+            if !root.elsewhere && root.page == Page.settings: ScrollView {
                 vertical-stretch: 1;
                 VerticalLayout {
                     padding: 16px;
@@ -433,12 +452,16 @@ export component App inherits Window {
                         color: Look.faint;
                         font-size: 14px;
                     }
+                    Main { quiet: true; text: "Offline files"; clicked => { Offline.shown = true; } }
+                    Main { quiet: true; text: "Transfers"; clicked => { Transfers.open = true; } }
+                    if AppLock.available: Main { quiet: true; text: "App lock"; clicked => { AppLock.settings-open = true; } }
+                    PhotoBackupPanel {}
                     Main { quiet: true; warn: true; text: "Sign out"; clicked => { root.ask = Ask.sign-out; } }
                     AboutSlint { height: 90px; }
                 }
             }
-            Rectangle { height: 1px; background: Look.line; }
-            HorizontalLayout {
+            if !root.elsewhere: Rectangle { height: 1px; background: Look.line; }
+            if !root.elsewhere: HorizontalLayout {
                 Tab { text: "Files"; current: root.page == Page.files; clicked => { root.go(Page.files); } }
                 Tab { text: "Trash"; current: root.page == Page.trash; clicked => { root.go(Page.trash); } }
                 Tab { text: "Settings"; current: root.page == Page.settings; clicked => { root.go(Page.settings); } }
@@ -458,6 +481,7 @@ export component App inherits Window {
                     Label { text: root.chosen.title; font-weight: 700; wrap: no-wrap; overflow: elide; }
                     Label { text: root.chosen.detail; font-size: 13px; color: Look.faint; }
                     if root.page == Page.files: Main { quiet: true; text: "Open"; clicked => { root.open(root.chosen.id); } }
+                    if root.page == Page.files && !root.chosen.is-dir: Main { quiet: true; text: "Keep offline"; clicked => { Offline.keep(); } }
                     if root.page == Page.files && !root.chosen.is-dir: Main { quiet: true; text: "Share link"; clicked => { root.share(); } }
                     if root.page == Page.files: Main {
                         quiet: true;
@@ -524,5 +548,8 @@ export component App inherits Window {
                 }
             }
         }
+        if ShareState.visible: ShareUpload { width: 100%; height: 100%; }
+        // Last, so that it covers everything else.
+        LockScreen { width: 100%; height: 100%; }
     }
 }

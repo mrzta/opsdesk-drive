@@ -1,0 +1,70 @@
+import { ListView, Palette, ProgressIndicator } from "std-widgets.slint";
+
+export global ShareState {
+    in property <bool> visible;
+    in property <string> summary;
+    in property <string> location;
+    in property <[string]> folders;
+    in property <string> message;
+    in property <bool> can-go-up;
+    in property <bool> ready;
+    in property <bool> uploading;
+    in property <bool> finished;
+    in property <float> progress;
+
+    callback open(int);
+    callback go-up();
+    callback reload();
+    callback upload();
+    callback later();
+    callback discard();
+}
+
+export component ShareUpload inherits Rectangle {
+    background: Palette.background;
+    TouchArea { }
+
+    VerticalLayout {
+        padding: 16px;
+        spacing: 12px;
+
+        Text { text: "Upload to OpsDesk Drive"; font-size: 22px; }
+        Text { text: ShareState.summary; wrap: word-wrap; }
+        if !ShareState.uploading && !ShareState.finished: HorizontalLayout {
+            spacing: 8px;
+            Rectangle {
+                width: 70px;
+                height: 44px;
+                background: #00000020;
+                border-radius: 8px;
+                Text { text: "Back"; horizontal-alignment: center; vertical-alignment: center; }
+                TouchArea { clicked => { if ShareState.can-go-up { ShareState.go-up(); } } enabled: ShareState.can-go-up; }
+            }
+            Text { text: ShareState.location; horizontal-stretch: 1; vertical-alignment: center; overflow: elide; }
+        }
+        if !ShareState.uploading && !ShareState.finished: ListView {
+            vertical-stretch: 1;
+            for name[index] in ShareState.folders: Rectangle {
+                height: 44px;
+                Text { text: name; vertical-alignment: center; x: 12px; }
+                TouchArea { clicked => { ShareState.open(index); } }
+            }
+        }
+        if ShareState.uploading: ProgressIndicator { indeterminate: false; progress: ShareState.progress; }
+        Text { text: ShareState.message; wrap: word-wrap; }
+        if ShareState.uploading || ShareState.finished: Rectangle { vertical-stretch: 1; }
+        if !ShareState.uploading && !ShareState.finished: HorizontalLayout {
+            spacing: 8px;
+            Rectangle { horizontal-stretch: 1; height: 44px; border-radius: 8px; background: #00000020; Text { text: "Discard"; horizontal-alignment: center; vertical-alignment: center; } TouchArea { clicked => { ShareState.discard(); } } }
+            Rectangle { horizontal-stretch: 1; height: 44px; border-radius: 8px; background: #00000020; Text { text: "Not now"; horizontal-alignment: center; vertical-alignment: center; } TouchArea { clicked => { ShareState.later(); } } }
+            Rectangle { horizontal-stretch: 1; height: 44px; border-radius: 8px; background: ShareState.ready ? #2563eb : #00000020; Text { text: ShareState.ready ? "Upload" : "Reload"; horizontal-alignment: center; vertical-alignment: center; } TouchArea { clicked => { if ShareState.ready { ShareState.upload(); } else { ShareState.reload(); } } } }
+        }
+        if ShareState.finished: Rectangle {
+            height: 44px;
+            border-radius: 8px;
+            background: #2563eb;
+            Text { text: "Done"; horizontal-alignment: center; vertical-alignment: center; }
+            TouchArea { clicked => { ShareState.later(); } }
+        }
+    }
+}

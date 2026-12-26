@@ -25,7 +25,7 @@ pub fn take_picked() -> Vec<String> {
 }
 
 #[cfg(target_os = "android")]
-fn call(method: &str, value: &str) -> Result<String, String> {
+pub(crate) fn call(method: &str, value: &str) -> Result<String, String> {
     use jni::{
         jni_sig, jni_str,
         objects::{JClass, JObject, JString, JValue},
@@ -79,7 +79,7 @@ fn call(method: &str, value: &str) -> Result<String, String> {
 }
 
 #[cfg(not(target_os = "android"))]
-fn call(method: &str, _value: &str) -> Result<String, String> {
+pub(crate) fn call(method: &str, _value: &str) -> Result<String, String> {
     Err(format!("{method} is only available on Android"))
 }
 
@@ -89,6 +89,11 @@ pub fn encrypt_secret(plain: &str) -> Result<String, String> {
 
 pub fn decrypt_secret(sealed: &str) -> Result<String, String> {
     call("decryptSecret", sealed)
+}
+
+#[cfg(target_os = "android")]
+pub fn clear_android_cache() {
+    let _ = call("clearSession", "");
 }
 
 fn action(method: &str, value: &str, failed: &str) -> Result<(), String> {
@@ -136,4 +141,9 @@ pub fn share_link(url: &str) -> Result<String, String> {
 
 pub fn share_text(text: &str) -> Result<String, String> {
     action("shareText", text, "Couldn't open the share menu.").map(|()| String::new())
+}
+
+pub fn transfer_notice(text: &str) -> Result<String, String> {
+    action("transferNotice", text, "Couldn't update the transfer notification.")
+        .map(|()| String::new())
 }

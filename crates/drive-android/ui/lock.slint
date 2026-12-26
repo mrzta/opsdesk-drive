@@ -1,0 +1,52 @@
+import { Button, ComboBox, Palette } from "std-widgets.slint";
+
+export global AppLock {
+    in-out property <bool> available;
+    in-out property <bool> enabled;
+    in-out property <bool> locked;
+    in-out property <bool> settings-open;
+    in-out property <int> timeout-index;
+    in-out property <string> message;
+
+    callback unlock();
+    callback enable();
+    callback disable();
+    callback sign-out();
+    callback timeout-changed();
+}
+
+export component LockScreen inherits Rectangle {
+    visible: AppLock.locked || AppLock.settings-open;
+    background: Palette.background;
+
+    TouchArea { }
+
+    VerticalLayout {
+        padding: 24px;
+        spacing: 12px;
+        alignment: center;
+
+        Text {
+            text: AppLock.locked ? "OpsDesk Drive is locked" : "App lock";
+            font-size: 22px;
+            horizontal-alignment: center;
+        }
+        if AppLock.locked: Button { text: "Unlock"; clicked => { AppLock.unlock(); } }
+        if AppLock.locked: Button { text: "Sign out"; clicked => { AppLock.sign-out(); } }
+
+        if !AppLock.locked: Text {
+            text: "Unlock with fingerprint, face or device PIN after being in the background.";
+            wrap: word-wrap;
+        }
+        if !AppLock.locked: ComboBox {
+            model: ["Immediately", "After 1 minute", "After 5 minutes", "After 15 minutes", "After 30 minutes"];
+            current-index <=> AppLock.timeout-index;
+            selected => { AppLock.timeout-changed(); }
+        }
+        if !AppLock.locked && !AppLock.enabled: Button { text: "Turn on"; clicked => { AppLock.enable(); } }
+        if !AppLock.locked && AppLock.enabled: Button { text: "Turn off"; clicked => { AppLock.disable(); } }
+        if !AppLock.locked: Button { text: "Done"; clicked => { AppLock.settings-open = false; } }
+
+        Text { text: AppLock.message; wrap: word-wrap; horizontal-alignment: center; }
+    }
+}

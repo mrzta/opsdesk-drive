@@ -2,13 +2,28 @@
     package="com.opsdesk.drive">
   <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
   <uses-permission android:name="android.permission.INTERNET" />
+  <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+  <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
+  <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+  <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+  <uses-permission android:name="android.permission.ACCESS_MEDIA_LOCATION" />
+  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+  <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+  <uses-permission android:name="android.permission.WAKE_LOCK" />
   <application android:label="OpsDesk Drive"
                android:icon="@mipmap/ic_launcher"
                android:theme="@style/AppTheme"
                android:allowBackup="false"
                android:extractNativeLibs="false">
+    <service android:name="com.opsdesk.drive.PhotoBackupJob"
+             android:permission="android.permission.BIND_JOB_SERVICE"
+             android:exported="false" />
     <activity android:name="com.opsdesk.drive.OpsDeskDriveBridge"
               android:exported="true"
+              android:launchMode="singleTask"
               android:windowSoftInputMode="adjustResize"
               android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|locale|layoutDirection">
       <!-- NativeActivity looks for libmain.so unless told otherwise. -->
@@ -18,10 +33,34 @@
         <category android:name="android.intent.category.LAUNCHER" />
       </intent-filter>
     </activity>
+    <activity android:name="com.opsdesk.drive.ShareReceiverActivity"
+              android:exported="true"
+              android:theme="@android:style/Theme.DeviceDefault.Dialog.NoActionBar"
+              android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|locale|layoutDirection">
+      <intent-filter>
+        <action android:name="android.intent.action.SEND" />
+        <action android:name="android.intent.action.SEND_MULTIPLE" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <data android:mimeType="*/*" />
+      </intent-filter>
+    </activity>
+    <service android:name="com.opsdesk.drive.TransferService"
+             android:foregroundServiceType="dataSync"
+             android:exported="false" />
     <provider
         android:name="com.opsdesk.drive.OpsDeskDriveFiles"
         android:authorities="com.opsdesk.drive.files"
         android:exported="false"
         android:grantUriPermissions="true" />
+    <provider
+        android:name="com.opsdesk.drive.OpsDeskDocumentsProvider"
+        android:authorities="com.opsdesk.drive.documents"
+        android:exported="true"
+        android:grantUriPermissions="true"
+        android:permission="android.permission.MANAGE_DOCUMENTS">
+      <intent-filter>
+        <action android:name="android.content.action.DOCUMENTS_PROVIDER" />
+      </intent-filter>
+    </provider>
   </application>
 </manifest>

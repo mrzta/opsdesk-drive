@@ -293,14 +293,13 @@ fn session(
     if !*paused {
         shared.set(State::Starting, "Getting ready");
     }
-    let vault = Arc::new(Vault::from_session(
-        &account.server,
-        &account.session_token,
-        &account.kek,
-    )?);
+    let data = data_dir()?;
+    let vault = Arc::new(
+        Vault::from_session(&account.server, &account.session_token, &account.kek)?
+            .with_data_dir(data.clone()),
+    );
     let fingerprint = vault.fingerprint();
     let root = folder_for(&fingerprint, &account.server)?;
-    let data = data_dir()?;
     let icon = icon::save(&data)?;
     let pending = PendingDeletes::new(&fingerprint)?;
     let choice_path = selection_path(&fingerprint)?;

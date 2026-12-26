@@ -26,8 +26,8 @@ use crate::{
 const RECOVERY_VERIFIER_CONTEXT: &str = "opsdesk-drive v1 server-recovery-verifier";
 
 #[derive(FromRow)]
-struct User {
-    id: Uuid,
+pub(crate) struct User {
+    pub(crate) id: Uuid,
     keystore_id: String,
     auth_salt: Vec<u8>,
     auth_verifier: Vec<u8>,
@@ -35,7 +35,7 @@ struct User {
 
 /// The signed-in user, once the current password is proven too: a stolen session alone must not be
 /// enough to take over the account.
-async fn user_with_password(
+pub(crate) async fn user_with_password(
     conn: &mut PgConnection,
     headers: &HeaderMap,
     auth_key_b64: &str,
@@ -162,10 +162,19 @@ pub(crate) async fn recovery_start(
 ) -> Result<Json<RecoveryBundleResponse>, AppError> {
     let mut tx = state.pool.begin().await?;
     let row = proven_recovery(&mut tx, &req.account_id, &req.recovery_proof_b64).await?;
+    let two_step_enabled = crate::two_step::is_enabled(&mut tx, row.user_id).await?;
+    let notice = if two_step_enabled {
+        "Recovering with the recovery key will replace your password, sign out every other device, \
+         and turn off two-step sign-in. You will need to set up two-step sign-in again."
+    } else {
+        "Recovering with the recovery key will replace your password and sign out every other device."
+    };
     Ok(Json(RecoveryBundleResponse {
         salt_b64: B64.encode(row.salt),
         wrapped_master_key_b64: B64.encode(row.wrapped_master_key),
         wrapped_pq_secret_key_b64: row.wrapped_pq_secret_key.map(|v| B64.encode(v)),
+        two_step_enabled,
+        notice: notice.to_string(),
     }))
 }
 
@@ -177,15 +186,28 @@ pub(crate) async fn recovery_finish(
 ) -> Result<Json<AuthResponse>, AppError> {
     let mut tx = state.pool.begin().await?;
     let row = proven_recovery(&mut tx, &req.account_id, &req.recovery_proof_b64).await?;
+    let two_step_disabled = crate::two_step::disable_for_recovery(&mut tx, row.user_id).await?;
     replace_password(&mut tx, row.user_id, &row.keystore_id, &req.vault, None).await?;
     let (session_token, expires_at) = insert_session(&mut tx, row.user_id).await?;
     let keystore = fetch_keystore_row(&mut tx, &row.keystore_id).await?;
     tx.commit().await?;
-    tracing::info!(user_id = %row.user_id, "password reset with the recovery key");
+    tracing::info!(
+        user_id = %row.user_id,
+        two_step_disabled,
+        "password reset with the recovery key"
+    );
+    let notice = if two_step_disabled {
+        "Password replaced and every other device signed out. Two-step sign-in was turned off by \
+         this recovery; set it up again after signing in."
+    } else {
+        "Password replaced and every other device signed out."
+    };
     Ok(Json(AuthResponse {
         session_token,
         expires_at: expires_at.timestamp(),
         keystore,
+        two_step_disabled,
+        notice: Some(notice.to_string()),
     }))
 }
 
@@ -216,6 +238,8 @@ pub(crate) async fn change_password(
         session_token,
         expires_at: expires_at.timestamp(),
         keystore,
+        two_step_disabled: false,
+        notice: None,
     }))
 }
 
@@ -284,8 +308,13 @@ async fn replace_password(
     )
     .bind(user_id)
     .bind(keep_session.map(|hash| hash.as_slice()))
-    .execute(conn)
+    .execute(&mut *conn)
     .await?;
+    // A pending login challenge must not outlive the password it was issued for.
+    sqlx::query("DELETE FROM two_step_challenges WHERE user_id = $1")
+        .bind(user_id)
+        .execute(conn)
+        .await?;
     Ok(())
 }
 

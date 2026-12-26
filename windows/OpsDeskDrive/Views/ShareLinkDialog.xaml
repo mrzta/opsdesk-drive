@@ -28,6 +28,12 @@
             <ComboBoxItem Content="After 30 days" Tag="30" />
         </ComboBox>
 
+        <PasswordBox
+            x:Name="LinkPasswordBox"
+            Header="Password (optional)"
+            PlaceholderText="Leave empty for anyone with the link"
+            HorizontalAlignment="Stretch" />
+
         <TextBlock
             x:Name="ResultText"
             Text="Anyone with the link can open the file, without an account."

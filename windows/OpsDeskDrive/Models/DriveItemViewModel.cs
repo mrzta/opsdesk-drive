@@ -23,6 +23,21 @@ public sealed record DriveItemViewModel(
 
     public string Title => Shown ?? Name;
 
+    public string KindLabel => IsDir
+        ? "Folder"
+        : Kind switch
+        {
+            "picture" => "Picture",
+            "video" => "Video",
+            "music" => "Music",
+            "archive" => "Archive",
+            "pdf" => "PDF",
+            "sheet" => "Sheet",
+            "program" => "Program",
+            "text" => "Text",
+            _ => "File",
+        };
+
     private string Kind => IsDir
         ? "folder"
         : System.IO.Path.GetExtension(Name).ToLowerInvariant() switch

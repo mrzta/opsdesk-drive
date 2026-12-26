@@ -3,7 +3,7 @@ use axum::{
     extract::{Path, State},
     http::{header, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
-    routing::get,
+    routing::{get, put},
     Json, Router,
 };
 use base64::{
@@ -12,7 +12,7 @@ use base64::{
 };
 use chrono::{DateTime, Utc};
 use rand::{rngs::SysRng, TryRng};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 use tokio_util::io::ReaderStream;
 use uuid::Uuid;
@@ -20,6 +20,7 @@ use uuid::Uuid;
 use crate::{
     dto::{CreateShareRequest, ShareResponse},
     error::AppError,
+    gc::GC_LOCK_KEY,
     routes::AppState,
 };
 
@@ -33,6 +34,8 @@ pub struct PublicShareManifest {
     pub encrypted_payload_b64: String,
     pub expires_at: Option<i64>,
     pub chunks: Vec<PublicShareChunk>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page_count: Option<i64>,
 }
 
 #[derive(Serialize)]
@@ -42,6 +45,12 @@ pub struct PublicShareChunk {
     pub size_bytes: i64,
 }
 
+#[derive(Serialize)]
+pub struct PublicShareFileManifest {
+    pub file_id: Uuid,
+    pub chunks: Vec<PublicShareChunk>,
+}
+
 #[derive(FromRow)]
 struct ShareRow {
     id: Uuid,
@@ -49,6 +58,7 @@ struct ShareRow {
     node_version: i64,
     encrypted_payload: Vec<u8>,
     expires_at: Option<DateTime<Utc>>,
+    is_dir: bool,
 }
 
 #[derive(FromRow)]
@@ -74,6 +84,11 @@ struct ActiveShareListRow {
     expires_at: Option<DateTime<Utc>>,
 }
 
+#[derive(Deserialize)]
+struct UploadSharePageRequest {
+    encrypted_page_b64: String,
+}
+
 pub fn public_routes() -> Router<AppState> {
     Router::new()
         .route("/s/{share_id}", get(share_page))
@@ -82,12 +97,15 @@ pub fn public_routes() -> Router<AppState> {
             "/api/v1/share/{share_id}/blobs/{blob_id}",
             get(public_share_blob),
         )
+        .route("/api/v1/share/{share_id}/files/{file_id}", get(public_share_file))
+        .route("/api/v1/share/{share_id}/pages/{page_index}", get(public_share_page))
 }
 
 pub fn protected_routes() -> Router<AppState> {
     Router::new()
         .route("/api/v1/shares", get(list_shares).post(create_share))
         .route("/api/v1/shares/{share_id}", axum::routing::delete(revoke_share))
+        .route("/api/v1/shares/{share_id}/pages/{page_index}", put(upload_share_page))
 }
 
 async fn list_shares(
@@ -173,6 +191,10 @@ async fn create_share(
     };
 
     let mut tx = state.pool.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock_shared($1)")
+        .bind(GC_LOCK_KEY)
+        .execute(&mut *tx)
+        .await?;
     let node: Option<(i64, bool)> =
         sqlx::query_as("SELECT version, is_dir FROM nodes WHERE id = $1 AND deleted_at IS NULL FOR UPDATE")
             .bind(req.node_id)
@@ -180,10 +202,47 @@ async fn create_share(
             .await?;
     let (node_version, is_dir) =
         node.ok_or_else(|| AppError::NotFound(format!("node {} not found", req.node_id)))?;
+    let id = Uuid::new_v4();
     if is_dir {
-        return Err(AppError::BadRequest(
-            "directories cannot be shared".to_string(),
-        ));
+        let file_ids: Vec<Uuid> = sqlx::query_scalar(
+            r#"
+            WITH RECURSIVE tree AS (
+                SELECT id, parent_id, is_dir, deleted_at, 0 AS depth
+                FROM nodes WHERE id = $1
+                UNION ALL
+                SELECT n.id, n.parent_id, n.is_dir, n.deleted_at, tree.depth + 1
+                FROM nodes n JOIN tree ON n.parent_id = tree.id
+                WHERE n.deleted_at IS NULL AND tree.depth < 10000
+            ) CYCLE id SET looped USING path
+            SELECT id FROM tree
+            WHERE NOT looped AND NOT is_dir AND deleted_at IS NULL
+            ORDER BY id
+            "#,
+        )
+        .bind(req.node_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        sqlx::query(
+            r#"INSERT INTO shares (id, node_id, node_version, encrypted_payload, expires_at)
+               VALUES ($1, $2, $3, $4, $5)"#
+        )
+        .bind(id).bind(req.node_id).bind(node_version).bind(&payload).bind(expires_at)
+        .execute(&mut *tx).await?;
+        if !file_ids.is_empty() {
+            sqlx::query("INSERT INTO share_files (share_id, file_id) SELECT $1, UNNEST($2::uuid[])")
+                .bind(id).bind(&file_ids).execute(&mut *tx).await?;
+            sqlx::query(
+                r#"INSERT INTO share_blobs (share_id, file_id, chunk_index, blob_id, size_bytes)
+                   SELECT $1, fc.node_id, fc.chunk_index, fc.blob_id, fc.size_bytes
+                   FROM file_chunks fc WHERE fc.node_id = ANY($2::uuid[])"#
+            )
+            .bind(id).bind(&file_ids).execute(&mut *tx).await?;
+        }
+        tx.commit().await?;
+        return Ok(Json(ShareResponse {
+            id,
+            expires_at: expires_at.map(|dt| dt.timestamp()),
+        }));
     }
 
     let chunks: Vec<ShareChunkRow> = sqlx::query_as(
@@ -208,7 +267,6 @@ async fn create_share(
         }
     }
 
-    let id = Uuid::new_v4();
     sqlx::query(
         r#"
         INSERT INTO shares (id, node_id, node_version, encrypted_payload, expires_at)
@@ -222,15 +280,18 @@ async fn create_share(
     .bind(expires_at)
     .execute(&mut *tx)
     .await?;
+    sqlx::query("INSERT INTO share_files (share_id, file_id) VALUES ($1, $2)")
+        .bind(id).bind(req.node_id).execute(&mut *tx).await?;
 
     for chunk in &chunks {
         sqlx::query(
             r#"
-            INSERT INTO share_blobs (share_id, chunk_index, blob_id, size_bytes)
-            VALUES ($1, $2, $3, $4)
+            INSERT INTO share_blobs (share_id, file_id, chunk_index, blob_id, size_bytes)
+            VALUES ($1, $2, $3, $4, $5)
             "#,
         )
         .bind(id)
+        .bind(req.node_id)
         .bind(chunk.chunk_index)
         .bind(chunk.blob_id)
         .bind(chunk.size_bytes)
@@ -243,6 +304,40 @@ async fn create_share(
         id,
         expires_at: expires_at.map(|dt| dt.timestamp()),
     }))
+}
+
+async fn upload_share_page(
+    State(state): State<AppState>,
+    Path((share_id, page_index)): Path<(Uuid, i32)>,
+    Json(req): Json<UploadSharePageRequest>,
+) -> Result<StatusCode, AppError> {
+    if page_index < 0 {
+        return Err(AppError::BadRequest("page_index must not be negative".to_string()));
+    }
+    let encrypted_page = B64_STANDARD
+        .decode(req.encrypted_page_b64.as_bytes())
+        .map_err(|_| AppError::BadRequest("invalid encrypted_page_b64".to_string()))?;
+    if encrypted_page.is_empty() {
+        return Err(AppError::BadRequest("encrypted_page_b64 must not be empty".to_string()));
+    }
+    let share: Option<(bool,)> = sqlx::query_as(
+        r#"SELECT n.is_dir FROM shares s JOIN nodes n ON n.id=s.node_id
+           WHERE s.id=$1 AND s.revoked_at IS NULL"#,
+    )
+    .bind(share_id).fetch_optional(&state.pool).await?;
+    let Some((is_dir,)) = share else {
+        return Err(AppError::NotFound(format!("share {share_id} not found")));
+    };
+    if !is_dir {
+        return Err(AppError::BadRequest("only folder shares have payload pages".to_string()));
+    }
+    sqlx::query(
+        r#"INSERT INTO share_pages (share_id,page_index,encrypted_page) VALUES ($1,$2,$3)
+           ON CONFLICT (share_id,page_index) DO UPDATE SET encrypted_page=EXCLUDED.encrypted_page"#,
+    )
+    .bind(share_id).bind(page_index).bind(&encrypted_page)
+    .execute(&state.pool).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn revoke_share(
@@ -264,9 +359,9 @@ async fn revoke_share(
 async fn active_share(state: &AppState, share_id: Uuid) -> Result<ShareRow, AppError> {
     sqlx::query_as(
         r#"
-        SELECT id, node_id, node_version, encrypted_payload, expires_at
-        FROM active_shares
-        WHERE id = $1
+        SELECT s.id, s.node_id, s.node_version, s.encrypted_payload, s.expires_at, n.is_dir
+        FROM active_shares s JOIN nodes n ON n.id=s.node_id
+        WHERE s.id = $1
         "#,
     )
     .bind(share_id)
@@ -280,17 +375,19 @@ async fn public_share_manifest(
     Path(share_id): Path<Uuid>,
 ) -> Result<Json<PublicShareManifest>, AppError> {
     let share = active_share(&state, share_id).await?;
-    let chunks: Vec<ShareChunkRow> = sqlx::query_as(
-        r#"
-        SELECT chunk_index, blob_id, size_bytes
-        FROM share_blobs
-        WHERE share_id = $1
-        ORDER BY chunk_index ASC
-        "#,
-    )
-    .bind(share_id)
-    .fetch_all(&state.pool)
-    .await?;
+    let (chunks, page_count) = if share.is_dir {
+        let count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM share_pages WHERE share_id=$1",
+        ).bind(share_id).fetch_one(&state.pool).await?;
+        (Vec::new(), Some(count))
+    } else {
+        let chunks: Vec<ShareChunkRow> = sqlx::query_as(
+            r#"SELECT chunk_index,blob_id,size_bytes FROM share_blobs
+               WHERE share_id=$1 AND file_id=$2 ORDER BY chunk_index ASC"#,
+        )
+        .bind(share_id).bind(share.node_id).fetch_all(&state.pool).await?;
+        (chunks, None)
+    };
     Ok(Json(PublicShareManifest {
         id: share.id,
         node_id: share.node_id,
@@ -305,7 +402,55 @@ async fn public_share_manifest(
                 size_bytes: chunk.size_bytes,
             })
             .collect(),
+        page_count,
     }))
+}
+
+async fn public_share_file(
+    State(state): State<AppState>,
+    Path((share_id, file_id)): Path<(Uuid, Uuid)>,
+) -> Result<Json<PublicShareFileManifest>, AppError> {
+    let _ = active_share(&state, share_id).await?;
+    let present: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM share_files WHERE share_id=$1 AND file_id=$2)",
+    ).bind(share_id).bind(file_id).fetch_one(&state.pool).await?;
+    if !present {
+        return Err(AppError::NotFound("file is not in this share".to_string()));
+    }
+    let chunks: Vec<ShareChunkRow> = sqlx::query_as(
+        r#"SELECT chunk_index,blob_id,size_bytes FROM share_blobs
+           WHERE share_id=$1 AND file_id=$2 ORDER BY chunk_index ASC"#,
+    )
+    .bind(share_id).bind(file_id).fetch_all(&state.pool).await?;
+    Ok(Json(PublicShareFileManifest {
+        file_id,
+        chunks: chunks.into_iter().map(|chunk| PublicShareChunk {
+            chunk_index: chunk.chunk_index,
+            blob_id: chunk.blob_id,
+            size_bytes: chunk.size_bytes,
+        }).collect(),
+    }))
+}
+
+async fn public_share_page(
+    State(state): State<AppState>,
+    Path((share_id, page_index)): Path<(Uuid, i32)>,
+) -> Result<Response, AppError> {
+    let _ = active_share(&state, share_id).await?;
+    if page_index < 0 {
+        return Err(AppError::NotFound("page not found in this share".to_string()));
+    }
+    let encrypted_page: Option<Vec<u8>> = sqlx::query_scalar(
+        "SELECT encrypted_page FROM share_pages WHERE share_id=$1 AND page_index=$2",
+    ).bind(share_id).bind(page_index).fetch_optional(&state.pool).await?;
+    let Some(encrypted_page) = encrypted_page else {
+        return Err(AppError::NotFound("page not found in this share".to_string()));
+    };
+    let len = encrypted_page.len();
+    let mut response = Response::new(Body::from(encrypted_page));
+    response.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static("application/octet-stream"));
+    response.headers_mut().insert(header::CONTENT_LENGTH, HeaderValue::from_str(&len.to_string()).expect("valid content length"));
+    Ok(response)
 }
 
 async fn public_share_blob(

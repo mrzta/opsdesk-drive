@@ -14,6 +14,182 @@ public sealed partial class MainWindow
 
     private void OnConflictsClick(object sender, RoutedEventArgs e) => ShowPage("Conflicts");
 
+    private async void OnTwoStepActionClick(object sender, RoutedEventArgs e)
+    {
+        if (!_vault.IsConnected)
+        {
+            return;
+        }
+
+        try
+        {
+            var status = await _vault.GetTwoStepStatusAsync(
+                _settings.ServerUrl,
+                _vault.SessionToken ?? throw new InvalidOperationException("No active session is available."));
+            if (status.Enabled)
+            {
+                await DisableTwoStepAsync();
+            }
+            else
+            {
+                await SetupTwoStepAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            SetStatus(InfoBarSeverity.Error, "Could not manage two-step sign-in", DriveVaultService.FormatError(ex));
+        }
+    }
+
+    private async Task DisableTwoStepAsync()
+    {
+        var password = new PasswordBox { Header = "Current password" };
+        var code = new TextBox { Header = "Authenticator or backup code" };
+        var panel = new StackPanel { Spacing = 12, MinWidth = 420 };
+        panel.Children.Add(password);
+        panel.Children.Add(code);
+        var dialog = new ContentDialog
+        {
+            Title = "Turn off two-step sign-in",
+            Content = panel,
+            PrimaryButtonText = "Turn off",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Primary,
+            XamlRoot = Content.XamlRoot,
+        };
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary ||
+            string.IsNullOrEmpty(password.Password) ||
+            string.IsNullOrWhiteSpace(code.Text))
+        {
+            return;
+        }
+
+        await RunBusyAsync("Turning off two-step sign-in", async () =>
+        {
+            await _vault.DisableTwoStepAsync(
+                _settings.ServerUrl,
+                _vault.SessionToken ?? throw new InvalidOperationException("No active session is available."),
+                _vault.SignedInEmail ?? _settings.Email,
+                password.Password,
+                code.Text.Trim());
+            await RefreshTwoStepStatusAsync();
+            SetStatus(InfoBarSeverity.Success, "Two-step sign-in turned off", "You can turn it on again from Settings.");
+        });
+    }
+
+    private async Task SetupTwoStepAsync()
+    {
+        var password = new PasswordBox { Header = "Current password" };
+        var passwordPanel = new StackPanel { Spacing = 12, MinWidth = 420 };
+        passwordPanel.Children.Add(password);
+        var passwordDialog = new ContentDialog
+        {
+            Title = "Set up two-step sign-in",
+            Content = passwordPanel,
+            PrimaryButtonText = "Continue",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Primary,
+            XamlRoot = Content.XamlRoot,
+        };
+        if (await passwordDialog.ShowAsync() != ContentDialogResult.Primary ||
+            string.IsNullOrEmpty(password.Password))
+        {
+            return;
+        }
+
+        var setup = await _vault.StartTwoStepSetupAsync(
+            _settings.ServerUrl,
+            _vault.SessionToken ?? throw new InvalidOperationException("No active session is available."),
+            _vault.SignedInEmail ?? _settings.Email,
+            password.Password);
+
+        var code = new TextBox { Header = "Code from the authenticator app", PlaceholderText = "123456" };
+        var uri = new TextBlock
+        {
+            Text = setup.OtpauthUri,
+            TextWrapping = TextWrapping.Wrap,
+            IsTextSelectionEnabled = true,
+            FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Consolas"),
+            FontSize = 12,
+        };
+        var setupPanel = new StackPanel { Spacing = 12, MinWidth = 420 };
+        setupPanel.Children.Add(new TextBlock
+        {
+            Text = "Add this setup key or URI to your authenticator app:",
+            TextWrapping = TextWrapping.Wrap,
+        });
+        setupPanel.Children.Add(new TextBox
+        {
+            Header = "Setup key",
+            Text = setup.SecretBase32,
+            IsReadOnly = true,
+        });
+        setupPanel.Children.Add(uri);
+        setupPanel.Children.Add(code);
+
+        var setupDialog = new ContentDialog
+        {
+            Title = "Scan or enter the setup key",
+            Content = setupPanel,
+            PrimaryButtonText = "Confirm",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Primary,
+            XamlRoot = Content.XamlRoot,
+        };
+        if (await setupDialog.ShowAsync() != ContentDialogResult.Primary ||
+            string.IsNullOrWhiteSpace(code.Text))
+        {
+            return;
+        }
+
+        var codes = await _vault.ConfirmTwoStepSetupAsync(
+            _settings.ServerUrl,
+            _vault.SessionToken ?? throw new InvalidOperationException("No active session is available."),
+            code.Text.Trim());
+
+        var backupText = new TextBlock
+        {
+            Text = string.Join(Environment.NewLine, codes),
+            TextWrapping = TextWrapping.Wrap,
+            IsTextSelectionEnabled = true,
+        };
+        var backupDialog = new ContentDialog
+        {
+            Title = "Save your backup codes",
+            Content = backupText,
+            PrimaryButtonText = "Saved",
+            CloseButtonText = "Close",
+            DefaultButton = ContentDialogButton.Primary,
+            XamlRoot = Content.XamlRoot,
+        };
+        await backupDialog.ShowAsync();
+        await RefreshTwoStepStatusAsync();
+        SetStatus(InfoBarSeverity.Success, "Two-step sign-in turned on", "Save these backup codes somewhere safe.");
+    }
+
+    public async Task RefreshTwoStepStatusAsync()
+    {
+        if (!_vault.IsConnected)
+        {
+            return;
+        }
+        try
+        {
+            var status = await _vault.GetTwoStepStatusAsync(
+                _settings.ServerUrl,
+                _vault.SessionToken ?? throw new InvalidOperationException("No active session is available."));
+            TwoStepStatusText.Text = status.Enabled
+                ? $"On - {status.BackupCodesRemaining} backup codes remaining"
+                : "Off";
+            TwoStepActionButton.Content = status.Enabled ? "Turn off" : "Set up";
+        }
+        catch
+        {
+            TwoStepStatusText.Text = "Unavailable";
+            TwoStepActionButton.Content = "Retry";
+        }
+    }
+
     private void OnServerUrlTextChanged(object sender, TextChangedEventArgs e)
     {
         var server = AuthServerUrlBox.Text.Trim();

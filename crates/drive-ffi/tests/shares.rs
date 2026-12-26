@@ -14,8 +14,12 @@ use serde_json::Value;
 use sqlx::PgPool;
 
 fn open_page(link: &str) -> Value {
+    open_page_with(&[link])
+}
+
+fn open_page_with(args: &[&str]) -> Value {
     let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/run_share_page.mjs");
-    let out = std::process::Command::new("node").args([script, link]).output().unwrap();
+    let out = std::process::Command::new("node").arg(script).args(args).output().unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     serde_json::from_slice(&out.stdout).unwrap()
 }
@@ -65,6 +69,64 @@ async fn a_link_opens_the_file_until_it_is_revoked_or_the_file_is_deleted(pool: 
         client.revoke_share(share.share_id).unwrap();
         assert_eq!(status(), StatusCode::NOT_FOUND);
         assert!(client.share_file(id, Some(1)).is_err()); // already expired
+    })
+    .await;
+}
+
+#[sqlx::test(migrations = "../drive-server/migrations")]
+#[ignore = "needs PostgreSQL (set DATABASE_URL) and Node"]
+async fn a_folder_link_with_a_password_opens_only_with_it(pool: PgPool) {
+    with_server(pool, |server, dir: &Path| {
+        let session =
+            register_account(server.into(), "owner@example.com".into(), "a password".into()).unwrap();
+        let client =
+            DriveClient::from_session(server.into(), session.session_token, session.kek_b64).unwrap();
+        let store = |name: &str, contents: &[u8], parent: Option<String>| {
+            let source = dir.join("source");
+            std::fs::write(&source, contents).unwrap();
+            let source = source.to_str().unwrap().into();
+            client.upload_file(source, name.into(), "text/plain".into(), parent, false).unwrap().node_id
+        };
+        let folder = client.create_folder("Holiday".into(), None).unwrap();
+        let inner = client.create_folder("Day 1".into(), Some(folder.clone())).unwrap();
+        store("plan.txt", b"the plan", Some(folder.clone()));
+        store("notes.txt", b"the notes", Some(inner));
+        let secret = store("secret.txt", b"not shared", None);
+
+        let share =
+            client.share_folder_with_password(folder, None, Some("a link password".into())).unwrap();
+        let locked = open_page(&share.url);
+        assert_eq!(locked["files"].as_array().unwrap().len(), 0, "{locked}");
+        assert!(!locked.to_string().contains("plan.txt") && !locked.to_string().contains("Holiday"));
+        let wrong = open_page_with(&[&share.url, "a wrong password"]);
+        assert_eq!(wrong["files"].as_array().unwrap().len(), 0, "{wrong}");
+
+        for (name, contents) in [("plan.txt", "the plan"), ("Day 1/notes.txt", "the notes")] {
+            let page = open_page_with(&[&share.url, "a link password", name]);
+            assert_eq!(page["title"], "Holiday", "{page}");
+            assert_eq!(page["files"].as_array().unwrap().len(), 2, "{page}");
+            let hex: String = contents.bytes().map(|b| format!("{b:02x}")).collect();
+            assert_eq!(page["contents"], hex, "{page}");
+        }
+
+        // The server learns neither the names nor that password, and nothing outside is reachable.
+        let (address, _) = share.url.split_once('#').unwrap();
+        let text = Client::new()
+            .get(address.replace("/s/", "/api/v1/share/"))
+            .send()
+            .unwrap()
+            .text()
+            .unwrap();
+        for hidden in ["a link password", "Holiday", "plan.txt", secret.as_str()] {
+            assert!(!text.contains(hidden), "{hidden}");
+        }
+
+        let file = client
+            .share_file_with_password(secret, None, Some("another password".into()))
+            .unwrap();
+        assert!(open_page(&file.url)["contents"].is_null());
+        let hex: String = b"not shared".iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(open_page_with(&[&file.url, "another password"])["contents"], hex);
     })
     .await;
 }

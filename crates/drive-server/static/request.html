@@ -1,0 +1,306 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Send files to OpsDesk Drive</title>
+  <style nonce="__CSP_NONCE__">
+    body { font: 16px system-ui, sans-serif; margin: 0; min-height: 100vh; display: grid; place-items: center; background: #f5f6f8; color: #1c1d21; }
+    main { background: #fff; padding: 2rem; border-radius: 12px; width: min(32rem, calc(100vw - 4rem)); box-shadow: 0 2px 12px #0002; overflow-wrap: anywhere; }
+    h1 { font-size: 1.25rem; margin-top: 0; }
+    code { font-size: .85rem; }
+    #limits { color: #555; }
+    #error { color: #b00020; min-height: 1.2em; }
+    button { padding: .6rem 1rem; border: 0; border-radius: 8px; background: #2257d6; color: #fff; }
+    button[disabled] { opacity: .5; }
+    @media (prefers-color-scheme: dark) { body { background: #17181b; color: #eee; } main { background: #232529; } #limits { color: #bbb; } #error { color: #ff8a9a; } }
+  </style>
+</head>
+<body>
+  <main>
+    <h1 id="title">Loading file request...</h1>
+    <p id="status">Checking this link.</p>
+    <p id="limits"></p>
+    <p>Vault fingerprint: <code id="fingerprint"></code></p>
+    <input id="files" type="file" multiple>
+    <button id="send" type="button" disabled>Upload files</button>
+    <p id="error" role="alert"></p>
+  </main>
+  <script nonce="__CSP_NONCE__">
+    "use strict";
+
+    const requestId = "__REQUEST_ID__";
+    const textEncoder = new TextEncoder();
+    const CHUNK_SIZE = 1024 * 1024;
+    let manifestState = null;
+    let vaultKey = null;
+
+    function base64ToBytes(value) {
+      const padded = value.replace(/-/g, "+").replace(/_/g, "/") +
+        "=".repeat((4 - (value.length % 4)) % 4);
+      return Uint8Array.from(atob(padded), c => c.charCodeAt(0));
+    }
+
+    function bytesToBase64(bytes) {
+      let binary = "";
+      const step = 0x8000;
+      for (let offset = 0; offset < bytes.length; offset += step) {
+        binary += String.fromCharCode(...bytes.subarray(offset, offset + step));
+      }
+      return btoa(binary);
+    }
+
+    function bytesToHex(bytes) {
+      return Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
+    }
+
+    function hexUuidBytes(uuid) {
+      const hex = uuid.replace(/-/g, "");
+      if (!/^[0-9a-fA-F]{32}$/.test(hex)) throw new Error("Invalid UUID");
+      return Uint8Array.from(hex.match(/.{2}/g), part => parseInt(part, 16));
+    }
+
+    function randomBytes(length) {
+      return crypto.getRandomValues(new Uint8Array(length));
+    }
+
+    function randomUuid() {
+      const bytes = randomBytes(16);
+      bytes[6] = (bytes[6] & 0x0f) | 0x40;
+      bytes[8] = (bytes[8] & 0x3f) | 0x80;
+      const hex = bytesToHex(bytes);
+      return hex.slice(0, 8) + "-" + hex.slice(8, 12) + "-" + hex.slice(12, 16) +
+        "-" + hex.slice(16, 20) + "-" + hex.slice(20);
+    }
+
+    function concatBytes(parts) {
+      const length = parts.reduce((sum, part) => sum + part.length, 0);
+      const out = new Uint8Array(length);
+      let offset = 0;
+      for (const part of parts) {
+        out.set(part, offset);
+        offset += part.length;
+      }
+      return out;
+    }
+
+    function uint32be(value) {
+      const out = new Uint8Array(4);
+      new DataView(out.buffer).setUint32(0, value, false);
+      return out;
+    }
+
+    function uint64be(value) {
+      const out = new Uint8Array(8);
+      new DataView(out.buffer).setBigUint64(0, BigInt(value), false);
+      return out;
+    }
+
+    async function encryptEnvelope(key, plaintext, aad) {
+      const nonce = randomBytes(12);
+      const aadWithVersion = concatBytes([Uint8Array.of(1), aad]);
+      const ciphertext = new Uint8Array(await crypto.subtle.encrypt(
+        { name: "AES-GCM", iv: nonce, additionalData: aadWithVersion, tagLength: 128 },
+        key,
+        plaintext
+      ));
+      return concatBytes([Uint8Array.of(1), nonce, ciphertext]);
+    }
+
+    async function sealMetadata(payload, uploadId) {
+      const ephemeral = await crypto.subtle.generateKey("X25519", true, ["deriveBits"]);
+      const ephemeralPublic = new Uint8Array(
+        await crypto.subtle.exportKey("raw", ephemeral.publicKey)
+      );
+      const shared = new Uint8Array(await crypto.subtle.deriveBits(
+        { name: "X25519", public: vaultKey },
+        ephemeral.privateKey,
+        256
+      ));
+      const wrappingKey = await crypto.subtle.importKey(
+        "raw", shared, "AES-GCM", false, ["encrypt"]
+      );
+      const aad = concatBytes([
+        textEncoder.encode("opsdesk-request-meta-v1"),
+        hexUuidBytes(requestId),
+        hexUuidBytes(uploadId)
+      ]);
+      const plaintext = textEncoder.encode(JSON.stringify(payload));
+      const envelope = await encryptEnvelope(wrappingKey, plaintext, aad);
+      return concatBytes([textEncoder.encode("FR01"), ephemeralPublic, envelope]);
+    }
+
+    async function errorText(response) {
+      const text = await response.text();
+      try {
+        const parsed = JSON.parse(text);
+        if (parsed && typeof parsed.error === "string") return parsed.error;
+      } catch {
+        // Not JSON; use the raw response below.
+      }
+      return text || response.statusText || ("HTTP " + response.status);
+    }
+
+    function showError(error) {
+      const message = error instanceof Error ? error.message : String(error || "Unknown error");
+      document.getElementById("title").textContent = "File request unavailable";
+      document.getElementById("status").textContent = message;
+      document.getElementById("error").textContent = message;
+    }
+
+    async function uploadOne(file, manifest) {
+      if (!file.name || file.size > manifest.max_file_bytes) {
+        throw new Error("File is too large for this request (limit " +
+          manifest.max_file_bytes + " bytes).");
+      }
+      const uploadId = randomUuid();
+      const fileKeyBytes = randomBytes(32);
+      const fileKey = await crypto.subtle.importKey(
+        "raw", fileKeyBytes, "AES-GCM", false, ["encrypt"]
+      );
+      const chunkCount = file.size === 0
+        ? 0
+        : Math.floor((file.size - 1) / CHUNK_SIZE) + 1;
+      const mimeType = file.type || "application/octet-stream";
+      const encryptedMeta = await sealMetadata(
+        {
+          file_key_b64: bytesToBase64(fileKeyBytes),
+          name: file.name,
+          size_bytes: file.size,
+          mime_type: mimeType,
+          chunk_count: chunkCount
+        },
+        uploadId
+      );
+
+      const createResponse = await fetch(
+        "/api/v1/request/" + encodeURIComponent(requestId) + "/uploads",
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          credentials: "omit",
+          cache: "no-store",
+          body: JSON.stringify({
+            id: uploadId,
+            encrypted_meta_b64: bytesToBase64(encryptedMeta),
+            size_bytes: file.size,
+            chunk_count: chunkCount
+          })
+        }
+      );
+      if (!createResponse.ok) throw new Error(await errorText(createResponse));
+
+      for (let index = 0; index < chunkCount; index += 1) {
+        const start = index * CHUNK_SIZE;
+        const end = Math.min(file.size, start + CHUNK_SIZE);
+        const plaintext = new Uint8Array(await file.slice(start, end).arrayBuffer());
+        const chunkAad = concatBytes([
+          textEncoder.encode("opsdesk-chunk-v1"),
+          hexUuidBytes(uploadId),
+          uint32be(index),
+          uint64be(1)
+        ]);
+        const encryptedChunk = await encryptEnvelope(fileKey, plaintext, chunkAad);
+        const chunkResponse = await fetch(
+          "/api/v1/request/" + encodeURIComponent(requestId) + "/uploads/" +
+          encodeURIComponent(uploadId) + "/chunks/" + index,
+          {
+            method: "PUT",
+            headers: { "content-type": "application/octet-stream" },
+            credentials: "omit",
+            cache: "no-store",
+            body: encryptedChunk
+          }
+        );
+        if (!chunkResponse.ok) throw new Error(await errorText(chunkResponse));
+        document.getElementById("status").textContent =
+          "Sending " + file.name + " (" + (index + 1) + "/" + chunkCount + " chunks).";
+      }
+
+      const completeResponse = await fetch(
+        "/api/v1/request/" + encodeURIComponent(requestId) + "/uploads/" +
+        encodeURIComponent(uploadId) + "/complete",
+        { method: "POST", credentials: "omit", cache: "no-store" }
+      );
+      if (!completeResponse.ok) throw new Error(await errorText(completeResponse));
+    }
+
+    async function uploadFiles(files) {
+      if (!manifestState || !vaultKey) throw new Error("This file request is not ready yet.");
+      const selected = Array.from(files || []);
+      if (selected.length === 0) throw new Error("Choose at least one file to send.");
+      let remaining = manifestState.remaining_files;
+      for (const file of selected) {
+        if (remaining <= 0) throw new Error("This file request has reached its file limit.");
+        document.getElementById("status").textContent = "Encrypting " + file.name + "...";
+        await uploadOne(file, manifestState);
+        remaining -= 1;
+      }
+      document.getElementById("status").textContent =
+        "Sent " + selected.length + " file(s). The owner can now save them.";
+      document.getElementById("error").textContent = "";
+    }
+
+    async function main() {
+      try {
+        if (!globalThis.crypto?.subtle) {
+          throw new Error("Your browser only encrypts files on pages opened over https.");
+        }
+        const fingerprint = location.hash.slice(1).trim().toLowerCase();
+        if (!fingerprint) throw new Error("The link's fingerprint is missing.");
+
+        const response = await fetch("/api/v1/request/" + encodeURIComponent(requestId), {
+          credentials: "omit",
+          cache: "no-store"
+        });
+        if (!response.ok) throw new Error(await errorText(response));
+        const manifest = await response.json();
+
+        const rawPublicKey = base64ToBytes(manifest.x25519_public_key_b64 || "");
+        if (rawPublicKey.length !== 32) throw new Error("The vault returned an invalid key.");
+        const actualFingerprint = bytesToHex(rawPublicKey.slice(0, 16));
+        if (actualFingerprint !== fingerprint) {
+          throw new Error("The link's fingerprint does not match the vault public key.");
+        }
+        vaultKey = await crypto.subtle.importKey("raw", rawPublicKey, "X25519", false, []);
+        manifestState = manifest;
+
+        const fingerprintText = fingerprint.match(/.{2}/g).join(" ");
+        document.getElementById("fingerprint").textContent = fingerprintText;
+        document.title = "Send files to OpsDesk Drive";
+        document.getElementById("title").textContent = "Send files";
+        document.getElementById("limits").textContent =
+          "Up to " + manifest.max_file_bytes + " bytes per file. " +
+          manifest.remaining_files + " of " + manifest.max_files + " file(s) remaining." +
+          (manifest.expires_at
+            ? " Link expires " + new Date(manifest.expires_at * 1000).toLocaleString() + "."
+            : "");
+        if (manifest.remaining_files <= 0) {
+          document.getElementById("status").textContent =
+            "This file request has already received all of its files.";
+          return;
+        }
+        document.getElementById("status").textContent =
+          "Choose files. They are encrypted in this browser before upload.";
+        document.getElementById("send").disabled = false;
+        document.getElementById("send").addEventListener("click", async () => {
+          const button = document.getElementById("send");
+          button.disabled = true;
+          try {
+            await uploadFiles(document.getElementById("files").files);
+          } catch (error) {
+            document.getElementById("error").textContent =
+              error instanceof Error ? error.message : String(error);
+          } finally {
+            button.disabled = false;
+          }
+        });
+      } catch (error) {
+        showError(error);
+      }
+    }
+
+    main();
+  </script>
+</body>
+</html>

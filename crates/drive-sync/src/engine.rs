@@ -24,7 +24,7 @@ use crate::{
     delete_guard::{self, DeleteGuard, Held},
     names::{conflict_name, fold, free_name, is_ignored, renamed_to, safe_name},
     selective,
-    vault::{ChangedDuringUpload, Conflict, Existence, Node, Vault},
+    vault::{ChangedDuringUpload, Conflict, Existence, FileStamp, Node, Vault},
 };
 
 /// Which stored item a local item is, and its state when last synced.
@@ -420,14 +420,26 @@ impl<F: LocalFolder> Run<'_, F> {
         let stamp = self.folder.stamp(path)?;
         let contents = self.folder.open(path)?;
         let unchanged = || self.folder.stamp(path).is_ok_and(|now| now == stamp);
-        let node = self
-            .vault
-            .put_file(id, parent, version, stored_name, contents, unchanged)?;
+        let source = path.to_string_lossy().into_owned();
+        let file_stamp = FileStamp {
+            size: stamp.size,
+            modified: stamp.modified,
+        };
+        let node = self.vault.put_file_resumable(
+            id,
+            parent,
+            version,
+            stored_name,
+            contents,
+            unchanged,
+            Some((&source, file_stamp)),
+        )?;
         let tag = Tag::new(&node, &file_name(path));
         self.folder.mark_synced(path, &tag, Some(stamp))?;
         // Not before it is tagged, or `pull_changes` would take it for a new item and download it
         // next to the local one. The next run links the two.
-        self.remote.insert(id, node.clone());
+        // A resumed new upload keeps the node id from the first attempt.
+        self.remote.insert(node.id, node.clone());
         self.remember(item, tag);
         Ok(node)
     }

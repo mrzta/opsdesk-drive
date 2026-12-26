@@ -890,6 +890,40 @@ static class _UniFFILib {
     
     
     
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
 
     static _UniFFILib() {
         _UniFFILib.uniffiCheckContractApiVersion();
@@ -1125,6 +1159,17 @@ static class _UniFFILib {
     [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
+     RustBuffer uniffi_drive_ffi_fn_method_driveclient_share_folder(ulong @ptr,RustBuffer @nodeId,RustBuffer @expiresAt,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
      void uniffi_drive_ffi_fn_method_driveclient_sign_out(ulong @ptr,ref UniffiRustCallStatus _uniffi_out_err
     );
 
@@ -1213,6 +1258,105 @@ static class _UniFFILib {
     [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
+     RustBuffer uniffi_drive_ffi_fn_method_driveclient_create_file_request(ulong @ptr,RustBuffer @folderId,ulong @maxFileBytes,uint @maxFiles,RustBuffer @expiresAt,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     void uniffi_drive_ffi_fn_method_driveclient_disable_file_request(ulong @ptr,RustBuffer @requestId,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     RustBuffer uniffi_drive_ffi_fn_method_driveclient_fetch_file_request_uploads(ulong @ptr,RustBuffer @requestId,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     RustBuffer uniffi_drive_ffi_fn_method_driveclient_list_file_requests(ulong @ptr,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     RustBuffer uniffi_drive_ffi_fn_method_driveclient_share_file_with_password(ulong @ptr,RustBuffer @nodeId,RustBuffer @expiresAt,RustBuffer @password,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     RustBuffer uniffi_drive_ffi_fn_method_driveclient_share_folder_with_password(ulong @ptr,RustBuffer @nodeId,RustBuffer @expiresAt,RustBuffer @password,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     sbyte uniffi_drive_ffi_fn_method_driveclient_is_starred(ulong @ptr,RustBuffer @nodeId,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     RustBuffer uniffi_drive_ffi_fn_method_driveclient_list_starred(ulong @ptr,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ulong uniffi_drive_ffi_fn_method_driveclient_set_starred(ulong @ptr,RustBuffer @nodeId,sbyte @starred,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
      RustBuffer uniffi_drive_ffi_fn_method_driveclient_get_usage(ulong @ptr,ref UniffiRustCallStatus _uniffi_out_err
     );
 
@@ -1291,6 +1435,83 @@ static class _UniFFILib {
     public static extern
 #endif
      RustBuffer uniffi_drive_ffi_fn_func_upgrade_vault(RustBuffer @serverUrl,RustBuffer @apiToken,RustBuffer @vaultPassword,RustBuffer @email,RustBuffer @newPassword,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     RustBuffer uniffi_drive_ffi_fn_func_begin_two_step_sign_in(RustBuffer @serverUrl,RustBuffer @email,RustBuffer @password,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     RustBuffer uniffi_drive_ffi_fn_func_complete_two_step_sign_in(RustBuffer @serverUrl,RustBuffer @email,RustBuffer @password,RustBuffer @challengeToken,RustBuffer @code,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     RustBuffer uniffi_drive_ffi_fn_func_confirm_two_step_setup(RustBuffer @serverUrl,RustBuffer @sessionToken,RustBuffer @code,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     void uniffi_drive_ffi_fn_func_disable_two_step(RustBuffer @serverUrl,RustBuffer @sessionToken,RustBuffer @email,RustBuffer @password,RustBuffer @code,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     RustBuffer uniffi_drive_ffi_fn_func_get_two_step_status(RustBuffer @serverUrl,RustBuffer @sessionToken,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     RustBuffer uniffi_drive_ffi_fn_func_recover_account_with_notice(RustBuffer @serverUrl,RustBuffer @email,RustBuffer @recoveryKey,RustBuffer @newPassword,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     RustBuffer uniffi_drive_ffi_fn_func_start_two_step_setup(RustBuffer @serverUrl,RustBuffer @sessionToken,RustBuffer @email,RustBuffer @password,ref UniffiRustCallStatus _uniffi_out_err
     );
 
     #if NET8_0_OR_GREATER
@@ -1950,6 +2171,83 @@ static class _UniFFILib {
     [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
+     ushort uniffi_drive_ffi_checksum_func_begin_two_step_sign_in(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_func_complete_two_step_sign_in(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_func_confirm_two_step_setup(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_func_disable_two_step(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_func_get_two_step_status(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_func_recover_account_with_notice(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_func_start_two_step_setup(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
      ushort uniffi_drive_ffi_checksum_method_driveclient_cipher_suite(
     );
 
@@ -2126,6 +2424,17 @@ static class _UniFFILib {
     [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_share_folder(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
      ushort uniffi_drive_ffi_checksum_method_driveclient_sign_out(
     );
 
@@ -2204,6 +2513,105 @@ static class _UniFFILib {
     public static extern
 #endif
      ushort uniffi_drive_ffi_checksum_method_driveclient_preview_file(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_create_file_request(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_disable_file_request(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_fetch_file_request_uploads(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_list_file_requests(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_share_file_with_password(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_share_folder_with_password(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_is_starred(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_list_starred(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_set_starred(
     );
 
     #if NET8_0_OR_GREATER
@@ -2299,6 +2707,48 @@ static class _UniFFILib {
             var checksum = _UniFFILib.uniffi_drive_ffi_checksum_func_upgrade_vault();
             if (checksum != 12226) {
                 throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_func_upgrade_vault` checksum `12226`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_func_begin_two_step_sign_in();
+            if (checksum != 63970) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_func_begin_two_step_sign_in` checksum `63970`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_func_complete_two_step_sign_in();
+            if (checksum != 29302) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_func_complete_two_step_sign_in` checksum `29302`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_func_confirm_two_step_setup();
+            if (checksum != 46668) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_func_confirm_two_step_setup` checksum `46668`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_func_disable_two_step();
+            if (checksum != 42984) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_func_disable_two_step` checksum `42984`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_func_get_two_step_status();
+            if (checksum != 61287) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_func_get_two_step_status` checksum `61287`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_func_recover_account_with_notice();
+            if (checksum != 39730) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_func_recover_account_with_notice` checksum `39730`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_func_start_two_step_setup();
+            if (checksum != 3724) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_func_start_two_step_setup` checksum `3724`, library returned `{checksum}`");
             }
         }
         {
@@ -2398,6 +2848,12 @@ static class _UniFFILib {
             }
         }
         {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_share_folder();
+            if (checksum != 4888) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_share_folder` checksum `4888`, library returned `{checksum}`");
+            }
+        }
+        {
             var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_sign_out();
             if (checksum != 25043) {
                 throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_sign_out` checksum `25043`, library returned `{checksum}`");
@@ -2443,6 +2899,60 @@ static class _UniFFILib {
             var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_preview_file();
             if (checksum != 13147) {
                 throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_preview_file` checksum `13147`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_create_file_request();
+            if (checksum != 9156) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_create_file_request` checksum `9156`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_disable_file_request();
+            if (checksum != 51472) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_disable_file_request` checksum `51472`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_fetch_file_request_uploads();
+            if (checksum != 23971) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_fetch_file_request_uploads` checksum `23971`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_list_file_requests();
+            if (checksum != 663) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_list_file_requests` checksum `663`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_share_file_with_password();
+            if (checksum != 58027) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_share_file_with_password` checksum `58027`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_share_folder_with_password();
+            if (checksum != 31517) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_share_folder_with_password` checksum `31517`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_is_starred();
+            if (checksum != 51301) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_is_starred` checksum `51301`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_list_starred();
+            if (checksum != 38975) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_list_starred` checksum `38975`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_set_starred();
+            if (checksum != 57733) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_set_starred` checksum `57733`, library returned `{checksum}`");
             }
         }
         {
@@ -2775,6 +3285,11 @@ internal interface IDriveClient {
     /// <exception cref="DriveException"></exception>
     ShareResult ShareFile(string @nodeId, long? @expiresAt);
     /// <summary>
+    /// Create a zero-knowledge public link for a folder.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    ShareResult ShareFolder(string @nodeId, long? @expiresAt);
+    /// <summary>
     /// Revoke the active session token on the server and wipe cached keys from RAM.
     /// </summary>
     /// <exception cref="DriveException"></exception>
@@ -2819,6 +3334,47 @@ internal interface IDriveClient {
     /// </summary>
     /// <exception cref="DriveException"></exception>
     FilePreview PreviewFile(string @nodeId);
+    /// <summary>
+    /// Create a link that lets someone without an account send files into `folder_id`.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    FileRequestResult CreateFileRequest(string @folderId, ulong @maxFileBytes, uint @maxFiles, long? @expiresAt);
+    /// <summary>
+    /// Turn off a file request link. Files already sent can still be fetched and filed.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    void DisableFileRequest(string @requestId);
+    /// <summary>
+    /// Fetch, verify under the request's limits, decrypt, and file every pending upload for
+    /// `request_id` into its chosen folder. Each upload is acknowledged only after the file has
+    /// been committed to the vault.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    ReceivedFile[] FetchFileRequestUploads(string @requestId);
+    /// <summary>
+    /// List active file request links, newest first.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    FileRequestSummary[] ListFileRequests();
+    /// <exception cref="DriveException"></exception>
+    ShareResult ShareFileWithPassword(string @nodeId, long? @expiresAt, string? @password);
+    /// <exception cref="DriveException"></exception>
+    ShareResult ShareFolderWithPassword(string @nodeId, long? @expiresAt, string? @password);
+    /// <summary>
+    /// Whether this item is starred.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    bool IsStarred(string @nodeId);
+    /// <summary>
+    /// Starred files and folders, with their decrypted names and paths.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    NodeSummary[] ListStarred();
+    /// <summary>
+    /// Add or remove the star on a file or folder. Returns the item's new version.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    ulong SetStarred(string @nodeId, bool @starred);
     /// <summary>
     /// Fetch storage usage from `GET /api/v1/usage`.
     /// </summary>
@@ -3135,6 +3691,18 @@ internal class DriveClient : IDriveClient, IDisposable {
     
     
     /// <summary>
+    /// Create a zero-knowledge public link for a folder.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public ShareResult ShareFolder(string @nodeId, long? @expiresAt) {
+        return CallWithPointer(thisPtr => FfiConverterTypeShareResult.INSTANCE.Lift(
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_share_folder(thisPtr, FfiConverterString.INSTANCE.Lower(@nodeId), FfiConverterOptionalInt64.INSTANCE.Lower(@expiresAt), ref _status)
+)));
+    }
+    
+    
+    /// <summary>
     /// Revoke the active session token on the server and wipe cached keys from RAM.
     /// </summary>
     /// <exception cref="DriveException"></exception>
@@ -3235,6 +3803,111 @@ internal class DriveClient : IDriveClient, IDisposable {
         return CallWithPointer(thisPtr => FfiConverterTypeFilePreview.INSTANCE.Lift(
     _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
     _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_preview_file(thisPtr, FfiConverterString.INSTANCE.Lower(@nodeId), ref _status)
+)));
+    }
+    
+    
+    /// <summary>
+    /// Create a link that lets someone without an account send files into `folder_id`.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public FileRequestResult CreateFileRequest(string @folderId, ulong @maxFileBytes, uint @maxFiles, long? @expiresAt) {
+        return CallWithPointer(thisPtr => FfiConverterTypeFileRequestResult.INSTANCE.Lift(
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_create_file_request(thisPtr, FfiConverterString.INSTANCE.Lower(@folderId), FfiConverterUInt64.INSTANCE.Lower(@maxFileBytes), FfiConverterUInt32.INSTANCE.Lower(@maxFiles), FfiConverterOptionalInt64.INSTANCE.Lower(@expiresAt), ref _status)
+)));
+    }
+    
+    
+    /// <summary>
+    /// Turn off a file request link. Files already sent can still be fetched and filed.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public void DisableFileRequest(string @requestId) {
+        CallWithPointer(thisPtr =>
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_disable_file_request(thisPtr, FfiConverterString.INSTANCE.Lower(@requestId), ref _status)
+));
+    }
+    
+    
+    
+    /// <summary>
+    /// Fetch, verify under the request's limits, decrypt, and file every pending upload for
+    /// `request_id` into its chosen folder. Each upload is acknowledged only after the file has
+    /// been committed to the vault.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public ReceivedFile[] FetchFileRequestUploads(string @requestId) {
+        return CallWithPointer(thisPtr => FfiConverterSequenceTypeReceivedFile.INSTANCE.Lift(
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_fetch_file_request_uploads(thisPtr, FfiConverterString.INSTANCE.Lower(@requestId), ref _status)
+)));
+    }
+    
+    
+    /// <summary>
+    /// List active file request links, newest first.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public FileRequestSummary[] ListFileRequests() {
+        return CallWithPointer(thisPtr => FfiConverterSequenceTypeFileRequestSummary.INSTANCE.Lift(
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_list_file_requests(thisPtr,  ref _status)
+)));
+    }
+    
+    
+    /// <exception cref="DriveException"></exception>
+    public ShareResult ShareFileWithPassword(string @nodeId, long? @expiresAt, string? @password) {
+        return CallWithPointer(thisPtr => FfiConverterTypeShareResult.INSTANCE.Lift(
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_share_file_with_password(thisPtr, FfiConverterString.INSTANCE.Lower(@nodeId), FfiConverterOptionalInt64.INSTANCE.Lower(@expiresAt), FfiConverterOptionalString.INSTANCE.Lower(@password), ref _status)
+)));
+    }
+    
+    
+    /// <exception cref="DriveException"></exception>
+    public ShareResult ShareFolderWithPassword(string @nodeId, long? @expiresAt, string? @password) {
+        return CallWithPointer(thisPtr => FfiConverterTypeShareResult.INSTANCE.Lift(
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_share_folder_with_password(thisPtr, FfiConverterString.INSTANCE.Lower(@nodeId), FfiConverterOptionalInt64.INSTANCE.Lower(@expiresAt), FfiConverterOptionalString.INSTANCE.Lower(@password), ref _status)
+)));
+    }
+    
+    
+    /// <summary>
+    /// Whether this item is starred.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public bool IsStarred(string @nodeId) {
+        return CallWithPointer(thisPtr => FfiConverterBoolean.INSTANCE.Lift(
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_is_starred(thisPtr, FfiConverterString.INSTANCE.Lower(@nodeId), ref _status)
+)));
+    }
+    
+    
+    /// <summary>
+    /// Starred files and folders, with their decrypted names and paths.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public NodeSummary[] ListStarred() {
+        return CallWithPointer(thisPtr => FfiConverterSequenceTypeNodeSummary.INSTANCE.Lift(
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_list_starred(thisPtr,  ref _status)
+)));
+    }
+    
+    
+    /// <summary>
+    /// Add or remove the star on a file or folder. Returns the item's new version.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public ulong SetStarred(string @nodeId, bool @starred) {
+        return CallWithPointer(thisPtr => FfiConverterUInt64.INSTANCE.Lift(
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_set_starred(thisPtr, FfiConverterString.INSTANCE.Lower(@nodeId), FfiConverterBoolean.INSTANCE.Lower(@starred), ref _status)
 )));
     }
     
@@ -3541,6 +4214,94 @@ class FfiConverterTypeFilePreview: FfiConverterRustBuffer<FilePreview> {
 
 
 
+internal record FileRequestResult (
+    string RequestId, 
+    string Url, 
+    long? ExpiresAt
+) {
+}
+
+class FfiConverterTypeFileRequestResult: FfiConverterRustBuffer<FileRequestResult> {
+    public static FfiConverterTypeFileRequestResult INSTANCE = new FfiConverterTypeFileRequestResult();
+
+    public override FileRequestResult Read(BigEndianStream stream) {
+        return new FileRequestResult(
+            RequestId: FfiConverterString.INSTANCE.Read(stream),
+            Url: FfiConverterString.INSTANCE.Read(stream),
+            ExpiresAt: FfiConverterOptionalInt64.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(FileRequestResult value) {
+        return 0
+            + FfiConverterString.INSTANCE.AllocationSize(value.RequestId)
+            + FfiConverterString.INSTANCE.AllocationSize(value.Url)
+            + FfiConverterOptionalInt64.INSTANCE.AllocationSize(value.ExpiresAt);
+    }
+
+    public override void Write(FileRequestResult value, BigEndianStream stream) {
+            FfiConverterString.INSTANCE.Write(value.RequestId, stream);
+            FfiConverterString.INSTANCE.Write(value.Url, stream);
+            FfiConverterOptionalInt64.INSTANCE.Write(value.ExpiresAt, stream);
+    }
+}
+
+
+
+internal record FileRequestSummary (
+    string RequestId, 
+    string FolderId, 
+    ulong MaxFileBytes, 
+    uint MaxFiles, 
+    long? ExpiresAt, 
+    long Created, 
+    ulong UploadsReceived, 
+    ulong UploadsPending
+) {
+}
+
+class FfiConverterTypeFileRequestSummary: FfiConverterRustBuffer<FileRequestSummary> {
+    public static FfiConverterTypeFileRequestSummary INSTANCE = new FfiConverterTypeFileRequestSummary();
+
+    public override FileRequestSummary Read(BigEndianStream stream) {
+        return new FileRequestSummary(
+            RequestId: FfiConverterString.INSTANCE.Read(stream),
+            FolderId: FfiConverterString.INSTANCE.Read(stream),
+            MaxFileBytes: FfiConverterUInt64.INSTANCE.Read(stream),
+            MaxFiles: FfiConverterUInt32.INSTANCE.Read(stream),
+            ExpiresAt: FfiConverterOptionalInt64.INSTANCE.Read(stream),
+            Created: FfiConverterInt64.INSTANCE.Read(stream),
+            UploadsReceived: FfiConverterUInt64.INSTANCE.Read(stream),
+            UploadsPending: FfiConverterUInt64.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(FileRequestSummary value) {
+        return 0
+            + FfiConverterString.INSTANCE.AllocationSize(value.RequestId)
+            + FfiConverterString.INSTANCE.AllocationSize(value.FolderId)
+            + FfiConverterUInt64.INSTANCE.AllocationSize(value.MaxFileBytes)
+            + FfiConverterUInt32.INSTANCE.AllocationSize(value.MaxFiles)
+            + FfiConverterOptionalInt64.INSTANCE.AllocationSize(value.ExpiresAt)
+            + FfiConverterInt64.INSTANCE.AllocationSize(value.Created)
+            + FfiConverterUInt64.INSTANCE.AllocationSize(value.UploadsReceived)
+            + FfiConverterUInt64.INSTANCE.AllocationSize(value.UploadsPending);
+    }
+
+    public override void Write(FileRequestSummary value, BigEndianStream stream) {
+            FfiConverterString.INSTANCE.Write(value.RequestId, stream);
+            FfiConverterString.INSTANCE.Write(value.FolderId, stream);
+            FfiConverterUInt64.INSTANCE.Write(value.MaxFileBytes, stream);
+            FfiConverterUInt32.INSTANCE.Write(value.MaxFiles, stream);
+            FfiConverterOptionalInt64.INSTANCE.Write(value.ExpiresAt, stream);
+            FfiConverterInt64.INSTANCE.Write(value.Created, stream);
+            FfiConverterUInt64.INSTANCE.Write(value.UploadsReceived, stream);
+            FfiConverterUInt64.INSTANCE.Write(value.UploadsPending, stream);
+    }
+}
+
+
+
 /// <summary>
 /// Replaced version of a file returned by [`DriveClient::list_versions`].
 /// </summary>
@@ -3691,6 +4452,85 @@ class FfiConverterTypeNodeSummary: FfiConverterRustBuffer<NodeSummary> {
             FfiConverterString.INSTANCE.Write(value.MimeType, stream);
             FfiConverterUInt64.INSTANCE.Write(value.Version, stream);
             FfiConverterInt64.INSTANCE.Write(value.UpdatedAt, stream);
+    }
+}
+
+
+
+internal record ReceivedFile (
+    string UploadId, 
+    string NodeId, 
+    string Name, 
+    ulong SizeBytes, 
+    string FolderId
+) {
+}
+
+class FfiConverterTypeReceivedFile: FfiConverterRustBuffer<ReceivedFile> {
+    public static FfiConverterTypeReceivedFile INSTANCE = new FfiConverterTypeReceivedFile();
+
+    public override ReceivedFile Read(BigEndianStream stream) {
+        return new ReceivedFile(
+            UploadId: FfiConverterString.INSTANCE.Read(stream),
+            NodeId: FfiConverterString.INSTANCE.Read(stream),
+            Name: FfiConverterString.INSTANCE.Read(stream),
+            SizeBytes: FfiConverterUInt64.INSTANCE.Read(stream),
+            FolderId: FfiConverterString.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(ReceivedFile value) {
+        return 0
+            + FfiConverterString.INSTANCE.AllocationSize(value.UploadId)
+            + FfiConverterString.INSTANCE.AllocationSize(value.NodeId)
+            + FfiConverterString.INSTANCE.AllocationSize(value.Name)
+            + FfiConverterUInt64.INSTANCE.AllocationSize(value.SizeBytes)
+            + FfiConverterString.INSTANCE.AllocationSize(value.FolderId);
+    }
+
+    public override void Write(ReceivedFile value, BigEndianStream stream) {
+            FfiConverterString.INSTANCE.Write(value.UploadId, stream);
+            FfiConverterString.INSTANCE.Write(value.NodeId, stream);
+            FfiConverterString.INSTANCE.Write(value.Name, stream);
+            FfiConverterUInt64.INSTANCE.Write(value.SizeBytes, stream);
+            FfiConverterString.INSTANCE.Write(value.FolderId, stream);
+    }
+}
+
+
+
+/// <summary>
+/// What a recovery-key password reset did, including whether it turned two-step sign-in off.
+/// </summary>
+internal record RecoveryOutcome (
+    AuthSessionInfo Session, 
+    bool TwoStepDisabled, 
+    string Notice
+) {
+}
+
+class FfiConverterTypeRecoveryOutcome: FfiConverterRustBuffer<RecoveryOutcome> {
+    public static FfiConverterTypeRecoveryOutcome INSTANCE = new FfiConverterTypeRecoveryOutcome();
+
+    public override RecoveryOutcome Read(BigEndianStream stream) {
+        return new RecoveryOutcome(
+            Session: FfiConverterTypeAuthSessionInfo.INSTANCE.Read(stream),
+            TwoStepDisabled: FfiConverterBoolean.INSTANCE.Read(stream),
+            Notice: FfiConverterString.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(RecoveryOutcome value) {
+        return 0
+            + FfiConverterTypeAuthSessionInfo.INSTANCE.AllocationSize(value.Session)
+            + FfiConverterBoolean.INSTANCE.AllocationSize(value.TwoStepDisabled)
+            + FfiConverterString.INSTANCE.AllocationSize(value.Notice);
+    }
+
+    public override void Write(RecoveryOutcome value, BigEndianStream stream) {
+            FfiConverterTypeAuthSessionInfo.INSTANCE.Write(value.Session, stream);
+            FfiConverterBoolean.INSTANCE.Write(value.TwoStepDisabled, stream);
+            FfiConverterString.INSTANCE.Write(value.Notice, stream);
     }
 }
 
@@ -3902,6 +4742,121 @@ class FfiConverterTypeTrashRestoreResult: FfiConverterRustBuffer<TrashRestoreRes
     public override void Write(TrashRestoreResult value, BigEndianStream stream) {
             FfiConverterSequenceString.INSTANCE.Write(value.Restored, stream);
             FfiConverterSequenceString.INSTANCE.Write(value.Incomplete, stream);
+    }
+}
+
+
+
+/// <summary>
+/// One enrollment secret and the URI an authenticator app scans or receives.
+/// </summary>
+internal record TwoStepSetup (
+    string SecretBase32, 
+    string OtpauthUri, 
+    long ExpiresAt
+) {
+}
+
+class FfiConverterTypeTwoStepSetup: FfiConverterRustBuffer<TwoStepSetup> {
+    public static FfiConverterTypeTwoStepSetup INSTANCE = new FfiConverterTypeTwoStepSetup();
+
+    public override TwoStepSetup Read(BigEndianStream stream) {
+        return new TwoStepSetup(
+            SecretBase32: FfiConverterString.INSTANCE.Read(stream),
+            OtpauthUri: FfiConverterString.INSTANCE.Read(stream),
+            ExpiresAt: FfiConverterInt64.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(TwoStepSetup value) {
+        return 0
+            + FfiConverterString.INSTANCE.AllocationSize(value.SecretBase32)
+            + FfiConverterString.INSTANCE.AllocationSize(value.OtpauthUri)
+            + FfiConverterInt64.INSTANCE.AllocationSize(value.ExpiresAt);
+    }
+
+    public override void Write(TwoStepSetup value, BigEndianStream stream) {
+            FfiConverterString.INSTANCE.Write(value.SecretBase32, stream);
+            FfiConverterString.INSTANCE.Write(value.OtpauthUri, stream);
+            FfiConverterInt64.INSTANCE.Write(value.ExpiresAt, stream);
+    }
+}
+
+
+
+/// <summary>
+/// Result of the password step of sign-in. Either a session is ready, or a code is needed.
+/// </summary>
+internal record TwoStepSignIn (
+    AuthSessionInfo? Session, 
+    bool TwoStepRequired, 
+    string? ChallengeToken, 
+    long? ChallengeExpiresAt
+) {
+}
+
+class FfiConverterTypeTwoStepSignIn: FfiConverterRustBuffer<TwoStepSignIn> {
+    public static FfiConverterTypeTwoStepSignIn INSTANCE = new FfiConverterTypeTwoStepSignIn();
+
+    public override TwoStepSignIn Read(BigEndianStream stream) {
+        return new TwoStepSignIn(
+            Session: FfiConverterOptionalTypeAuthSessionInfo.INSTANCE.Read(stream),
+            TwoStepRequired: FfiConverterBoolean.INSTANCE.Read(stream),
+            ChallengeToken: FfiConverterOptionalString.INSTANCE.Read(stream),
+            ChallengeExpiresAt: FfiConverterOptionalInt64.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(TwoStepSignIn value) {
+        return 0
+            + FfiConverterOptionalTypeAuthSessionInfo.INSTANCE.AllocationSize(value.Session)
+            + FfiConverterBoolean.INSTANCE.AllocationSize(value.TwoStepRequired)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.ChallengeToken)
+            + FfiConverterOptionalInt64.INSTANCE.AllocationSize(value.ChallengeExpiresAt);
+    }
+
+    public override void Write(TwoStepSignIn value, BigEndianStream stream) {
+            FfiConverterOptionalTypeAuthSessionInfo.INSTANCE.Write(value.Session, stream);
+            FfiConverterBoolean.INSTANCE.Write(value.TwoStepRequired, stream);
+            FfiConverterOptionalString.INSTANCE.Write(value.ChallengeToken, stream);
+            FfiConverterOptionalInt64.INSTANCE.Write(value.ChallengeExpiresAt, stream);
+    }
+}
+
+
+
+/// <summary>
+/// Whether two-step sign-in is on for the signed-in account.
+/// </summary>
+internal record TwoStepStatus (
+    bool Enabled, 
+    bool SetupPending, 
+    uint BackupCodesRemaining
+) {
+}
+
+class FfiConverterTypeTwoStepStatus: FfiConverterRustBuffer<TwoStepStatus> {
+    public static FfiConverterTypeTwoStepStatus INSTANCE = new FfiConverterTypeTwoStepStatus();
+
+    public override TwoStepStatus Read(BigEndianStream stream) {
+        return new TwoStepStatus(
+            Enabled: FfiConverterBoolean.INSTANCE.Read(stream),
+            SetupPending: FfiConverterBoolean.INSTANCE.Read(stream),
+            BackupCodesRemaining: FfiConverterUInt32.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(TwoStepStatus value) {
+        return 0
+            + FfiConverterBoolean.INSTANCE.AllocationSize(value.Enabled)
+            + FfiConverterBoolean.INSTANCE.AllocationSize(value.SetupPending)
+            + FfiConverterUInt32.INSTANCE.AllocationSize(value.BackupCodesRemaining);
+    }
+
+    public override void Write(TwoStepStatus value, BigEndianStream stream) {
+            FfiConverterBoolean.INSTANCE.Write(value.Enabled, stream);
+            FfiConverterBoolean.INSTANCE.Write(value.SetupPending, stream);
+            FfiConverterUInt32.INSTANCE.Write(value.BackupCodesRemaining, stream);
     }
 }
 
@@ -4325,6 +5280,37 @@ class FfiConverterOptionalString: FfiConverterRustBuffer<string?> {
 
 
 
+class FfiConverterOptionalTypeAuthSessionInfo: FfiConverterRustBuffer<AuthSessionInfo?> {
+    public static FfiConverterOptionalTypeAuthSessionInfo INSTANCE = new FfiConverterOptionalTypeAuthSessionInfo();
+
+    public override AuthSessionInfo? Read(BigEndianStream stream) {
+        if (stream.ReadByte() == 0) {
+            return null;
+        }
+        return FfiConverterTypeAuthSessionInfo.INSTANCE.Read(stream);
+    }
+
+    public override int AllocationSize(AuthSessionInfo? value) {
+        if (value == null) {
+            return 1;
+        } else {
+            return 1 + FfiConverterTypeAuthSessionInfo.INSTANCE.AllocationSize((AuthSessionInfo)value);
+        }
+    }
+
+    public override void Write(AuthSessionInfo? value, BigEndianStream stream) {
+        if (value == null) {
+            stream.WriteByte(0);
+        } else {
+            stream.WriteByte(1);
+            FfiConverterTypeAuthSessionInfo.INSTANCE.Write((AuthSessionInfo)value, stream);
+        }
+    }
+}
+
+
+
+
 class FfiConverterSequenceString: FfiConverterRustBuffer<string[]> {
     public static FfiConverterSequenceString INSTANCE = new FfiConverterSequenceString();
 
@@ -4463,6 +5449,52 @@ class FfiConverterSequenceTypeDeviceSummary: FfiConverterRustBuffer<DeviceSummar
 
 
 
+class FfiConverterSequenceTypeFileRequestSummary: FfiConverterRustBuffer<FileRequestSummary[]> {
+    public static FfiConverterSequenceTypeFileRequestSummary INSTANCE = new FfiConverterSequenceTypeFileRequestSummary();
+
+    public override FileRequestSummary[]  Read(BigEndianStream stream) {
+        var length = stream.ReadInt();
+        if (length == 0) {
+            return [];
+        }
+
+        var result = new FileRequestSummary[length];
+        var readFn = FfiConverterTypeFileRequestSummary.INSTANCE.Read;
+        for (int i = 0; i < length; i++) {
+            result[i] = readFn(stream);
+        }
+        return result;
+    }
+
+    public override int AllocationSize(FileRequestSummary[]  value) {
+        var sizeForLength = 4;
+
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            return sizeForLength;
+        }
+
+        var allocationSizeFn = FfiConverterTypeFileRequestSummary.INSTANCE.AllocationSize;
+        var sizeForItems = value.Sum(item => allocationSizeFn(item));
+        return sizeForLength + sizeForItems;
+    }
+
+    public override void Write(FileRequestSummary[] value, BigEndianStream stream) {
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            stream.WriteInt(0);
+            return;
+        }
+
+        stream.WriteInt(value.Length);
+        var writerFn = FfiConverterTypeFileRequestSummary.INSTANCE.Write;
+        value.ForEach(item => writerFn(item, stream));
+    }
+}
+
+
+
+
 class FfiConverterSequenceTypeFileVersion: FfiConverterRustBuffer<FileVersion[]> {
     public static FfiConverterSequenceTypeFileVersion INSTANCE = new FfiConverterSequenceTypeFileVersion();
 
@@ -4594,6 +5626,52 @@ class FfiConverterSequenceTypeNodeSummary: FfiConverterRustBuffer<NodeSummary[]>
 
         stream.WriteInt(value.Length);
         var writerFn = FfiConverterTypeNodeSummary.INSTANCE.Write;
+        value.ForEach(item => writerFn(item, stream));
+    }
+}
+
+
+
+
+class FfiConverterSequenceTypeReceivedFile: FfiConverterRustBuffer<ReceivedFile[]> {
+    public static FfiConverterSequenceTypeReceivedFile INSTANCE = new FfiConverterSequenceTypeReceivedFile();
+
+    public override ReceivedFile[]  Read(BigEndianStream stream) {
+        var length = stream.ReadInt();
+        if (length == 0) {
+            return [];
+        }
+
+        var result = new ReceivedFile[length];
+        var readFn = FfiConverterTypeReceivedFile.INSTANCE.Read;
+        for (int i = 0; i < length; i++) {
+            result[i] = readFn(stream);
+        }
+        return result;
+    }
+
+    public override int AllocationSize(ReceivedFile[]  value) {
+        var sizeForLength = 4;
+
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            return sizeForLength;
+        }
+
+        var allocationSizeFn = FfiConverterTypeReceivedFile.INSTANCE.AllocationSize;
+        var sizeForItems = value.Sum(item => allocationSizeFn(item));
+        return sizeForLength + sizeForItems;
+    }
+
+    public override void Write(ReceivedFile[] value, BigEndianStream stream) {
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            stream.WriteInt(0);
+            return;
+        }
+
+        stream.WriteInt(value.Length);
+        var writerFn = FfiConverterTypeReceivedFile.INSTANCE.Write;
         value.ForEach(item => writerFn(item, stream));
     }
 }
@@ -4779,6 +5857,89 @@ internal static class DriveFfiMethods {
         return FfiConverterTypeAuthSessionInfo.INSTANCE.Lift(
     _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
     _UniFFILib.uniffi_drive_ffi_fn_func_upgrade_vault(FfiConverterString.INSTANCE.Lower(@serverUrl), FfiConverterString.INSTANCE.Lower(@apiToken), FfiConverterString.INSTANCE.Lower(@vaultPassword), FfiConverterString.INSTANCE.Lower(@email), FfiConverterString.INSTANCE.Lower(@newPassword), ref _status)
+));
+    }
+
+
+    /// <summary>
+    /// Begin signing in. Returns a session directly when two-step sign-in is off, otherwise a challenge
+    /// token for [`complete_two_step_sign_in`].
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public static TwoStepSignIn BeginTwoStepSignIn(string @serverUrl, string @email, string @password) {
+        return FfiConverterTypeTwoStepSignIn.INSTANCE.Lift(
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_func_begin_two_step_sign_in(FfiConverterString.INSTANCE.Lower(@serverUrl), FfiConverterString.INSTANCE.Lower(@email), FfiConverterString.INSTANCE.Lower(@password), ref _status)
+));
+    }
+
+
+    /// <summary>
+    /// Finish signing in with an authenticator code or an unused backup code.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public static AuthSessionInfo CompleteTwoStepSignIn(string @serverUrl, string @email, string @password, string @challengeToken, string @code) {
+        return FfiConverterTypeAuthSessionInfo.INSTANCE.Lift(
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_func_complete_two_step_sign_in(FfiConverterString.INSTANCE.Lower(@serverUrl), FfiConverterString.INSTANCE.Lower(@email), FfiConverterString.INSTANCE.Lower(@password), FfiConverterString.INSTANCE.Lower(@challengeToken), FfiConverterString.INSTANCE.Lower(@code), ref _status)
+));
+    }
+
+
+    /// <summary>
+    /// Confirm the pending setup with a current code. Returns the ten one-time backup codes once.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public static string[] ConfirmTwoStepSetup(string @serverUrl, string @sessionToken, string @code) {
+        return FfiConverterSequenceString.INSTANCE.Lift(
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_func_confirm_two_step_setup(FfiConverterString.INSTANCE.Lower(@serverUrl), FfiConverterString.INSTANCE.Lower(@sessionToken), FfiConverterString.INSTANCE.Lower(@code), ref _status)
+));
+    }
+
+
+    /// <summary>
+    /// Turn two-step sign-in off. Requires the current password and a valid code or backup code.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public static void DisableTwoStep(string @serverUrl, string @sessionToken, string @email, string @password, string @code) {
+        
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_func_disable_two_step(FfiConverterString.INSTANCE.Lower(@serverUrl), FfiConverterString.INSTANCE.Lower(@sessionToken), FfiConverterString.INSTANCE.Lower(@email), FfiConverterString.INSTANCE.Lower(@password), FfiConverterString.INSTANCE.Lower(@code), ref _status)
+);
+    }
+
+
+    /// <exception cref="DriveException"></exception>
+    public static TwoStepStatus GetTwoStepStatus(string @serverUrl, string @sessionToken) {
+        return FfiConverterTypeTwoStepStatus.INSTANCE.Lift(
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_func_get_two_step_status(FfiConverterString.INSTANCE.Lower(@serverUrl), FfiConverterString.INSTANCE.Lower(@sessionToken), ref _status)
+));
+    }
+
+
+    /// <summary>
+    /// Recover with the recovery key and receive the notice explaining what changed, including when
+    /// two-step sign-in was turned off.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public static RecoveryOutcome RecoverAccountWithNotice(string @serverUrl, string @email, string @recoveryKey, string @newPassword) {
+        return FfiConverterTypeRecoveryOutcome.INSTANCE.Lift(
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_func_recover_account_with_notice(FfiConverterString.INSTANCE.Lower(@serverUrl), FfiConverterString.INSTANCE.Lower(@email), FfiConverterString.INSTANCE.Lower(@recoveryKey), FfiConverterString.INSTANCE.Lower(@newPassword), ref _status)
+));
+    }
+
+
+    /// <summary>
+    /// Start setting up an authenticator app. Returns the secret and `otpauth://` URI once.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public static TwoStepSetup StartTwoStepSetup(string @serverUrl, string @sessionToken, string @email, string @password) {
+        return FfiConverterTypeTwoStepSetup.INSTANCE.Lift(
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_func_start_two_step_setup(FfiConverterString.INSTANCE.Lower(@serverUrl), FfiConverterString.INSTANCE.Lower(@sessionToken), FfiConverterString.INSTANCE.Lower(@email), FfiConverterString.INSTANCE.Lower(@password), ref _status)
 ));
     }
 

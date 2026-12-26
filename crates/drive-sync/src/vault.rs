@@ -1,29 +1,32 @@
 //! Encrypted access to the drive server: everything is encrypted and checked on this side.
 
 use std::{
-    collections::HashMap,
-    io::Read,
+    collections::{HashMap, HashSet},
+    fs::{self, File, OpenOptions},
+    io::{BufRead, BufReader, Read, Write},
     ops::Range,
-    sync::Arc,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, MutexGuard},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use drive_core::{
     seal_share,
-    authenticate_metadata, decode_b64, decrypt_chunk, decrypt_metadata, decrypt_metadata_pq,
+    authenticate_metadata, decode_b64, decrypt_bytes, decrypt_chunk, decrypt_metadata, decrypt_metadata_pq,
     decrypt_node_metadata, decrypt_node_metadata_pq, decrypt_pq_secret_key, derive_kek, encode_b64,
-    encrypt_chunk, encrypt_metadata, encrypt_metadata_pq, encrypt_node_metadata,
+    encrypt_bytes, encrypt_chunk, encrypt_metadata, encrypt_metadata_pq, encrypt_node_metadata,
     encrypt_node_metadata_pq, generate_key, node_metadata_aad, read_chunk_into, unwrap_master_key,
     unwrap_master_key_with_kek, validate_server_url, verify_metadata, CoreError,
     DirectoryMetadata, EncryptedMasterKey, FileMetadata, NodeBinding, NodeKind, NodeMetadata,
-    PqKeyPair, PqPublicKey, SealedMetadata, SecretKey, CHUNK_SIZE, KEY_LEN, PQ_ENVELOPE_MAGIC,
+    PqKeyPair, PqPublicKey, SealedMetadata, SecretKey, CHUNK_SIZE, KEY_LEN, NONCE_LEN,
+    PQ_ENVELOPE_MAGIC,
 };
 use reqwest::{
     blocking::{Client, RequestBuilder, Response},
     StatusCode,
 };
-use serde::{Deserialize, Serialize};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
@@ -35,6 +38,8 @@ use crate::{
 const NODE_REQUEST_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 /// The server answers a wait within 25 seconds.
 const WAIT_REQUEST_TIMEOUT: Duration = Duration::from_secs(40);
+/// Unfinished uploads are forgotten after a day without progress.
+const RESUME_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 
 #[derive(Deserialize)]
 struct KeyStoreDto {
@@ -49,6 +54,75 @@ pub struct ChunkRef {
     chunk_index: i32,
     blob_id: Uuid,
     size_bytes: i64,
+}
+
+/// What a local file looked like when an upload started.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileStamp {
+    pub size: u64,
+    pub modified: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct ResumeHeader {
+    node_id: Uuid,
+    version: u64,
+    file_key_b64: String,
+    stamp: FileStamp,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct ResumeChunk {
+    index: u32,
+    blob_id: Uuid,
+    hash: String,
+    nonce_b64: String,
+    size_bytes: i64,
+}
+
+impl ResumeChunk {
+    fn chunk_ref(&self) -> Result<ChunkRef> {
+        Ok(ChunkRef {
+            chunk_index: i32::try_from(self.index)?,
+            blob_id: self.blob_id,
+            size_bytes: self.size_bytes,
+        })
+    }
+}
+
+struct LoadedResume {
+    node_id: Uuid,
+    file_key: SecretKey,
+    chunks: HashMap<u32, ResumeChunk>,
+    reserved: HashSet<[u8; NONCE_LEN]>,
+    needs_newline: bool,
+}
+
+struct ActiveJournal {
+    file: File,
+    /// All nonces used with this upload's file key, including ones from replaced records.
+    reserved: HashSet<[u8; NONCE_LEN]>,
+}
+
+impl ActiveJournal {
+    fn append(&mut self, state_key: &SecretKey, record: &ResumeChunk) -> Result<()> {
+        self.file.write_all(&seal_line(state_key, record)?)?;
+        self.file.flush()?;
+        Ok(())
+    }
+}
+
+enum BatchItem {
+    Resume {
+        index: u32,
+        hash: String,
+        record: ResumeChunk,
+        plain: Zeroizing<Vec<u8>>,
+    },
+    Fresh {
+        sealed: Vec<u8>,
+        record: ResumeChunk,
+    },
 }
 
 #[derive(Serialize)]
@@ -89,6 +163,8 @@ pub struct Node {
     pub updated_at: i64,
     /// `None` for folders.
     file: Option<FileMetadata>,
+    /// Kept for folders so moving one does not lose its star.
+    starred: bool,
     chunks: Vec<ChunkRef>,
 }
 
@@ -151,6 +227,7 @@ pub struct Vault {
     master_key: SecretKey,
     pq: Option<PqKeyPair>,
     limits: Arc<Limits>,
+    data_dir: Option<PathBuf>,
 }
 
 #[derive(Deserialize)]
@@ -237,7 +314,14 @@ impl Vault {
             master_key,
             pq,
             limits: Arc::new(Limits::from_settings(&Settings::load())),
+            data_dir: None,
         })
+    }
+
+    /// Keep unfinished upload progress in `dir`, next to the app's other local state.
+    pub fn with_data_dir(mut self, dir: impl Into<PathBuf>) -> Self {
+        self.data_dir = Some(dir.into());
+        self
     }
 
     /// Apply changed speed settings without dropping the session.
@@ -390,13 +474,74 @@ impl Vault {
         parent: Option<Uuid>,
         version: u64,
         name: &str,
-        mut contents: impl Read,
+        contents: impl Read,
         unchanged: impl FnOnce() -> bool,
     ) -> Result<Node> {
-        let file_key = generate_key();
+        self.put_file_resumable(id, parent, version, name, contents, unchanged, None)
+    }
+
+    /// Like [`Self::put_file`], but remembers finished chunks and continues them after an
+    /// interrupted transfer.
+    #[allow(clippy::too_many_arguments)]
+    pub fn put_file_resumable(
+        &self,
+        id: Uuid,
+        parent: Option<Uuid>,
+        version: u64,
+        name: &str,
+        mut contents: impl Read,
+        unchanged: impl FnOnce() -> bool,
+        resume: Option<(&str, FileStamp)>,
+    ) -> Result<Node> {
+        let state_key = resume_state_key(&self.master_key);
+        let mut node_id = id;
+        let mut file_key = generate_key();
+        let mut resume_chunks = HashMap::new();
+        let mut resume_path = None;
+        let mut journal = None;
+
+        if let Some((source_key, stamp)) = resume
+            && let Some(path) = self.resume_path(source_key)
+        {
+            if let Some(dir) = &self.data_dir {
+                cleanup_expired(dir, &self.fingerprint());
+            }
+            let mut reused = false;
+            if let Some(loaded) = load_resume(&path, &state_key, version, stamp) {
+                if version > 1 && loaded.node_id != id {
+                    let _ = fs::remove_file(&path);
+                } else if let Ok(file) = open_append(&path, loaded.needs_newline) {
+                    node_id = loaded.node_id;
+                    file_key = loaded.file_key;
+                    resume_chunks = loaded.chunks;
+                    journal = Some(Mutex::new(ActiveJournal {
+                        file,
+                        reserved: loaded.reserved,
+                    }));
+                    resume_path = Some(path.clone());
+                    reused = true;
+                } else {
+                    let _ = fs::remove_file(&path);
+                }
+            }
+            if !reused {
+                let header = ResumeHeader {
+                    node_id: id,
+                    version,
+                    file_key_b64: encode_b64(file_key.as_bytes()),
+                    stamp,
+                };
+                if let Ok(active) = create_journal(&path, &state_key, &header) {
+                    resume_path = Some(path);
+                    journal = Some(Mutex::new(active));
+                }
+            }
+        }
+
         let mut buf = Zeroizing::new(vec![0u8; CHUNK_SIZE]);
         let mut hasher = blake3::Hasher::new();
         let (mut size_bytes, mut chunks) = (0u64, Vec::new());
+        let mut mismatched = false;
         loop {
             let mut batch = Vec::new();
             while batch.len() < window() {
@@ -404,35 +549,80 @@ impl Vault {
                 if filled == 0 {
                     break;
                 }
-                hasher.update(&buf[..filled]);
+                let plain = &buf[..filled];
+                hasher.update(plain);
                 size_bytes += filled as u64;
                 let index = u32::try_from(chunks.len() + batch.len())?;
-                let sealed = encrypt_chunk(&file_key, id, index, version, &buf[..filled])?;
-                batch.push((
-                    ChunkRef {
-                        chunk_index: i32::try_from(index)?,
-                        blob_id: Uuid::new_v4(),
-                        size_bytes: sealed.len() as i64,
-                    },
-                    sealed,
-                ));
+                let hash = blake3::hash(plain).to_hex().to_string();
+                if let Some(record) = resume_chunks.get(&index) {
+                    if record.hash != hash {
+                        mismatched = true;
+                        break;
+                    }
+                    batch.push(BatchItem::Resume {
+                        index,
+                        hash,
+                        record: record.clone(),
+                        plain: Zeroizing::new(plain.to_vec()),
+                    });
+                } else {
+                    let (sealed, record) = encrypt_new_chunk(
+                        &file_key,
+                        node_id,
+                        index,
+                        version,
+                        plain,
+                        &hash,
+                        journal.as_ref(),
+                    )?;
+                    batch.push(BatchItem::Fresh { sealed, record });
+                }
+            }
+            if mismatched {
+                break;
             }
             if batch.is_empty() {
                 break;
             }
-            map_parallel(&batch, &|(chunk, sealed)| {
-                self.limits.before_upload(sealed.len() as u64);
-                let url = self.url(&format!("blobs/{}", chunk.blob_id));
-                check(send_with_retry(|| {
-                    Ok(self.request(self.http.put(&url)).body(sealed.clone()).send()?)
-                })?)?;
-                Ok(())
+            let state_ref = journal.as_ref().map(|journal| (journal, &state_key));
+            let refs = map_parallel(&batch, &|item| match item {
+                BatchItem::Fresh { sealed, record } => {
+                    self.put_blob(record.blob_id, sealed)?;
+                    if let Some((journal, key)) = state_ref {
+                        lock(journal).append(key, record)?;
+                    }
+                    record.chunk_ref()
+                }
+                BatchItem::Resume { index, hash, record, plain } => {
+                    if self.verify_blob(record, &file_key, node_id, *index, version, plain, hash)? {
+                        return record.chunk_ref();
+                    }
+                    let (sealed, fresh) = encrypt_new_chunk(
+                        &file_key,
+                        node_id,
+                        *index,
+                        version,
+                        plain.as_slice(),
+                        hash,
+                        journal.as_ref(),
+                    )?;
+                    self.put_blob(fresh.blob_id, &sealed)?;
+                    if let Some((journal, key)) = state_ref {
+                        lock(journal).append(key, &fresh)?;
+                    }
+                    fresh.chunk_ref()
+                }
             })?;
-            chunks.extend(batch.into_iter().map(|(chunk, _)| chunk));
+            chunks.extend(refs);
         }
-        if !unchanged() {
+        if mismatched || !unchanged() {
+            drop(journal.take());
+            if let Some(path) = &resume_path {
+                let _ = fs::remove_file(path);
+            }
             return Err(ChangedDuringUpload.into());
         }
+        let starred = version > 1 && self.node(id)?.starred;
         let file = FileMetadata {
             name: name.to_string(),
             size_bytes,
@@ -440,8 +630,27 @@ impl Vault {
             file_key,
             blake3_hash: hasher.finalize().to_hex().to_string(),
             content_version: None,
+            starred,
         };
-        self.commit(id, parent, version, NodeMetadata::File(file), chunks)
+        let result = self.commit(node_id, parent, version, NodeMetadata::File(file), chunks);
+        match result {
+            Ok(node) => {
+                drop(journal.take());
+                if let Some(path) = &resume_path {
+                    let _ = fs::remove_file(path);
+                }
+                Ok(node)
+            }
+            Err(err) => {
+                if err.is::<Conflict>() {
+                    drop(journal.take());
+                    if let Some(path) = &resume_path {
+                        let _ = fs::remove_file(path);
+                    }
+                }
+                Err(err)
+            }
+        }
     }
 
     pub fn put_folder(&self, id: Uuid, parent: Option<Uuid>, name: &str) -> Result<Node> {
@@ -450,6 +659,7 @@ impl Vault {
             name: name.to_string(),
             created_at: now,
             updated_at: now,
+            starred: false,
         };
         self.commit(id, parent, 1, NodeMetadata::Directory(meta), Vec::new())
     }
@@ -466,6 +676,7 @@ impl Vault {
                 name: name.to_string(),
                 created_at: node.updated_at,
                 updated_at: now(),
+                starred: node.starred,
             }),
         };
         let chunks = node.chunks.clone();
@@ -527,6 +738,66 @@ impl Vault {
         self.open(stored)
     }
 
+    fn resume_path(&self, source_key: &str) -> Option<PathBuf> {
+        let dir = self.data_dir.as_ref()?;
+        let digest = blake3::hash(source_key.as_bytes()).to_hex().to_string();
+        Some(dir.join(format!(
+            "resume-{}-{}.jsonl",
+            self.fingerprint(),
+            &digest[..32]
+        )))
+    }
+
+    fn put_blob(&self, blob_id: Uuid, sealed: &[u8]) -> Result<()> {
+        self.limits.before_upload(sealed.len() as u64);
+        let url = self.url(&format!("blobs/{blob_id}"));
+        check(send_with_retry(|| {
+            Ok(self
+                .request(self.http.put(&url))
+                .body(sealed.to_vec())
+                .send()?)
+        })?)?;
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn verify_blob(
+        &self,
+        record: &ResumeChunk,
+        file_key: &SecretKey,
+        node_id: Uuid,
+        index: u32,
+        version: u64,
+        plain: &[u8],
+        hash: &str,
+    ) -> Result<bool> {
+        let response = send_with_retry(|| {
+            Ok(self
+                .request(self.http.get(self.url(&format!("blobs/{}", record.blob_id))))
+                .send()?)
+        });
+        let Ok(response) = response else {
+            return Ok(false);
+        };
+        if response.status() == StatusCode::NOT_FOUND {
+            return Ok(false);
+        }
+        let Ok(response) = check(response) else {
+            return Ok(false);
+        };
+        let Ok(sealed) = self.limits.read_download(response) else {
+            return Ok(false);
+        };
+        if i64::try_from(sealed.len()).ok() != Some(record.size_bytes) {
+            return Ok(false);
+        }
+        let Ok(decrypted) = decrypt_chunk(file_key, node_id, index, version, &sealed) else {
+            return Ok(false);
+        };
+        Ok(decrypted.as_slice() == plain
+            && blake3::hash(&decrypted).to_hex().to_string() == hash)
+    }
+
     fn fetch(&self, id: Uuid) -> Result<Option<NodeDto>> {
         let resp = self
             .request(self.http.get(self.url(&format!("nodes/{id}"))))
@@ -562,19 +833,23 @@ impl Vault {
         } else {
             None
         };
-        let (name, file) = if dto.is_dir {
+        let (name, file, starred) = if dto.is_dir {
             let meta = match pq {
                 Some(pq) => decrypt_node_metadata_pq(&pq.secret, dto.id, version, kind, sealed)?,
                 None => decrypt_node_metadata(&self.master_key, dto.id, version, kind, sealed)?,
             };
-            (meta.name().to_string(), None)
+            match meta {
+                NodeMetadata::Directory(directory) => (directory.name, None, directory.starred),
+                NodeMetadata::File(_) => bail!("a folder has file details"),
+            }
         } else {
             let aad = node_metadata_aad(dto.id, version, kind.as_u8());
             let file = match pq {
                 Some(pq) => decrypt_metadata_pq(&pq.secret, sealed, &aad)?,
                 None => decrypt_metadata(&self.master_key, sealed, &aad)?,
             };
-            (file.name.clone(), Some(file))
+            let starred = file.starred;
+            (file.name.clone(), Some(file), starred)
         };
         dto.chunks.sort_by_key(|c| c.chunk_index);
         Ok(Node {
@@ -584,6 +859,7 @@ impl Vault {
             version,
             updated_at: dto.updated_at,
             file,
+            starred,
             chunks: dto.chunks,
         })
     }
@@ -610,6 +886,224 @@ fn check(resp: Response) -> Result<Response> {
     }
 }
 
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn resume_state_key(master_key: &SecretKey) -> SecretKey {
+    SecretKey::from_bytes(blake3::derive_key(
+        "opsdesk-drive 2026-12 resume upload state v1",
+        master_key.as_bytes(),
+    ))
+}
+
+fn seal_line<T: Serialize>(key: &SecretKey, value: &T) -> Result<Vec<u8>> {
+    let json = serde_json::to_vec(value)?;
+    let sealed = encrypt_bytes(key, &json)?;
+    let mut line = encode_b64(&sealed).into_bytes();
+    line.push(b'\n');
+    Ok(line)
+}
+
+fn open_line<T: DeserializeOwned>(key: &SecretKey, line: &[u8]) -> Result<T> {
+    let text = std::str::from_utf8(line)?.trim();
+    let sealed = decode_b64(text)?;
+    let json = Zeroizing::new(decrypt_bytes(key, &sealed)?);
+    Ok(serde_json::from_slice(json.as_slice())?)
+}
+
+fn is_expired(modified: SystemTime) -> bool {
+    SystemTime::now()
+        .duration_since(modified)
+        .is_ok_and(|age| age > RESUME_TTL)
+}
+
+fn cleanup_expired(dir: &Path, fingerprint: &str) {
+    let prefix = format!("resume-{fingerprint}-");
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        if !name.starts_with(&prefix) || !name.ends_with(".jsonl") {
+            continue;
+        }
+        let Some(modified) = entry.metadata().ok().and_then(|meta| meta.modified().ok()) else {
+            continue;
+        };
+        if is_expired(modified) {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+
+fn create_journal(path: &Path, key: &SecretKey, header: &ResumeHeader) -> Result<ActiveJournal> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let mut file = OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(true)
+        .open(path)?;
+    file.write_all(&seal_line(key, header)?)?;
+    file.flush()?;
+    Ok(ActiveJournal {
+        file,
+        reserved: HashSet::new(),
+    })
+}
+
+fn open_append(path: &Path, needs_newline: bool) -> Result<File> {
+    let mut file = OpenOptions::new().append(true).open(path)?;
+    if needs_newline {
+        file.write_all(b"\n")?;
+    }
+    Ok(file)
+}
+
+fn load_resume(
+    path: &Path,
+    key: &SecretKey,
+    version: u64,
+    stamp: FileStamp,
+) -> Option<LoadedResume> {
+    let meta = fs::metadata(path).ok()?;
+    let modified = meta.modified().ok()?;
+    if is_expired(modified) {
+        let _ = fs::remove_file(path);
+        return None;
+    }
+    let file = File::open(path).ok()?;
+    let mut reader = BufReader::new(file);
+    let mut line = Vec::new();
+    match reader.read_until(b'\n', &mut line) {
+        Ok(0) | Err(_) => {
+            let _ = fs::remove_file(path);
+            return None;
+        }
+        Ok(_) => {}
+    }
+    if line.last() != Some(&b'\n') {
+        drop(reader);
+        let _ = fs::remove_file(path);
+        return None;
+    }
+    let mut ends_newline = true;
+    let header: ResumeHeader = match open_line(key, &line) {
+        Ok(header) => header,
+        Err(_) => {
+            drop(reader);
+            let _ = fs::remove_file(path);
+            return None;
+        }
+    };
+    if header.version != version || header.stamp != stamp {
+        drop(reader);
+        let _ = fs::remove_file(path);
+        return None;
+    }
+    let Ok(raw_key) = decode_b64(&header.file_key_b64) else {
+        drop(reader);
+        let _ = fs::remove_file(path);
+        return None;
+    };
+    let Ok(raw_key) = <[u8; KEY_LEN]>::try_from(raw_key.as_slice()) else {
+        drop(reader);
+        let _ = fs::remove_file(path);
+        return None;
+    };
+    let file_key = SecretKey::from_bytes(raw_key);
+    let mut chunks = HashMap::new();
+    let mut reserved = HashSet::new();
+    loop {
+        line.clear();
+        match reader.read_until(b'\n', &mut line) {
+            Ok(0) => break,
+            Ok(_) if line.last() == Some(&b'\n') => {}
+            Ok(_) | Err(_) => {
+                drop(reader);
+                let _ = fs::remove_file(path);
+                return None;
+            }
+        }
+        ends_newline = line.last() == Some(&b'\n');
+        let record: ResumeChunk = match open_line(key, &line) {
+            Ok(record) => record,
+            Err(_) => {
+                drop(reader);
+                let _ = fs::remove_file(path);
+                return None;
+            }
+        };
+        let Ok(nonce) = decode_b64(&record.nonce_b64) else {
+            drop(reader);
+            let _ = fs::remove_file(path);
+            return None;
+        };
+        let Ok(nonce) = <[u8; NONCE_LEN]>::try_from(nonce.as_slice()) else {
+            drop(reader);
+            let _ = fs::remove_file(path);
+            return None;
+        };
+        if i32::try_from(record.index).is_err() || record.size_bytes <= 0 || record.hash.is_empty()
+        {
+            drop(reader);
+            let _ = fs::remove_file(path);
+            return None;
+        }
+        if !reserved.insert(nonce) {
+            drop(reader);
+            let _ = fs::remove_file(path);
+            return None;
+        }
+        chunks.insert(record.index, record);
+    }
+    Some(LoadedResume {
+        node_id: header.node_id,
+        file_key,
+        chunks,
+        reserved,
+        needs_newline: !ends_newline,
+    })
+}
+
+fn encrypt_new_chunk(
+    file_key: &SecretKey,
+    node_id: Uuid,
+    index: u32,
+    version: u64,
+    plaintext: &[u8],
+    hash: &str,
+    journal: Option<&Mutex<ActiveJournal>>,
+) -> Result<(Vec<u8>, ResumeChunk)> {
+    loop {
+        let sealed = encrypt_chunk(file_key, node_id, index, version, plaintext)?;
+        ensure!(sealed.len() > NONCE_LEN, "the chunk envelope is too short");
+        let nonce: [u8; NONCE_LEN] = sealed[1..1 + NONCE_LEN]
+            .try_into()
+            .map_err(|_| anyhow!("the chunk envelope is too short"))?;
+        let fresh = match journal {
+            Some(journal) => lock(journal).reserved.insert(nonce),
+            None => true,
+        };
+        if !fresh {
+            continue;
+        }
+        let record = ResumeChunk {
+            index,
+            blob_id: Uuid::new_v4(),
+            hash: hash.to_string(),
+            nonce_b64: encode_b64(&nonce),
+            size_bytes: i64::try_from(sealed.len())?,
+        };
+        return Ok((sealed, record));
+    }
+}
+
 fn now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -632,5 +1126,76 @@ mod tests {
                 .expect("plain HTTP to a public host must be refused");
             assert!(err.to_string().contains("plain http://"), "{url}: {err:#}");
         }
+    }
+
+    #[test]
+    #[cfg(not(windows))]
+    fn resume_journal_lines_are_authenticated_and_stamp_matched() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("resume.jsonl");
+        let key = SecretKey::from_bytes([7u8; KEY_LEN]);
+        let stamp = FileStamp {
+                size: 123,
+                modified: 456,
+        };
+        let active = create_journal(
+                &path,
+                &key,
+                &ResumeHeader {
+                    node_id: Uuid::new_v4(),
+                    version: 1,
+                    file_key_b64: encode_b64(&[8u8; KEY_LEN]),
+                    stamp,
+                },
+        )
+        .unwrap();
+        drop(active.file);
+        assert!(load_resume(&path, &key, 1, stamp).is_some());
+        assert!(load_resume(
+                &path,
+                &key,
+                1,
+                FileStamp {
+                    size: 124,
+                    modified: 456,
+                }
+        )
+        .is_none());
+        assert!(!path.exists());
+    }
+
+    #[test]
+    #[cfg(not(windows))]
+    fn damaged_resume_journal_is_not_partially_reused() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("resume.jsonl");
+        let key = SecretKey::from_bytes([9u8; KEY_LEN]);
+        let stamp = FileStamp {
+                size: 10,
+                modified: 20,
+        };
+        let mut file = OpenOptions::new()
+                .create(true)
+                .write(true)
+                .truncate(true)
+                .open(&path)
+                .unwrap();
+        file.write_all(
+                &seal_line(
+                    &key,
+                    &ResumeHeader {
+                        node_id: Uuid::new_v4(),
+                        version: 1,
+                        file_key_b64: encode_b64(&[10u8; KEY_LEN]),
+                        stamp,
+                    },
+                )
+                .unwrap(),
+        )
+        .unwrap();
+        file.write_all(b"damaged\n").unwrap();
+        drop(file);
+        assert!(load_resume(&path, &key, 1, stamp).is_none());
+        assert!(!path.exists());
     }
 }

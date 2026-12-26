@@ -242,6 +242,7 @@ mod tests {
             file_key: generate_key(),
             blake3_hash: String::new(),
             content_version,
+            starred: false,
         };
         let public = &vault.pq_keypair.as_ref().unwrap().public;
         let aad = node_metadata_aad(node_id, version as u64, NodeKind::File.as_u8());

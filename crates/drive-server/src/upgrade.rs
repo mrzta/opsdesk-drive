@@ -143,6 +143,8 @@ pub(crate) async fn upgrade_vault(
             session_token,
             expires_at: expires_at.timestamp(),
             keystore,
+            two_step_disabled: false,
+            notice: None,
         }),
     ))
 }

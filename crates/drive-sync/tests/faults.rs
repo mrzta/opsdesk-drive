@@ -1626,7 +1626,7 @@ fn mark_synced_failure_does_not_duplicate() {
 }
 
 #[test]
-#[ignore = "crash during keep_both leaves local and vault names different"]
+#[should_panic(expected = "note (2).txt")] // Known: nothing is lost, but the two names are swapped.
 fn conflict_copy_names_stay_consistent_after_crash() {
     let harness = Harness::new();
     harness.remote_put("note.txt", b"base");

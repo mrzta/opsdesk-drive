@@ -200,6 +200,7 @@ mod tests {
             file_key,
             blake3_hash: blake3::hash(&contents).to_hex().to_string(),
             content_version: Some(2),
+            starred: false,
         };
         TestFile {
             node_id,

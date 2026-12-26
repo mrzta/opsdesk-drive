@@ -53,6 +53,7 @@ public sealed partial class MainWindow : Window
             await CheckForUpdatesAsync(interactive: true, _lifecycleCts.Token);
         TrashPageControl.Initialize(_vault, OnSessionEnded);
         SharedLinksPage.Initialize(_vault, OnSessionEnded);
+        StarredPageControl.Initialize(_vault);
         Activated += (_, e) =>
         {
             _windowIsActive = e.WindowActivationState != WindowActivationState.Deactivated;
@@ -276,12 +277,26 @@ public sealed partial class MainWindow : Window
     {
         var dialog = new RecoverAccountDialog(AuthEmailBox.Text);
         var server = AuthServerUrlBox.Text.Trim();
-        if (await dialog.AskAsync(Content.XamlRoot, async () => await CompleteSignInAsync(
-            server,
-            await _vault.RecoverAccountAsync(server, dialog.Email, dialog.RecoveryKey, dialog.NewPassword),
-            KeepSignedInCheckBox.IsChecked == true)))
+        RecoveryOutcomeViewModel? outcome = null;
+        if (await dialog.AskAsync(Content.XamlRoot, async () =>
         {
-            SetStatus(InfoBarSeverity.Success, "Password changed", "You are signed in with the new one.");
+            outcome = await _vault.RecoverAccountWithNoticeAsync(
+                server,
+                dialog.Email,
+                dialog.RecoveryKey,
+                dialog.NewPassword);
+            await CompleteSignInAsync(
+                server,
+                outcome.Session,
+                KeepSignedInCheckBox.IsChecked == true);
+        }))
+        {
+            SetStatus(
+                outcome?.TwoStepDisabled == true
+                    ? InfoBarSeverity.Warning
+                    : InfoBarSeverity.Success,
+                "Password changed",
+                outcome?.Notice ?? "You are signed in with the new one.");
         }
     }
 
@@ -322,6 +337,7 @@ public sealed partial class MainWindow : Window
             MainNavigation.SelectedItem = null;
         }
         FilesPage.Visibility = VisibleIf(page == "Files");
+        StarredPageControl.Visibility = VisibleIf(page == "Starred");
         SharedLinksPage.Visibility = VisibleIf(page == "SharedLinks");
         DevicesPageControl.Visibility = VisibleIf(page == "Devices");
         ActivityPageControl.Visibility = VisibleIf(page == "Activity");
@@ -341,6 +357,9 @@ public sealed partial class MainWindow : Window
             case "Files":
                 _ = ReloadQuietlyAsync();
                 break;
+            case "Starred":
+                _ = StarredPageControl.LoadAsync();
+                break;
             case "SharedLinks":
                 _ = SharedLinksPage.LoadAsync();
                 break;
@@ -355,6 +374,9 @@ public sealed partial class MainWindow : Window
                 break;
             case "Trash":
                 _ = TrashPageControl.RefreshAsync();
+                break;
+            case "Settings":
+                _ = RefreshTwoStepStatusAsync();
                 break;
         }
     }
@@ -478,7 +500,37 @@ public sealed partial class MainWindow : Window
         {
             var signedIn = _createAccountMode
                 ? await _vault.RegisterAccountAsync(serverUrl, email, password)
-                : await _vault.SignInAsync(serverUrl, email, password);
+                : null;
+            if (!_createAccountMode)
+            {
+                var begin = await _vault.BeginTwoStepSignInAsync(serverUrl, email, password);
+                if (begin.TwoStepRequired)
+                {
+                    var dialog = new TwoStepSignInDialog();
+                    if (!await dialog.AskAsync(Content.XamlRoot, async () =>
+                    {
+                        signedIn = await _vault.CompleteTwoStepSignInAsync(
+                            serverUrl,
+                            email,
+                            password,
+                            begin.ChallengeToken
+                                ?? throw new InvalidOperationException("The sign-in challenge was missing."),
+                            dialog.Code);
+                    }))
+                    {
+                        return;
+                    }
+                }
+                else
+                {
+                    signedIn = begin.Session;
+                }
+            }
+
+            if (signedIn is null)
+            {
+                throw new InvalidOperationException("The sign-in server returned no session.");
+            }
 
             // The account exists from here on, so nothing below may stop the sign-in.
             string? recoveryKeyProblem = null;

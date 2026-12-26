@@ -34,14 +34,20 @@ public sealed partial class ShareLinkDialog : ContentDialog
         long? expiresAt = days == 0
             ? null
             : DateTimeOffset.UtcNow.AddDays(days).ToUnixTimeSeconds();
+        var password = string.IsNullOrEmpty(LinkPasswordBox.Password)
+            ? null
+            : LinkPasswordBox.Password;
 
         BusyBar.Visibility = Visibility.Visible;
         IsPrimaryButtonEnabled = false;
         try
         {
-            var result = await _vault.ShareFileAsync(_nodeId, expiresAt);
+            var result = await _vault.ShareFileAsync(_nodeId, expiresAt, password);
             LinkBox.Text = result.Url;
             LinkRow.Visibility = Visibility.Visible;
+            ResultText.Text = password is null
+                ? "Link copied. Anyone with the link can open the shared item."
+                : "Link copied. The password is required to open the shared item.";
             // One link is enough: more of them would only have to be turned off one by one.
             ExpiryComboBox.IsEnabled = false;
             PrimaryButtonText = string.Empty;

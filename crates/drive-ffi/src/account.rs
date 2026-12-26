@@ -99,6 +99,12 @@ pub fn create_recovery_key(
     Ok(format_recovery_key(&key))
 }
 
+pub(crate) struct RecoveredAccount {
+    pub(crate) session: AuthSessionInfo,
+    pub(crate) two_step_disabled: bool,
+    pub(crate) notice: String,
+}
+
 /// Set a new password with the recovery key and sign in. Signs out every other device.
 #[uniffi::export]
 pub fn recover_account(
@@ -107,6 +113,15 @@ pub fn recover_account(
     recovery_key: String,
     new_password: String,
 ) -> Result<AuthSessionInfo, DriveError> {
+    Ok(recover_account_inner(server_url, email, recovery_key, new_password)?.session)
+}
+
+pub(crate) fn recover_account_inner(
+    server_url: String,
+    email: String,
+    recovery_key: String,
+    new_password: String,
+) -> Result<RecoveredAccount, DriveError> {
     let base = validate_server_url(&server_url)?;
     let email = validate_email(&email)?;
     check_new_password(&new_password)?;
@@ -147,7 +162,22 @@ pub fn recover_account(
             vault,
         })
         .send()?;
-    signed_in(check_response(resp)?.json()?, &split)
+    let auth: AuthResponseDto = check_response(resp)?.json()?;
+    let two_step_disabled = auth.two_step_disabled;
+    let notice = auth.notice.clone().unwrap_or_else(|| {
+        if two_step_disabled {
+            "Password replaced and every other device signed out. Two-step sign-in was turned off \
+             by this recovery; set it up again after signing in."
+                .to_string()
+        } else {
+            "Password replaced and every other device signed out.".to_string()
+        }
+    });
+    Ok(RecoveredAccount {
+        session: signed_in(auth, &split)?,
+        two_step_disabled,
+        notice,
+    })
 }
 
 /// Change the password. Signs out every other device; `session_token` stays valid, but its unlock
@@ -180,7 +210,7 @@ pub fn change_password(
         // A server from before the session was sent back.
         return crate::sign_in_account(base, email, new_password);
     }
-    let auth: AuthResponseDto = check_response(resp)?.json()?;
+    let auth: AuthResponseDto = resp.json()?;
     unlock_vault_with_kek(&auth.keystore, &split.kek)?;
     Ok(AuthSessionInfo {
         session_token: auth.session_token,

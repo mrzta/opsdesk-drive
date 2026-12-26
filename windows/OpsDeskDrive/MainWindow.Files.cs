@@ -660,6 +660,7 @@ public sealed partial class MainWindow
         RefreshButton.IsEnabled = ready;
         SelectionBar.Visibility = VisibleIf(selected.Count > 0);
         ShareButton.IsEnabled = ready && oneFile;
+        StarButton.IsEnabled = ready && selected.Count > 0;
         DownloadButton.IsEnabled = ready && selected.Any(i => !i.IsDir);
         RenameButton.IsEnabled = ready && selected.Count == 1;
         MoveButton.IsEnabled = ready;

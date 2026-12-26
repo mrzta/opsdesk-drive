@@ -125,6 +125,26 @@ impl PqSecretKey {
         })
     }
 
+    /// Derive a shared key with a peer's X25519 public key (used by file request uploads).
+    pub fn x25519_shared_secret(&self, peer_public_key: &[u8]) -> Result<SecretKey, CoreError> {
+        let peer_bytes: [u8; X25519_KEY_LEN] =
+            peer_public_key
+                .try_into()
+                .map_err(|_| CoreError::InvalidBlobFormat {
+                    min: X25519_KEY_LEN,
+                    actual: peer_public_key.len(),
+                })?;
+        let static_secret = StaticSecret::from(self.x25519_sk);
+        let peer = X25519PublicKey::from(peer_bytes);
+        let shared = static_secret.diffie_hellman(&peer);
+        if !shared.was_contributory() {
+            return Err(CoreError::NonContributoryKeyExchange);
+        }
+        let mut key = [0u8; KEY_LEN];
+        key.copy_from_slice(shared.as_bytes());
+        Ok(SecretKey::from_bytes(key))
+    }
+
     /// Derive the corresponding [`PqPublicKey`] deterministically from this secret key.
     pub fn public_key(&self) -> PqPublicKey {
         let dk = DecapsulationKey::<MlKem1024>::from_seed(Seed::from(self.ml_kem_seed));

@@ -38,6 +38,9 @@ async fn every_api_route_requires_the_exact_token() {
     let version = format!("{node}/versions/1");
     let trashed = format!("/api/v1/trash/{id}");
     let restore = format!("{trashed}/restore");
+    let file_request = format!("/api/v1/file-requests/{id}");
+    let request_uploads = format!("{file_request}/uploads");
+    let request_upload = format!("{request_uploads}/{id}");
     let routes = [
         (Method::GET, "/api/v1/keystore/default"),
         (Method::PUT, "/api/v1/keystore/default"),
@@ -55,6 +58,11 @@ async fn every_api_route_requires_the_exact_token() {
         (Method::GET, blob.as_str()),
         (Method::HEAD, blob.as_str()),
         (Method::PUT, blob.as_str()),
+        (Method::GET, "/api/v1/file-requests"),
+        (Method::POST, "/api/v1/file-requests"),
+        (Method::DELETE, file_request.as_str()),
+        (Method::GET, request_uploads.as_str()),
+        (Method::DELETE, request_upload.as_str()),
     ];
     for (method, uri) in routes {
         let no_token = send(method.clone(), uri, &[]).await;

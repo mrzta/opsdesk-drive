@@ -1,102 +1,138 @@
 package com.opsdesk.drive;
 
 import android.app.NativeActivity;
+import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Bundle;
 import android.provider.OpenableColumns;
-import android.webkit.MimeTypeMap;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
+import android.util.Log;
 
-import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.security.KeyStore;
 import java.util.Base64;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
 
 public final class OpsDeskDriveBridge extends NativeActivity {
+    private static final String TAG = "OpsDeskDrive";
     private static final String KEY_ALIAS = "opsdesk_drive_session";
     private static final int PICK_FILE = 6001;
-    private static Context appContext;
-    private static OpsDeskDriveBridge appActivity;
-
-    static {
-        System.loadLibrary("drive_android");
-    }
-
-    public static native void nativeFilePicked(String path);
+    private static final ConcurrentLinkedQueue<String> picked = new ConcurrentLinkedQueue<>();
+    private static volatile OpsDeskDriveBridge activity;
 
     @Override
     protected void onCreate(Bundle state) {
+        // Plaintext copies left by an earlier run are of no further use.
+        if (activity == null) delete(new File(getCacheDir(), "picked"));
+        // Set first: super.onCreate starts the Rust thread, which may call straight back.
+        activity = this;
         super.onCreate(state);
-        appContext = getApplicationContext();
-        appActivity = this;
     }
 
-    public static void pickFile(String unused) {
+    // Each method below takes and returns a string, so that Rust needs one way to call them. For
+    // actions, an empty answer means success.
+
+    public static String pickFile(String unused) {
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType("*/*");
-        appActivity.startActivityForResult(intent, PICK_FILE);
+        activity.startActivityForResult(intent, PICK_FILE);
+        return "";
+    }
+
+    /** Polled by Rust: finished copies, one per line. "?" stands for a file that could not be read. */
+    public static String takePicked(String unused) {
+        StringBuilder all = new StringBuilder();
+        for (String path = picked.poll(); path != null; path = picked.poll()) {
+            if (all.length() > 0) all.append('\n');
+            all.append(path);
+        }
+        return all.toString();
     }
 
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
         if (request == PICK_FILE && result == RESULT_OK && data != null && data.getData() != null) {
             Uri uri = data.getData();
-            try (InputStream input = getContentResolver().openInputStream(uri)) {
-                String name = "picked-file";
-                try (Cursor cursor = getContentResolver().query(uri, null, null, null, null)) {
-                    if (cursor != null && cursor.moveToFirst()) {
-                        int index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
-                        if (index >= 0) name = cursor.getString(index);
-                    }
+            Context context = getApplicationContext();
+            // A large or cloud-backed file takes a while, so not on the UI thread.
+            new Thread(() -> copyPicked(context, uri)).start();
+        }
+    }
+
+    private static void copyPicked(Context context, Uri uri) {
+        // Its own folder, so that a file name can never replace anything else in the cache.
+        File folder = new File(new File(context.getCacheDir(), "picked"), UUID.randomUUID().toString());
+        try (InputStream input = context.getContentResolver().openInputStream(uri)) {
+            String name = null;
+            try (Cursor cursor = context.getContentResolver().query(uri, null, null, null, null)) {
+                if (cursor != null && cursor.moveToFirst()) {
+                    int index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                    if (index >= 0) name = cursor.getString(index);
                 }
-                File out = new File(getCacheDir(), name);
-                try (FileOutputStream output = new FileOutputStream(out)) {
-                    byte[] buffer = new byte[65536];
-                    int read;
-                    while ((read = input.read(buffer)) >= 0) output.write(buffer, 0, read);
-                }
-                nativeFilePicked(out.getAbsolutePath());
-            } catch (Exception ignored) {
             }
+            // The name comes from another app and must stay a single path component.
+            if (name != null) name = name.replaceAll("[/\\p{Cntrl}]", "_");
+            if (name == null || name.isEmpty() || name.equals(".") || name.equals("..")) name = "picked-file";
+            if (!folder.mkdirs()) throw new java.io.IOException("no folder");
+            File out = new File(folder, name);
+            try (OutputStream output = new FileOutputStream(out)) {
+                byte[] buffer = new byte[65536];
+                int read;
+                while ((read = input.read(buffer)) >= 0) output.write(buffer, 0, read);
+            }
+            picked.add(out.getAbsolutePath());
+        } catch (Exception e) {
+            // A partial copy must not be uploaded. The message may hold the file name, so it is not logged.
+            delete(folder);
+            picked.add("?");
+            Log.w(TAG, "could not read the picked file: " + e.getClass().getSimpleName());
         }
     }
 
-    public static void openFile(String path) {
+    private static void delete(File file) {
+        File[] children = file.listFiles();
+        if (children != null) {
+            for (File child : children) delete(child);
+        }
+        file.delete();
+    }
+
+    public static String openFile(String path) {
         try {
-            File file = new File(path);
-            Uri uri = androidx.core.content.FileProvider.getUriForFile(
-                    appContext, appContext.getPackageName() + ".fileprovider", file);
+            Uri uri = OpsDeskDriveFiles.uriFor(activity, new File(path));
             Intent view = new Intent(Intent.ACTION_VIEW);
-            view.setDataAndType(uri, getMimeType(path));
+            view.setDataAndType(uri, OpsDeskDriveFiles.mimeType(path));
+            view.setClipData(ClipData.newRawUri(null, uri));
             view.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            appContext.startActivity(Intent.createChooser(view, "Open file"));
-        } catch (Exception ignored) {
+            activity.startActivity(Intent.createChooser(view, "Open file"));
+            return "";
+        } catch (Exception e) {
+            Log.w(TAG, "could not open a file: " + e.getClass().getSimpleName());
+            return "failed";
         }
     }
 
-    public static void shareText(String text) {
+    public static String shareText(String text) {
         Intent share = new Intent(Intent.ACTION_SEND);
         share.setType("text/plain");
         share.putExtra(Intent.EXTRA_TEXT, text);
-        appContext.startActivity(Intent.createChooser(share, "Share link"));
-    }
-
-    private static String getMimeType(String path) {
-        String extension = MimeTypeMap.getFileExtensionFromUrl(path);
-        String mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension);
-        return mime == null ? "application/octet-stream" : mime;
+        activity.startActivity(Intent.createChooser(share, "Share"));
+        return "";
     }
 
     public static String encryptSecret(String plain) throws Exception {

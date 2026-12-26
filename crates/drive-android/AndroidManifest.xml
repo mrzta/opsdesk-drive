@@ -1,23 +1,27 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.opsdesk.drive">
+  <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
   <uses-permission android:name="android.permission.INTERNET" />
-  <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
-  <application android:label="OpsDesk Drive">
+  <application android:label="OpsDesk Drive"
+               android:icon="@mipmap/ic_launcher"
+               android:theme="@style/AppTheme"
+               android:allowBackup="false"
+               android:extractNativeLibs="false">
     <activity android:name="com.opsdesk.drive.OpsDeskDriveBridge"
               android:exported="true"
-              android:configChanges="orientation|screenSize|keyboardHidden">
+              android:windowSoftInputMode="adjustResize"
+              android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|locale|layoutDirection">
+      <!-- NativeActivity looks for libmain.so unless told otherwise. -->
+      <meta-data android:name="android.app.lib_name" android:value="drive_android" />
       <intent-filter>
         <action android:name="android.intent.action.MAIN" />
         <category android:name="android.intent.category.LAUNCHER" />
       </intent-filter>
     </activity>
     <provider
-        android:name="androidx.core.content.FileProvider"
-        android:authorities="com.opsdesk.drive.fileprovider"
+        android:name="com.opsdesk.drive.OpsDeskDriveFiles"
+        android:authorities="com.opsdesk.drive.files"
         android:exported="false"
-        android:grantUriPermissions="true">
-      <meta-data android:name="android.support.FILE_PROVIDER_PATHS"
-                 android:resource="@xml/file_paths" />
-    </provider>
+        android:grantUriPermissions="true" />
   </application>
 </manifest>

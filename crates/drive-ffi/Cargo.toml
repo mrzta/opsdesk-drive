@@ -36,3 +36,6 @@ axum = "0.8"
 drive-server = { path = "../drive-server" }
 sqlx = { version = "0.9", default-features = false, features = ["postgres", "runtime-tokio", "migrate", "macros"] }
 tokio = { version = "1", features = ["full"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+webpki-root-certs = "1"

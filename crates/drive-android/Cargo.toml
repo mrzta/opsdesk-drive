@@ -12,27 +12,23 @@ name = "drive-android"
 path = "src/main.rs"
 
 [build-dependencies]
-slint-build = "1.12"
+slint-build = "1.19"
 
 [dependencies]
 drive-ffi = { path = "../drive-ffi" }
 serde = { workspace = true }
 serde_json = { workspace = true }
-slint = { version = "1.12", default-features = false, features = ["std", "compat-1-2"] }
-uuid = { workspace = true }
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
-android-activity = { version = "0.6", features = ["native-activity"] }
 jni = "0.22"
 ndk-context = "0.1"
-slint = { version = "1.12", default-features = false, features = ["std", "compat-1-2", "backend-android-activity-06"] }
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-android-activity-06"] }
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
-slint = { version = "1.12", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-femtovg"] }
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-femtovg"] }
 rfd = "0.15"
 
-[package.metadata.android]
-package = "com.opsdesk.drive"
-apk_name = "OpsDeskDrive"
-manifest = "AndroidManifest.xml"
-resources = "res"
+[dev-dependencies]
+slint = { version = "1.19", default-features = false, features = ["renderer-software"] }
+uuid = { workspace = true }

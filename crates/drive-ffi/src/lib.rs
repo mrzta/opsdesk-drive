@@ -381,13 +381,26 @@ pub struct DriveClient {
     vault_cache: Mutex<Option<Arc<UnlockedVault>>>,
 }
 
+/// Follows no redirects, which could send the sign-in elsewhere.
+pub(crate) fn http_builder() -> reqwest::blocking::ClientBuilder {
+    let builder = Client::builder().redirect(reqwest::redirect::Policy::none());
+    // Android's own certificate check can only be reached through Java, so bring the same public
+    // authorities that browsers use.
+    #[cfg(target_os = "android")]
+    let builder = builder.tls_certs_only(
+        webpki_root_certs::TLS_SERVER_ROOT_CERTS
+            .iter()
+            .filter_map(|cert| reqwest::Certificate::from_der(cert).ok()),
+    );
+    builder
+}
+
 /// Check whether `server_url` is reachable and whether an owner account / keystore already exists.
 #[uniffi::export]
 pub fn check_server_auth_status(server_url: String) -> Result<ServerAuthStatus, DriveError> {
     let base_url = validate_server_url(&server_url)?;
-    let http = Client::builder()
+    let http = http_builder()
         .timeout(Duration::from_secs(10))
-        .redirect(reqwest::redirect::Policy::none())
         .build()?;
     let url = format!("{base_url}/api/v1/auth/status");
     let resp = http.get(&url).send()?;
@@ -439,9 +452,7 @@ pub fn register_account(
         },
     };
 
-    let http = Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .build()?;
+    let http = http_builder().build()?;
     let url = format!("{base_url}/api/v1/auth/register");
     let resp = http.post(&url).json(&req).send()?;
     let auth: AuthResponseDto = check_response(resp)?.json()?;
@@ -472,9 +483,7 @@ pub fn sign_in_account(
     }
 
     let account_id = derive_account_id(&normalized_email);
-    let http = Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .build()?;
+    let http = http_builder().build()?;
     let challenge_url = format!("{base_url}/api/v1/auth/challenge");
     let challenge_resp = http
         .post(&challenge_url)
@@ -533,9 +542,7 @@ impl DriveClient {
             });
         }
 
-        let http = Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .build()?;
+        let http = http_builder().build()?;
         Ok(Arc::new(Self {
             base_url: trimmed,
             api_token: api_token.filter(|t| !t.is_empty()),
@@ -568,9 +575,7 @@ impl DriveClient {
                     message: format!("kek_b64 must decode to {KEY_LEN} bytes"),
                 })?;
 
-        let http = Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .build()?;
+        let http = http_builder().build()?;
         Ok(Arc::new(Self {
             base_url: trimmed,
             api_token: Some(session_token.trim().to_string()),

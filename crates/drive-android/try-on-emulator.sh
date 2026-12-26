@@ -48,7 +48,9 @@ fi
 size=$(adb shell wm size | grep -oE '[0-9]+x[0-9]+' | tail -n 1)
 tap() { adb shell input tap $(( ${size%x*} * $1 / 1000 )) $(( ${size#*x} * $2 / 1000 )); sleep 2; }
 tap 500 390
-adb shell input text nobody@example.com
+# As fast as a quick typist, not all at once.
+adb shell 'for key in n o b o d y @ e x a m p l e . c o m; do input text $key; sleep 0.1; done'
+sleep 1
 picture typed
 adb shell input keyevent KEYCODE_BACK
 sleep 2

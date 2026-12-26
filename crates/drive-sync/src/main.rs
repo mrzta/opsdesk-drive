@@ -26,6 +26,7 @@ fn main() {
 #[cfg(windows)]
 mod app {
     use std::{
+        collections::HashMap,
         io::Read,
         os::windows::process::CommandExt,
         process::Command,
@@ -36,9 +37,11 @@ mod app {
 
     use anyhow::{bail, ensure, Context, Result};
     use drive_sync::{
+        selective::{self, Selection},
         status,
+        vault::Vault,
         windows::{
-            account::{data_dir, known_vaults, start_with_windows, Account},
+            account::{data_dir, folder_for, known_vaults, selection_path, start_with_windows, Account},
             folder, menu,
             runner::{self, Event, Shared},
             tray::{tell_running, RunningCopy, Window},
@@ -67,6 +70,26 @@ mod app {
             Some("sync-now") => ask(RunningCopy::SyncNow),
             Some("pause") => ask(RunningCopy::Pause),
             Some("resume") => ask(RunningCopy::Resume),
+            Some("get-hidden-folders") => {
+                let outcome = match hidden_folders() {
+                    Ok(selection) => {
+                        serde_json::json!({ "ok": true, "hidden": selection.hidden() })
+                    }
+                    Err(err) => {
+                        serde_json::json!({ "ok": false, "error": format!("{err:#}") })
+                    }
+                };
+                println!("{outcome}");
+                Ok(())
+            }
+            Some("set-hidden-folders") => {
+                let outcome = match set_hidden_folders() {
+                    Ok(()) => serde_json::json!({ "ok": true }),
+                    Err(err) => serde_json::json!({ "ok": false, "error": format!("{err:#}") }),
+                };
+                println!("{outcome}");
+                Ok(())
+            }
             Some("sign-out") => sign_out(),
             Some("uninstall") => {
                 sign_out()?;
@@ -137,11 +160,73 @@ mod app {
         Ok(())
     }
 
+    fn hidden_folders() -> Result<Selection> {
+        let account = Account::load().context("Open OpsDesk Drive and sign in first.")?;
+        let vault = Vault::from_session(&account.server, &account.session_token, &account.kek)?;
+        Ok(Selection::load(&selection_path(&vault.fingerprint())?))
+    }
+
+    fn set_hidden_folders() -> Result<()> {
+        let mut input = String::new();
+        std::io::stdin().read_to_string(&mut input)?;
+        let wanted: Selection = serde_json::from_str(input.trim_start_matches('\u{feff}'))
+            .map_err(|_| anyhow::anyhow!("the folder choice could not be read"))?;
+        let account = Account::load().context("Open OpsDesk Drive and sign in first.")?;
+        let vault = Vault::from_session(&account.server, &account.session_token, &account.kek)?;
+        let fingerprint = vault.fingerprint();
+        let root = folder_for(&fingerprint, &account.server)?;
+        let (remote, _) = vault.list()?;
+        ensure!(
+            wanted
+                .hidden()
+                .iter()
+                .all(|id| remote.get(id).is_none_or(|node| node.is_dir())),
+            "Only folders can be hidden."
+        );
+        let scanned = folder::ExplorerFolder::scan_existing(&root)?;
+        let mut local = HashMap::new();
+        let mut folder_ids = HashMap::new();
+        for item in &scanned {
+            if let Some(tag) = &item.tag
+                && !local.contains_key(&tag.id)
+            {
+                if item.is_dir && remote.contains_key(&tag.id) {
+                    folder_ids.insert(item.path.clone(), tag.id);
+                }
+                local.insert(tag.id, item.clone());
+            }
+        }
+        let tree = selective::Tree::from_remote(&remote);
+        let plan = selective::plan(&tree, wanted.hidden(), &local, &folder_ids, &scanned);
+        if !plan.blocked.is_empty() {
+            let mut names: Vec<String> = plan
+                .blocked
+                .iter()
+                .map(|id| {
+                    remote
+                        .get(id)
+                        .map_or_else(|| id.to_string(), |node| node.name.clone())
+                })
+                .collect();
+            names.sort();
+            names.dedup();
+            bail!(
+                "Cannot hide {}: it has changes that are not uploaded yet. Wait for syncing to finish, then try again.",
+                names.join(", ")
+            );
+        }
+        wanted.save(&selection_path(&fingerprint)?)?;
+        let _ = tell_running(RunningCopy::SyncNow);
+        Ok(())
+    }
+
     fn sign_in() -> Result<()> {
         let mut input = Zeroizing::new(String::new());
         std::io::stdin().read_to_string(&mut input)?;
         let account: Account = serde_json::from_str(input.trim_start_matches('\u{feff}'))
             .map_err(|_| anyhow::anyhow!("the sign-in could not be read"))?;
+        drive_core::validate_server_url(&account.server)
+            .context("the sign-in has an invalid server address")?;
         let unchanged = Account::load().is_some_and(|saved| saved == account);
         account.save()?;
         start_with_windows(true)?;

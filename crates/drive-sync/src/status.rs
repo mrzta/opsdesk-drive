@@ -43,7 +43,7 @@ pub fn write(path: &Path, contents: &str) -> io::Result<()> {
 /// A problem in words for the user. The full error, which can quote the server and hold ids,
 /// belongs in the log only.
 pub fn plain(problem: &str) -> String {
-    const STEPS: [&str; 10] = [
+    const STEPS: [&str; 11] = [
         "keep both versions of",
         "check",
         "restore",
@@ -54,9 +54,13 @@ pub fn plain(problem: &str) -> String {
         "update",
         "remove",
         "delete",
+        "hide",
     ];
     if problem.contains("signed out; open OpsDesk Drive") {
         return "You are signed out. Open OpsDesk Drive and sign in again.".to_string();
+    }
+    if problem == crate::freshness::MESSAGE {
+        return problem.to_string();
     }
     if let Some(rest) = problem.strip_prefix("could not ") {
         for step in STEPS {
@@ -74,6 +78,11 @@ pub fn plain(problem: &str) -> String {
     if let Some(path) = problem.strip_suffix(" belongs to a different vault and was left alone") {
         let name = last_part(path);
         return format!("{name} belongs to a different account and was left alone.");
+    }
+    if let Some(rest) = problem.strip_prefix("cannot hide ")
+        && let Some((path, _)) = rest.split_once(": it has changes that are not uploaded yet")
+    {
+        return format!("{} has changes that are not uploaded yet and cannot be hidden.", last_part(path));
     }
     if problem.ends_with("are damaged or from an old version and are not shown") {
         return problem.to_string();
@@ -185,6 +194,11 @@ mod tests {
         assert_eq!(
             plain("Cannot sync: signed out; open OpsDesk Drive to sign in again"),
             "You are signed out. Open OpsDesk Drive and sign in again."
+        );
+        assert_eq!(plain(crate::freshness::MESSAGE), crate::freshness::MESSAGE);
+        assert_eq!(
+            plain("cannot hide Photos/2026: it has changes that are not uploaded yet"),
+            "2026 has changes that are not uploaded yet and cannot be hidden."
         );
         assert!(!plain("the server answered 502: secret-detail").contains("secret-detail"));
     }

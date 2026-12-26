@@ -158,10 +158,10 @@ jobs:
         shell: pwsh
         run: |
           Add-Type -AssemblyName System.Drawing, System.Windows.Forms
-          # Small enough for an annotation, which can be seen without signing in.
+          New-Item -ItemType Directory pictures | Out-Null
           $jpeg = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object MimeType -eq "image/jpeg"
           $quality = [System.Drawing.Imaging.EncoderParameters]::new(1)
-          $quality.Param[0] = [System.Drawing.Imaging.EncoderParameter]::new([System.Drawing.Imaging.Encoder]::Quality, [long]30)
+          $quality.Param[0] = [System.Drawing.Imaging.EncoderParameter]::new([System.Drawing.Imaging.Encoder]::Quality, [long]80)
           foreach ($page in "sign-in", "files", "empty", "settings", "update", "new-key", "recovery-key") {
             $app = Start-Process dist\app\OpsDeskDrive.exe "--sample=$page" -PassThru
             Start-Sleep -Seconds 6
@@ -172,8 +172,28 @@ jobs:
             $size = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Size
             $screen = [System.Drawing.Bitmap]::new($size.Width, $size.Height)
             [System.Drawing.Graphics]::FromImage($screen).CopyFromScreen(0, 0, 0, 0, $size)
-            $stream = [System.IO.MemoryStream]::new()
-            $screen.Save($stream, $jpeg, $quality)
-            Write-Output "::notice title=picture $page::$([Convert]::ToBase64String($stream.ToArray()))"
+            $screen.Save("$PWD\pictures\$page.jpg", $jpeg, $quality)
             Stop-Process $app
           }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pictures
+          path: pictures
+
+  # Kept in a branch, where they can be seen without signing in.
+  pictures:
+    name: Save the pictures
+    needs: windows-app
+    if: github.event_name == 'push' && github.ref != 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          sparse-checkout: scripts
+      - uses: actions/download-artifact@v4
+        with:
+          name: pictures
+          path: pictures
+      - run: scripts/save-pictures.sh pictures pictures-windows

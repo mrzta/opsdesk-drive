@@ -116,6 +116,18 @@ impl ExplorerFolder {
         Ok((Self { root, seen }, connection))
     }
 
+    /// Read the folder without connecting a sync session, for checking a choice first.
+    pub fn scan_existing(root: &Path) -> Result<Vec<LocalItem>> {
+        if !root.exists() {
+            return Ok(Vec::new());
+        }
+        let folder = Self {
+            root: root.to_path_buf(),
+            seen: Arc::new(Mutex::new(Seen::default())),
+        };
+        folder.scan()
+    }
+
     /// Where `path` is on disk, in a form that reaches it however long or unusual it is.
     fn full(&self, path: &Path) -> PathBuf {
         let full = self.root.join(path);

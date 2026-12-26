@@ -6,8 +6,12 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
+mod activity;
+pub use activity::{ActivityEntry, ActivityList};
 mod shares;
 pub use shares::{ShareResult, ShareSummary};
+mod preview;
+pub use preview::FilePreview;
 
 use drive_core::{
     authenticate_metadata, decode_b64, decrypt_chunk, decrypt_metadata, decrypt_metadata_pq,
@@ -1494,13 +1498,11 @@ impl DriveClient {
 }
 
 fn validate_server_url(server_url: &str) -> Result<String, DriveError> {
-    let trimmed = server_url.trim().trim_end_matches('/').to_string();
-    if trimmed.is_empty() || (!trimmed.starts_with("http://") && !trimmed.starts_with("https://")) {
-        return Err(DriveError::InvalidArgument {
-            message: "server_url must start with http:// or https://".to_string(),
-        });
-    }
-    Ok(trimmed)
+    drive_core::validate_server_url(server_url)
+        .map(|validated| validated.base_url)
+        .map_err(|err| DriveError::InvalidArgument {
+            message: err.to_string(),
+        })
 }
 
 fn validate_email(email: &str) -> Result<String, DriveError> {
@@ -1956,6 +1958,15 @@ mod tests {
             Err(DriveError::InvalidArgument { .. })
         ));
         assert!(matches!(
+            DriveClient::new("http://drive.example.com".into(), None, "pw".into()),
+            Err(DriveError::InvalidArgument { message })
+                if message.contains("plain http://")
+        ));
+        assert!(matches!(
+            DriveClient::new("http://localhost.example.com".into(), None, "pw".into()),
+            Err(DriveError::InvalidArgument { .. })
+        ));
+        assert!(matches!(
             DriveClient::new("https://drive.local".into(), None, "".into()),
             Err(DriveError::InvalidArgument { .. })
         ));
@@ -1968,6 +1979,18 @@ mod tests {
         .unwrap();
         assert_eq!(client.base_url, "https://drive.local");
         assert_eq!(client.cipher_suite(), PQ_CIPHER_SUITE);
+
+        // Plain HTTP stays available for local and private-network servers.
+        for url in [
+            "http://localhost:8080/",
+            "http://127.0.0.1:8080",
+            "http://[::1]:8080",
+            "http://192.168.1.10:8080",
+            "http://10.1.2.3",
+        ] {
+            let client = DriveClient::new(url.into(), None, "strong-pw".into()).unwrap();
+            assert!(client.base_url.starts_with("http://"));
+        }
     }
 
     #[test]

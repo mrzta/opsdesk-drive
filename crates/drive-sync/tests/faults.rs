@@ -341,7 +341,7 @@ fn handle_request(
                     .nodes
                     .values()
                     .filter(|node| node.deleted_at.is_none())
-                    .map(|node| NodeResp::from(node))
+                    .map(NodeResp::from)
                     .collect()
             };
             json_ok(serde_json::to_vec(&responses).unwrap())
@@ -771,7 +771,7 @@ impl LocalFolder for FaultyFolder<'_> {
 #[derive(Debug)]
 enum SyncOutcome {
     Done(Report),
-    Error(String),
+    Error(#[allow(dead_code, reason = "shown when a test fails")] String),
     Stopped,
 }
 
@@ -807,7 +807,7 @@ impl Harness {
                 folder: &folder,
             };
             let mut deleted = self.device.deleted.borrow_mut();
-            engine.sync(&mut *deleted)
+            engine.sync(&mut deleted)
         }));
         match result {
             Ok(Ok(report)) => SyncOutcome::Done(report),
@@ -1533,14 +1533,12 @@ fn random_faults_settle_without_loss_or_endless_copies() {
                     }
                 }
             }
-            4 => {
-                if !files.is_empty() {
-                    let path = &files[rng.below(files.len())];
-                    if let Some(old) = harness.device.try_read(path) {
-                        expected_contents.remove(&old);
-                    }
-                    harness.device.delete(path);
+            4 if !files.is_empty() => {
+                let path = &files[rng.below(files.len())];
+                if let Some(old) = harness.device.try_read(path) {
+                    expected_contents.remove(&old);
                 }
+                harness.device.delete(path);
             }
             _ => {}
         }

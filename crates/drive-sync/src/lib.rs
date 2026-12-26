@@ -5,9 +5,13 @@
 
 pub mod delete_guard;
 pub mod engine;
+pub mod freshness;
 pub mod icon;
 pub mod names;
+pub mod selective;
+pub mod settings;
 pub mod status;
+pub mod throttle;
 pub mod transfer;
 pub mod vault;
 #[cfg(windows)]

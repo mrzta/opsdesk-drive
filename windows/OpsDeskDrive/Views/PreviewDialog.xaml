@@ -1,0 +1,116 @@
+<ContentDialog
+    x:Class="OpsDeskDrive.Views.PreviewDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="Preview"
+    CloseButtonText="Close"
+    DefaultButton="Close">
+
+    <ContentDialog.Resources>
+        <x:Double x:Key="ContentDialogMaxWidth">980</x:Double>
+    </ContentDialog.Resources>
+
+    <Grid RowSpacing="12" MinWidth="760" MaxHeight="620">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <StackPanel Grid.Row="0" Spacing="4">
+            <TextBlock
+                x:Name="FileNameText"
+                Style="{StaticResource SubtitleTextBlockStyle}"
+                TextTrimming="CharacterEllipsis" />
+            <TextBlock
+                x:Name="FileInfoText"
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+        </StackPanel>
+
+        <Grid Grid.Row="1" ColumnSpacing="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <Button
+                x:Name="PreviousButton"
+                Grid.Column="0"
+                Content="Previous"
+                Click="OnPreviousClick" />
+            <Button
+                x:Name="NextButton"
+                Grid.Column="1"
+                Content="Next"
+                Click="OnNextClick" />
+            <TextBlock
+                x:Name="PositionText"
+                Grid.Column="2"
+                HorizontalAlignment="Right"
+                VerticalAlignment="Center"
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+        </Grid>
+
+        <Border
+            Grid.Row="2"
+            MinHeight="360"
+            CornerRadius="8"
+            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+            BorderThickness="1">
+            <Grid>
+                <Image
+                    x:Name="PreviewImage"
+                    Margin="8"
+                    Stretch="Uniform"
+                    Visibility="Collapsed" />
+                <ScrollViewer
+                    x:Name="TextScroller"
+                    Padding="8"
+                    HorizontalScrollBarVisibility="Auto"
+                    VerticalScrollBarVisibility="Auto"
+                    Visibility="Collapsed">
+                    <TextBlock
+                        x:Name="PreviewText"
+                        FontFamily="Consolas"
+                        FontSize="13"
+                        IsTextSelectionEnabled="True"
+                        TextWrapping="NoWrap" />
+                </ScrollViewer>
+                <StackPanel
+                    x:Name="MessagePanel"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    Spacing="10"
+                    Padding="20">
+                    <ProgressRing
+                        x:Name="BusyRing"
+                        Width="32"
+                        Height="32"
+                        IsActive="False"
+                        Visibility="Collapsed" />
+                    <FontIcon
+                        x:Name="MessageIcon"
+                        Glyph="&#xE946;"
+                        FontSize="28"
+                        Visibility="Collapsed" />
+                    <TextBlock
+                        x:Name="MessageText"
+                        Text="Loading preview"
+                        TextWrapping="Wrap"
+                        TextAlignment="Center"
+                        MaxWidth="480"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <InfoBar
+            x:Name="PreviewStatusBar"
+            Grid.Row="3"
+            IsOpen="False"
+            IsClosable="True"
+            Severity="Informational" />
+    </Grid>
+</ContentDialog>

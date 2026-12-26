@@ -8,6 +8,7 @@ pub mod metadata;
 pub mod node_auth;
 pub mod pq;
 pub mod recovery;
+pub mod server_url;
 pub mod share;
 pub mod storage;
 pub mod sync;
@@ -55,6 +56,7 @@ pub use recovery::{
     recovery_key_proof, unwrap_recovery_bundle, wrap_recovery_bundle, RecoveryBundle,
     RecoveryKey, RECOVERY_KEY_LEN, RECOVERY_PROOF_LEN,
 };
+pub use server_url::{validate_server_url, ServerUrlError, ServerUrlKind, ValidatedServerUrl};
 pub use share::{seal_share, SealedShare};
 pub use storage::{BlobStore, InMemoryBlobStore};
 pub use sync::{

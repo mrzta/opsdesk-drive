@@ -1,14 +1,13 @@
 #!/bin/bash
 # usage: try-on-emulator.sh APP.apk
-# Installs and opens the app on the running emulator, and fails if it does not stay open. Pictures
-# go into annotations, which can be read on GitHub without signing in.
+# Installs and opens the app on the running emulator, and fails if it does not stay open. Leaves
+# pictures of it in the folder "pictures".
 set -euo pipefail
 app=com.opsdesk.drive
 
+mkdir -p pictures
 picture() {
-  adb exec-out screencap -p > "$1.png"
-  convert "$1.png" -resize 300x -quality 45 "$1.jpg" 2>/dev/null || return 0
-  echo "::notice title=picture $1::$(base64 -w0 "$1.jpg")"
+  adb exec-out screencap -p > "pictures/$1.png"
 }
 report() {
   adb logcat -d > logcat.txt || true
@@ -17,7 +16,6 @@ report() {
   exit 1
 }
 
-command -v convert > /dev/null || { sudo apt-get update -qq; sudo apt-get install -y -qq imagemagick > /dev/null; }
 timeout 300 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
 adb install "$1"
 adb logcat -c

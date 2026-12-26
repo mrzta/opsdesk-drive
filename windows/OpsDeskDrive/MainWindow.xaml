@@ -174,7 +174,14 @@
                             <TextBox
                                 x:Name="AuthServerUrlBox"
                                 Header="Server address"
-                                PlaceholderText="https://drive.example.com" />
+                                PlaceholderText="https://drive.example.com"
+                                TextChanged="OnServerUrlTextChanged" />
+                            <InfoBar
+                                x:Name="InsecureServerWarning"
+                                IsOpen="False"
+                                IsClosable="False"
+                                Severity="Warning"
+                                Title="Not a secure connection" />
                             <Button
                                 x:Name="AuthCheckServerButton"
                                 Content="Check connection"
@@ -225,6 +232,9 @@
                     </NavigationViewItem>
                     <NavigationViewItem Content="Shared links" Tag="SharedLinks">
                         <NavigationViewItem.Icon><FontIcon Glyph="&#xE71B;" /></NavigationViewItem.Icon>
+                    </NavigationViewItem>
+                    <NavigationViewItem Content="Activity" Tag="Activity">
+                        <NavigationViewItem.Icon><FontIcon Glyph="&#xE81C;" /></NavigationViewItem.Icon>
                     </NavigationViewItem>
                     <NavigationViewItem Content="Devices" Tag="Devices">
                         <NavigationViewItem.Icon><FontIcon Glyph="&#xE977;" /></NavigationViewItem.Icon>
@@ -326,12 +336,61 @@
                                         <TextBlock x:Name="FolderLocationText" Style="{StaticResource FaintTextStyle}" />
                                     </StackPanel>
                                     <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                        <Button Content="Choose folders" Click="OnChooseFoldersClick" />
                                         <Button x:Name="OpenFolderButton" Content="Open folder" Click="OnOpenFolderClick" />
                                     </StackPanel>
                                 </Grid>
                             </Border>
 
                             <views:SyncStatusCard x:Name="SyncCard" />
+
+                            <Border Style="{StaticResource CardStyle}">
+                                <Grid ColumnSpacing="18">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <FontIcon Glyph="&#xEC4A;" FontSize="20" />
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                                        <TextBlock Text="Speed and battery" />
+                                        <TextBlock Text="Limit how fast files are sent, or wait while the battery is low." Style="{StaticResource FaintTextStyle}" />
+                                    </StackPanel>
+                                    <Button Grid.Column="2" VerticalAlignment="Center" Content="Change" Click="OnOpenSpeedSettingsClick" />
+                                </Grid>
+                            </Border>
+
+                            <Border Style="{StaticResource CardStyle}">
+                                <Grid ColumnSpacing="18">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <FontIcon Glyph="&#xE8B5;" FontSize="20" />
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                                        <TextBlock Text="Import from another drive" />
+                                        <TextBlock Text="Copy a folder from Google Drive, OneDrive or anywhere on this PC." Style="{StaticResource FaintTextStyle}" />
+                                    </StackPanel>
+                                    <Button Grid.Column="2" VerticalAlignment="Center" Content="Import" Click="OnImportClick" />
+                                </Grid>
+                            </Border>
+
+                            <Border Style="{StaticResource CardStyle}">
+                                <Grid ColumnSpacing="18">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <FontIcon Glyph="&#xE8AB;" FontSize="20" />
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                                        <TextBlock Text="Conflicting copies" />
+                                        <TextBlock Text="Files changed in two places at once are kept twice. Choose which to keep." Style="{StaticResource FaintTextStyle}" />
+                                    </StackPanel>
+                                    <Button Grid.Column="2" VerticalAlignment="Center" Content="Review" Click="OnConflictsClick" />
+                                </Grid>
+                            </Border>
 
                             <TextBlock Text="Updates" Style="{StaticResource BodyStrongTextBlockStyle}" Margin="0,16,0,4" />
                             <Border Style="{StaticResource CardStyle}">
@@ -539,6 +598,9 @@
                     </Grid>
                     <views:SharedLinksPage x:Name="SharedLinksPage" Visibility="Collapsed" />
                     <views:DevicesPage x:Name="DevicesPageControl" Visibility="Collapsed" />
+                    <views:ActivityPage x:Name="ActivityPageControl" Visibility="Collapsed" />
+                    <views:ConflictsPage x:Name="ConflictsPageControl" Visibility="Collapsed" />
+                    <views:ImportPage x:Name="ImportPageControl" Visibility="Collapsed" />
 
                     <InfoBar
                         x:Name="StatusBar"

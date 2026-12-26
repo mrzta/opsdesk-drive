@@ -131,6 +131,7 @@ impl Device {
         items.keys().map(|p| p.display().to_string()).collect()
     }
 
+    #[allow(dead_code, reason = "each test file uses only part of this module")]
     pub fn is_downloaded(&self, path: &str) -> bool {
         self.items.borrow()[Path::new(path)].data.is_some()
     }

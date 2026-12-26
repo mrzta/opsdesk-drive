@@ -1,9 +1,12 @@
+using System.Net;
+using System.Net.Sockets;
 using OpsDesk.Drive.Ffi;
 using OpsDeskDrive.Models;
 
 namespace OpsDeskDrive.Services;
 
 public sealed record AuthStatusViewModel(bool HasUsers, bool HasKeystore);
+public sealed record ServerUrlCheck(bool IsValid, bool UsesInsecureHttp, string? Host, string? ErrorMessage);
 
 public sealed record SignedInResult(string SessionToken, string Email, string KekBase64, string CipherSuite);
 public sealed record FileVersionViewModel(ulong Version, ulong SizeBytes, long ReplacedAtUnix);
@@ -66,6 +69,75 @@ public sealed partial class DriveVaultService : IDisposable
     {
         using var probe = new DriveClient("http://127.0.0.1:1", "smoke-token", "smoke-password");
         return probe.CipherSuite();
+    }
+
+    public static ServerUrlCheck CheckServerUrl(string serverUrl)
+    {
+        var trimmed = (serverUrl ?? string.Empty).Trim();
+        if (!Uri.TryCreate(trimmed, UriKind.Absolute, out var uri) ||
+            (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) ||
+            string.IsNullOrEmpty(uri.Host) ||
+            !string.IsNullOrEmpty(uri.Query) ||
+            !string.IsNullOrEmpty(uri.Fragment))
+        {
+            return new ServerUrlCheck(false, false, null,
+                "Enter a valid https:// server address (or http:// for localhost or a private network address).");
+        }
+
+        if (uri.Scheme == Uri.UriSchemeHttps)
+        {
+            return new ServerUrlCheck(true, false, uri.Host, null);
+        }
+
+        if (IsLocalOrPrivateHost(uri))
+        {
+            return new ServerUrlCheck(true, true, uri.Host, null);
+        }
+
+        return new ServerUrlCheck(false, false, uri.Host,
+            "Plain http:// is only allowed for localhost or private network addresses. Use https:// for this server.");
+    }
+
+    private static bool IsLocalOrPrivateHost(Uri uri)
+    {
+        var host = uri.Host.Trim('[', ']');
+        if (IPAddress.TryParse(host, out var address))
+        {
+            return IsLocalOrPrivateAddress(address);
+        }
+        return string.Equals(uri.Host.TrimEnd('.'), "localhost", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsLocalOrPrivateAddress(IPAddress address)
+    {
+        if (address.AddressFamily == AddressFamily.InterNetwork)
+        {
+            var b = address.GetAddressBytes();
+            return b[0] == 10 ||
+                (b[0] == 172 && b[1] >= 16 && b[1] <= 31) ||
+                (b[0] == 192 && b[1] == 168) ||
+                (b[0] == 100 && b[1] >= 64 && b[1] <= 127) ||
+                (b[0] == 169 && b[1] == 254) ||
+                b[0] == 127;
+        }
+
+        if (address.AddressFamily == AddressFamily.InterNetworkV6)
+        {
+            if (address.IsIPv4MappedToIPv6)
+            {
+                return IsLocalOrPrivateAddress(address.MapToIPv4());
+            }
+            if (IPAddress.IsLoopback(address))
+            {
+                return true;
+            }
+            var b = address.GetAddressBytes();
+            var uniqueLocal = (b[0] & 0xfe) == 0xfc;
+            var linkLocal = b[0] == 0xfe && (b[1] & 0xc0) == 0x80;
+            return uniqueLocal || linkLocal;
+        }
+
+        return false;
     }
 
     public static Task<AuthStatusViewModel> CheckServerAuthStatusAsync(string serverUrl) =>

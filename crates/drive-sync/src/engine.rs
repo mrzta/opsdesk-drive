@@ -23,6 +23,7 @@ use uuid::Uuid;
 use crate::{
     delete_guard::{self, DeleteGuard, Held},
     names::{conflict_name, fold, free_name, is_ignored, renamed_to, safe_name},
+    selective,
     vault::{ChangedDuringUpload, Conflict, Existence, Node, Vault},
 };
 
@@ -113,6 +114,8 @@ struct Run<'a, F> {
     folder_ids: HashMap<PathBuf, Uuid>,
     /// Where each stored item is locally.
     local: HashMap<Uuid, LocalItem>,
+    /// Remote items in folders hidden on this PC.
+    hidden_nodes: HashSet<Uuid>,
     report: Report,
 }
 
@@ -122,14 +125,16 @@ impl<F: LocalFolder> Engine<'_, F> {
     ///
     /// Fails only if either side could not be read. Trouble with single items is in the report.
     pub fn sync(&self, deleted: &mut HashSet<Uuid>) -> Result<Report> {
-        self.sync_with_guard(deleted, &DeleteGuard::memory())
+        self.sync_with(deleted, &DeleteGuard::memory(), &HashSet::new())
     }
 
-    /// Like [`Self::sync`], letting deletions the user approved through `guard`.
-    pub fn sync_with_guard(
+    /// Like [`Self::sync`], letting deletions the user approved through `guard`, and with folder
+    /// ids in `hidden` left out of the local folder on this PC.
+    pub fn sync_with(
         &self,
         deleted: &mut HashSet<Uuid>,
         guard: &DeleteGuard,
+        hidden: &HashSet<Uuid>,
     ) -> Result<Report> {
         let (remote, skipped) = self.vault.list()?;
         let items = self.folder.scan()?;
@@ -139,6 +144,7 @@ impl<F: LocalFolder> Engine<'_, F> {
             remote,
             folder_ids: HashMap::new(),
             local: HashMap::new(),
+            hidden_nodes: HashSet::new(),
             report: Report::default(),
         };
         if skipped > 0 {
@@ -165,6 +171,27 @@ impl<F: LocalFolder> Engine<'_, F> {
                 _ => untagged.push(item),
             }
         }
+
+        let tree = selective::Tree::from_remote(&run.remote);
+        let mut scanned: Vec<LocalItem> = run.local.values().cloned().collect();
+        scanned.extend(untagged.iter().cloned());
+        let choice = selective::plan(&tree, hidden, &run.local, &run.folder_ids, &scanned);
+        for id in &choice.blocked {
+            let path = run
+                .local
+                .get(id)
+                .map(|item| item.path.clone())
+                .or_else(|| run.remote.get(id).map(|node| PathBuf::from(&node.name)))
+                .unwrap_or_default();
+            run.report.again = true;
+            run.report.problems.push(format!(
+                "cannot hide {}: it has changes that are not uploaded yet",
+                path.display()
+            ));
+        }
+        run.hidden_nodes = choice.hidden_nodes.clone();
+        selective::forget_hidden_deletes(deleted, &choice.hidden_nodes);
+        run.hide_locally(&choice);
 
         // Something still present was moved or restored, not deleted.
         deleted.retain(|id| !run.local.contains_key(id) && run.remote.contains_key(id));
@@ -585,6 +612,7 @@ impl<F: LocalFolder> Run<'_, F> {
                     && safe_name(&node.name) == name
                     && node.is_dir() == item.is_dir
                     && !self.local.contains_key(&node.id)
+                    && !self.hidden_nodes.contains(&node.id)
             })
             .min_by_key(|node| node.name != name)?;
         (item.is_dir || self.has_contents_of(&item.path, node)).then(|| node.clone())
@@ -653,6 +681,42 @@ impl<F: LocalFolder> Run<'_, F> {
         }
     }
 
+    /// Remove hidden folders and their contents from this PC. They stay in the vault.
+    fn hide_locally(&mut self, plan: &selective::Plan) {
+        let to_hide = selective::hidden_local(plan, &self.local);
+        let mut items: Vec<LocalItem> = to_hide
+            .iter()
+            .filter_map(|id| self.local.get(id).cloned())
+            .collect();
+        // Deepest first, so every folder is empty by the time it is removed.
+        items.sort_by_key(|item| std::cmp::Reverse(item.path.components().count()));
+        let mut failed: Vec<PathBuf> = Vec::new();
+        for item in items {
+            if failed
+                .iter()
+                .any(|path| path != &item.path && path.starts_with(&item.path))
+            {
+                self.report.again = true;
+                continue;
+            }
+            let tag = item.tag.clone().expect("known items have tags");
+            let result = self.folder.remove(&item.path, &tag);
+            if self.attempt("hide", &item.path, result).is_none() {
+                failed.push(item.path.clone());
+                continue;
+            }
+            self.local.remove(&tag.id);
+            if item.is_dir {
+                self.folder_ids.retain(|_, id| *id != tag.id);
+            }
+            if plan.hidden_roots.contains(&tag.id) {
+                self.report
+                    .activity
+                    .push(format!("Hidden {}", tag.name));
+            }
+        }
+    }
+
     /// Remove a local item that was deleted from the vault.
     fn remove_locally(&mut self, item: &LocalItem, tag: &Tag) {
         if !self.is_deleted(item, tag) {
@@ -697,7 +761,7 @@ impl<F: LocalFolder> Run<'_, F> {
             let mut nodes = children.remove(&parent).unwrap_or_default();
             nodes.sort_by_key(|node| node.id);
             for node in nodes {
-                if deleted.contains(&node.id) {
+                if deleted.contains(&node.id) || self.hidden_nodes.contains(&node.id) {
                     continue;
                 }
                 let names = taken.entry(dir.clone()).or_default();

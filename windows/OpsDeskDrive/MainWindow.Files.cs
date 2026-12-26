@@ -197,6 +197,9 @@ public sealed partial class MainWindow
             case VirtualKey.Enter when selected.Count == 1:
                 Open(selected[0]);
                 break;
+            case VirtualKey.Space when selected is [{ IsDir: false } file] && !_isBusy:
+                _ = PreviewDialog.OpenAsync(_vault, _shown, file.NodeId, Content.XamlRoot);
+                break;
             case VirtualKey.Delete when selected.Count > 0:
                 OnDeleteClick(sender, e);
                 break;
@@ -243,6 +246,7 @@ public sealed partial class MainWindow
             var one = FilesListView.SelectedItems.Count == 1;
             var files = Selected.All(i => !i.IsDir);
             if (one) Add("Open", "\uE8E5", (_, _) => Open(item));
+            if (one && files) Add("Preview", "\uE890", (_, _) => _ = PreviewDialog.OpenAsync(_vault, _shown, item.NodeId, Content.XamlRoot));
             if (one && files) Add("Share link", "\uE71B", OnShareLinkClick);
             if (files) Add("Download", "\uE896", OnDownloadClick);
             if (one) Add("Rename", "\uE8AC", OnRenameClick);

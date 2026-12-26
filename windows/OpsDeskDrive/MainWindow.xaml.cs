@@ -57,8 +57,12 @@ public sealed partial class MainWindow : Window
             }
         };
         DevicesPageControl.Initialize(_vault, OnSessionEnded);
+        ActivityPageControl.Initialize(_vault, OnSessionEnded);
+        ConflictsPageControl.Initialize(_vault);
+        ImportPageControl.Initialize(_vault, AppWindow.Id);
         Closed += (_, _) =>
         {
+            ImportPageControl.CancelImport();
             InstallDownloadedUpdateOnClose();
             _lifecycleCts.Cancel();
             _lifecycleCts.Dispose();
@@ -132,6 +136,7 @@ public sealed partial class MainWindow : Window
     private void ShowSignInView()
     {
         ShowView(SignInView);
+        ImportPageControl.CancelImport();
         SetStatus(null);
         // Nothing of the account may stay readable behind the sign-in page.
         ClearFiles();
@@ -294,14 +299,25 @@ public sealed partial class MainWindow : Window
 
     private void OnMainNavigationChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs e)
     {
-        if (sender.SelectedItem is not NavigationViewItem { Tag: string page })
+        if (sender.SelectedItem is NavigationViewItem { Tag: string page })
         {
-            return;
+            ShowPage(page);
         }
+    }
 
+    private void ShowPage(string page)
+    {
+        if (page is "Import" or "Conflicts")
+        {
+            // These are opened from Settings, which can then be chosen again to go back.
+            MainNavigation.SelectedItem = null;
+        }
         FilesPage.Visibility = VisibleIf(page == "Files");
         SharedLinksPage.Visibility = VisibleIf(page == "SharedLinks");
         DevicesPageControl.Visibility = VisibleIf(page == "Devices");
+        ActivityPageControl.Visibility = VisibleIf(page == "Activity");
+        ConflictsPageControl.Visibility = VisibleIf(page == "Conflicts");
+        ImportPageControl.Visibility = VisibleIf(page == "Import");
         TrashPage.Visibility = VisibleIf(page == "Trash");
         SettingsPage.Visibility = VisibleIf(page == "Settings");
         AppTitleBar.IsBackButtonVisible = page == "Files" && _folder is not null;
@@ -321,6 +337,12 @@ public sealed partial class MainWindow : Window
                 break;
             case "Devices":
                 _ = DevicesPageControl.LoadAsync();
+                break;
+            case "Activity":
+                _ = ActivityPageControl.LoadAsync();
+                break;
+            case "Conflicts":
+                _ = ConflictsPageControl.LoadAsync();
                 break;
             case "Trash":
                 _ = TrashPageControl.RefreshAsync();
@@ -407,11 +429,11 @@ public sealed partial class MainWindow : Window
         var password = AuthPasswordBox.Password ?? string.Empty;
         var keepSignedIn = KeepSignedInCheckBox.IsChecked == true;
 
-        if (!Uri.TryCreate(serverUrl, UriKind.Absolute, out var uri) ||
-            (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+        var check = DriveVaultService.CheckServerUrl(serverUrl);
+        if (!check.IsValid)
         {
             ServerPanel.Visibility = Visibility.Visible;
-            SetAuthStatus(InfoBarSeverity.Warning, "Invalid Server URL", "Enter a valid http:// or https:// server address.");
+            SetAuthStatus(InfoBarSeverity.Warning, "Check the server address", check.ErrorMessage ?? "It should start with https://.");
             return;
         }
 

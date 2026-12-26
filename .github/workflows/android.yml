@@ -173,6 +173,28 @@ jobs:
             -gpu swiftshader_indirect > emulator.log 2>&1 &
       - name: Install and open the app
         run: bash crates/drive-android/try-on-emulator.sh dist/*.apk
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-pictures
+          path: pictures
+
+  pictures:
+    name: Save the pictures
+    needs: try
+    if: always() && needs.try.result != 'skipped' && github.event_name == 'push' && github.ref != 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          sparse-checkout: scripts
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-pictures
+          path: pictures
+      - run: scripts/save-pictures.sh pictures pictures-android
 
   # release-windows.yml alone creates releases. This waits for the one for this commit and only adds
   # a file to it, so the two cannot race.

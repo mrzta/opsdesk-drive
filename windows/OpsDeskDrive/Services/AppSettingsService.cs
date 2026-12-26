@@ -24,6 +24,12 @@ public sealed class AppSettings
     public string? EncryptedGitHubTokenBase64 { get; set; }
     /// <summary>To notice that an update was installed since the last start.</summary>
     public string? LastRunVersion { get; set; }
+    /// <summary>Zero means no limit. Used by the background folder sync.</summary>
+    public long MaxUploadBytesPerSecond { get; set; }
+    /// <summary>Zero means no limit. Used by the background folder sync.</summary>
+    public long MaxDownloadBytesPerSecond { get; set; }
+    public bool PauseOnMeteredConnections { get; set; } = true;
+    public bool PauseOnBatterySaver { get; set; } = true;
 }
 
 /// <summary>

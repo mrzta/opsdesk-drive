@@ -1596,6 +1596,7 @@ dependencies = [
  "serde_json",
  "sha3",
  "thiserror 2.0.24",
+ "url",
  "uuid",
  "x25519-dalek",
  "zeroize",

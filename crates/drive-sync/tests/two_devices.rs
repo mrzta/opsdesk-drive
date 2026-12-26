@@ -412,7 +412,7 @@ async fn large_local_deletions_need_a_choice(pool: PgPool) {
                 folder: &a,
             };
             engine
-                .sync_with_guard(&mut a.deleted.borrow_mut(), &DeleteGuard::memory())
+                .sync_with(&mut a.deleted.borrow_mut(), &DeleteGuard::memory(), &HashSet::new())
                 .unwrap()
         };
         let held = first.held_deletions.expect("half the files should be held");
@@ -432,7 +432,7 @@ async fn large_local_deletions_need_a_choice(pool: PgPool) {
                 folder: &a,
             };
             engine
-                .sync_with_guard(&mut a.deleted.borrow_mut(), &guard)
+                .sync_with(&mut a.deleted.borrow_mut(), &guard, &HashSet::new())
                 .unwrap()
         };
         assert!(second.held_deletions.is_none());

@@ -10,6 +10,7 @@ public partial class App : Application
     private readonly bool _smokeTest;
     private readonly bool _backgroundUpdate;
     private readonly string? _smokeTestOut;
+    private readonly string? _sample;
 
     public App()
     {
@@ -20,6 +21,8 @@ public partial class App : Application
         _smokeTestOut = args
             .FirstOrDefault(a => a.StartsWith("--smoke-test-out=", StringComparison.OrdinalIgnoreCase))
             ?.Substring("--smoke-test-out=".Length);
+
+        _sample = args.FirstOrDefault(a => a.StartsWith("--sample=", StringComparison.Ordinal))?["--sample=".Length..];
 
         UnhandledException += OnAppUnhandledException;
         AppDomain.CurrentDomain.UnhandledException += OnDomainUnhandledException;
@@ -54,8 +57,12 @@ public partial class App : Application
 
         try
         {
-            _window = new MainWindow(forceOnboardingForSmokeTest: _smokeTest);
+            _window = new MainWindow(forceOnboardingForSmokeTest: _smokeTest || _sample is not null);
             _window.Activate();
+            if (_sample is not null)
+            {
+                _window.ShowSample(_sample);
+            }
 
             if (_smokeTest)
             {

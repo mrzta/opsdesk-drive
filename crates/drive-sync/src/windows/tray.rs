@@ -22,10 +22,10 @@ use windows::{
                 AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon,
                 DestroyMenu, DestroyWindow, DispatchMessageW, FindWindowW, GetCursorPos,
                 GetMessageW, PostMessageW, PostQuitMessage, RegisterClassW,
-                RegisterWindowMessageW, SetForegroundWindow, TrackPopupMenu, HICON, MF_GRAYED,
-                MF_SEPARATOR, MF_STRING, MSG, SW_SHOWNORMAL, TPM_NONOTIFY, TPM_RETURNCMD,
-                TPM_RIGHTBUTTON, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_CLOSE, WM_DESTROY,
-                WM_LBUTTONUP, WM_RBUTTONUP, WNDCLASSW,
+                RegisterWindowMessageW, SetForegroundWindow, TrackPopupMenu, TranslateMessage,
+                HICON, MF_GRAYED, MF_SEPARATOR, MF_STRING, MSG, SW_SHOWNORMAL, TPM_NONOTIFY,
+                TPM_RETURNCMD, TPM_RIGHTBUTTON, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_CLOSE,
+                WM_DESTROY, WM_LBUTTONUP, WM_RBUTTONUP, WNDCLASSW,
             },
         },
     },
@@ -34,6 +34,7 @@ use windows::{
 use super::{
     icon,
     notify::Notification,
+    panel,
     runner::{Event, Shared, State},
     wide,
 };
@@ -50,6 +51,8 @@ const PAUSE: usize = 3;
 const SETTINGS: usize = 4;
 const QUIT: usize = 5;
 const RESUME: usize = 6;
+const DELETE_EVERYWHERE: usize = 7;
+const PUT_BACK: usize = 8;
 
 struct Tray {
     shared: Arc<Shared>,
@@ -73,6 +76,7 @@ impl Window {
     }
 
     pub fn create() -> Result<Self> {
+        panel::init_dpi();
         unsafe {
             let instance = GetModuleHandleW(None)?.into();
             let class = WNDCLASSW {
@@ -133,8 +137,15 @@ impl Window {
         self.refresh();
         let mut message = MSG::default();
         while unsafe { GetMessageW(&mut message, None, 0, 0) }.0 > 0 {
-            unsafe { DispatchMessageW(&message) };
+            if panel::pre_translate(&message) {
+                continue;
+            }
+            unsafe {
+                let _ = TranslateMessage(&message);
+                DispatchMessageW(&message);
+            }
         }
+        panel::shutdown();
         TRAY.set(None);
     }
 
@@ -148,6 +159,7 @@ impl Window {
                     State::UpToDate => [22, 163, 74],
                     State::Starting | State::Syncing => [14, 165, 233],
                     State::Paused => [120, 120, 120],
+                    State::NeedsAttention => [217, 119, 6],
                     State::Problem => [220, 38, 38],
                 };
                 tray.icon = icon::load(colour).ok().map(|icon| (status.state, icon));
@@ -168,6 +180,7 @@ impl Window {
                 }
             }
         });
+        panel::refresh();
     }
 
     fn icon_data(self) -> NOTIFYICONDATAW {
@@ -180,6 +193,7 @@ impl Window {
     }
 
     fn show_menu(self) -> Result<()> {
+        panel::close();
         // Not held while the menu is open, since messages keep arriving.
         let (status, events) = TRAY
             .with_borrow(|tray| tray.as_ref().map(|t| (t.shared.get(), t.events.clone())))
@@ -200,6 +214,11 @@ impl Window {
             add(0, &status.message)?;
             line()?;
             add(OPEN, "Open folder")?;
+            if status.state == State::NeedsAttention {
+                line()?;
+                add(DELETE_EVERYWHERE, "Delete them everywhere")?;
+                add(PUT_BACK, "Put them back")?;
+            }
             add(SYNC, "Sync now")?;
             add(PAUSE, if paused { "Resume syncing" } else { "Pause syncing" })?;
             if !status.activity.is_empty() {
@@ -225,6 +244,8 @@ impl Window {
             OPEN => self.open_folder(),
             SYNC => events.send(Event::SyncNow)?,
             PAUSE => events.send(Event::SetPaused(!paused))?,
+            DELETE_EVERYWHERE => events.send(Event::DeleteEverywhere)?,
+            PUT_BACK => events.send(Event::PutBack)?,
             SETTINGS => open(&std::env::current_exe()?.with_file_name("OpsDeskDrive.exe")),
             QUIT => unsafe { DestroyWindow(self.hwnd()) }?,
             _ => {}
@@ -250,6 +271,16 @@ impl Window {
         let folder = TRAY.with_borrow(|tray| tray.as_ref().and_then(|t| t.shared.get().folder));
         if let Some(folder) = folder {
             open(&folder);
+        }
+    }
+
+    fn toggle_panel(self) {
+        let state = TRAY.with_borrow(|tray| {
+            tray.as_ref()
+                .map(|t| (t.shared.clone(), t.events.clone()))
+        });
+        if let Some((shared, events)) = state {
+            panel::toggle(self.hwnd(), shared, events);
         }
     }
 }
@@ -300,7 +331,7 @@ unsafe extern "system" fn on_message(
         .flatten();
     match message {
         WM_TRAY => match lparam.0 as u32 {
-            WM_LBUTTONUP => window.open_folder(),
+            WM_LBUTTONUP => window.toggle_panel(),
             WM_RBUTTONUP => {
                 let _ = window.show_menu();
             }

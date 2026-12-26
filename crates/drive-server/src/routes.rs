@@ -126,6 +126,7 @@ pub fn build_router_with(state: AppState, access: Access) -> Router {
         )
         .route("/api/v1/sync/changes", get(get_sync_changes))
         .route("/api/v1/usage", get(crate::usage::get_usage))
+        .merge(crate::activity::routes())
         .merge(crate::devices::routes())
         .layer(RequestBodyLimitLayer::new(MAX_JSON_BODY_BYTES));
 

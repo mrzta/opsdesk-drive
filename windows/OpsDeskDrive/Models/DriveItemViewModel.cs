@@ -1,3 +1,6 @@
+using Microsoft.UI.Xaml.Media;
+using Windows.UI;
+
 namespace OpsDeskDrive.Models;
 
 /// <summary>
@@ -14,58 +17,82 @@ public sealed record DriveItemViewModel(
     ulong Version,
     long UpdatedAtUnix)
 {
-    public string KindLabel => IsDir ? "Folder" : "File";
+    /// <summary>Shown in place of the name, such as the whole path while searching.</summary>
+    public string? Shown { get; init; }
 
-    public string IconGlyph => IsDir ? "\uE8B7" : "\uE8A5";
+    public string Title => Shown ?? Name;
 
-    public string VersionLabel => $"v{Version}";
-
-    public string FormattedSize => IsDir ? "—" : FormatBytes(SizeBytes);
-
-    public string FormattedUpdatedAt =>
-        DateTimeOffset.FromUnixTimeSeconds(UpdatedAtUnix)
-            .ToLocalTime()
-            .ToString("yyyy-MM-dd HH:mm:ss");
-
-    private static string FormatBytes(ulong bytes)
-    {
-        const double KiB = 1024.0;
-        const double MiB = KiB * 1024.0;
-        const double GiB = MiB * 1024.0;
-
-        return bytes switch
+    private string Kind => IsDir
+        ? "folder"
+        : System.IO.Path.GetExtension(Name).ToLowerInvariant() switch
         {
-            >= (ulong)GiB => $"{bytes / GiB:F2} GiB",
-            >= (ulong)MiB => $"{bytes / MiB:F2} MiB",
-            >= (ulong)KiB => $"{bytes / KiB:F1} KiB",
-            _ => $"{bytes} B",
+            ".jpg" or ".jpeg" or ".png" or ".gif" or ".webp" or ".heic" or ".svg" or ".bmp" => "picture",
+            ".mp4" or ".mov" or ".mkv" or ".avi" or ".webm" => "video",
+            ".mp3" or ".wav" or ".flac" or ".m4a" or ".ogg" => "music",
+            ".zip" or ".7z" or ".rar" or ".gz" or ".tar" => "archive",
+            ".pdf" => "pdf",
+            ".xls" or ".xlsx" or ".csv" or ".ods" => "sheet",
+            ".doc" or ".docx" or ".odt" or ".txt" or ".md" or ".rtf" => "text",
+            ".exe" or ".msi" => "program",
+            _ => "other",
         };
-    }
+
+    public string IconGlyph => Kind switch
+    {
+        "folder" => "\uE8D5",
+        "picture" => "\uE91B",
+        "video" => "\uE714",
+        "music" => "\uE8D6",
+        "archive" => "\uF012",
+        "pdf" => "\uEA90",
+        "sheet" => "\uE9F9",
+        "program" => "\uECAA",
+        _ => "\uE8A5",
+    };
+
+    public SolidColorBrush IconBrush => new(Kind switch
+    {
+        "folder" => Color.FromArgb(255, 0x4F, 0x8B, 0xFF),
+        "picture" => Color.FromArgb(255, 0xE8, 0x5D, 0x75),
+        "video" => Color.FromArgb(255, 0xE0, 0x57, 0x3E),
+        "music" => Color.FromArgb(255, 0xB0, 0x6A, 0xE8),
+        "archive" => Color.FromArgb(255, 0xC9, 0x8A, 0x1B),
+        "pdf" => Color.FromArgb(255, 0xE0, 0x3E, 0x3E),
+        "sheet" => Color.FromArgb(255, 0x2E, 0xA0, 0x5E),
+        "text" => Color.FromArgb(255, 0x3B, 0x82, 0xD6),
+        _ => Color.FromArgb(255, 0x8A, 0x93, 0xA6),
+    });
+
+    public string FormattedSize => IsDir ? "" : Format.Size(SizeBytes);
+
+    public string FormattedUpdatedAt => Format.When(UpdatedAtUnix);
 }
 
-public sealed record SyncEventViewModel(
-    long SeqId,
-    string NodeId,
-    string Action,
-    long CreatedAtUnix)
+public static class Format
 {
-    public string FormattedTime =>
-        DateTimeOffset.FromUnixTimeSeconds(CreatedAtUnix)
-            .ToLocalTime()
-            .ToString("yyyy-MM-dd HH:mm:ss");
-
-    public string SummaryLine
+    /// <summary>In the units File Explorer uses.</summary>
+    public static string Size(ulong bytes)
     {
-        get
+        const double KB = 1024;
+        return bytes switch
         {
-            var label = Action.ToLowerInvariant() switch
-            {
-                "upsert" => "Updated",
-                "delete" => "Deleted",
-                _ => Action,
-            };
-            return $"{label} - {FormattedTime}";
-        }
+            >= 1UL << 30 => $"{bytes / (KB * KB * KB):0.##} GB",
+            >= 1UL << 20 => $"{bytes / (KB * KB):0.#} MB",
+            >= 1UL << 10 => $"{bytes / KB:0} KB",
+            _ => $"{bytes} bytes",
+        };
+    }
+
+    public static string When(long unixSeconds)
+    {
+        var time = DateTimeOffset.FromUnixTimeSeconds(unixSeconds).LocalDateTime;
+        var days = (DateTime.Today - time.Date).Days;
+        return days switch
+        {
+            0 => $"Today, {time:t}",
+            1 => $"Yesterday, {time:t}",
+            _ => $"{time:d MMM yyyy}",
+        };
     }
 }
 

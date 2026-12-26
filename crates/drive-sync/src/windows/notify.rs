@@ -17,6 +17,7 @@ pub enum Kind {
     Problem,
     SignIn,
     ManyDeleted,
+    NeedsAttention,
 }
 
 impl Kind {
@@ -26,6 +27,7 @@ impl Kind {
             Self::Problem => "problem",
             Self::SignIn => "sign-in",
             Self::ManyDeleted => "many-deleted",
+            Self::NeedsAttention => "needs-attention",
         }
     }
 
@@ -35,6 +37,7 @@ impl Kind {
             "problem" => Some(Self::Problem),
             "sign-in" => Some(Self::SignIn),
             "many-deleted" => Some(Self::ManyDeleted),
+            "needs-attention" => Some(Self::NeedsAttention),
             _ => None,
         }
     }
@@ -69,6 +72,11 @@ impl Notification {
                 kind,
                 title: "Many files deleted",
                 message: "More than 50 files were deleted. Open OpsDesk Drive to check the folder.",
+            },
+            Kind::NeedsAttention => Self {
+                kind,
+                title: "Deleted items need attention",
+                message: "Many files were deleted on this device. In the tray menu, choose Delete them everywhere or Put them back.",
             },
         }
     }

@@ -515,6 +515,35 @@ public static class AutoUpdateService
         }
     }
 
+    /// <summary>The changes listed in the notes of a release, one per line.</summary>
+    public static async Task<string> GetWhatsNewAsync(string repo, string? githubToken, string tag, CancellationToken ct)
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Get, $"https://api.github.com/repos/{repo}/releases/tags/{Uri.EscapeDataString(tag)}");
+        if (!string.IsNullOrWhiteSpace(githubToken))
+        {
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", githubToken);
+        }
+        using var response = await ApiHttpClient.SendAsync(request, ct);
+        response.EnsureSuccessStatusCode();
+        using var release = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+        return ExtractChanges(release.RootElement.GetProperty("body").GetString() ?? string.Empty);
+    }
+
+    public static string ExtractChanges(string notes)
+    {
+        var lines = notes.ReplaceLineEndings("\n").Split('\n')
+            .SkipWhile(line => !line.StartsWith("### What's New", StringComparison.OrdinalIgnoreCase))
+            .Skip(1)
+            .TakeWhile(line => !line.StartsWith("###", StringComparison.Ordinal))
+            .Select(line => line.Trim())
+            .Where(line => line.Length > 0)
+            .Select(line => line.StartsWith("- ", StringComparison.Ordinal) || line.StartsWith("* ", StringComparison.Ordinal)
+                ? "\u2022 " + line[2..]
+                : line);
+        return string.Join("\n", lines).Replace("`", string.Empty).Replace("**", string.Empty);
+    }
+
     /// <summary>Install a newer release without showing the app window.</summary>
     public static async Task UpdateInBackgroundAsync()
     {
@@ -571,6 +600,11 @@ public static class AutoUpdateService
     /// </summary>
     public static void RunSelfCheckForSmokeTest()
     {
+        if (ExtractChanges("## v1\n### What's New\r\n- **A** `b`\n\n### SHA-256\nx") != "\u2022 A b")
+        {
+            throw new InvalidOperationException("Release notes self-check failed.");
+        }
+
         if (!IsNewerVersion("v0.2.0", new Version(0, 1, 9)))
         {
             throw new InvalidOperationException("AutoUpdateService.IsNewerVersion failed for 0.2.0 > 0.1.9");

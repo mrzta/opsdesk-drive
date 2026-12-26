@@ -4,6 +4,7 @@ use std::{
     collections::HashMap,
     io::Read,
     ops::Range,
+    sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -14,9 +15,9 @@ use drive_core::{
     decrypt_node_metadata, decrypt_node_metadata_pq, decrypt_pq_secret_key, derive_kek, encode_b64,
     encrypt_chunk, encrypt_metadata, encrypt_metadata_pq, encrypt_node_metadata,
     encrypt_node_metadata_pq, generate_key, node_metadata_aad, read_chunk_into, unwrap_master_key,
-    unwrap_master_key_with_kek, verify_metadata, CoreError, DirectoryMetadata, EncryptedMasterKey, FileMetadata, NodeBinding, NodeKind,
-    NodeMetadata, PqKeyPair, PqPublicKey, SealedMetadata, SecretKey, CHUNK_SIZE, KEY_LEN,
-    PQ_ENVELOPE_MAGIC,
+    unwrap_master_key_with_kek, validate_server_url, verify_metadata, CoreError,
+    DirectoryMetadata, EncryptedMasterKey, FileMetadata, NodeBinding, NodeKind, NodeMetadata,
+    PqKeyPair, PqPublicKey, SealedMetadata, SecretKey, CHUNK_SIZE, KEY_LEN, PQ_ENVELOPE_MAGIC,
 };
 use reqwest::{
     blocking::{Client, RequestBuilder, Response},
@@ -26,7 +27,10 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-use crate::transfer::{map_parallel, send_with_retry, window};
+use crate::{
+    settings::Settings,
+    transfer::{Limits, map_parallel, send_with_retry, window},
+};
 
 const NODE_REQUEST_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 /// The server answers a wait within 25 seconds.
@@ -146,6 +150,7 @@ pub struct Vault {
     token: String,
     master_key: SecretKey,
     pq: Option<PqKeyPair>,
+    limits: Arc<Limits>,
 }
 
 #[derive(Deserialize)]
@@ -194,11 +199,7 @@ impl Vault {
         token: &str,
         unwrap: impl FnOnce(&EncryptedMasterKey) -> Result<(SecretKey, SecretKey), CoreError>,
     ) -> Result<Self> {
-        let base_url = server_url.trim().trim_end_matches('/').to_string();
-        ensure!(
-            base_url.starts_with("http://") || base_url.starts_with("https://"),
-            "the server address must start with http:// or https://"
-        );
+        let base_url = validate_server_url(server_url)?.base_url;
         let http = Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .build()?;
@@ -235,7 +236,14 @@ impl Vault {
             token: token.to_string(),
             master_key,
             pq,
+            limits: Arc::new(Limits::from_settings(&Settings::load())),
         })
+    }
+
+    /// Apply changed speed settings without dropping the session.
+    pub fn set_speed_limits(&self, upload_bytes_per_second: u64, download_bytes_per_second: u64) {
+        self.limits
+            .set_speeds(upload_bytes_per_second, download_bytes_per_second);
     }
 
     /// Identifies this vault without revealing its key.
@@ -247,6 +255,11 @@ impl Vault {
             .iter()
             .map(|b| format!("{b:02x}"))
             .collect()
+    }
+
+    /// Key for a local, encrypted state file belonging to this vault and no other.
+    pub fn local_state_key(&self, purpose: &str) -> SecretKey {
+        SecretKey::from_bytes(blake3::derive_key(purpose, self.master_key.as_bytes()))
     }
 
     /// Number of the latest change on the server.
@@ -312,9 +325,16 @@ impl Vault {
         let end = range.end.min(file.size_bytes);
         let mut offset = range.start;
         let mut piece_offset = range.start;
+        // A limited download already has to wait for its data, so one chunk at a time keeps
+        // the first piece from waiting behind the whole batch.
+        let batch = if self.limits.download_limited() {
+            1
+        } else {
+            window()
+        };
         while offset < end {
             let mut jobs = Vec::new();
-            while offset < end && jobs.len() < window() {
+            while offset < end && jobs.len() < batch {
                 let index = offset / chunk_len;
                 let start = index * chunk_len;
                 let chunk = &node.chunks[index as usize];
@@ -333,7 +353,7 @@ impl Vault {
                         self.request(self.http.get(self.url(&format!("blobs/{}", chunk.blob_id))));
                     Ok(req.send()?)
                 })?;
-                let sealed = check(response)?.bytes()?;
+                let sealed = self.limits.read_download(check(response)?)?;
                 let plain = Zeroizing::new(decrypt_chunk(
                     &file.file_key,
                     node.id,
@@ -401,6 +421,7 @@ impl Vault {
                 break;
             }
             map_parallel(&batch, &|(chunk, sealed)| {
+                self.limits.before_upload(sealed.len() as u64);
                 let url = self.url(&format!("blobs/{}", chunk.blob_id));
                 check(send_with_retry(|| {
                     Ok(self.request(self.http.put(&url)).body(sealed.clone()).send()?)
@@ -593,4 +614,23 @@ fn now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn refuses_plain_http_to_public_servers() {
+        for url in [
+            "http://drive.example.com",
+            "http://192.168.1.1.example.com",
+            "http://localhost@example.com",
+        ] {
+            let err = Vault::unlock(url, "token", "pw")
+                .err()
+                .expect("plain HTTP to a public host must be refused");
+            assert!(err.to_string().contains("plain http://"), "{url}: {err:#}");
+        }
+    }
 }

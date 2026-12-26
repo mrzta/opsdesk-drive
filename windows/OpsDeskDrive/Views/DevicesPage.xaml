@@ -4,7 +4,7 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:views="using:OpsDeskDrive.Views">
 
-    <Grid Padding="20" RowSpacing="12">
+    <Grid Padding="24,16,24,20" RowSpacing="12">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />

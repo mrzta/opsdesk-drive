@@ -55,6 +55,7 @@ impl Account {
     }
 
     pub fn save(&self) -> Result<()> {
+        drive_core::validate_server_url(&self.server).context("invalid server address")?;
         let mut target = wide(CREDENTIAL);
         let mut user = wide("OpsDesk Drive");
         let mut blob = Zeroizing::new(serde_json::to_vec(self)?);
@@ -131,6 +132,11 @@ pub fn known_vaults() -> Vec<String> {
         .ok()
         .and_then(|bytes| serde_json::from_slice::<BTreeMap<String, PathBuf>>(&bytes).ok())
         .map_or_else(Vec::new, |folders| folders.into_keys().collect())
+}
+
+/// Folder ids hidden on this PC for a vault. Kept apart from the vault, so other PCs are unchanged.
+pub fn selection_path(fingerprint: &str) -> Result<PathBuf> {
+    Ok(data_dir()?.join(format!("selection-{fingerprint}.json")))
 }
 
 /// Items the user deleted that the server has not been told about yet. Kept on disk so that a

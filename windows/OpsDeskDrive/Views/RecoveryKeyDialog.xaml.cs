@@ -22,6 +22,8 @@ public sealed partial class RecoveryKeyDialog : ContentDialog
         _windowId = windowId;
         RecoveryKeyText.Text = recoveryKey;
         IsPrimaryButtonEnabled = false;
+        // Without a Cancel button, Esc still closes a dialog.
+        Closing += (_, args) => args.Cancel = SavedCheckBox.IsChecked != true;
         Closed += (_, _) =>
         {
             _recoveryKey = string.Empty;

@@ -24,7 +24,7 @@ public sealed partial class ShareLinkDialog : ContentDialog
     private async void OnCreateLinkClick(ContentDialog sender, ContentDialogButtonClickEventArgs args)
     {
         args.Cancel = true;
-        if (BusyRing.IsActive)
+        if (BusyBar.Visibility == Visibility.Visible)
         {
             return;
         }
@@ -35,16 +35,18 @@ public sealed partial class ShareLinkDialog : ContentDialog
             ? null
             : DateTimeOffset.UtcNow.AddDays(days).ToUnixTimeSeconds();
 
-        BusyRing.IsActive = true;
+        BusyBar.Visibility = Visibility.Visible;
         IsPrimaryButtonEnabled = false;
         try
         {
             var result = await _vault.ShareFileAsync(_nodeId, expiresAt);
-            var package = new DataPackage();
-            package.SetText(result.Url);
-            Clipboard.SetContent(package);
-            ResultText.Text =
-                $"Link copied. Anyone with the link can open the file.{Environment.NewLine}{result.Url}";
+            LinkBox.Text = result.Url;
+            LinkRow.Visibility = Visibility.Visible;
+            // One link is enough: more of them would only have to be turned off one by one.
+            ExpiryComboBox.IsEnabled = false;
+            PrimaryButtonText = string.Empty;
+            CloseButtonText = "Done";
+            OnCopyClick(sender, new RoutedEventArgs());
         }
         catch (Exception ex)
         {
@@ -52,8 +54,24 @@ public sealed partial class ShareLinkDialog : ContentDialog
         }
         finally
         {
-            BusyRing.IsActive = false;
+            BusyBar.Visibility = Visibility.Collapsed;
             IsPrimaryButtonEnabled = true;
+        }
+    }
+
+    private void OnCopyClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var package = new DataPackage();
+            package.SetText(LinkBox.Text);
+            Clipboard.SetContent(package);
+            ResultText.Text = "Link copied. Anyone who has it can open the file, without an account.";
+        }
+        catch
+        {
+            // Another program can hold the clipboard for a moment.
+            ResultText.Text = "Here is the link. Anyone who has it can open the file, without an account.";
         }
     }
 }

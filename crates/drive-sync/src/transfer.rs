@@ -1,4 +1,5 @@
 use std::{
+    io::Read,
     sync::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
         Mutex,
@@ -10,6 +11,8 @@ use std::{
 use anyhow::Result;
 use reqwest::blocking::Response;
 
+use crate::{settings::Settings, throttle::Throttle};
+
 /// Windows gives up on opening a file that gets no data for 60 seconds, so this stays small enough
 /// for slow connections.
 const WINDOW_CHUNKS: usize = 4;
@@ -19,6 +22,59 @@ const RETRY_DELAYS: [Duration; 2] =
 /// How many chunks to hold in memory and transfer at once.
 pub fn window() -> usize {
     WINDOW_CHUNKS
+}
+
+/// The upload and download speed limits from the settings file. Both workers and on-demand
+/// downloads share these, and zero means unlimited.
+#[derive(Debug)]
+pub struct Limits {
+    upload: Throttle,
+    download: Throttle,
+}
+
+impl Limits {
+    pub fn new(upload_bytes_per_second: u64, download_bytes_per_second: u64) -> Self {
+        Self {
+            upload: Throttle::new(upload_bytes_per_second),
+            download: Throttle::new(download_bytes_per_second),
+        }
+    }
+
+    pub fn from_settings(settings: &Settings) -> Self {
+        Self::new(
+            settings.max_upload_bytes_per_second,
+            settings.max_download_bytes_per_second,
+        )
+    }
+
+    pub fn set_speeds(&self, upload_bytes_per_second: u64, download_bytes_per_second: u64) {
+        self.upload.set_rate(upload_bytes_per_second);
+        self.download.set_rate(download_bytes_per_second);
+    }
+
+    /// Wait before sending `bytes` of an upload.
+    pub fn before_upload(&self, bytes: u64) {
+        self.upload.acquire(bytes);
+    }
+
+    pub fn download_limited(&self) -> bool {
+        self.download.rate() != 0
+    }
+
+    /// Read a response body while releasing its bytes no faster than the download limit.
+    pub fn read_download(&self, mut response: Response) -> Result<Vec<u8>> {
+        let mut body = Vec::new();
+        let mut buffer = [0u8; 64 * 1024];
+        loop {
+            let read = response.read(&mut buffer)?;
+            if read == 0 {
+                break;
+            }
+            self.download.acquire(read as u64);
+            body.extend_from_slice(&buffer[..read]);
+        }
+        Ok(body)
+    }
 }
 
 /// Runs independent work in bounded batches and returns results in input order.
@@ -116,6 +172,19 @@ mod tests {
         let input: Vec<usize> = (0..20).collect();
         let output = map_parallel(&input, &|value| Ok(*value * 2)).unwrap();
         assert_eq!(output, (0..20).map(|value| value * 2).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn limits_follow_settings_and_can_change() {
+        let settings = Settings {
+            max_upload_bytes_per_second: 1000,
+            max_download_bytes_per_second: 2000,
+            ..Settings::default()
+        };
+        let limits = Limits::from_settings(&settings);
+        assert!(limits.download_limited());
+        limits.set_speeds(0, 0);
+        assert!(!limits.download_limited());
     }
 
     #[test]

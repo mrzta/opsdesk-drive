@@ -2,6 +2,7 @@ mod backup;
 mod client;
 mod history;
 mod shares;
+mod verify;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -232,6 +233,21 @@ enum Command {
         #[arg(long)]
         plaintext_name: Option<String>,
     },
+
+    /// Check every stored item and kept version for missing or damaged data. Changes nothing.
+    Verify {
+        /// Check only that blobs are present with the expected size; do not download or decrypt.
+        #[arg(long)]
+        quick: bool,
+
+        /// Continue an interrupted check from its saved progress.
+        #[arg(long)]
+        resume: bool,
+
+        /// Progress file used by `--resume` (defaults to a file in the system temp folder).
+        #[arg(long)]
+        state: Option<PathBuf>,
+    },
 }
 
 struct UnlockedVault {
@@ -322,6 +338,26 @@ fn main() -> Result<()> {
             &data_dir,
             plaintext_name.as_deref(),
         ),
+        Command::Verify {
+            quick,
+            resume,
+            state,
+        } => {
+            let password = if quick {
+                cli.password.filter(|pw| !pw.is_empty())
+            } else {
+                Some(resolve_password(cli.password)?)
+            };
+            verify::cmd_verify(
+                &api,
+                password.as_deref(),
+                verify::VerifyOptions {
+                    quick,
+                    resume,
+                    state_path: state.as_deref(),
+                },
+            )
+        }
     }
 }
 
@@ -1279,6 +1315,24 @@ mod tests {
                 ref data_dir,
                 plaintext_name: None
             } if node_id == nid && data_dir == Path::new("/mnt/drive")
+        ));
+
+        let cli = Cli::try_parse_from([
+            "drive-cli",
+            "verify",
+            "--quick",
+            "--resume",
+            "--state",
+            "/tmp/verify-progress.json",
+        ])
+        .unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::Verify {
+                quick: true,
+                resume: true,
+                ref state
+            } if state.as_deref() == Some(Path::new("/tmp/verify-progress.json"))
         ));
     }
 

@@ -108,26 +108,8 @@ public sealed partial class VersionsDialog : ContentDialog
     {
         public string VersionLabel => $"v{Version}";
 
-        public string FormattedSize => FormatBytes(SizeBytes);
+        public string FormattedSize => Models.Format.Size(SizeBytes);
 
-        public string FormattedReplacedAt =>
-            DateTimeOffset.FromUnixTimeSeconds(ReplacedAtUnix)
-                .ToLocalTime()
-                .ToString("yyyy-MM-dd HH:mm:ss");
-
-        private static string FormatBytes(ulong bytes)
-        {
-            const double KiB = 1024.0;
-            const double MiB = KiB * 1024.0;
-            const double GiB = MiB * 1024.0;
-
-            return bytes switch
-            {
-                >= (ulong)GiB => $"{bytes / GiB:F2} GiB",
-                >= (ulong)MiB => $"{bytes / MiB:F2} MiB",
-                >= (ulong)KiB => $"{bytes / KiB:F1} KiB",
-                _ => $"{bytes} B",
-            };
-        }
+        public string FormattedReplacedAt => Models.Format.When(ReplacedAtUnix);
     }
 }

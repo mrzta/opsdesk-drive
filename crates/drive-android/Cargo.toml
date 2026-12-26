@@ -1,0 +1,36 @@
+[package]
+name = "drive-android"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "drive-android"
+path = "src/main.rs"
+
+[build-dependencies]
+slint-build = "1.19"
+
+[dependencies]
+drive-ffi = { path = "../drive-ffi" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.22"
+ndk-context = "0.1"
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-android-activity-06"] }
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-femtovg"] }
+# Only for the feature: looks for the font library at run time, so that building needs no extra package.
+fontique = { version = "0.12", default-features = false, features = ["fontconfig-dlopen"] }
+rfd = "0.15"
+
+[dev-dependencies]
+slint = { version = "1.19", default-features = false, features = ["renderer-software"] }
+uuid = { workspace = true }

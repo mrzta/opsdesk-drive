@@ -10,7 +10,7 @@ Self-hosted, zero-knowledge, post-quantum end-to-end encrypted cloud drive built
   - Authenticated file details: an `AU01` envelope adds a BLAKE3 tag keyed from the master key over the node ID, parent folder, version, kind, and sealed metadata, so the server cannot forge files or move them between folders.
   - Bounded-memory `1 MiB` streaming chunker with plaintext BLAKE3 integrity verification, encrypted file manifests, blind virtual filesystem tree, Lamport conflict reconciliation, Filen-style keyring rotation, and pure mark-and-sweep GC.
 - **`crates/drive-server`** — Async Axum + Tokio + SQLx (PostgreSQL) blind storage server with `<DATA_DIR>/blobs/<xx>/<uuid>` disk sharding, atomic `tmp/` staging, mandatory constant-time Bearer `API_TOKEN` auth, no cross-origin (CORS) access, graceful shutdown, and an opt-in background blob garbage collector (`GC_INTERVAL_SECS` / `GC_GRACE_SECS`).
-- **`crates/drive-cli`** — End-to-end CLI test harness and zero-knowledge auditor (`init-key`, `backup-key`, `restore-key`, `upload [--resume]`, `ls`, `download`, `trash`, `restore`, `purge`, `versions`, `restore-version`, `changes`, `verify-zk`).
+- **`crates/drive-cli`** — End-to-end CLI test harness and zero-knowledge auditor (`init-key`, `backup-key`, `restore-key`, `upload [--resume]`, `ls`, `download`, `trash`, `restore`, `purge`, `versions`, `restore-version`, `changes`, `verify`, `verify-zk`).
 - **`crates/drive-ffi`** — UniFFI (`v0.32.2`, proc-macro mode) `cdylib` + `lib` bridge exposing `DriveClient` to Windows (C# / WinUI 3 via `uniffi-bindgen-cs v0.12.1+v0.32.2`) and future mobile clients — keeping all crypto, 1 MiB chunking, `v2` resume, and HTTP inside Rust.
 - **`windows/OpsDeskDrive`** — Native Windows 10/11 **WinUI 3** (.NET 11 / Windows App SDK 2.7.2) desktop client backed by `drive_ffi.dll` (`OpsDesk.Drive.Ffi`).
 
@@ -100,9 +100,34 @@ cargo run -p drive-cli -- restore-version --node-id <NODE_UUID> --version 1
 
 # Inspect delta sync events
 cargo run -p drive-cli -- changes --since 0
+
+# Check everything stored: all live items, trash, and kept versions
+cargo run -p drive-cli -- verify
 ```
 
-### 5. Large-File Soak, Chaos Resume & Backup/Restore Drill
+### 5. Checking That Stored Data Is Intact
+
+`drive-cli verify` reads every item and every kept earlier version without changing anything on
+the server. It authenticates the item details, downloads and authenticates each chunk, checks the
+recorded size and BLAKE3 hash of every file, and lists damaged or missing items in plain words.
+It exits with a non-zero status if anything is wrong (or if the server cannot be reached).
+
+```bash
+# Full check of every item, trashed item, and kept version
+cargo run -p drive-cli -- verify
+
+# Quickly check only that every blob is present with the expected size (no password needed)
+cargo run -p drive-cli -- verify --quick
+
+# Continue an interrupted check; progress is kept in the system temp folder unless --state is set
+cargo run -p drive-cli -- verify --resume --state /tmp/opsdesk-verify.json
+```
+
+`--quick` does not download or decrypt data, so it cannot detect corrupted or unauthentic blobs
+that still have the right size. `--resume` saves the units that already passed and removes the
+progress file when the run finishes.
+
+### 6. Large-File Soak, Chaos Resume & Backup/Restore Drill
 
 `scripts/soak-test.sh` exercises a large upload (default `256 MiB`, configurable via `SIZE_MB`), measures server RAM, simulates a mid-stream `SIGKILL` chaos resume, lists nodes with `drive-cli ls`, verifies byte-for-byte downloads and `verify-zk`, and runs a `pg_dump` + sharded blob layout check:
 
@@ -114,7 +139,7 @@ DATA_DIR="/mnt/tank/opsdesk-drive" \
   ./scripts/soak-test.sh
 ```
 
-### 6. Android Cross-Compile Check (`drive-core`)
+### 7. Android Cross-Compile Check (`drive-core`)
 
 `crates/drive-core` enables pure-Rust `blake3` (`features = ["pure"]`) automatically on `target_os = "android"` so all dependencies (`ml-kem` ML-KEM-1024, `x25519-dalek`, `argon2`, `aes-gcm`, `sha3`, `blake3`, `zeroize`) cross-compile cleanly without needing a C/clang toolchain during `cargo check`:
 
@@ -123,7 +148,7 @@ rustup target add aarch64-linux-android
 cargo check -p drive-core --target aarch64-linux-android
 ```
 
-### 7. Windows Desktop Client (`drive_ffi.dll` + WinUI 3)
+### 8. Windows Desktop Client (`drive_ffi.dll` + WinUI 3)
 
 On a Windows 10/11 machine with **Rust (`x86_64-pc-windows-msvc`)**, **Visual Studio 2022 Build Tools (C++ & Windows App SDK 2.7.2)**, and **.NET 11 SDK (`11.0.1+`)**:
 

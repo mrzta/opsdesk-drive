@@ -21,7 +21,9 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
+    delete_guard::{self, DeleteGuard, Held},
     names::{conflict_name, fold, free_name, is_ignored, renamed_to, safe_name},
+    selective,
     vault::{ChangedDuringUpload, Conflict, Existence, Node, Vault},
 };
 
@@ -95,6 +97,8 @@ pub struct Report {
     pub problems: Vec<String>,
     /// Something was left for the next run.
     pub again: bool,
+    /// Local deletions held back because too many were made at once.
+    pub held_deletions: Option<Held>,
 }
 
 pub struct Engine<'a, F> {
@@ -110,6 +114,8 @@ struct Run<'a, F> {
     folder_ids: HashMap<PathBuf, Uuid>,
     /// Where each stored item is locally.
     local: HashMap<Uuid, LocalItem>,
+    /// Remote items in folders hidden on this PC.
+    hidden_nodes: HashSet<Uuid>,
     report: Report,
 }
 
@@ -119,6 +125,17 @@ impl<F: LocalFolder> Engine<'_, F> {
     ///
     /// Fails only if either side could not be read. Trouble with single items is in the report.
     pub fn sync(&self, deleted: &mut HashSet<Uuid>) -> Result<Report> {
+        self.sync_with(deleted, &DeleteGuard::memory(), &HashSet::new())
+    }
+
+    /// Like [`Self::sync`], letting deletions the user approved through `guard`, and with folder
+    /// ids in `hidden` left out of the local folder on this PC.
+    pub fn sync_with(
+        &self,
+        deleted: &mut HashSet<Uuid>,
+        guard: &DeleteGuard,
+        hidden: &HashSet<Uuid>,
+    ) -> Result<Report> {
         let (remote, skipped) = self.vault.list()?;
         let items = self.folder.scan()?;
         let mut run = Run {
@@ -127,6 +144,7 @@ impl<F: LocalFolder> Engine<'_, F> {
             remote,
             folder_ids: HashMap::new(),
             local: HashMap::new(),
+            hidden_nodes: HashSet::new(),
             report: Report::default(),
         };
         if skipped > 0 {
@@ -154,6 +172,27 @@ impl<F: LocalFolder> Engine<'_, F> {
             }
         }
 
+        let tree = selective::Tree::from_remote(&run.remote);
+        let mut scanned: Vec<LocalItem> = run.local.values().cloned().collect();
+        scanned.extend(untagged.iter().cloned());
+        let choice = selective::plan(&tree, hidden, &run.local, &run.folder_ids, &scanned);
+        for id in &choice.blocked {
+            let path = run
+                .local
+                .get(id)
+                .map(|item| item.path.clone())
+                .or_else(|| run.remote.get(id).map(|node| PathBuf::from(&node.name)))
+                .unwrap_or_default();
+            run.report.again = true;
+            run.report.problems.push(format!(
+                "cannot hide {}: it has changes that are not uploaded yet",
+                path.display()
+            ));
+        }
+        run.hidden_nodes = choice.hidden_nodes.clone();
+        selective::forget_hidden_deletes(deleted, &choice.hidden_nodes);
+        run.hide_locally(&choice);
+
         // Something still present was moved or restored, not deleted.
         deleted.retain(|id| !run.local.contains_key(id) && run.remote.contains_key(id));
         // Some programs save by writing a new file and deleting the old one. Store that as a new
@@ -170,12 +209,7 @@ impl<F: LocalFolder> Engine<'_, F> {
             }
             false
         });
-        for id in deleted.difference(&unsaved_versions).copied().collect::<Vec<_>>() {
-            // May already be gone, along with a folder deleted before it.
-            if !run.remote.contains_key(&id) || run.delete_stored(id) {
-                deleted.remove(&id);
-            }
-        }
+        run.delete_guarded(deleted, &unsaved_versions, guard);
 
         let mut known: Vec<LocalItem> = run.local.values().cloned().collect();
         known.sort_by_key(|item| item.path.components().count());
@@ -222,6 +256,88 @@ impl<F: LocalFolder> Run<'_, F> {
             Some(dir) if !dir.as_os_str().is_empty() => self.folder_ids.get(dir).copied().map(Some),
             _ => Some(None),
         }
+    }
+
+    /// Delete local removals from the vault, except a large batch no one approved yet.
+    fn delete_guarded(
+        &mut self,
+        deleted: &mut HashSet<Uuid>,
+        unsaved_versions: &HashSet<Uuid>,
+        guard: &DeleteGuard,
+    ) {
+        let mut candidates: Vec<Uuid> = deleted
+            .iter()
+            .copied()
+            .filter(|id| !unsaved_versions.contains(id) && self.remote.contains_key(id))
+            .collect();
+        // Stable order, so the same held batch is counted and shown on every run.
+        candidates.sort();
+
+        let (approved, unapproved): (Vec<Uuid>, Vec<Uuid>) = candidates
+            .into_iter()
+            .partition(|id| guard.is_approved(*id));
+
+        let approved_affected = self.affected(&approved);
+        let (already_approved, unapproved): (Vec<Uuid>, Vec<Uuid>) = unapproved
+            .into_iter()
+            .partition(|id| approved_affected.contains(id));
+        let mut allowed: Vec<Uuid> = approved;
+        allowed.extend(already_approved);
+        allowed.sort();
+
+        if !unapproved.is_empty() {
+            let unapproved_affected = self.affected(&unapproved);
+            let mut all_affected = approved_affected.clone();
+            all_affected.extend(&unapproved_affected);
+            // Items this device knew about before the deletions: what is still present plus what
+            // the pending deletions would remove.
+            let known_locally = self
+                .local
+                .keys()
+                .filter(|id| self.remote.contains_key(id))
+                .count();
+            let total = known_locally + all_affected.len();
+            let deleted_count = unapproved_affected
+                .difference(&approved_affected)
+                .count();
+            if delete_guard::needs_attention(deleted_count, total) {
+                self.report.held_deletions = Some(Held {
+                    ids: unapproved,
+                    deleted: deleted_count,
+                    total,
+                });
+            } else {
+                allowed.extend(unapproved);
+            }
+        }
+
+        for id in allowed {
+            // May already be gone, along with a folder deleted before it.
+            if !self.remote.contains_key(&id) || self.delete_stored(id) {
+                deleted.remove(&id);
+            }
+        }
+    }
+
+    /// Every stored item that deleting `roots` would remove, using the same rules as
+    /// [`Self::delete_stored`].
+    fn affected(&self, roots: &[Uuid]) -> HashSet<Uuid> {
+        let mut affected = HashSet::new();
+        let mut next = roots.to_vec();
+        while let Some(id) = next.pop() {
+            if !self.remote.contains_key(&id) || !affected.insert(id) {
+                continue;
+            }
+            for child in self.remote.values() {
+                if child.parent == Some(id)
+                    && !self.local.contains_key(&child.id)
+                    && !affected.contains(&child.id)
+                {
+                    next.push(child.id);
+                }
+            }
+        }
+        affected
     }
 
     /// Move items whose folder was deleted without them to the top level, so they stay reachable.
@@ -307,9 +423,11 @@ impl<F: LocalFolder> Run<'_, F> {
         let node = self
             .vault
             .put_file(id, parent, version, stored_name, contents, unchanged)?;
-        self.remote.insert(id, node.clone());
         let tag = Tag::new(&node, &file_name(path));
         self.folder.mark_synced(path, &tag, Some(stamp))?;
+        // Not before it is tagged, or `pull_changes` would take it for a new item and download it
+        // next to the local one. The next run links the two.
+        self.remote.insert(id, node.clone());
         self.remember(item, tag);
         Ok(node)
     }
@@ -464,8 +582,8 @@ impl<F: LocalFolder> Run<'_, F> {
         let result = if item.is_dir {
             self.vault.put_folder(id, parent, &name).and_then(|node| {
                 let tag = Tag::new(&node, &name);
-                self.remote.insert(id, node);
                 self.folder.mark_synced(&item.path, &tag, None)?;
+                self.remote.insert(id, node);
                 self.remember(item, tag);
                 Ok(())
             })
@@ -494,6 +612,7 @@ impl<F: LocalFolder> Run<'_, F> {
                     && safe_name(&node.name) == name
                     && node.is_dir() == item.is_dir
                     && !self.local.contains_key(&node.id)
+                    && !self.hidden_nodes.contains(&node.id)
             })
             .min_by_key(|node| node.name != name)?;
         (item.is_dir || self.has_contents_of(&item.path, node)).then(|| node.clone())
@@ -562,6 +681,42 @@ impl<F: LocalFolder> Run<'_, F> {
         }
     }
 
+    /// Remove hidden folders and their contents from this PC. They stay in the vault.
+    fn hide_locally(&mut self, plan: &selective::Plan) {
+        let to_hide = selective::hidden_local(plan, &self.local);
+        let mut items: Vec<LocalItem> = to_hide
+            .iter()
+            .filter_map(|id| self.local.get(id).cloned())
+            .collect();
+        // Deepest first, so every folder is empty by the time it is removed.
+        items.sort_by_key(|item| std::cmp::Reverse(item.path.components().count()));
+        let mut failed: Vec<PathBuf> = Vec::new();
+        for item in items {
+            if failed
+                .iter()
+                .any(|path| path != &item.path && path.starts_with(&item.path))
+            {
+                self.report.again = true;
+                continue;
+            }
+            let tag = item.tag.clone().expect("known items have tags");
+            let result = self.folder.remove(&item.path, &tag);
+            if self.attempt("hide", &item.path, result).is_none() {
+                failed.push(item.path.clone());
+                continue;
+            }
+            self.local.remove(&tag.id);
+            if item.is_dir {
+                self.folder_ids.retain(|_, id| *id != tag.id);
+            }
+            if plan.hidden_roots.contains(&tag.id) {
+                self.report
+                    .activity
+                    .push(format!("Hidden {}", tag.name));
+            }
+        }
+    }
+
     /// Remove a local item that was deleted from the vault.
     fn remove_locally(&mut self, item: &LocalItem, tag: &Tag) {
         if !self.is_deleted(item, tag) {
@@ -606,7 +761,7 @@ impl<F: LocalFolder> Run<'_, F> {
             let mut nodes = children.remove(&parent).unwrap_or_default();
             nodes.sort_by_key(|node| node.id);
             for node in nodes {
-                if deleted.contains(&node.id) {
+                if deleted.contains(&node.id) || self.hidden_nodes.contains(&node.id) {
                     continue;
                 }
                 let names = taken.entry(dir.clone()).or_default();

@@ -5,6 +5,8 @@ pub mod folder;
 pub mod icon;
 pub mod menu;
 pub mod notify;
+pub mod panel;
+pub mod power;
 pub mod runner;
 pub mod tray;
 pub mod update;

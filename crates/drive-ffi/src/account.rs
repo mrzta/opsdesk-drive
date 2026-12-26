@@ -215,9 +215,8 @@ pub fn upgrade_vault(
 }
 
 fn client() -> Result<Client, DriveError> {
-    Ok(Client::builder()
+    Ok(crate::http_builder()
         .timeout(REQUEST_TIMEOUT)
-        .redirect(reqwest::redirect::Policy::none())
         .build()?)
 }
 

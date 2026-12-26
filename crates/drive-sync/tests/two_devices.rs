@@ -12,7 +12,11 @@ use std::{
 
 use drive_ffi::DriveClient;
 use drive_server::{build_router, AppState, BlobStore};
-use drive_sync::vault::Vault;
+use drive_sync::{
+    delete_guard::DeleteGuard,
+    engine::Engine,
+    vault::Vault,
+};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -388,6 +392,53 @@ impl Rng {
         z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
         ((z ^ (z >> 31)) % end as u64) as usize
     }
+}
+
+#[sqlx::test(migrations = "../drive-server/migrations")]
+#[ignore = "needs PostgreSQL (set DATABASE_URL)"]
+async fn large_local_deletions_need_a_choice(pool: PgPool) {
+    with_server(pool, |Setup { vault, a, .. }| {
+        for n in 0..21 {
+            a.write(&format!("f{n}.txt"), b"x");
+        }
+        a.settle();
+
+        for n in 0..11 {
+            a.delete(&format!("f{n}.txt"));
+        }
+        let first = {
+            let engine = Engine {
+                vault: &vault,
+                folder: &a,
+            };
+            engine
+                .sync_with(&mut a.deleted.borrow_mut(), &DeleteGuard::memory(), &HashSet::new())
+                .unwrap()
+        };
+        let held = first.held_deletions.expect("half the files should be held");
+        assert_eq!((held.deleted, held.total), (11, 21));
+        assert_eq!(vault.list().unwrap().0.len(), 21);
+        assert!(!a.paths().contains(&"f0.txt".to_string()));
+
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("delete-guard.json");
+        let mut guard = DeleteGuard::load(file.clone());
+        guard.approve(held.ids.iter().copied()).unwrap();
+        drop(guard);
+        let guard = DeleteGuard::load(file.clone());
+        let second = {
+            let engine = Engine {
+                vault: &vault,
+                folder: &a,
+            };
+            engine
+                .sync_with(&mut a.deleted.borrow_mut(), &guard, &HashSet::new())
+                .unwrap()
+        };
+        assert!(second.held_deletions.is_none());
+        assert_eq!(vault.list().unwrap().0.len(), 10);
+    })
+    .await;
 }
 
 /// Three devices do random things and sync at random moments. Afterwards they must agree, and what

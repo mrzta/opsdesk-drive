@@ -1,7 +1,7 @@
 //! Keeps syncing in the background and tells the tray icon how it is going.
 
 use std::{
-    collections::VecDeque,
+    collections::{HashSet, VecDeque},
     path::PathBuf,
     sync::{
         atomic::{AtomicBool, AtomicI64, Ordering},
@@ -13,15 +13,21 @@ use std::{
 };
 
 use anyhow::{Context, Result};
+use uuid::Uuid;
 
 use super::{
-    account::{data_dir, folder_for, log, Account, PendingDeletes},
+    account::{data_dir, folder_for, log, selection_path, Account, PendingDeletes},
     folder::ExplorerFolder,
     icon, menu,
     notify::{Notification, Notifier},
+    power,
 };
 use crate::{
-    engine::Engine,
+    delete_guard::DeleteGuard,
+    engine::{Engine, Report},
+    freshness::{self, Freshness},
+    selective::Selection,
+    settings::Settings,
     status::{self, Progress, StatusFile},
     vault::Vault,
 };
@@ -47,6 +53,10 @@ pub enum Event {
     Remote,
     SyncNow,
     SetPaused(bool),
+    DeleteEverywhere,
+    PutBack,
+    /// The user accepted the server's older state, for example after restoring a backup.
+    AcceptOlderState,
     Reconnect,
     Quit,
 }
@@ -57,6 +67,7 @@ pub enum State {
     Syncing,
     UpToDate,
     Paused,
+    NeedsAttention,
     Problem,
 }
 
@@ -67,6 +78,7 @@ impl State {
             Self::Syncing => "syncing",
             Self::UpToDate => "up_to_date",
             Self::Paused => "paused",
+            Self::NeedsAttention => "needs_attention",
             Self::Problem => "problem",
         }
     }
@@ -283,9 +295,19 @@ fn session(
     )?);
     let fingerprint = vault.fingerprint();
     let root = folder_for(&fingerprint, &account.server)?;
-    let icon = icon::save(&data_dir()?)?;
+    let data = data_dir()?;
+    let icon = icon::save(&data)?;
     let pending = PendingDeletes::new(&fingerprint)?;
+    let choice_path = selection_path(&fingerprint)?;
     let mut deleted = pending.load();
+    let mut guard = DeleteGuard::load(data.join(format!("delete-guard-{fingerprint}.json")));
+    if let Err(err) = apply_put_back(&mut guard, &mut deleted, &pending) {
+        log(&format!("could not put deleted items back: {err:#}"));
+    }
+    let mut freshness = Freshness::open(
+        data.join(format!("freshness-{fingerprint}.bin")),
+        vault.local_state_key(freshness::KEY_CONTEXT),
+    )?;
     let (folder, _connection) =
         ExplorerFolder::connect(&root, &icon, vault.clone(), sender.clone())?;
     let folder = Arc::new(folder);
@@ -303,14 +325,60 @@ fn session(
     }
     let mut last_change = None;
     let mut last_sync: Option<Instant> = None;
+    let mut last_held = None;
     let mut retry = Duration::ZERO;
     let mut due = true;
+    let mut accept_older = false;
     loop {
         shared.publish();
-        if due && !*paused {
+        let settings = Settings::load();
+        vault.set_speed_limits(
+            settings.max_upload_bytes_per_second,
+            settings.max_download_bytes_per_second,
+        );
+        let auto_pause = power::pause_reason(&settings);
+        let stopped = *paused || auto_pause.is_some();
+        if let Some(reason) = auto_pause {
+            // Once the connection or battery allows it, sync without waiting for another change.
+            due = true;
+            let status = shared.get();
+            if status.state != State::Paused || status.message != reason {
+                shared.set(State::Paused, reason);
+            }
+        } else if *paused {
+            let status = shared.get();
+            if status.state != State::Paused || status.message != "Paused" {
+                shared.set(State::Paused, "Paused");
+            }
+        }
+        if due && !stopped {
             shared.set(State::Syncing, "Syncing");
+            if let Err(err) = apply_put_back(&mut guard, &mut deleted, &pending) {
+                log(&format!("could not put deleted items back: {err:#}"));
+            }
             // Read first, so that a change made during the run is picked up by the next one.
+            let mut accepted_now = false;
             let result = vault.latest_change().and_then(|change| {
+                let (nodes, _) = vault.list()?;
+                let seen: Vec<_> = nodes
+                    .values()
+                    .map(|node| (node.id, node.version))
+                    .collect();
+                if accept_older {
+                    freshness.accept(change, &seen)?;
+                    accepted_now = true;
+                } else if let Some(backwards) = freshness.check(change, &seen) {
+                    log(&format!("server went backwards: {backwards:?}"));
+                    return Ok((
+                        change,
+                        Report {
+                            problems: vec![backwards.message().to_string()],
+                            ..Report::default()
+                        },
+                    ));
+                } else {
+                    freshness.record(change, &seen)?;
+                }
                 deleted.extend(folder.take_deleted());
                 pending.save(&deleted)?;
                 let counted = Progress::new(&*folder, |left| shared.set_files_left(left));
@@ -318,21 +386,39 @@ fn session(
                     vault: &vault,
                     folder: &counted,
                 };
-                let report = engine.sync(&mut deleted);
+                let choice = Selection::load(&choice_path);
+                let report = engine.sync_with(&mut deleted, &guard, choice.hidden());
                 pending.save(&deleted)?;
                 Ok((change, report?))
             });
+            if let Err(err) = guard.retain_pending(&deleted) {
+                log(&format!("could not save delete choices: {err:#}"));
+            }
+            if accepted_now {
+                accept_older = false;
+            }
             last_sync = Some(Instant::now());
             match result {
                 Ok((change, report)) => {
                     last_change = Some(change);
                     due = report.again;
+                    last_held = report.held_deletions.clone();
+                    if last_held.is_some() {
+                        shared.offer(super::notify::Kind::NeedsAttention);
+                    }
                     report.problems.iter().for_each(|line| log(line));
                     shared.observe_activity(&report.activity);
                     shared.observe_problem(!report.problems.is_empty());
-                    let state = match report.problems.first() {
-                        Some(problem) => (State::Problem, problem.clone()),
-                        None => (State::UpToDate, "Up to date".to_string()),
+                    let state = match (&last_held, report.problems.first()) {
+                        (Some(held), _) => (
+                            State::NeedsAttention,
+                            format!(
+                                "Needs attention: {} of {} items were deleted on this device. Choose in the tray menu.",
+                                held.deleted, held.total
+                            ),
+                        ),
+                        (None, Some(problem)) => (State::Problem, problem.clone()),
+                        (None, None) => (State::UpToDate, "Up to date".to_string()),
                     };
                     shared.update(|status| {
                         (status.state, status.message) = state;
@@ -360,11 +446,15 @@ fn session(
             };
         }
 
-        let pause = if due && !*paused { retry } else { POLL };
+        let pause = if due && !stopped { retry } else { POLL };
         match events.recv_timeout(pause) {
             Ok(Event::Quit) | Err(RecvTimeoutError::Disconnected) => return Ok(Next::Quit),
             Ok(Event::Reconnect) => return Ok(Next::Reconnect),
             Ok(Event::SyncNow) => due = true,
+            Ok(Event::AcceptOlderState) => {
+                accept_older = true;
+                due = true;
+            }
             Ok(Event::Remote) => {
                 // The newest number, as a sync may already have covered what this event was for.
                 let change = remote.load(Ordering::Acquire);
@@ -375,6 +465,39 @@ fn session(
                 due = true;
                 if on {
                     shared.set(State::Paused, "Paused");
+                }
+            }
+            Ok(Event::DeleteEverywhere) => {
+                if let Some(held) = last_held.clone() {
+                    match guard.approve(held.ids.iter().copied()) {
+                        Ok(()) => {
+                            last_held = None;
+                            due = true;
+                        }
+                        Err(err) => {
+                            log(&format!("could not save delete choice: {err:#}"));
+                            shared.set(State::Problem, format!("Could not save that choice: {err:#}"));
+                            due = true;
+                        }
+                    }
+                }
+            }
+            Ok(Event::PutBack) => {
+                if let Some(held) = last_held.clone() {
+                    let result = guard
+                        .put_back(held.ids.iter().copied())
+                        .and_then(|()| apply_put_back(&mut guard, &mut deleted, &pending));
+                    match result {
+                        Ok(()) => {
+                            last_held = None;
+                            due = true;
+                        }
+                        Err(err) => {
+                            log(&format!("could not save put-back choice: {err:#}"));
+                            shared.set(State::Problem, format!("Could not save that choice: {err:#}"));
+                            due = true;
+                        }
+                    }
                 }
             }
             Ok(Event::Changed) => {
@@ -394,7 +517,7 @@ fn session(
                     }
                 }
             }
-            Err(RecvTimeoutError::Timeout) if *paused || due => {}
+            Err(RecvTimeoutError::Timeout) if stopped || due => {}
             Err(RecvTimeoutError::Timeout) => {
                 // While the server is being waited on, its latest number is already known.
                 let latest = match remote.load(Ordering::Acquire) {
@@ -412,6 +535,22 @@ fn session(
             }
         }
     }
+}
+
+/// Apply a saved "Put them back" choice, including one from before a restart.
+fn apply_put_back(
+    guard: &mut DeleteGuard,
+    deleted: &mut HashSet<Uuid>,
+    pending: &PendingDeletes,
+) -> Result<()> {
+    if guard.put_back_ids().is_empty() {
+        return Ok(());
+    }
+    for id in guard.put_back_ids() {
+        deleted.remove(id);
+    }
+    pending.save(deleted)?;
+    guard.clear_put_back()
 }
 
 /// Wait on the server in the background, sending [`Event::Remote`] when something changes there.

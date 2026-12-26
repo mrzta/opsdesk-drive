@@ -880,6 +880,14 @@ static class _UniFFILib {
     
     
     
+    
+    
+    
+    
+    
+    
+    
+    
 
     static _UniFFILib() {
         _UniFFILib.uniffiCheckContractApiVersion();
@@ -940,6 +948,17 @@ static class _UniFFILib {
     public static extern
 #endif
      RustBuffer uniffi_drive_ffi_fn_method_driveclient_cipher_suite(ulong @ptr,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     RustBuffer uniffi_drive_ffi_fn_method_driveclient_create_folder(ulong @ptr,RustBuffer @name,RustBuffer @parentId,ref UniffiRustCallStatus _uniffi_out_err
     );
 
     #if NET8_0_OR_GREATER
@@ -1049,6 +1068,17 @@ static class _UniFFILib {
     [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
+     void uniffi_drive_ffi_fn_method_driveclient_rename_node(ulong @ptr,RustBuffer @nodeId,RustBuffer @newName,RustBuffer @parentId,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
      RustBuffer uniffi_drive_ffi_fn_method_driveclient_restore_from_trash(ulong @ptr,RustBuffer @nodeId,sbyte @includeContents,ref UniffiRustCallStatus _uniffi_out_err
     );
 
@@ -1115,6 +1145,17 @@ static class _UniFFILib {
     [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
+     RustBuffer uniffi_drive_ffi_fn_method_driveclient_list_activity(ulong @ptr,uint @limit,RustBuffer @beforeSeq,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
      RustBuffer uniffi_drive_ffi_fn_method_driveclient_list_devices(ulong @ptr,ref UniffiRustCallStatus _uniffi_out_err
     );
 
@@ -1138,6 +1179,17 @@ static class _UniFFILib {
     public static extern
 #endif
      void uniffi_drive_ffi_fn_method_driveclient_sign_out_device(ulong @ptr,RustBuffer @deviceId,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     RustBuffer uniffi_drive_ffi_fn_method_driveclient_preview_file(ulong @ptr,RustBuffer @nodeId,ref UniffiRustCallStatus _uniffi_out_err
     );
 
     #if NET8_0_OR_GREATER
@@ -1896,6 +1948,17 @@ static class _UniFFILib {
     [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_create_folder(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
      ushort uniffi_drive_ffi_checksum_method_driveclient_delete_forever(
     );
 
@@ -1995,6 +2058,17 @@ static class _UniFFILib {
     [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_rename_node(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
      ushort uniffi_drive_ffi_checksum_method_driveclient_restore_from_trash(
     );
 
@@ -2061,6 +2135,17 @@ static class _UniFFILib {
     [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_list_activity(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
      ushort uniffi_drive_ffi_checksum_method_driveclient_list_devices(
     );
 
@@ -2084,6 +2169,17 @@ static class _UniFFILib {
     public static extern
 #endif
      ushort uniffi_drive_ffi_checksum_method_driveclient_sign_out_device(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_preview_file(
     );
 
     #if NET8_0_OR_GREATER
@@ -2188,6 +2284,12 @@ static class _UniFFILib {
             }
         }
         {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_create_folder();
+            if (checksum != 36645) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_create_folder` checksum `36645`, library returned `{checksum}`");
+            }
+        }
+        {
             var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_delete_forever();
             if (checksum != 64896) {
                 throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_delete_forever` checksum `64896`, library returned `{checksum}`");
@@ -2242,6 +2344,12 @@ static class _UniFFILib {
             }
         }
         {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_rename_node();
+            if (checksum != 41589) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_rename_node` checksum `41589`, library returned `{checksum}`");
+            }
+        }
+        {
             var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_restore_from_trash();
             if (checksum != 37002) {
                 throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_restore_from_trash` checksum `37002`, library returned `{checksum}`");
@@ -2278,6 +2386,12 @@ static class _UniFFILib {
             }
         }
         {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_list_activity();
+            if (checksum != 30027) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_list_activity` checksum `30027`, library returned `{checksum}`");
+            }
+        }
+        {
             var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_list_devices();
             if (checksum != 57704) {
                 throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_list_devices` checksum `57704`, library returned `{checksum}`");
@@ -2293,6 +2407,12 @@ static class _UniFFILib {
             var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_sign_out_device();
             if (checksum != 30519) {
                 throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_sign_out_device` checksum `30519`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_preview_file();
+            if (checksum != 13147) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_preview_file` checksum `13147`, library returned `{checksum}`");
             }
         }
         {
@@ -2508,6 +2628,27 @@ class FfiConverterString: FfiConverter<string, RustBuffer> {
 
 
 
+
+class FfiConverterByteArray: FfiConverterRustBuffer<byte[]> {
+    public static FfiConverterByteArray INSTANCE = new FfiConverterByteArray();
+
+    public override byte[] Read(BigEndianStream stream) {
+        var length = stream.ReadInt();
+        return stream.ReadBytes(length);
+    }
+
+    public override int AllocationSize(byte[] value) {
+        return 4 + value.Length;
+    }
+
+    public override void Write(byte[] value, BigEndianStream stream) {
+        stream.WriteInt(value.Length);
+        stream.WriteBytes(value);
+    }
+}
+
+
+
 /// <summary>
 /// Thread-safe UniFFI zero-knowledge drive client handling all file I/O, 1 MiB bounded-buffer
 /// streaming, post-quantum hybrid (`ML-KEM-1024 + X25519 + SHA3-256 + AES-256-GCM`) crypto, AAD
@@ -2518,6 +2659,11 @@ internal interface IDriveClient {
     /// Return the default post-quantum cipher suite identifier used by this client.
     /// </summary>
     string CipherSuite();
+    /// <summary>
+    /// Create an encrypted directory at `parent_id`.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    string CreateFolder(string @name, string? @parentId);
     /// <summary>
     /// Permanently delete an item in the trash and everything below it. Returns how many items
     /// were deleted. Fails if a folder still contains items that are not in the trash.
@@ -2572,6 +2718,11 @@ internal interface IDriveClient {
     /// <exception cref="DriveException"></exception>
     FileVersion[] ListVersions(string @nodeId);
     /// <summary>
+    /// Rename or move a file or directory with new encrypted metadata.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    void RenameNode(string @nodeId, string @newName, string? @parentId);
+    /// <summary>
     /// Take an item out of the trash, along with any folders above it that are in the trash.
     /// With `include_contents`, everything in the trash below a folder comes back too.
     /// </summary>
@@ -2607,6 +2758,12 @@ internal interface IDriveClient {
     /// <exception cref="DriveException"></exception>
     UploadResult UploadFile(string @localPath, string @fileName, string @mimeType, string? @parentId, bool @resume);
     /// <summary>
+    /// Newest first activity, paged with `before_seq` (the oldest seq of the previous page).
+    /// Names are decrypted here, never sent to the server.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    ActivityList ListActivity(uint @limit, long? @beforeSeq);
+    /// <summary>
     /// Every device signed in to the account. Needs a session, not the server's API token.
     /// </summary>
     /// <exception cref="DriveException"></exception>
@@ -2621,6 +2778,12 @@ internal interface IDriveClient {
     /// </summary>
     /// <exception cref="DriveException"></exception>
     void SignOutDevice(string @deviceId);
+    /// <summary>
+    /// Fetch a file's authenticated details and decrypt its contents into memory for a preview.
+    /// Refuses files larger than 50 MB and anything that fails AAD, chunk, size or BLAKE3 checks.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    FilePreview PreviewFile(string @nodeId);
     /// <summary>
     /// Fetch storage usage from `GET /api/v1/usage`.
     /// </summary>
@@ -2737,6 +2900,18 @@ internal class DriveClient : IDriveClient, IDisposable {
         return CallWithPointer(thisPtr => FfiConverterString.INSTANCE.Lift(
     _UniffiHelpers.RustCall( (ref UniffiRustCallStatus _status) =>
     _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_cipher_suite(thisPtr,  ref _status)
+)));
+    }
+    
+    
+    /// <summary>
+    /// Create an encrypted directory at `parent_id`.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public string CreateFolder(string @name, string? @parentId) {
+        return CallWithPointer(thisPtr => FfiConverterString.INSTANCE.Lift(
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_create_folder(thisPtr, FfiConverterString.INSTANCE.Lower(@name), FfiConverterOptionalString.INSTANCE.Lower(@parentId), ref _status)
 )));
     }
     
@@ -2861,6 +3036,19 @@ internal class DriveClient : IDriveClient, IDisposable {
     
     
     /// <summary>
+    /// Rename or move a file or directory with new encrypted metadata.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public void RenameNode(string @nodeId, string @newName, string? @parentId) {
+        CallWithPointer(thisPtr =>
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_rename_node(thisPtr, FfiConverterString.INSTANCE.Lower(@nodeId), FfiConverterString.INSTANCE.Lower(@newName), FfiConverterOptionalString.INSTANCE.Lower(@parentId), ref _status)
+));
+    }
+    
+    
+    
+    /// <summary>
     /// Take an item out of the trash, along with any folders above it that are in the trash.
     /// With `include_contents`, everything in the trash below a folder comes back too.
     /// </summary>
@@ -2940,6 +3128,19 @@ internal class DriveClient : IDriveClient, IDisposable {
     
     
     /// <summary>
+    /// Newest first activity, paged with `before_seq` (the oldest seq of the previous page).
+    /// Names are decrypted here, never sent to the server.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public ActivityList ListActivity(uint @limit, long? @beforeSeq) {
+        return CallWithPointer(thisPtr => FfiConverterTypeActivityList.INSTANCE.Lift(
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_list_activity(thisPtr, FfiConverterUInt32.INSTANCE.Lower(@limit), FfiConverterOptionalInt64.INSTANCE.Lower(@beforeSeq), ref _status)
+)));
+    }
+    
+    
+    /// <summary>
     /// Every device signed in to the account. Needs a session, not the server's API token.
     /// </summary>
     /// <exception cref="DriveException"></exception>
@@ -2975,6 +3176,19 @@ internal class DriveClient : IDriveClient, IDisposable {
 ));
     }
     
+    
+    
+    /// <summary>
+    /// Fetch a file's authenticated details and decrypt its contents into memory for a preview.
+    /// Refuses files larger than 50 MB and anything that fails AAD, chunk, size or BLAKE3 checks.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public FilePreview PreviewFile(string @nodeId) {
+        return CallWithPointer(thisPtr => FfiConverterTypeFilePreview.INSTANCE.Lift(
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_preview_file(thisPtr, FfiConverterString.INSTANCE.Lower(@nodeId), ref _status)
+)));
+    }
     
     
     /// <summary>
@@ -3027,6 +3241,108 @@ class FfiConverterTypeDriveClient: FfiConverter<DriveClient, ulong> {
 
     public override void Write(DriveClient value, BigEndianStream stream) {
         stream.WriteULong(Lower(value));
+    }
+}
+
+
+
+/// <summary>
+/// One change shown on the Activity page.
+/// </summary>
+/// <param name="Kind">
+/// `added`, `changed`, `moved`, `deleted` or `restored`.
+/// </param>
+/// <param name="Name">
+/// Decrypted name, or a plain fallback when the details are no longer available.
+/// </param>
+internal record ActivityEntry (
+    long SeqId, 
+    string NodeId, 
+    /// <summary>
+    /// `added`, `changed`, `moved`, `deleted` or `restored`.
+    /// </summary>
+    string Kind, 
+    /// <summary>
+    /// Decrypted name, or a plain fallback when the details are no longer available.
+    /// </summary>
+    string Name, 
+    bool IsDir, 
+    ulong SizeBytes, 
+    long Timestamp
+) {
+}
+
+class FfiConverterTypeActivityEntry: FfiConverterRustBuffer<ActivityEntry> {
+    public static FfiConverterTypeActivityEntry INSTANCE = new FfiConverterTypeActivityEntry();
+
+    public override ActivityEntry Read(BigEndianStream stream) {
+        return new ActivityEntry(
+            SeqId: FfiConverterInt64.INSTANCE.Read(stream),
+            NodeId: FfiConverterString.INSTANCE.Read(stream),
+            Kind: FfiConverterString.INSTANCE.Read(stream),
+            Name: FfiConverterString.INSTANCE.Read(stream),
+            IsDir: FfiConverterBoolean.INSTANCE.Read(stream),
+            SizeBytes: FfiConverterUInt64.INSTANCE.Read(stream),
+            Timestamp: FfiConverterInt64.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(ActivityEntry value) {
+        return 0
+            + FfiConverterInt64.INSTANCE.AllocationSize(value.SeqId)
+            + FfiConverterString.INSTANCE.AllocationSize(value.NodeId)
+            + FfiConverterString.INSTANCE.AllocationSize(value.Kind)
+            + FfiConverterString.INSTANCE.AllocationSize(value.Name)
+            + FfiConverterBoolean.INSTANCE.AllocationSize(value.IsDir)
+            + FfiConverterUInt64.INSTANCE.AllocationSize(value.SizeBytes)
+            + FfiConverterInt64.INSTANCE.AllocationSize(value.Timestamp);
+    }
+
+    public override void Write(ActivityEntry value, BigEndianStream stream) {
+            FfiConverterInt64.INSTANCE.Write(value.SeqId, stream);
+            FfiConverterString.INSTANCE.Write(value.NodeId, stream);
+            FfiConverterString.INSTANCE.Write(value.Kind, stream);
+            FfiConverterString.INSTANCE.Write(value.Name, stream);
+            FfiConverterBoolean.INSTANCE.Write(value.IsDir, stream);
+            FfiConverterUInt64.INSTANCE.Write(value.SizeBytes, stream);
+            FfiConverterInt64.INSTANCE.Write(value.Timestamp, stream);
+    }
+}
+
+
+
+/// <summary>
+/// A page of [`ActivityEntry`] items and the cursor for older ones.
+/// </summary>
+internal record ActivityList (
+    ActivityEntry[] Entries, 
+    long? NextBeforeSeq, 
+    bool HasMore
+) {
+}
+
+class FfiConverterTypeActivityList: FfiConverterRustBuffer<ActivityList> {
+    public static FfiConverterTypeActivityList INSTANCE = new FfiConverterTypeActivityList();
+
+    public override ActivityList Read(BigEndianStream stream) {
+        return new ActivityList(
+            Entries: FfiConverterSequenceTypeActivityEntry.INSTANCE.Read(stream),
+            NextBeforeSeq: FfiConverterOptionalInt64.INSTANCE.Read(stream),
+            HasMore: FfiConverterBoolean.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(ActivityList value) {
+        return 0
+            + FfiConverterSequenceTypeActivityEntry.INSTANCE.AllocationSize(value.Entries)
+            + FfiConverterOptionalInt64.INSTANCE.AllocationSize(value.NextBeforeSeq)
+            + FfiConverterBoolean.INSTANCE.AllocationSize(value.HasMore);
+    }
+
+    public override void Write(ActivityList value, BigEndianStream stream) {
+            FfiConverterSequenceTypeActivityEntry.INSTANCE.Write(value.Entries, stream);
+            FfiConverterOptionalInt64.INSTANCE.Write(value.NextBeforeSeq, stream);
+            FfiConverterBoolean.INSTANCE.Write(value.HasMore, stream);
     }
 }
 
@@ -3127,6 +3443,51 @@ class FfiConverterTypeDeviceSummary: FfiConverterRustBuffer<DeviceSummary> {
             FfiConverterInt64.INSTANCE.Write(value.CreatedAt, stream);
             FfiConverterOptionalInt64.INSTANCE.Write(value.LastUsedAt, stream);
             FfiConverterBoolean.INSTANCE.Write(value.IsCurrent, stream);
+    }
+}
+
+
+
+/// <summary>
+/// Authenticated file details plus the decrypted contents, held only in memory.
+/// </summary>
+internal record FilePreview (
+    string Name, 
+    ulong SizeBytes, 
+    string MimeType, 
+    long UpdatedAt, 
+    byte[] Data
+) {
+}
+
+class FfiConverterTypeFilePreview: FfiConverterRustBuffer<FilePreview> {
+    public static FfiConverterTypeFilePreview INSTANCE = new FfiConverterTypeFilePreview();
+
+    public override FilePreview Read(BigEndianStream stream) {
+        return new FilePreview(
+            Name: FfiConverterString.INSTANCE.Read(stream),
+            SizeBytes: FfiConverterUInt64.INSTANCE.Read(stream),
+            MimeType: FfiConverterString.INSTANCE.Read(stream),
+            UpdatedAt: FfiConverterInt64.INSTANCE.Read(stream),
+            Data: FfiConverterByteArray.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(FilePreview value) {
+        return 0
+            + FfiConverterString.INSTANCE.AllocationSize(value.Name)
+            + FfiConverterUInt64.INSTANCE.AllocationSize(value.SizeBytes)
+            + FfiConverterString.INSTANCE.AllocationSize(value.MimeType)
+            + FfiConverterInt64.INSTANCE.AllocationSize(value.UpdatedAt)
+            + FfiConverterByteArray.INSTANCE.AllocationSize(value.Data);
+    }
+
+    public override void Write(FilePreview value, BigEndianStream stream) {
+            FfiConverterString.INSTANCE.Write(value.Name, stream);
+            FfiConverterUInt64.INSTANCE.Write(value.SizeBytes, stream);
+            FfiConverterString.INSTANCE.Write(value.MimeType, stream);
+            FfiConverterInt64.INSTANCE.Write(value.UpdatedAt, stream);
+            FfiConverterByteArray.INSTANCE.Write(value.Data, stream);
     }
 }
 
@@ -3955,6 +4316,52 @@ class FfiConverterSequenceString: FfiConverterRustBuffer<string[]> {
 
         stream.WriteInt(value.Length);
         var writerFn = FfiConverterString.INSTANCE.Write;
+        value.ForEach(item => writerFn(item, stream));
+    }
+}
+
+
+
+
+class FfiConverterSequenceTypeActivityEntry: FfiConverterRustBuffer<ActivityEntry[]> {
+    public static FfiConverterSequenceTypeActivityEntry INSTANCE = new FfiConverterSequenceTypeActivityEntry();
+
+    public override ActivityEntry[]  Read(BigEndianStream stream) {
+        var length = stream.ReadInt();
+        if (length == 0) {
+            return [];
+        }
+
+        var result = new ActivityEntry[length];
+        var readFn = FfiConverterTypeActivityEntry.INSTANCE.Read;
+        for (int i = 0; i < length; i++) {
+            result[i] = readFn(stream);
+        }
+        return result;
+    }
+
+    public override int AllocationSize(ActivityEntry[]  value) {
+        var sizeForLength = 4;
+
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            return sizeForLength;
+        }
+
+        var allocationSizeFn = FfiConverterTypeActivityEntry.INSTANCE.AllocationSize;
+        var sizeForItems = value.Sum(item => allocationSizeFn(item));
+        return sizeForLength + sizeForItems;
+    }
+
+    public override void Write(ActivityEntry[] value, BigEndianStream stream) {
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            stream.WriteInt(0);
+            return;
+        }
+
+        stream.WriteInt(value.Length);
+        var writerFn = FfiConverterTypeActivityEntry.INSTANCE.Write;
         value.ForEach(item => writerFn(item, stream));
     }
 }

@@ -1,0 +1,528 @@
+import { AboutSlint, Palette, ProgressIndicator, ScrollView, ListView } from "std-widgets.slint";
+
+export struct Entry { id: string, title: string, detail: string, is-dir: bool }
+export enum Form { sign-in, create, recover }
+export enum Page { files, trash, settings }
+export enum Ask { nothing, new-folder, rename, delete-forever, sign-out }
+
+global Look {
+    out property <bool> dark: Palette.color-scheme == ColorScheme.dark;
+    out property <color> back: dark ? #111318 : #f5f7fb;
+    out property <color> card: dark ? #1d2027 : #ffffff;
+    out property <color> line: dark ? #2d313b : #e1e5ee;
+    out property <color> text: dark ? #eceef4 : #14171f;
+    out property <color> faint: dark ? #9aa1b1 : #5d6475;
+    out property <color> accent: dark ? #6ea8ff : #2563eb;
+    out property <color> on-accent: dark ? #0b1220 : #ffffff;
+    out property <color> danger: dark ? #ff8f8f : #c62828;
+}
+
+component Label inherits Text {
+    color: Look.text;
+    font-size: 16px;
+    wrap: word-wrap;
+}
+
+component Touch inherits Rectangle {
+    in property <string> name;
+    callback clicked;
+    callback held;
+    property <bool> was-held;
+    accessible-role: button;
+    accessible-label: name;
+    accessible-action-default => { root.clicked(); }
+    Rectangle {
+        background: Look.text;
+        opacity: area.pressed ? 0.08 : 0;
+        border-radius: root.border-radius;
+    }
+    hold := Timer {
+        interval: 500ms;
+        running: area.pressed;
+        triggered => {
+            hold.running = false;
+            root.was-held = true;
+            root.held();
+        }
+    }
+    area := TouchArea {
+        clicked => {
+            if !root.was-held { root.clicked(); }
+            root.was-held = false;
+        }
+    }
+    @children
+}
+
+component Main inherits Touch {
+    in property <string> text;
+    in property <bool> quiet;
+    in property <bool> warn;
+    in property <bool> enabled: true;
+    name: text;
+    height: 50px;
+    border-radius: 12px;
+    opacity: enabled ? 1 : 0.5;
+    background: quiet ? transparent : warn ? Look.danger : Look.accent;
+    Label {
+        width: parent.width;
+        height: parent.height;
+        text: root.text;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        font-weight: 600;
+        color: root.quiet ? (root.warn ? Look.danger : Look.accent) : Look.on-accent;
+    }
+}
+
+component Field inherits VerticalLayout {
+    in property <string> label;
+    in property <bool> secret;
+    in-out property <string> text <=> input.text;
+    callback accepted;
+    spacing: 6px;
+    Label { text: root.label; font-size: 14px; color: Look.faint; }
+    Rectangle {
+        height: 50px;
+        border-radius: 12px;
+        border-width: input.has-focus ? 2px : 1px;
+        border-color: input.has-focus ? Look.accent : Look.line;
+        background: Look.card;
+        TouchArea { clicked => { input.focus(); } }
+        input := TextInput {
+            x: 14px;
+            width: parent.width - 28px;
+            height: parent.height;
+            vertical-alignment: center;
+            single-line: true;
+            font-size: 16px;
+            color: Look.text;
+            selection-background-color: Look.accent;
+            input-type: root.secret ? InputType.password : InputType.text;
+            accessible-label: root.label;
+            accepted => { root.accepted(); }
+        }
+    }
+}
+
+component Cloud inherits Rectangle {
+    width: 92px;
+    height: 70px;
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 100;
+        viewbox-height: 70;
+        commands: "M23 70 A21 21 0 0 1 21 28 A29 29 0 0 1 76 23 A23.5 23.5 0 0 1 76 70 Z";
+        fill: @linear-gradient(160deg, #38bdf8 0%, #4338ca 100%);
+    }
+    Path {
+        x: 39px;
+        y: 27px;
+        width: 14px;
+        height: 28px;
+        viewbox-width: 14;
+        viewbox-height: 28;
+        commands: "M7 0 A7 7 0 0 1 10.5 13 L13 28 L1 28 L3.5 13 A7 7 0 0 1 7 0 Z";
+        fill: white;
+    }
+}
+
+component Shape inherits Rectangle {
+    in property <bool> is-dir;
+    width: 40px;
+    height: 40px;
+    border-radius: 10px;
+    background: is-dir ? Look.accent.with-alpha(0.16) : Look.line;
+    Path {
+        width: 22px;
+        height: 20px;
+        viewbox-width: 24;
+        viewbox-height: 22;
+        commands: root.is-dir ? "M2 4 L2 20 L22 20 L22 6 L12 6 L9 3 L3 3 Z" : "M5 1 L15 1 L20 6 L20 21 L5 21 Z";
+        fill: root.is-dir ? Look.accent : Look.faint;
+    }
+}
+
+component Row inherits Touch {
+    in property <Entry> entry;
+    callback menu;
+    name: entry.title + ", " + entry.detail;
+    height: 68px;
+    held => { root.menu(); }
+    HorizontalLayout {
+        padding-left: 16px;
+        spacing: 14px;
+        VerticalLayout { alignment: center; Shape { is-dir: root.entry.is-dir; } }
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            horizontal-stretch: 1;
+            Label { text: root.entry.title; wrap: no-wrap; overflow: elide; }
+            Label { text: root.entry.detail; wrap: no-wrap; overflow: elide; font-size: 13px; color: Look.faint; }
+        }
+        Touch {
+            name: "More for " + root.entry.title;
+            width: 52px;
+            clicked => { root.menu(); }
+            VerticalLayout {
+                alignment: center;
+                spacing: 4px;
+                for i in 3: HorizontalLayout {
+                    alignment: center;
+                    Rectangle { width: 4px; height: 4px; border-radius: 2px; background: Look.faint; }
+                }
+            }
+        }
+    }
+}
+
+component Tab inherits Touch {
+    in property <string> text;
+    in property <bool> current;
+    name: text;
+    accessible-checked: current;
+    height: 58px;
+    Label {
+        width: parent.width;
+        height: parent.height;
+        text: root.text;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        font-weight: root.current ? 700 : 400;
+        color: root.current ? Look.accent : Look.faint;
+    }
+}
+
+component Over inherits Rectangle {
+    callback dismissed;
+    background: #00000080;
+    TouchArea { clicked => { root.dismissed(); } }
+    @children
+}
+
+component Card inherits Rectangle {
+    background: Look.card;
+    border-radius: 18px;
+    // Keeps taps on the card from closing it.
+    TouchArea { }
+    @children
+}
+
+export component App inherits Window {
+    title: "OpsDesk Drive";
+    preferred-width: 390px;
+    preferred-height: 780px;
+    background: Look.back;
+
+    in property <bool> restoring: true;
+    in property <bool> signed-in;
+    in property <bool> busy;
+    in property <int> transfers;
+    in property <string> status;
+    in property <Page> page;
+    in property <string> place: "Drive";
+    in property <bool> at-top: true;
+    in property <[Entry]> entries;
+    in property <bool> menu-open;
+    in property <Entry> chosen;
+    in property <string> recovery-key;
+    in property <string> version;
+    in-out property <Form> form;
+    in-out property <Ask> ask;
+    in-out property <string> ask-text;
+    in-out property <string> server;
+    in-out property <string> email;
+    in-out property <string> password;
+    in-out property <string> confirm;
+    in-out property <string> given-key;
+    property <bool> show-server;
+
+    callback submit;
+    callback open(string);
+    callback menu(string);
+    callback close-menu;
+    callback go(Page);
+    callback back() -> bool;
+    callback refresh;
+    callback upload;
+    callback answer;
+    callback share;
+    callback trash;
+    callback restore;
+    callback copy-key;
+    callback key-saved;
+
+    public function focus-root() { keys.focus(); }
+
+    keys := FocusScope {
+        x: root.safe-area-insets.left;
+        y: root.safe-area-insets.top;
+        width: root.width - root.safe-area-insets.left - root.safe-area-insets.right;
+        height: root.height - root.safe-area-insets.top
+            - max(root.safe-area-insets.bottom, root.virtual-keyboard-size.height);
+        key-pressed(event) => {
+            if (event.text == Key.Back || event.text == Key.Escape) && root.back() { return accept; }
+            reject
+        }
+
+        if root.restoring: VerticalLayout {
+            alignment: center;
+            HorizontalLayout { alignment: center; Cloud { } }
+        }
+
+        if !root.restoring && !root.signed-in: ScrollView {
+            VerticalLayout {
+                padding: 24px;
+                spacing: 16px;
+                alignment: center;
+                HorizontalLayout { alignment: center; Cloud { } }
+                Label {
+                    text: root.form == Form.sign-in ? "Sign in to OpsDesk Drive"
+                        : root.form == Form.create ? "Create your account" : "Use your recovery key";
+                    horizontal-alignment: center;
+                    font-size: 24px;
+                    font-weight: 700;
+                }
+                Label {
+                    text: root.form == Form.recover
+                        ? "This sets a new password and signs out your other devices."
+                        : "Your password never leaves this phone.";
+                    horizontal-alignment: center;
+                    font-size: 14px;
+                    color: Look.faint;
+                }
+                Field { label: "Email"; text <=> root.email; }
+                if root.form == Form.recover: Field { label: "Recovery key"; text <=> root.given-key; }
+                Field {
+                    label: root.form == Form.recover ? "New password" : "Password";
+                    secret: true;
+                    text <=> root.password;
+                    accepted => { if root.form == Form.sign-in { root.submit(); } }
+                }
+                if root.form != Form.sign-in: Field {
+                    label: "Confirm password";
+                    secret: true;
+                    text <=> root.confirm;
+                    accepted => { root.submit(); }
+                }
+                if root.show-server: Field { label: "Server"; text <=> root.server; }
+                if root.status != "": Label { text: root.status; color: Look.danger; font-size: 14px; }
+                Main {
+                    text: root.busy ? "Please wait…" : root.form == Form.sign-in ? "Sign in"
+                        : root.form == Form.create ? "Create account" : "Set new password";
+                    enabled: !root.busy;
+                    clicked => { if !root.busy { root.submit(); } }
+                }
+                Main {
+                    quiet: true;
+                    text: root.form == Form.sign-in ? "New here? Create an account" : "Back to sign in";
+                    clicked => { root.form = root.form == Form.sign-in ? Form.create : Form.sign-in; root.focus-root(); }
+                }
+                if root.form == Form.sign-in: Main {
+                    quiet: true;
+                    text: "Forgot your password?";
+                    clicked => { root.form = Form.recover; root.focus-root(); }
+                }
+                if !root.show-server: Main {
+                    quiet: true;
+                    text: "Server: " + root.server;
+                    clicked => { root.show-server = true; }
+                }
+            }
+        }
+
+        if !root.restoring && root.signed-in: VerticalLayout {
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 8px;
+                height: 60px;
+                spacing: 8px;
+                if !root.at-top: Touch {
+                    name: "Back";
+                    width: 40px;
+                    clicked => { root.back(); }
+                    Path {
+                        width: 11px;
+                        height: 18px;
+                        viewbox-width: 11;
+                        viewbox-height: 18;
+                        commands: "M10 1 L2 9 L10 17";
+                        stroke: Look.text;
+                        stroke-width: 2px;
+                    }
+                }
+                Label {
+                    text: root.page == Page.files ? root.place : root.page == Page.trash ? "Trash" : "Settings";
+                    horizontal-stretch: 1;
+                    vertical-alignment: center;
+                    wrap: no-wrap;
+                    overflow: elide;
+                    font-size: 22px;
+                    font-weight: 700;
+                }
+                if root.page != Page.settings: Main {
+                    quiet: true;
+                    text: "Refresh";
+                    width: 90px;
+                    height: 60px;
+                    clicked => { root.refresh(); }
+                }
+            }
+            if root.busy || root.transfers > 0: ProgressIndicator { indeterminate: true; height: 3px; }
+            if root.status != "": Label {
+                x: 16px;
+                width: parent.width - 32px;
+                height: self.preferred-height + 12px;
+                vertical-alignment: center;
+                text: root.status;
+                font-size: 14px;
+                color: Look.faint;
+            }
+
+            if root.page != Page.settings: Rectangle {
+                vertical-stretch: 1;
+                ListView {
+                    for entry in root.entries: Row {
+                        entry: entry;
+                        clicked => { if root.page == Page.files { root.open(entry.id); } else { root.menu(entry.id); } }
+                        menu => { root.menu(entry.id); }
+                    }
+                }
+                if root.entries.length == 0 && !root.busy: Label {
+                    width: parent.width - 64px;
+                    horizontal-alignment: center;
+                    color: Look.faint;
+                    text: root.page == Page.trash ? "Trash is empty."
+                        : "Nothing here yet.\nTap Upload to add a file.";
+                }
+                if root.page == Page.files: HorizontalLayout {
+                    x: 16px;
+                    y: parent.height - 66px;
+                    width: parent.width - 32px;
+                    height: 50px;
+                    spacing: 12px;
+                    Rectangle {
+                        border-radius: 12px;
+                        background: Look.card;
+                        border-width: 1px;
+                        border-color: Look.line;
+                        Main {
+                            quiet: true;
+                            text: "New folder";
+                            clicked => { root.ask-text = ""; root.ask = Ask.new-folder; }
+                        }
+                    }
+                    Main { text: "Upload"; clicked => { root.upload(); } }
+                }
+            }
+            if root.page == Page.settings: ScrollView {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    padding: 16px;
+                    spacing: 14px;
+                    alignment: start;
+                    Label { text: "Signed in as"; color: Look.faint; font-size: 14px; }
+                    Label { text: root.email; }
+                    Label { text: "Server"; color: Look.faint; font-size: 14px; }
+                    Label { text: root.server; }
+                    Label { text: "Version"; color: Look.faint; font-size: 14px; }
+                    Label { text: root.version; }
+                    Label {
+                        text: "Files and their names are encrypted on this phone. The server cannot read them.";
+                        color: Look.faint;
+                        font-size: 14px;
+                    }
+                    Main { quiet: true; warn: true; text: "Sign out"; clicked => { root.ask = Ask.sign-out; } }
+                    AboutSlint { height: 90px; }
+                }
+            }
+            Rectangle { height: 1px; background: Look.line; }
+            HorizontalLayout {
+                Tab { text: "Files"; current: root.page == Page.files; clicked => { root.go(Page.files); } }
+                Tab { text: "Trash"; current: root.page == Page.trash; clicked => { root.go(Page.trash); } }
+                Tab { text: "Settings"; current: root.page == Page.settings; clicked => { root.go(Page.settings); } }
+            }
+        }
+
+        if root.menu-open && root.ask == Ask.nothing: Over {
+            dismissed => { root.close-menu(); }
+            Card {
+                x: 8px;
+                width: parent.width - 16px;
+                height: sheet.preferred-height;
+                y: parent.height - self.height - 8px;
+                sheet := VerticalLayout {
+                    padding: 16px;
+                    spacing: 4px;
+                    Label { text: root.chosen.title; font-weight: 700; wrap: no-wrap; overflow: elide; }
+                    Label { text: root.chosen.detail; font-size: 13px; color: Look.faint; }
+                    if root.page == Page.files: Main { quiet: true; text: "Open"; clicked => { root.open(root.chosen.id); } }
+                    if root.page == Page.files && !root.chosen.is-dir: Main { quiet: true; text: "Share link"; clicked => { root.share(); } }
+                    if root.page == Page.files: Main {
+                        quiet: true;
+                        text: "Rename";
+                        clicked => { root.ask-text = root.chosen.title; root.ask = Ask.rename; }
+                    }
+                    if root.page == Page.files: Main { quiet: true; warn: true; text: "Move to trash"; clicked => { root.trash(); } }
+                    if root.page == Page.trash: Main { quiet: true; text: "Restore"; clicked => { root.restore(); } }
+                    if root.page == Page.trash: Main {
+                        quiet: true;
+                        warn: true;
+                        text: "Delete forever";
+                        clicked => { root.ask = Ask.delete-forever; }
+                    }
+                }
+            }
+        }
+
+        if root.ask != Ask.nothing: Over {
+            dismissed => { root.back(); }
+            Card {
+                width: parent.width - 48px;
+                height: question.preferred-height;
+                question := VerticalLayout {
+                    padding: 20px;
+                    spacing: 14px;
+                    Label {
+                        font-size: 20px;
+                        font-weight: 700;
+                        text: root.ask == Ask.new-folder ? "New folder" : root.ask == Ask.rename ? "Rename"
+                            : root.ask == Ask.sign-out ? "Sign out?" : "Delete forever?";
+                    }
+                    if root.ask == Ask.new-folder || root.ask == Ask.rename: Field {
+                        label: "Name";
+                        text <=> root.ask-text;
+                        accepted => { root.answer(); }
+                    }
+                    if root.ask == Ask.delete-forever: Label { text: "“" + root.chosen.title + "” cannot be brought back."; }
+                    if root.ask == Ask.sign-out: Label { text: "Files opened on this phone are removed from it. They stay in your drive."; }
+                    Main {
+                        warn: root.ask == Ask.delete-forever || root.ask == Ask.sign-out;
+                        text: root.ask == Ask.new-folder ? "Create" : root.ask == Ask.rename ? "Rename"
+                            : root.ask == Ask.sign-out ? "Sign out" : "Delete forever";
+                        clicked => { root.answer(); }
+                    }
+                    Main { quiet: true; text: "Cancel"; clicked => { root.back(); } }
+                }
+            }
+        }
+
+        // Shown once, so it cannot be tapped away.
+        if root.recovery-key != "": Over {
+            Card {
+                width: parent.width - 48px;
+                height: key-box.preferred-height;
+                key-box := VerticalLayout {
+                    padding: 20px;
+                    spacing: 14px;
+                    Label { text: "Save your recovery key"; font-size: 20px; font-weight: 700; }
+                    Label { text: "It is the only way back in if you forget your password, and it is shown only now."; }
+                    Label { text: root.recovery-key; wrap: char-wrap; font-weight: 600; color: Look.accent; }
+                    Main { quiet: true; text: "Send it somewhere safe"; clicked => { root.copy-key(); } }
+                    Main { text: "I have saved it"; clicked => { root.key-saved(); } }
+                }
+            }
+        }
+    }
+}

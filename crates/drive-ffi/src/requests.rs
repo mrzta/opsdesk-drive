@@ -441,7 +441,7 @@ impl DriveClient {
             mime_type: meta.mime_type.clone(),
             size_bytes: meta.size_bytes,
             file_key: generate_key(),
-            starred: false,
+            marks: Default::default(),
             taken_at: None,
             resume_digest: None,
         };

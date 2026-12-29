@@ -71,6 +71,7 @@ pinned.
 - Share links (with optional password) and file requests.
 - Two-step sign-in, device list and activity log.
 - Configurable retention for trash and versions.
+- Photo gallery by month and day, with albums, memories, video playback and photo details.
 - Explorer right-click menu, recent files, stars and previews.
 - Transfer speed limits, ignore patterns, pause on metered connections or
   battery saver, and free-up-space options.

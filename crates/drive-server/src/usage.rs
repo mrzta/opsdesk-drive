@@ -24,6 +24,8 @@ pub(crate) async fn get_usage(
             WHERE n.deleted_at IS NULL
             UNION
             SELECT blob_id, size_bytes FROM photo_search_packs
+            UNION
+            SELECT blob_id, size_bytes FROM photo_previews
         ), kept AS (
             SELECT blob_id, size_bytes FROM file_chunks
             UNION

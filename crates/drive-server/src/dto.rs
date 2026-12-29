@@ -72,6 +72,12 @@ pub struct NodeResponse {
     pub encrypted_meta_b64: String,
     pub version: i64,
     pub chunks: Vec<ChunkRefDto>,
+    /// When the item came into the drive, in lists and answers about one item.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_at: Option<i64>,
+    /// When the contents last changed, while `updated_at` also counts a new name, star or album.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contents_at: Option<i64>,
     pub updated_at: i64,
     pub deleted_at: Option<i64>,
 }

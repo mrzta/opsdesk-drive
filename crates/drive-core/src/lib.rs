@@ -11,6 +11,7 @@ pub mod node_auth;
 pub mod older_keys;
 pub mod photo_index;
 pub mod photo_model;
+pub mod photo_preview;
 pub mod pq;
 pub mod recovery;
 pub mod request;
@@ -44,15 +45,20 @@ pub use manifest::{
     build_manifest, decrypt_manifest, encrypt_manifest, missing_chunks, validate_manifest,
     ChunkEntry, FileManifest, MANIFEST_VERSION,
 };
-pub use media::{mime_type_of, photo_taken_at, UNKNOWN_MIME_TYPE};
+pub use media::{
+    date_in_name, is_likely_date, mime_type_of, photo_facts, photo_taken_at, taken_at, video_recorded_at,
+    PhotoFacts,
+    UNKNOWN_MIME_TYPE,
+};
 pub use photo_index::{
     join_photo_packs, open_photo_pack, pack_capacity, photo_search_key, seal_photo_pack, PhotoEntry,
     PhotoIndex, PhotoKind, PhotoMatch, PhotoPack,
 };
+pub use photo_preview::{PreviewKey, LARGEST_PREVIEW};
 pub use photo_model::{picture_numbers, WordPieces, PICTURE_SIDE, WORDS_LEN};
 pub use metadata::{
     decrypt_metadata, decrypt_metadata_pq, encrypt_metadata, encrypt_metadata_pq, pad_metadata,
-    unpad_metadata, EarlierPieces, FileMetadata, METADATA_PADDING_BUCKET,
+    unpad_metadata, album_name, EarlierPieces, FileMetadata, Marks, LONGEST_ALBUM, METADATA_PADDING_BUCKET, MOST_ALBUMS,
 };
 pub use node_auth::{
     authenticate_metadata, verify_metadata, NodeBinding, SealedMetadata, AUTH_ENVELOPE_MAGIC,
@@ -299,7 +305,10 @@ mod tests {
             content_version: None,
             starred: false,
             taken_at: None,
+            albums: Vec::new(),
+            dated_by_owner: false,
             earlier: Vec::new(),
+            other: Default::default(),
         };
 
         // Ensure Debug redacts file_key
@@ -435,7 +444,10 @@ mod tests {
             content_version: None,
             starred: false,
             taken_at: None,
+            albums: Vec::new(),
+            dated_by_owner: false,
             earlier: Vec::new(),
+            other: Default::default(),
         });
         let archive_meta = NodeMetadata::Directory(DirectoryMetadata {
             name: "Archive".to_string(),
@@ -590,7 +602,10 @@ mod tests {
             content_version: None,
             starred: false,
             taken_at: None,
+            albums: Vec::new(),
+            dated_by_owner: false,
             earlier: Vec::new(),
+            other: Default::default(),
         };
         let enc_old = encrypt_metadata(&old_key, &old_meta, &aad).unwrap();
 

@@ -119,6 +119,8 @@ mod tests {
             encrypted_meta_b64: String::new(),
             version: 1,
             chunks: Vec::<ChunkRefDto>::new(),
+            created_at: None,
+            contents_at: None,
             updated_at: 0,
             deleted_at: None,
         }

@@ -12,6 +12,7 @@ pub mod limits;
 pub mod live;
 pub mod mail;
 pub mod people;
+mod photo_previews;
 pub mod photo_search;
 pub mod recovery;
 pub mod requests;

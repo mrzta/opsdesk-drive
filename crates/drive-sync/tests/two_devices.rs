@@ -373,6 +373,17 @@ async fn overwriting_a_file_makes_a_new_version(pool: PgPool) {
         for device in [&a, &b] {
             assert_eq!(device.paths(), ["doc.txt", "new.txt", "twin.txt"]);
         }
+
+        // Of two photos, the one that is in an album stays, whichever was first.
+        let italy = drive_core::Marks { albums: vec!["Italy".to_string()], ..Default::default() };
+        for (id, marks) in [(1, Default::default()), (u128::MAX, italy)] {
+            let id = Uuid::from_u128(id);
+            vault.put_file_resumable(id, None, 1, "photo.jpg", marks, &b"photo"[..], || true, None).unwrap();
+        }
+        a.settle();
+        let photos: Vec<_> = vault.list().unwrap().0.into_values().filter(|node| node.name == "photo.jpg").collect();
+        assert_eq!(photos.len(), 1);
+        assert_eq!(photos[0].marks().albums, ["Italy"]);
     })
     .await;
 }

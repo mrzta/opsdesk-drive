@@ -44,6 +44,8 @@
              Link="Linked\drive_ffi.cs" />
     <Compile Include="..\OpsDeskDrive\Services\ThumbnailRules.cs"
              Link="Linked\ThumbnailRules.cs" />
+    <Compile Include="..\OpsDeskDrive\Services\PhotoTimeline.cs"
+             Link="Linked\PhotoTimeline.cs" />
     <Compile Include="..\OpsDeskDrive\Services\FolderIndex.cs"
              Link="Linked\FolderIndex.cs" />
     <Compile Include="..\OpsDeskDrive\Services\ItemListDiff.cs"

@@ -131,6 +131,8 @@ public sealed partial class MainWindow
         }
 
         var pendingAction = undo.LastAction;
+        // What is deleted after this belongs to a new series.
+        _trashedInARow.Clear();
         UndoBarControl.BeginUndo();
         SetBusy(true, "Undoing");
         try
@@ -178,6 +180,7 @@ public sealed partial class MainWindow
         {
             UndoBarControl.FinishUndo();
             SetBusy(false, null);
+            PhotoViewerControl.TakeFocus();
         }
     }
 }

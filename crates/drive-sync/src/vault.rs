@@ -3,7 +3,7 @@
 use std::{
     collections::{HashMap, HashSet},
     fs::{self, File, OpenOptions},
-    io::{BufRead, BufReader, Read, Write},
+    io::{BufRead, BufReader, Cursor, Read, Write},
     ops::Range,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard},
@@ -16,7 +16,7 @@ use drive_core::{
     authenticate_metadata, decode_b64, decrypt_bytes_with_aad, decrypt_chunk, decrypt_metadata, decrypt_metadata_pq,
     decrypt_node_metadata, decrypt_node_metadata_pq, decrypt_pq_secret_key, derive_kek, encode_b64,
     encrypt_bytes_with_aad, encrypt_chunk, encrypt_metadata, encrypt_metadata_pq, encrypt_node_metadata,
-    encrypt_node_metadata_pq, generate_key, mime_type_of, node_metadata_aad, photo_taken_at, older_keys_for, open_older_keys, read_chunk_into,
+    encrypt_node_metadata_pq, generate_key, mime_type_of, node_metadata_aad, older_keys_for, open_older_keys, read_chunk_into, taken_at, Marks,
     unwrap_master_key_with_kek, validate_server_url, vault_fingerprint, verify_metadata, CoreError,
     DirectoryMetadata, EarlierPieces, EncryptedMasterKey, FileMetadata, NodeBinding, NodeKind, NodeMetadata,
     PqKeyPair, PqPublicKey, SealedMetadata, SecretKey, OlderKeys, CHUNK_SIZE, KEY_LEN, NONCE_LEN,
@@ -142,7 +142,7 @@ pub struct BatchUpload<F> {
     pub parent: Option<Uuid>,
     pub version: u64,
     pub name: String,
-    pub starred: bool,
+    pub marks: Marks,
     pub contents: Zeroizing<Vec<u8>>,
     pub unchanged: F,
 }
@@ -152,7 +152,7 @@ struct PreparedUpload {
     parent: Option<Uuid>,
     version: u64,
     name: String,
-    starred: bool,
+    marks: Marks,
     file_key: SecretKey,
     hash: String,
     size_bytes: u64,
@@ -184,6 +184,9 @@ struct NodeDto {
     encrypted_meta_b64: String,
     version: i64,
     chunks: Vec<ChunkRef>,
+    /// When the contents changed, while `updated_at` also counts a star or an album. Not from older servers.
+    #[serde(default)]
+    contents_at: Option<i64>,
     updated_at: i64,
     deleted_at: Option<i64>,
 }
@@ -212,6 +215,17 @@ pub struct Node {
 }
 
 impl Node {
+    /// What the owner said about it, to keep when it is stored again.
+    pub fn marks(&self) -> Marks {
+        self.file.as_ref().map(FileMetadata::marks).unwrap_or_default()
+    }
+
+    /// Whether anything of [`Node::marks`] would be lost with it.
+    pub fn is_marked(&self) -> bool {
+        let marks = self.marks();
+        self.starred || !marks.albums.is_empty() || marks.dated_by_owner
+    }
+
     pub fn is_dir(&self) -> bool {
         self.file.is_none()
     }
@@ -683,8 +697,8 @@ impl Vault {
         contents: impl Read,
         unchanged: impl FnOnce() -> bool,
     ) -> Result<Node> {
-        let starred = version > 1 && self.node(id)?.starred;
-        self.put_file_resumable(id, parent, version, name, starred, contents, unchanged, None)
+        let marks = if version > 1 { self.node(id)?.marks() } else { Marks::default() };
+        self.put_file_resumable(id, parent, version, name, marks, contents, unchanged, None)
     }
 
     /// Like [`Self::put_file`], but remembers finished chunks and continues them after an
@@ -696,7 +710,7 @@ impl Vault {
         parent: Option<Uuid>,
         version: u64,
         name: &str,
-        starred: bool,
+        marks: Marks,
         mut contents: impl Read,
         unchanged: impl FnOnce() -> bool,
         resume: Option<(&str, FileStamp)>,
@@ -850,9 +864,12 @@ impl Vault {
             file_key,
             blake3_hash: hasher.finalize().to_hex().to_string(),
             content_version: None,
-            starred,
-            taken_at,
+            starred: marks.starred,
+            taken_at: marks.date(taken_at, name),
+            albums: marks.albums,
+            dated_by_owner: marks.dated_by_owner,
             earlier: reuse.earlier,
+            other: marks.other,
         };
         let result = self.commit(node_id, parent, version, NodeMetadata::File(file), chunks);
         match result {
@@ -884,7 +901,7 @@ impl Vault {
         mut upload: Unfinished,
         parent: Option<Uuid>,
         name: &str,
-        starred: bool,
+        marks: Marks,
         mut contents: impl Read,
         unchanged: impl FnOnce() -> bool,
         mut sent: impl FnMut(&Unfinished),
@@ -959,9 +976,12 @@ impl Vault {
             file_key: upload.file_key,
             blake3_hash: hasher.finalize().to_hex().to_string(),
             content_version: None,
-            starred,
-            taken_at,
+            starred: marks.starred,
+            taken_at: marks.date(taken_at, name),
+            albums: marks.albums,
+            dated_by_owner: marks.dated_by_owner,
             earlier: reuse.earlier,
+            other: marks.other,
         };
         let node = self.commit(id, parent, version, NodeMetadata::File(file), upload.chunks)?;
         self.remember_pieces(&node, &hashes);
@@ -1040,7 +1060,7 @@ impl Vault {
                 parent,
                 version,
                 name,
-                starred,
+                marks,
                 contents,
                 unchanged,
             } = job;
@@ -1072,7 +1092,7 @@ impl Vault {
                     parent,
                     version,
                     name,
-                    starred,
+                    marks,
                     file_key,
                     hash,
                     size_bytes,
@@ -1122,9 +1142,12 @@ impl Vault {
                     file_key: upload.file_key.clone(),
                     blake3_hash: upload.hash.clone(),
                     content_version: None,
-                    starred: upload.starred,
-                    taken_at: upload.taken_at,
+                    starred: upload.marks.starred,
+                    taken_at: upload.marks.date(upload.taken_at, &upload.name),
+                    albums: upload.marks.albums.clone(),
+                    dated_by_owner: upload.marks.dated_by_owner,
                     earlier: Vec::new(),
+                    other: upload.marks.other.clone(),
                 };
                 self.commit(
                     upload.id,
@@ -1179,10 +1202,15 @@ impl Vault {
     /// previous version. Nothing is uploaded: the server still has them.
     pub fn bring_back(&self, old: &Node, current: &Node) -> Result<Node> {
         let old_file = old.file.as_ref().context("not a file")?;
+        let marks = current.marks();
         let meta = NodeMetadata::File(FileMetadata {
             name: current.name.clone(),
             content_version: Some(old.content_version()),
             starred: current.starred,
+            taken_at: marks.date(old_file.taken_at, &current.name),
+            dated_by_owner: marks.dated_by_owner,
+            albums: marks.albums,
+            other: marks.other,
             ..old_file.clone()
         });
         self.commit(old.id, current.parent, current.version + 1, meta, old.chunks.clone())
@@ -1369,7 +1397,7 @@ impl Vault {
             parent: dto.parent_id,
             name,
             version,
-            updated_at: dto.updated_at,
+            updated_at: dto.contents_at.filter(|_| !dto.is_dir).unwrap_or(dto.updated_at),
             file,
             starred,
             chunks: dto.chunks,
@@ -1428,9 +1456,9 @@ fn open_line<T: DeserializeOwned>(key: &SecretKey, kind: &[u8], line: &[u8]) -> 
     Ok(serde_json::from_slice(json.as_slice())?)
 }
 
-/// Only photos are looked into.
+/// From the photo or video itself if its start says so, or else from its name.
 fn taken_at_of(name: &str, start: &[u8]) -> Option<i64> {
-    mime_type_of(name).starts_with("image/").then(|| photo_taken_at(start)).flatten()
+    taken_at(&mut Cursor::new(start), name, mime_type_of(name)).ok().flatten()
 }
 
 fn is_expired(modified: SystemTime, ttl: Duration) -> bool {
@@ -1672,6 +1700,9 @@ mod tests {
             content_version: None,
             starred: false,
             taken_at: None,
+            albums: Vec::new(),
+            dated_by_owner: false,
+            other: Default::default(),
             earlier: keys
                 .iter()
                 .enumerate()

@@ -549,7 +549,10 @@ fn cmd_upload(
         content_version: None,
         starred: false,
         taken_at: None,
+        albums: Vec::new(),
+        dated_by_owner: false,
         earlier: Vec::new(),
+        other: Default::default(),
     };
 
     let aad = node_metadata_aad(node_id, version, NodeKind::File.as_u8());
@@ -1421,7 +1424,10 @@ mod tests {
             content_version: None,
             starred: false,
             taken_at: None,
+            albums: Vec::new(),
+            dated_by_owner: false,
             earlier: Vec::new(),
+            other: Default::default(),
         };
         let aad = node_metadata_aad(id, 1, NodeKind::File.as_u8());
         NodeResponse {

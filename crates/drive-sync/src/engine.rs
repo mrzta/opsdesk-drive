@@ -541,7 +541,7 @@ impl<F: LocalFolder> Run<'_, F> {
             parent,
             version,
             stored_name,
-            version > 1 && self.remote.get(&id).is_some_and(|node| node.starred),
+            self.remote.get(&id).filter(|_| version > 1).map(Node::marks).unwrap_or_default(),
             contents,
             unchanged,
             Some((&source, file_stamp)),
@@ -667,7 +667,7 @@ impl<F: LocalFolder> Run<'_, F> {
                     parent,
                     version,
                     name: stored_name,
-                    starred: version > 1 && remote.get(&id).is_some_and(|node| node.starred),
+                    marks: remote.get(&id).filter(|_| version > 1).map(Node::marks).unwrap_or_default(),
                     contents,
                     unchanged,
                 }
@@ -832,14 +832,14 @@ impl<F: LocalFolder> Run<'_, F> {
         let mut spare = Vec::new();
         let mut files: Vec<&Node> = self.remote.values().filter(|node| !node.is_dir()).collect();
         // Every device has to choose the same one.
-        files.sort_by_key(|node| (!node.starred, node.id));
+        files.sort_by_key(|node| (!node.is_marked(), node.id));
         for node in files {
             let Some(hash) = node.blake3_hash() else { continue };
             match kept.entry((node.parent, &node.name, hash)) {
                 Entry::Vacant(entry) => _ = entry.insert(node),
                 Entry::Occupied(_) => {
                     let edited = self.local.get(&node.id).is_some_and(|item| item.edited);
-                    if !node.starred && !edited && !self.hidden_nodes.contains(&node.id) {
+                    if !node.is_marked() && !edited && !self.hidden_nodes.contains(&node.id) {
                         spare.push((node.id, PathBuf::from(&node.name)));
                     }
                 }

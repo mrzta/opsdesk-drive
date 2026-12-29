@@ -41,6 +41,8 @@ public sealed class AppSettings
     public long FreeUpSpaceBelowFreeBytes { get; set; } = 1024L * 1024 * 1024;
     /// <summary>Whether the Files page shows tiles instead of rows.</summary>
     public bool FilesGridView { get; set; }
+    /// <summary>How large the Photos page shows them.</summary>
+    public double PhotoSize { get; set; } = 190;
     /// <summary>Whether this PC looks at the photos, to find them by what they show.</summary>
     public bool PhotoSearch { get; set; }
     public int? WindowX { get; set; }

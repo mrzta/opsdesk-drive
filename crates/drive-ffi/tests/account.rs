@@ -429,7 +429,10 @@ async fn forgeries_with_a_lost_devices_keys_are_noticed(pool: PgPool) {
                 content_version: None,
                 starred: false,
                 taken_at: None,
+                albums: Vec::new(),
+                dated_by_owner: false,
                 earlier: Vec::new(),
+                other: Default::default(),
             };
             let binding = NodeBinding { node_id, parent_id: None, version, kind: NodeKind::File };
             let aad = node_metadata_aad(node_id, version, NodeKind::File.as_u8());

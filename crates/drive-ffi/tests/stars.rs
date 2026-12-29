@@ -219,7 +219,10 @@ fn store_file(
         content_version: None,
         starred,
         taken_at: None,
+        albums: Vec::new(),
+        dated_by_owner: false,
         earlier: Vec::new(),
+        other: Default::default(),
     };
     let blob = Uuid::new_v4();
     let chunk = encrypt_chunk(&metadata.file_key, id, 0, version, contents).unwrap();

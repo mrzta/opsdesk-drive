@@ -12,6 +12,10 @@ import os
 import re
 import subprocess
 
+# The first two numbers of the next release. Raise them for a big one, whose last number is then 0.
+# After that the last number counts up by itself.
+SERIES = (1, 0)
+
 
 def git(*args, program="git"):
     return subprocess.run([program, *args], check=True, capture_output=True, text=True).stdout.split()
@@ -38,7 +42,9 @@ else:
     before = dict(zip(tags[1:], tags))
     releases = [{"sha": git("rev-parse", f"{t}^{{commit}}")[0], "tag": t, "prev": before.get(t, "")} for t in failed]
     commits = git("rev-list", "--reverse", f"{tagged[-1]}..HEAD") if tagged else [head]
-    major, minor, patch = version(tags[-1]) if tags else (0, 1, -1)
+    major, minor, patch = version(tags[-1]) if tags else (0, 0, -1)
+    if (major, minor) < SERIES:
+        major, minor, patch = *SERIES, -1
     previous = tags[-1] if tags else ""
     for commit in commits:
         patch += 1

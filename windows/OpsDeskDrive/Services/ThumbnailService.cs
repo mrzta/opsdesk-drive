@@ -111,6 +111,14 @@ public sealed class ThumbnailService : IDisposable
                 return cached;
             }
 
+            // The small picture that a device stored saves fetching the whole file.
+            var small = await _vault.PhotoPreviewsAsync([item.NodeId]);
+            if (small.TryGetValue(item.NodeId, out var stored))
+            {
+                var ready = await DecodeAsync(stored, linked.Token);
+                Store(item.NodeId, ready);
+                return ready;
+            }
             var preview = await _vault.PreviewFileAsync(item.NodeId);
             var data = preview.Data;
             try

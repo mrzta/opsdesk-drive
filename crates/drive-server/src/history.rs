@@ -391,9 +391,11 @@ async fn subtree(conn: &mut PgConnection, root: Uuid) -> Result<Vec<SubtreeNode>
 /// Reduce trashed nodes to a record that they were deleted. GC reclaims their blobs.
 async fn purge(conn: &mut PgConnection, ids: &[Uuid]) -> Result<(), sqlx::Error> {
     for sql in [
+        // First, as nothing can be added to a file that is marked.
+        "UPDATE nodes SET purged_at = NOW(), encrypted_meta = ''::bytea WHERE id = ANY($1)",
         "DELETE FROM file_chunks WHERE node_id = ANY($1)",
         "DELETE FROM node_versions WHERE node_id = ANY($1)",
-        "UPDATE nodes SET purged_at = NOW(), encrypted_meta = ''::bytea WHERE id = ANY($1)",
+        "DELETE FROM photo_previews WHERE node_id = ANY($1)",
     ] {
         sqlx::query(sql).bind(ids).execute(&mut *conn).await?;
     }

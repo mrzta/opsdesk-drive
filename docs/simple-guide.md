@@ -95,7 +95,7 @@ Anyone who has this key and your server address can get in, so treat it like a h
 
 Now turn on three useful things. All are under **Account**:
 
-- **Photo backup:** new photos and videos go to your drive by themselves.
+- **Photo backup:** new photos and videos go to your drive by themselves, the newest first. Under **Folders on this phone** you choose which ones, and **Free up space** removes photos from the phone that are safe in your drive.
 - **App lock:** opens the app with your fingerprint or face.
 - **Find photos by what they show:** your phone looks at the photos itself while it is charging. Nobody else sees them, and nobody sees what you search for.
 
@@ -113,10 +113,16 @@ From then on it copies everything once a day. The copies are scrambled too.
 
 ## Everyday use
 
+**My Drive** (on the phone **Files**) shows your folders. **Photos** shows the same pictures and videos by day, wherever they are. An album is only a list: deleting it keeps the photos. Update the app on all your devices before you make albums, as an old app can lose them.
+
 | I want to | On the PC | On the phone |
 |---|---|---|
 | Add a file | Put it into the **OpsDesk Drive** folder | Tap **+**, then **Upload files** |
-| See my photos | Open the **Camera** folder | Tap **Photos** |
+| See my photos | **Photos**, on the left | Tap **Photos** |
+| Make an album | Click **Select**, choose photos, then **Add to album** | Hold a photo, slide over more, then tap the album button |
+| See photos larger or smaller | Ctrl and the mouse wheel | Two fingers |
+| Jump to another year | The years on the right | The handle on the right |
+| See when and where a photo was taken | Open it, then press **I** | Open it, then swipe up |
 | Find a photo by what it shows | Type it in the search box, such as "dog on a beach" | **Photos**, then the magnifying glass |
 | Share something | Right-click the file, **Copy share link** | Tap the dots next to it |
 | Let someone send me files | **File requests** | The dots next to a folder |
@@ -164,6 +170,6 @@ curl -fsSL https://github.com/mrzta/opsdesk-drive/releases/latest/download/unins
 
 ---
 
-*Some of this comes with the version after v0.1.25: "I lost a device", "Delete my account", the warning about an older copy, daily backups, the setup that asks you everything, the **Photos** page sorted by date, and finding photos by what they show.*
+*Some of this comes with the version after v0.1.25: "I lost a device", "Delete my account", the warning about an older copy, daily backups, the setup that asks you everything, the **Photos** page sorted by date, and finding photos by what they show. Albums, memories, the **Photos** page on the PC and **Free up space** come with version 1.0.*
 
 *Want the technical details? They are in the [README](../README.md).*

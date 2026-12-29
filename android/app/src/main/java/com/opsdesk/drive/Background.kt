@@ -27,14 +27,20 @@ import android.os.PowerManager
 object Background {
     const val NOTIFICATION = 1
     private const val CHANNEL = "transfers"
-    private const val JOB = 7201
+    /** No other job of the app may have this number: the second would take the place of the first. */
+    private const val JOB = 7301
+    private const val BACKUP_NOTIFICATION = 2
+    private const val BACKUP_CHANNEL = "backup"
 
     /** What is going on now. Empty when there is nothing to do. */
     var text = ""
         private set
     private var asked = false
-    internal var job: TransferJob? = null
-    internal var service: TransferService? = null
+    @Volatile internal var job: TransferJob? = null
+    @Volatile internal var service: TransferService? = null
+
+    /** Whether Android lets the app go on without its window. */
+    val running get() = job != null || service != null
 
     fun show(context: Context, now: String) {
         if (now == text) return
@@ -72,6 +78,27 @@ object Background {
     }
 
     private fun scheduler(context: Context) = context.getSystemService(JobScheduler::class.java)
+
+    /** Photo backup has stopped, and only the person can change that. Without this, nobody would notice. */
+    fun tellOfBackup(context: Context, problem: String) {
+        val notifications = context.getSystemService(NotificationManager::class.java)
+        notifications.createNotificationChannel(
+            NotificationChannel(BACKUP_CHANNEL, "Photo backup has stopped", NotificationManager.IMPORTANCE_DEFAULT)
+        )
+        val open = PendingIntent.getActivity(
+            context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
+        )
+        // Does nothing if the person does not want notifications.
+        notifications.notify(
+            BACKUP_NOTIFICATION,
+            Notification.Builder(context, BACKUP_CHANNEL).setSmallIcon(R.drawable.ic_cloud_small)
+                .setContentTitle("Photo backup has stopped").setContentText(problem)
+                .setStyle(Notification.BigTextStyle().bigText(problem)).setContentIntent(open).setAutoCancel(true).build(),
+        )
+    }
+
+    fun forgetBackup(context: Context) =
+        context.getSystemService(NotificationManager::class.java).cancel(BACKUP_NOTIFICATION)
 
     fun notification(context: Context): Notification {
         context.getSystemService(NotificationManager::class.java).createNotificationChannel(
@@ -111,6 +138,9 @@ class TransferJob : JobService() {
         Background.ended()
         return false
     }
+
+    /** Each request finds its own way. */
+    override fun onNetworkChanged(parameters: JobParameters) {}
 
     fun tell() {
         if (Build.VERSION.SDK_INT >= 34) {

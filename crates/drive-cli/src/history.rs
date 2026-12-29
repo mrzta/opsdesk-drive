@@ -220,7 +220,10 @@ mod tests {
             content_version: None,
             starred: false,
             taken_at: None,
+            albums: Vec::new(),
+            dated_by_owner: false,
             earlier: Vec::new(),
+            other: Default::default(),
         };
         let first = meta("old name.txt");
         let chunk = encrypt_chunk(&first.file_key, id, 0, 1, b"one").unwrap();

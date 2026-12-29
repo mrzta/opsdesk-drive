@@ -208,8 +208,9 @@ public sealed partial class MainWindow
         });
         try
         {
-            _downloadedInstallerPath =
-                await AutoUpdateService.DownloadAndVerifyInstallerAsync(update, token, progress, ct);
+            // Away from the window, which would have to stop for each small part.
+            _downloadedInstallerPath = await Task.Run(
+                () => AutoUpdateService.DownloadAndVerifyInstallerAsync(update, token, progress, ct), ct);
             _downloadedInstallerSha256 = update.ExpectedSha256;
             ShowUpdateState(UpdateState.Ready);
         }

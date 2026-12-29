@@ -176,13 +176,13 @@ async fn only_changed_pieces_are_sent_again(pool: PgPool) {
         let before = stored(&blobs);
         let mut saved = Vec::new();
         let stopped = vault.finish_file(
-            Unfinished::new(id, 12), None, "disk.img", false, &contents[..], || false,
+            Unfinished::new(id, 12), None, "disk.img", Default::default(), &contents[..], || false,
             |upload| saved.push(serde_json::to_vec(upload).unwrap()),
         );
         assert!(stopped.err().unwrap().is::<ChangedDuringUpload>());
         let upload: Unfinished = serde_json::from_slice(&saved[0]).unwrap();
         let node = vault
-            .finish_file(upload, None, "disk.img", false, &contents[..], || true, |_| ())
+            .finish_file(upload, None, "disk.img", Default::default(), &contents[..], || true, |_| ())
             .unwrap();
         assert_eq!(stored(&blobs) - before, 2);
         assert_eq!(contents_of(&vault, &node), contents);

@@ -85,7 +85,10 @@ fn aad_blocks_chunk_swap_cross_file_transplant_and_version_rollback() {
         content_version: None,
         starred: false,
         taken_at: None,
+        albums: Vec::new(),
+        dated_by_owner: false,
         earlier: Vec::new(),
+        other: Default::default(),
     });
     let enc_meta = encrypt_node_metadata(&master_key, file_a, 3, &meta).unwrap();
 
@@ -185,7 +188,10 @@ fn metadata_padding_conceals_short_vs_long_filenames_in_same_bucket() {
         content_version: None,
         starred: false,
         taken_at: None,
+        albums: Vec::new(),
+        dated_by_owner: false,
         earlier: Vec::new(),
+        other: Default::default(),
     });
     let long_meta = NodeMetadata::File(FileMetadata {
         name: "thirty-character-file-name.txt".to_string(), // 30 chars
@@ -196,7 +202,10 @@ fn metadata_padding_conceals_short_vs_long_filenames_in_same_bucket() {
         content_version: None,
         starred: false,
         taken_at: None,
+        albums: Vec::new(),
+        dated_by_owner: false,
         earlier: Vec::new(),
+        other: Default::default(),
     });
     assert_eq!(short_meta.name().len(), 5);
     assert_eq!(long_meta.name().len(), 30);
@@ -291,7 +300,10 @@ fn keyring_mixed_old_and_new_keys_in_same_tree_after_password_rotation() {
         content_version: None,
         starred: false,
         taken_at: None,
+        albums: Vec::new(),
+        dated_by_owner: false,
         earlier: Vec::new(),
+        other: Default::default(),
     });
 
     let mut nodes = HashMap::new();

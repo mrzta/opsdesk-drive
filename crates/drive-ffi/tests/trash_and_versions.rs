@@ -146,7 +146,10 @@ fn commit_version_2(server: &str, id: Uuid, name: &str, contents: &[u8]) {
         content_version: None,
         starred: false,
         taken_at: None,
+        albums: Vec::new(),
+        dated_by_owner: false,
         earlier: Vec::new(),
+        other: Default::default(),
     };
     let (blob, chunk) = (
         Uuid::new_v4(),

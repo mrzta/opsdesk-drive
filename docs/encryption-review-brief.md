@@ -37,6 +37,7 @@ older state of something that existed before the lock-out.
 | Noticing an older copy | `crates/drive-core/src/freshness.rs`, `crates/drive-ffi/src/names.rs`, `crates/drive-sync/src/windows/runner.rs` |
 | Links and file requests | `crates/drive-core/src/share.rs`, `request.rs`, `crates/drive-server/static/` |
 | Photo search results | `crates/drive-core/src/photo_index.rs`, `crates/drive-ffi/src/photo_index.rs`, `crates/drive-server/src/photo_search.rs` |
+| Small pictures of photos | `crates/drive-core/src/photo_preview.rs`, `crates/drive-ffi/src/photo_previews.rs`, `crates/drive-server/src/photo_previews.rs` |
 | Recovery key | `crates/drive-core/src/recovery.rs` |
 | Deleting the account, backups | `crates/drive-server/src/delete_account.rs`, `backup.rs` |
 | What stays on the phone | `Session.kt`, `SealedFile.kt`, `Photos.kt`, `PhotoBackup.kt` in the Android app |

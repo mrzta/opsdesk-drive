@@ -23,6 +23,9 @@ pub enum CoreError {
     #[error("invalid blob format: expected at least {min} bytes, got {actual}")]
     InvalidBlobFormat { min: usize, actual: usize },
 
+    #[error("a preview cannot have {0} bytes")]
+    InvalidPreviewSize(usize),
+
     #[error("invalid metadata padding")]
     InvalidPadding,
 

@@ -77,6 +77,8 @@ fn decode_snapshot(
         encrypted_meta_b64: snapshot.encrypted_meta_b64.clone(),
         version: snapshot.version,
         chunks: Vec::new(),
+        created_at: None,
+        contents_at: None,
         updated_at: 0,
         deleted_at: None,
     };
@@ -243,7 +245,10 @@ mod tests {
             content_version,
             starred: false,
             taken_at: None,
+            albums: Vec::new(),
+            dated_by_owner: false,
             earlier: Vec::new(),
+            other: Default::default(),
         };
         let public = &vault.pq_keypair.as_ref().unwrap().public;
         let aad = node_metadata_aad(node_id, version as u64, NodeKind::File.as_u8());

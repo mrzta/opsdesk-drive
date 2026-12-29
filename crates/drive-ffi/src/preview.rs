@@ -66,7 +66,7 @@ impl DriveClient {
             name: metadata.name,
             size_bytes: metadata.size_bytes,
             mime_type: metadata.mime_type,
-            updated_at: node.updated_at,
+            updated_at: node.changed_at(),
             data,
         })
     }
@@ -215,7 +215,10 @@ mod tests {
             content_version: Some(2),
             starred: false,
             taken_at: None,
+            albums: Vec::new(),
+            dated_by_owner: false,
             earlier: Vec::new(),
+            other: Default::default(),
         };
         TestFile {
             node_id,

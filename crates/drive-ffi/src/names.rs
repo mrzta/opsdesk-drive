@@ -12,13 +12,13 @@ use std::{
 
 use drive_core::{
     freshness::{self, check_older_keys, Freshness, FreshnessError, Shown},
-    vault_fingerprint, SecretKey,
+    vault_fingerprint, PreviewKey, SecretKey,
 };
 use uuid::Uuid;
 
 use super::{
-    decrypt_node_summary, parallel, resolve_display_path, shown_entry, ChangesResponse, Details,
-    DriveClient, DriveError, NodeResponse, NodeSummary, TrashItemDto, UnlockedVault,
+    decrypt_node_summary, gallery, parallel, resolve_display_path, shown_entry, ChangesResponse,
+    Details, DriveClient, DriveError, NodeResponse, NodeSummary, TrashItemDto, UnlockedVault,
 };
 
 /// After this many changes elsewhere, one full list is quicker than asking for each item.
@@ -42,6 +42,8 @@ struct Item {
     details: Details,
     version: i64,
     updated_at: i64,
+    added_at: i64,
+    contents_at: Option<i64>,
 }
 
 impl Item {
@@ -60,7 +62,9 @@ impl Item {
             place,
             details: shown_entry(node.id, opened),
             version: node.version,
-            updated_at: node.updated_at,
+            updated_at: node.changed_at(),
+            added_at: node.created_at.unwrap_or(node.updated_at),
+            contents_at: node.contents_at,
         }
     }
 }
@@ -68,6 +72,7 @@ impl Item {
 /// A photo or video in the drive.
 pub(crate) struct Media {
     pub id: Uuid,
+    pub version: u64,
     pub content: [u8; 32],
     pub is_video: bool,
     pub size_bytes: u64,
@@ -140,6 +145,23 @@ impl Index {
         self.by_id.iter().map(|(id, item)| (*id, version(item))).collect()
     }
 
+    /// Which of these contents a file in the drive has.
+    fn having(&self, contents: HashSet<[u8; 32]>) -> Vec<[u8; 32]> {
+        let there: HashSet<_> = self.by_id.values().filter_map(|item| item.details.content).collect();
+        contents.intersection(&there).copied().collect()
+    }
+
+    /// The files with one of these contents that do not say when they were taken.
+    fn undated(&self, contents: &HashMap<[u8; 32], i64>) -> Vec<(Uuid, i64)> {
+        let date = |item: &Item| contents.get(&item.details.content?).copied();
+        self.by_id
+            .iter()
+            .filter(|(_, item)| gallery::is_media(&item.details.mime_type))
+            .filter(|(_, item)| item.details.dated_at().is_none())
+            .filter_map(|(id, item)| Some((*id, date(item)?)))
+            .collect()
+    }
+
     /// Newest first.
     fn summaries(&self) -> Vec<NodeSummary> {
         let mut items: Vec<_> = self.by_id.iter().collect();
@@ -158,7 +180,12 @@ impl Index {
                 mime_type: item.details.mime_type.clone(),
                 version: u64::try_from(item.version).unwrap_or(1),
                 updated_at: item.updated_at,
+                added_at: item.added_at,
                 taken_at: item.details.taken_at,
+                dated_at: item.details.dated_at(),
+                starred: item.details.marks.starred,
+                albums: item.details.marks.albums.clone(),
+                content_id: item.details.content_id(),
             })
             .collect()
     }
@@ -200,7 +227,7 @@ impl Drop for Claim<'_> {
     }
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -379,15 +406,33 @@ impl DriveClient {
                 (is_video || kind.starts_with("image/")).then_some(())?;
                 Some(Media {
                     id: *id,
+                    version: u64::try_from(item.version).unwrap_or(1),
                     content: item.details.content?,
                     is_video,
                     size_bytes: item.details.size_bytes,
-                    at: item.details.taken_at.unwrap_or(item.updated_at),
+                    at: item.details.dated_at().unwrap_or(item.added_at),
                 })
             })
             .collect();
         media.sort_unstable_by_key(|media| (std::cmp::Reverse(media.at), media.id));
         Ok(media)
+    }
+
+    /// For the previews of those of `ids` that are photos or videos, with when their contents changed if the
+    /// server says so. As they were last listed.
+    pub(crate) fn preview_keys(
+        &self,
+        ids: &[Uuid],
+    ) -> Result<HashMap<Uuid, (PreviewKey, Option<i64>)>, DriveError> {
+        if lock(&self.names.index).is_none() {
+            self.list_known()?;
+        }
+        let index = lock(&self.names.index);
+        let key = |id: &Uuid| {
+            let item = index.as_ref()?.by_id.get(id)?;
+            Some((item.details.preview_key.clone()?, item.contents_at))
+        };
+        Ok(ids.iter().filter_map(|id| Some((*id, key(id)?))).collect())
     }
 
     /// The contents of all files, also of those in the trash.
@@ -432,6 +477,20 @@ impl DriveClient {
             }
         };
         Ok(index.insert(self.settle(&vault, known_before, current)?).summaries())
+    }
+
+    /// Which of these contents are in the drive right now. Asks the server first.
+    pub(crate) fn known_contents(&self, contents: HashSet<[u8; 32]>) -> Result<Vec<[u8; 32]>, DriveError> {
+        self.list_known()?;
+        Ok(lock(&self.names.index).as_ref().map(|index| index.having(contents)).unwrap_or_default())
+    }
+
+    pub(crate) fn undated_contents(
+        &self,
+        contents: &HashMap<[u8; 32], i64>,
+    ) -> Result<Vec<(Uuid, i64)>, DriveError> {
+        self.list_known()?;
+        Ok(lock(&self.names.index).as_ref().map(|index| index.undated(contents)).unwrap_or_default())
     }
 
     fn read_all(&self, vault: &UnlockedVault) -> Result<Index, DriveError> {

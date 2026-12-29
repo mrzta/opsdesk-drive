@@ -63,6 +63,16 @@ impl DriveClient {
     }
 }
 
+impl OpenFile {
+    pub(crate) fn name(&self) -> &str {
+        &self.metadata.name
+    }
+
+    pub(crate) fn mime_type(&self) -> &str {
+        &self.metadata.mime_type
+    }
+}
+
 #[uniffi::export]
 impl OpenFile {
     pub fn size_bytes(&self) -> u64 {
@@ -175,7 +185,10 @@ mod tests {
             content_version: None,
             starred: false,
             taken_at: None,
+            albums: Vec::new(),
+            dated_by_owner: false,
             earlier: Vec::new(),
+            other: Default::default(),
         }
     }
 

@@ -7,7 +7,7 @@ use drive_core::{
     authenticate_metadata, decode_b64, decrypt_metadata, decrypt_metadata_pq, decrypt_node_metadata,
     decrypt_node_metadata_pq, encode_b64, encrypt_metadata, encrypt_metadata_pq,
     encrypt_node_metadata, encrypt_node_metadata_pq, node_metadata_aad, verify_metadata,
-    FileMetadata, NodeBinding, NodeKind, NodeMetadata, PqKeyPair, SealedMetadata, UNKNOWN_MIME_TYPE, VaultKeys,
+    FileMetadata, Marks, NodeBinding, NodeKind, NodeMetadata, PqKeyPair, SealedMetadata, UNKNOWN_MIME_TYPE, VaultKeys,
     PQ_ENVELOPE_MAGIC,
 };
 use uuid::Uuid;
@@ -163,7 +163,9 @@ impl DriveClient {
                         size_bytes: 0,
                         mime_type: UNKNOWN_MIME_TYPE.to_string(),
                         taken_at: None,
+                        marks: Marks::default(),
                         content: None,
+                        preview_key: None,
                     },
                 };
                 (node.id, (node.parent_id, details))
@@ -175,7 +177,7 @@ impl DriveClient {
             if !starred_ids.contains(&node.id) {
                 continue;
             }
-            let (_, Details { name, size_bytes, mime_type, taken_at, .. }) = &decoded[&node.id];
+            let (_, details) = &decoded[&node.id];
             let version = u64::try_from(node.version).map_err(|_| DriveError::Integrity {
                 message: "negative node version from server".to_string(),
             })?;
@@ -183,15 +185,20 @@ impl DriveClient {
                 node_id: node.id.to_string(),
                 parent_id: node.parent_id.map(|id| id.to_string()),
                 is_dir: node.is_dir,
-                name: name.clone(),
+                name: details.name.clone(),
                 path: resolve_display_path(node.id, |id| {
                     decoded.get(&id).map(|(parent, details)| (*parent, details.name.as_str()))
                 }),
-                size_bytes: *size_bytes,
-                mime_type: mime_type.clone(),
+                size_bytes: details.size_bytes,
+                mime_type: details.mime_type.clone(),
                 version,
-                updated_at: node.updated_at,
-                taken_at: *taken_at,
+                updated_at: node.changed_at(),
+                added_at: node.created_at.unwrap_or(node.updated_at),
+                taken_at: details.taken_at,
+                dated_at: details.dated_at(),
+                starred: true,
+                albums: details.marks.albums.clone(),
+                content_id: details.content_id(),
             });
         }
         Ok(starred)
@@ -208,6 +215,25 @@ impl DriveClient {
 
     /// Add or remove the star on a file or folder. Returns the item's new version.
     pub fn set_starred(&self, node_id: String, starred: bool) -> Result<u64, DriveError> {
+        self.change_details(node_id, |meta| {
+            let changed = is_starred_meta(meta) != starred;
+            match meta {
+                NodeMetadata::File(file) => file.starred = starred,
+                NodeMetadata::Directory(directory) => directory.starred = starred,
+            }
+            Ok(changed)
+        })
+    }
+}
+
+impl DriveClient {
+    /// Store changed details of an item, whose contents stay as they are. `change` says whether there
+    /// is anything to store. Returns the item's version.
+    pub(crate) fn change_details(
+        &self,
+        node_id: String,
+        change: impl FnOnce(&mut NodeMetadata) -> Result<bool, DriveError>,
+    ) -> Result<u64, DriveError> {
         let id = parse_uuid(&node_id, "node_id")?;
         let vault = self.fetch_and_unlock_vault()?;
         let current: NodeResponse = self.get_json(&format!("nodes/{id}"))?;
@@ -222,16 +248,12 @@ impl DriveClient {
                 message: "negative node version from server".to_string(),
             })?;
         let mut meta = open_verified_metadata(&vault, &current)?;
-        if is_starred_meta(&meta) == starred {
+        if !change(&mut meta)? {
             return Ok(current_version);
         }
-        match &mut meta {
-            NodeMetadata::File(file) => {
-                file.starred = starred;
-                // Existing chunks stay encrypted under the version they were uploaded with.
-                file.content_version = Some(file.chunk_version(current_version));
-            }
-            NodeMetadata::Directory(directory) => directory.starred = starred,
+        if let NodeMetadata::File(file) = &mut meta {
+            // Existing chunks stay encrypted under the version they were uploaded with.
+            file.content_version = Some(file.chunk_version(current_version));
         }
 
         let new_version = current_version
@@ -290,6 +312,8 @@ mod tests {
             encrypted_meta_b64,
             version: 1,
             chunks: Vec::new(),
+            created_at: None,
+            contents_at: None,
             updated_at: 0,
             deleted_at: None,
         }
@@ -314,7 +338,10 @@ mod tests {
             content_version: None,
             starred: true,
             taken_at: None,
+            albums: Vec::new(),
+            dated_by_owner: false,
             earlier: Vec::new(),
+            other: Default::default(),
         };
         let file = NodeMetadata::File(file_meta.clone());
         let binding = NodeBinding {

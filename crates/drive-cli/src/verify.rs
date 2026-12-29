@@ -54,7 +54,7 @@ impl BlobSource for ApiBlobs<'_> {
 }
 
 enum OpenedMeta {
-    File(FileMetadata),
+    File(Box<FileMetadata>),
     Directory,
 }
 
@@ -469,11 +469,11 @@ fn decode_sealed_meta(
     } else {
         // Files are normally stored as bare FileMetadata, but accept a wrapped NodeMetadata too.
         if let Ok(meta) = decrypt_file_metadata_any(vault, node.id, version, sealed) {
-            return Ok(OpenedMeta::File(meta));
+            return Ok(OpenedMeta::File(Box::new(meta)));
         }
         let meta = decrypt_node_metadata_any(vault, node.id, version, kind, sealed)?;
         match meta {
-            NodeMetadata::File(file) => Ok(OpenedMeta::File(file)),
+            NodeMetadata::File(file) => Ok(OpenedMeta::File(Box::new(file))),
             NodeMetadata::Directory(_) => bail!("a file is stored with folder details"),
         }
     }
@@ -772,7 +772,10 @@ mod tests {
             content_version: None,
             starred: false,
             taken_at: None,
+            albums: Vec::new(),
+            dated_by_owner: false,
             earlier: Vec::new(),
+            other: Default::default(),
         };
         let mut blobs = HashMap::new();
         let chunks = encrypt_chunks(id, &file_key, data, 1, &mut blobs);
@@ -857,7 +860,10 @@ mod tests {
             content_version: None,
             starred: false,
             taken_at: None,
+            albums: Vec::new(),
+            dated_by_owner: false,
             earlier: Vec::new(),
+            other: Default::default(),
         };
         let mut blobs = HashMap::new();
         let chunks = encrypt_chunks(id, &file_key, data, 1, &mut blobs);
@@ -915,7 +921,10 @@ mod tests {
             content_version: Some(1),
             starred: false,
             taken_at: None,
+            albums: Vec::new(),
+            dated_by_owner: false,
             earlier: Vec::new(),
+            other: Default::default(),
         };
         let mut blobs = HashMap::new();
         let chunks = encrypt_chunks(id, &file_key, data, 1, &mut blobs);

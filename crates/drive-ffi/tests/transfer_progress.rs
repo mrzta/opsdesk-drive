@@ -85,13 +85,12 @@ async fn cancelled_transfer_stores_nothing(pool: PgPool) {
         assert_ne!(client.create_folder("Work".into(), None).unwrap(), folder);
         // Photos keep to themselves.
         let photo = || {
-            client.upload_separate_file(
+            client.upload_photo(
                 source.to_string_lossy().into_owned(),
                 "big.bin".into(),
                 String::new(),
                 None,
-                false,
-                None,
+                Default::default(),
             )
         };
         assert_ne!(photo().unwrap().node_id, stored.node_id);

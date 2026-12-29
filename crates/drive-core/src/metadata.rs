@@ -6,6 +6,7 @@ use crate::{
     chunker::{decrypt_chunk, decrypt_stored_chunk},
     crypto::{decrypt_bytes_with_aad, encrypt_bytes_with_aad, SecretKey},
     error::CoreError,
+    media::date_in_name,
     pq::{pq_open_with_aad, pq_seal_with_aad, PqPublicKey, PqSecretKey},
 };
 
@@ -63,11 +64,56 @@ pub struct FileMetadata {
     /// Whether the owner starred this file. Always serialized with the same length for either
     /// value so sealed sizes cannot reveal it; defaults to false for older metadata.
     pub starred: bool,
-    /// When a photo or video was taken, see [`crate::photo_taken_at`].
+    /// When a photo or video was taken, see [`crate::taken_at`].
     pub taken_at: Option<i64>,
+    /// The owner said when, so nothing that is found later counts more.
+    pub dated_by_owner: bool,
+    /// The names of the photo albums it is in, in order.
+    pub albums: Vec<String>,
     /// Pieces that were the same in earlier contents of this file, and so were not sent again.
     /// Every other piece has `file_key`.
     pub earlier: Vec<EarlierPieces>,
+    /// What a newer version of the app noted, which this one does not know. It must not get lost here.
+    pub other: serde_json::Map<String, serde_json::Value>,
+}
+
+/// What was noted about a file, which stays when its contents change.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Marks {
+    pub starred: bool,
+    pub albums: Vec<String>,
+    pub taken_at: Option<i64>,
+    pub dated_by_owner: bool,
+    pub other: serde_json::Map<String, serde_json::Value>,
+}
+
+impl Marks {
+    /// The date for new contents, for which [`crate::taken_at`] said `found`. An edited photo may have
+    /// lost its own. One that is only in its name says less than what was known before.
+    pub fn date(&self, found: Option<i64>, name: &str) -> Option<i64> {
+        if self.dated_by_owner {
+            self.taken_at
+        } else if found == date_in_name(name) {
+            self.taken_at.or(found)
+        } else {
+            found.or(self.taken_at)
+        }
+    }
+}
+
+/// The longest name of an album, in characters.
+pub const LONGEST_ALBUM: usize = 100;
+/// More would make the details of a file too large.
+pub const MOST_ALBUMS: usize = 50;
+
+/// An album's name as it is stored. None if there is nothing left of it.
+pub fn album_name(typed: &str) -> Option<String> {
+    let words: Vec<&str> = typed.split_whitespace().collect();
+    let name: String =
+        words.join(" ").chars().filter(|c| !c.is_control()).take(LONGEST_ALBUM).collect();
+    // Where it was cut, there may be a space.
+    let name = name.trim();
+    (!name.is_empty()).then(|| name.to_string())
 }
 
 /// Pieces of a file that still have the key and version of the contents they came from.
@@ -103,7 +149,13 @@ struct StoredFileMetadata {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     taken_at: Option<i64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    albums: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    dated_by_owner: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     earlier: Vec<EarlierPieces>,
+    #[serde(flatten)]
+    other: serde_json::Map<String, serde_json::Value>,
 }
 
 impl From<FileMetadata> for StoredFileMetadata {
@@ -123,7 +175,10 @@ impl From<FileMetadata> for StoredFileMetadata {
             content_version: file.content_version,
             starred: file.starred,
             taken_at: file.taken_at,
+            albums: file.albums,
+            dated_by_owner: file.dated_by_owner,
             earlier: file.earlier,
+            other: file.other,
         }
     }
 }
@@ -146,12 +201,25 @@ impl TryFrom<StoredFileMetadata> for FileMetadata {
             content_version: stored.content_version,
             starred: stored.starred,
             taken_at: stored.taken_at,
+            albums: stored.albums,
+            dated_by_owner: stored.dated_by_owner,
             earlier: stored.earlier,
+            other: stored.other,
         })
     }
 }
 
 impl FileMetadata {
+    pub fn marks(&self) -> Marks {
+        Marks {
+            starred: self.starred,
+            albums: self.albums.clone(),
+            taken_at: self.taken_at,
+            dated_by_owner: self.dated_by_owner,
+            other: self.other.clone(),
+        }
+    }
+
     /// Version of this file's contents, given the version of its node. Its new pieces are
     /// encrypted under it.
     pub fn chunk_version(&self, node_version: u64) -> u64 {
@@ -289,12 +357,16 @@ pub fn decrypt_metadata(
 
 impl FileMetadata {
     /// This file with the contents it had in `old`, read from the node at `old_node_version`.
-    /// The name and star stay. Commit the result as a new version with the old version's chunks.
+    /// The name and what was noted about it stay. Commit the result as a new version with the old version's chunks.
     pub fn with_contents_of(&self, old: &FileMetadata, old_node_version: u64) -> FileMetadata {
         FileMetadata {
             name: self.name.clone(),
             content_version: Some(old.chunk_version(old_node_version)),
             starred: self.starred,
+            taken_at: self.marks().date(old.taken_at, &self.name),
+            dated_by_owner: self.dated_by_owner,
+            albums: self.albums.clone(),
+            other: self.other.clone(),
             ..old.clone()
         }
     }
@@ -315,8 +387,59 @@ mod tests {
             content_version: None,
             starred,
             taken_at: None,
+            albums: Vec::new(),
+            dated_by_owner: false,
             earlier: Vec::new(),
+            other: Default::default(),
         }
+    }
+
+    #[test]
+    fn what_a_newer_app_noted_stays() {
+        let mut json = serde_json::to_value(file("photo.jpg", true)).unwrap();
+        json["faces"] = serde_json::json!({ "count": 2 });
+        let photo: FileMetadata = serde_json::from_value(json).unwrap();
+        assert_eq!(serde_json::to_value(&photo).unwrap()["faces"]["count"], 2);
+        assert_eq!(photo.with_contents_of(&file("older.jpg", false), 1).other, photo.other);
+        assert!(!format!("{:?}", photo.other).contains("file_key"));
+    }
+
+    #[test]
+    fn a_date_stays_when_new_contents_have_none() {
+        let mut photo = file("scan.jpg", false);
+        photo.taken_at = Some(500);
+        assert_eq!(photo.marks().date(None, "scan.jpg"), Some(500));
+        assert_eq!(photo.marks().date(Some(900), "scan.jpg"), Some(900));
+        // The phone knew the time, and the name only the day.
+        let name = "IMG-20261227-WA0001.jpg";
+        assert_eq!(photo.marks().date(date_in_name(name), name), Some(500));
+        assert_eq!(Marks::default().date(date_in_name(name), name), date_in_name(name));
+        photo.dated_by_owner = true;
+        assert_eq!(photo.marks().date(Some(900), "scan.jpg"), Some(500));
+        let mut older = file("scan.jpg", false);
+        older.taken_at = Some(900);
+        assert_eq!(photo.with_contents_of(&older, 3).taken_at, Some(500));
+        let back: FileMetadata = serde_json::from_str(&serde_json::to_string(&photo).unwrap()).unwrap();
+        assert_eq!(back, photo);
+    }
+
+    #[test]
+    fn albums_are_kept_and_have_clean_names() {
+        let mut photo = file("photo.jpg", false);
+        // Nothing changes for files in no album.
+        assert!(!serde_json::to_string(&photo).unwrap().contains("albums"));
+        photo.albums = vec!["Summer 2026".to_string()];
+        let back: FileMetadata = serde_json::from_str(&serde_json::to_string(&photo).unwrap()).unwrap();
+        assert_eq!(back, photo);
+        let older = file("photo.jpg", true);
+        assert_eq!(photo.with_contents_of(&older, 3).marks(), photo.marks());
+
+        // Cut in the middle of the words, it is the same when it is typed or stored again.
+        let long = album_name(&"ninety-nine characters ".repeat(9)).unwrap();
+        assert_eq!(album_name(&long).unwrap(), long);
+        assert_eq!(album_name("  Summer \n 2026\t").as_deref(), Some("Summer 2026"));
+        assert_eq!(album_name(" \n "), None);
+        assert_eq!(album_name(&"x".repeat(500)).unwrap().len(), LONGEST_ALBUM);
     }
 
     #[test]

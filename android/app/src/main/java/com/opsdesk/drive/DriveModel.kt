@@ -3,15 +3,23 @@ package com.opsdesk.drive
 import android.Manifest
 import android.app.Activity
 import android.app.Application
+import android.content.ClipData
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.media.MediaDataSource
+import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
 import android.os.SystemClock
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.text.format.DateUtils
+import androidx.annotation.RequiresApi
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -21,6 +29,7 @@ import com.opsdesk.drive.ffi.AuthSessionInfo
 import com.opsdesk.drive.ffi.DriveClient
 import com.opsdesk.drive.ffi.DriveException
 import com.opsdesk.drive.ffi.NodeSummary
+import com.opsdesk.drive.ffi.PhotoDetails
 import com.opsdesk.drive.ffi.PhotoHit
 import com.opsdesk.drive.ffi.PhotoSearch
 import com.opsdesk.drive.ffi.TransferProgress
@@ -33,14 +42,17 @@ import com.opsdesk.drive.ffi.checkStartingPassword
 import com.opsdesk.drive.ffi.completeTwoStepSignIn
 import com.opsdesk.drive.ffi.createRecoveryKey
 import com.opsdesk.drive.ffi.findUnknownCertificate
-import com.opsdesk.drive.ffi.recoverAccountWithNotice
 import com.opsdesk.drive.ffi.looksLikeStartingPassword
-import com.opsdesk.drive.ffi.setUpAccount
 import com.opsdesk.drive.ffi.photoModel
+import com.opsdesk.drive.ffi.recoverAccountWithNotice
+import com.opsdesk.drive.ffi.setUpAccount
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.net.InetAddress
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZoneOffset
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -48,12 +60,16 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
 enum class Tab(val title: String) { Files("Files"), Photos("Photos"), Starred("Starred"), Trash("Trash"), Account("Account") }
@@ -103,8 +119,38 @@ class TextPreview(val node: NodeSummary) {
     var problem by mutableStateOf<String?>(null)
 }
 
+/** Something to tell. [undo] takes it back. */
+class Said(val text: String, val undo: (() -> Unit)? = null)
+
 /** Pictures and videos to swipe through. */
-class Gallery(val nodes: List<NodeSummary>, val start: Int)
+class Gallery(nodes: List<NodeSummary>, val start: Int) {
+    private val all = nodes
+    private val gone = HashSet<String>()
+
+    /** Without those that are moved to the trash meanwhile. */
+    var nodes by mutableStateOf(nodes)
+        private set
+
+    /** False if it has gone already, such as after a second tap. */
+    fun take(id: String) = gone.add(id).also { show() }
+
+    /** The place that it has again after it was brought back, or could not be deleted. */
+    fun back(id: String): Int {
+        gone -= id
+        show()
+        return nodes.indexOfFirst { it.nodeId == id }
+    }
+
+    private fun show() {
+        nodes = all.filter { it.nodeId !in gone }
+    }
+}
+
+/** What the Photos tab shows. */
+enum class PhotoView(val title: String) { All("All"), Videos("Videos"), Starred("Starred"), Albums("Albums") }
+
+/** Which album is open. An own one may have the same name as one that the app found by itself. */
+data class OpenAlbum(val name: String, val own: Boolean)
 
 private val PLACE = Regex("[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?")
 private val CODE = Regex("([A-Z2-9]{4}-){3}[A-Z2-9]{4}")
@@ -139,6 +185,9 @@ class DriveModel(private val app: Application) {
         private set
     var starred by mutableStateOf<Set<String>>(emptySet())
         private set
+    /** All photos and videos by day. */
+    var days by mutableStateOf<List<Day>>(emptyList())
+        private set
     var trash by mutableStateOf<List<TrashItem>>(emptyList())
         private set
     var usage by mutableStateOf<UsageSummary?>(null)
@@ -172,6 +221,40 @@ class DriveModel(private val app: Application) {
         private set
     var gallery by mutableStateOf<Gallery?>(null)
         private set
+    /** The photo that was on screen when the gallery closed, for the timeline to go to. */
+    var lastSeen: String? = null
+
+    var photoView by mutableStateOf(PhotoView.All)
+    var album by mutableStateOf<OpenAlbum?>(null)
+    var albums by mutableStateOf<List<Album>>(emptyList())
+        private set
+    /** Without a connection, [days] are those that were listed last. */
+    var offlineDays by mutableStateOf(false)
+        private set
+    /** What is typed to search. Only in memory, as Android would write what a screen saves to disk. */
+    var searching by mutableStateOf(false)
+    var query by mutableStateOf("")
+    /** Where a video was, for when the phone is turned: its file, the place in it and whether it played. */
+    var watched: Triple<String, Int, Boolean>? = null
+    /** Whole pictures of the gallery that is open, so that going back does not fetch them again. */
+    val whole = object : android.util.LruCache<String, android.graphics.Bitmap>(96 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: android.graphics.Bitmap) = value.allocationByteCount
+    }
+    private val keptPhotos = KeptPhotos(app)
+    /** How large the photos are in the timeline, from 0 for the largest. */
+    var tiles by mutableStateOf(settings.getInt("tiles", 1))
+        private set
+    var muteVideos by mutableStateOf(settings.getBoolean("mute", false))
+        private set
+
+    fun muteVideos(mute: Boolean) {
+        muteVideos = mute
+        settings.edit().putBoolean("mute", mute).apply()
+    }
+
+    var loopVideos by mutableStateOf(false)
+    /** Where each of the photo lists is scrolled to. */
+    val places = HashMap<String, LazyGridState>()
 
     var tab by mutableStateOf(Tab.Files)
     var page by mutableStateOf<Page?>(null)
@@ -194,7 +277,7 @@ class DriveModel(private val app: Application) {
         settings.edit().putBoolean("grid", on).apply()
     }
 
-    private val said = Channel<String>(Channel.BUFFERED)
+    private val said = Channel<Said>(Channel.BUFFERED)
     val messages = said.receiveAsFlow()
     private val toOpen = Channel<Intent>(Channel.BUFFERED)
     val intents = toOpen.receiveAsFlow()
@@ -208,7 +291,10 @@ class DriveModel(private val app: Application) {
         }
         scope.launch {
             val found = io {
-                store.load()?.let { it to it.connect(app) }
+                store.load()?.let {
+                    backup.belongsTo(it, store.email)
+                    it to it.connect(app)
+                }
             }.getOrNull()
             when {
                 lock.on -> gate = Gate.Locked
@@ -487,7 +573,143 @@ class DriveModel(private val app: Application) {
         session = new
         client = drive
         gate = Gate.Open
+        val account = account()
+        scope.launch {
+            // What was here last time, until the list is there.
+            val before = io { arranged(keptPhotos.load(account)) }.getOrNull() ?: return@launch
+            if (client === drive && !loaded && before.first.isNotEmpty()) {
+                days = before.first
+                albums = before.second
+                offlineDays = true
+            }
+        }
         refresh()
+        backUpNow()
+    }
+
+    private fun account() = "${session?.server}|${email.lowercase()}"
+
+    private fun arranged(nodes: List<NodeSummary>) = daysOf(nodes.filter(::inPhotos)).let { it to albumsOf(it) }
+
+    /** What the photo backup does right now, if the app itself does it. */
+    private var backingUp: BackupState? = null
+    private var backUpJob: Job? = null
+
+    /**
+     * While somebody has the app open, and on from there: Android ends the regular backup after some minutes,
+     * which is too short for the first one.
+     */
+    fun backUpNow() {
+        if (!backup.on) return
+        if (backUpJob?.isActive == true) {
+            // Such as one of before the app was locked, which ends after its photo.
+            backUpAgain = true
+            return
+        }
+        backUpAgain = false
+        backUpJob = scope.launch {
+            if (io { backup.left() }.getOrDefault(0) == 0) return@launch
+            val drive = client
+            io {
+                backup.run({ client == null || client !== drive }, takesOver = true) { state ->
+                    scope.launch {
+                        backingUp = state
+                        tellBackground()
+                    }
+                }
+            }
+            backingUp = null
+            tellBackground()
+            refresh()
+            // Such as older photos, which somebody has asked for meanwhile.
+            if (backUpAgain && client != null) scope.launch {
+                backUpJob?.join()
+                backUpNow()
+            }
+        }
+    }
+
+    private var backUpAgain = false
+
+    /** Looking for photos that can leave the phone. It goes on when the phone is turned. */
+    class Freeing {
+        var progress by mutableStateOf<Pair<Int, Int>?>(null)
+        var found by mutableStateOf<Freeable?>(null)
+        /** Looked at just now, and to be removed. */
+        var sure by mutableStateOf<List<FreeItem>?>(null)
+        var problem by mutableStateOf<String?>(null)
+        @Volatile var stopped = false
+    }
+
+    var freeing by mutableStateOf(Freeing())
+        private set
+    /** How many days stay on the phone. What was found belongs to this choice. */
+    var keepDays by mutableStateOf(30)
+        private set
+
+    fun keepDays(days: Int) {
+        keepDays = days
+        forgetFreeing()
+    }
+
+    /** What was found is only true for a moment: photos can leave the drive, or change on the phone. */
+    fun forgetFreeing() {
+        stopFreeing()
+        freeing = Freeing()
+    }
+
+    /** Looks once more. Then the page that is on screen by that time asks Android for what is [Freeing.sure]. */
+    fun removeFreeable(most: Int) {
+        val drive = client ?: return
+        val check = freeing
+        val found = check.found ?: return
+        check.progress = 0 to 0
+        scope.launch {
+            io { backup.stillSafe(drive, found.items) }.onSuccess {
+                check.found = Freeable(it)
+                if (it.isNotEmpty() && !check.stopped) check.sure = it.take(most)
+            }.onFailure { check.problem = plain(it) }
+            check.progress = null
+        }
+    }
+
+    fun findFreeable() {
+        val drive = client ?: return
+        val days = keepDays
+        val check = Freeing().also { it.progress = 0 to 0 }
+        freeing = check
+        scope.launch {
+            io {
+                backup.freeable(drive, days) { at, all ->
+                    check.progress = at to all
+                    !check.stopped && client === drive
+                }
+            }.onSuccess { if (!check.stopped) check.found = it }.onFailure { check.problem = plain(it) }
+            check.progress = null
+        }
+    }
+
+    fun stopFreeing() {
+        freeing.stopped = true
+    }
+
+    private var refreshedAt = 0L
+
+    /** When somebody comes back to the app. */
+    fun refreshIfOld() {
+        if (client != null) {
+            if (SystemClock.elapsedRealtime() - refreshedAt > 60_000) refresh()
+            backUpNow()
+        }
+        scope.launch {
+            io {
+                // Plain copies for other apps, which have had their time.
+                val old = System.currentTimeMillis() - 60 * 60_000
+                // The date of a folder does not change while the file in it grows.
+                if (transfers.isEmpty()) File(app.cacheDir, "open").listFiles()
+                    ?.filter { folder -> folder.walk().maxOf { it.lastModified() } < old }?.forEach { it.deleteRecursively() }
+            }
+        }
     }
 
     fun signOut() = leave {
@@ -511,6 +733,9 @@ class DriveModel(private val app: Application) {
                 store.clear()
                 offline.clear()
                 previews.clear()
+                keptPhotos.clear()
+                File(app.cacheDir, "open").deleteRecursively()
+                settings.edit().remove("dates-looked").apply()
             }
             io { leaving?.signOut() }
         }
@@ -522,6 +747,18 @@ class DriveModel(private val app: Application) {
         session = null
         nodes = emptyList()
         starred = emptySet()
+        days = emptyList()
+        albums = emptyList()
+        offlineDays = false
+        searching = false
+        query = ""
+        whole.evictAll()
+        watched = null
+        forgetFreeing()
+        album = null
+        photoView = PhotoView.All
+        places.clear()
+        lastSeen = null
         trash = emptyList()
         usage = null
         loaded = false
@@ -643,22 +880,32 @@ class DriveModel(private val app: Application) {
         }
     }
 
-    /** With those around it: the whole drive by day, or its folder in the order on screen. */
+    /** With those around it in its folder, in the order on screen. */
     private fun showGallery(node: NodeSummary) {
-        val around = if (tab == Tab.Photos) photosOf(nodes).flatMap { it.second }
-        else nodes.filter { it.parentId == node.parentId }.sortedWith(sort.order)
-        val shown = around.filter(::showsInGallery)
-        gallery = Gallery(shown, shown.indexOfFirst { it.nodeId == node.nodeId }.coerceAtLeast(0))
+        showPhotos(nodes.filter { it.parentId == node.parentId }.sortedWith(sort.order), node)
+    }
+
+    /** One photo, with the others of a list to swipe to. */
+    fun showPhotos(all: List<NodeSummary>, first: NodeSummary) {
+        if (!showsInGallery(first)) return openFile(first)
+        val shown = all.filter(::showsInGallery)
+        gallery = Gallery(shown, shown.indexOfFirst { it.nodeId == first.nodeId }.coerceAtLeast(0))
     }
 
     fun closePreview() {
+        whole.evictAll()
+        watched = null
         preview = null
         gallery = null
     }
 
     fun explain(error: Throwable) = plain(error)
 
-    suspend fun previewOf(node: NodeSummary, fetch: Boolean) = previews.of(node, if (fetch) client else null)
+    suspend fun previewOf(node: NodeSummary, fetch: Boolean, tiny: Boolean = false) =
+        previews.of(node, if (fetch) client else null, tiny)
+
+    /** From the whole picture, so that no device has to fetch it for a small one. */
+    suspend fun keepPreview(node: NodeSummary, whole: Bitmap) = previews.make(node, whole, client)
 
     /** To play. From the copy on this phone if there is one, else as it arrives. */
     suspend fun video(node: NodeSummary): Result<MediaDataSource> {
@@ -707,15 +954,36 @@ class DriveModel(private val app: Application) {
         return path
     }
 
+    /** Whether somebody asked for the refresh that is under way, by pulling. */
+    var pulled by mutableStateOf(false)
+        private set
+
+    fun refreshByHand() {
+        pulled = true
+        refresh()
+        if (!refreshing) pulled = false
+    }
+
+    /** To write it down for each star would keep the phone busy, and is no use without a connection. */
+    private var listStoredAt = 0L
+
     fun refresh() {
         val drive = client ?: return
         scope.launch { io { offline.all() }.onSuccess { kept = it } }
         if (refreshing) return
         refreshing = true
         scope.launch {
-            io { drive.listNodes() }.onSuccess { found ->
+            val account = account()
+            io {
+                drive.listNodes().let { all -> all to arranged(all) }
+            }.onSuccess { (found, photos) ->
                 if (client !== drive) return@onSuccess
+                refreshedAt = SystemClock.elapsedRealtime()
                 nodes = found
+                days = photos.first
+                albums = photos.second
+                offlineDays = false
+                starred = found.filter { it.starred }.mapTo(HashSet()) { it.nodeId }
                 loadError = null
                 olderCopy = false
                 loaded = true
@@ -737,12 +1005,19 @@ class DriveModel(private val app: Application) {
                 }
             }
             if (client === drive && !olderCopy) {
-                io { drive.listStarred() }.onSuccess { found -> starred = found.mapTo(HashSet()) { it.nodeId } }
                 io { drive.listTrash() }.onSuccess { trash = it }
                 io { drive.getUsage() }.onSuccess { usage = it }
             }
             refreshing = false
+            pulled = false
             if (client === drive && loaded && !olderCopy) {
+                // A first backup changes the list all the time.
+                val now = SystemClock.elapsedRealtime()
+                if (listStoredAt == 0L || now - listStoredAt > if (backingUp == null) 30_000 else 10 * 60_000) {
+                    listStoredAt = now
+                    val photos = days.flatMap { it.photos }
+                    io { keptPhotos.store(account, photos) { client === drive } }
+                }
                 followOffline()
                 val all = nodes
                 io { previews.tidy(all) }
@@ -770,10 +1045,15 @@ class DriveModel(private val app: Application) {
     fun move(ids: Set<String>, to: String?) =
         change(if (ids.size == 1) "Moved" else "Moved ${ids.size} items") { drive -> ids.forEach { drive.moveNode(it, to) } }
 
-    fun moveToTrash(ids: Set<String>) {
-        val all = nodes
-        change(if (ids.size == 1) "Moved to Trash" else "Moved ${ids.size} items to Trash") { drive ->
-            ids.forEach { drive.trashWithContents(it) }
+    /** [stillThere] is called if it did not work, and when it is undone. */
+    fun moveToTrash(ids: Set<String>, stillThere: () -> Unit = {}) {
+        val folders = nodes.filter { it.isDir && it.nodeId in ids }.mapTo(HashSet()) { it.nodeId }
+        val undo = { moved: Collection<String> ->
+            stillThere()
+            changeEach(moved, "Restored") { drive, id -> drive.restoreFromTrash(id, true) }
+        }
+        changeEach(ids, if (ids.size == 1) "Moved to Trash" else "Moved ${ids.size} items to Trash", undo, stillThere) { drive, id ->
+            if (id in folders) drive.trashWithContents(id) else drive.deleteNode(id)
         }
     }
 
@@ -791,6 +1071,176 @@ class DriveModel(private val app: Application) {
         scope.launch {
             io { work(drive) }.onSuccess { say(done) }.onFailure { say(plain(it)) }
             refresh()
+        }
+    }
+
+    /** Several at once, as a server far away takes its time for each. */
+    private fun changeEach(
+        ids: Collection<String>, done: String, undo: ((Collection<String>) -> Unit)? = null, onProblem: () -> Unit = {},
+        work: (DriveClient, String) -> Unit,
+    ) {
+        val drive = client ?: return
+        scope.launch {
+            val atOnce = Semaphore(6)
+            val results = ids.map { id -> async { atOnce.withPermit { io { work(drive, id) } } } }.awaitAll()
+            val problem = results.firstNotNullOfOrNull { it.exceptionOrNull() }
+            val failed = results.count { it.isFailure }
+            if (problem == null) said.trySend(Said(done, undo?.let { { it(ids) } }))
+            else {
+                onProblem()
+                val worked = ids.filterIndexed { at, _ -> results[at].isSuccess }
+                said.trySend(Said(
+                    if (ids.size == 1) plain(problem) else "$failed of ${ids.size} did not work. ${plain(problem)}",
+                    undo?.takeIf { worked.isNotEmpty() }?.let { { it(worked) } },
+                ))
+            }
+            refresh()
+        }
+    }
+
+    // --- Photos ---
+
+    fun showTiles(size: Int) {
+        tiles = size
+        settings.edit().putInt("tiles", size).apply()
+    }
+
+    private fun photos(count: Int) = if (count == 1) "1 photo" else "$count photos"
+
+    fun addToAlbum(ids: Set<String>, album: String) =
+        changeEach(ids, "Added ${photos(ids.size)} to $album") { drive, id -> drive.changeAlbums(id, listOf(album), emptyList()) }
+
+    fun removeFromAlbum(ids: Set<String>, album: String) =
+        changeEach(ids, "Took ${photos(ids.size)} out of $album") { drive, id -> drive.changeAlbums(id, emptyList(), listOf(album)) }
+
+    private fun inAlbum(name: String) = days.flatMap { it.photos }.filter { name in it.albums }.map { it.nodeId }
+
+    fun photos(ids: Set<String>) = days.flatMap { it.photos }.filter { it.nodeId in ids }
+
+    fun renameAlbum(from: String, to: String) {
+        // As it is stored.
+        val name = to.trim().replace(Regex("\\s+"), " ").take(100).trim()
+        if (name.isEmpty() || name == from) return
+        // Nobody could tell them apart again.
+        if (albums.any { it.own && it.name == name }) return say("There is an album with this name already.")
+        album = null
+        changeEach(inAlbum(from), "Renamed") { drive, id -> drive.changeAlbums(id, listOf(name), listOf(from)) }
+    }
+
+    /** The photos stay. */
+    fun deleteAlbum(name: String) {
+        album = null
+        val undo = { taken: Collection<String> ->
+            changeEach(taken, "The album is back") { drive, id -> drive.changeAlbums(id, listOf(name), emptyList()) }
+        }
+        changeEach(inAlbum(name), "Album deleted. Its photos are still here.", undo) { drive, id ->
+            drive.changeAlbums(id, emptyList(), listOf(name))
+        }
+    }
+
+    fun starAll(ids: Set<String>, on: Boolean) =
+        changeEach(ids, if (on) "Added to Starred" else "Removed from Starred") { drive, id -> drive.setStarred(id, on) }
+
+    fun changeDate(node: NodeSummary, to: LocalDateTime) =
+        change("Date changed") { it.setTakenAt(node.nodeId, to.toEpochSecond(ZoneOffset.UTC)) }
+
+    suspend fun photoDetails(node: NodeSummary): Result<PhotoDetails> = withDrive { it.photoDetails(node.nodeId) }
+
+    fun showInFiles(node: NodeSummary) {
+        closePreview()
+        tab = Tab.Files
+        go(node.parentId?.let(::pathTo) ?: emptyList())
+    }
+
+    /** Hands photos themselves to another app, not links. */
+    fun sendFiles(photos: List<NodeSummary>) {
+        // They may have been deleted on another device meanwhile.
+        if (photos.isEmpty()) return
+        scope.launch {
+            val files = photos.map { fetch(it) ?: return@launch }
+            val uris = files.map { FileProvider.getUriForFile(app, "com.opsdesk.drive.files", it) }
+            val kinds = photos.map { it.mimeType }.distinct()
+            val send = Intent(if (uris.size == 1) Intent.ACTION_SEND else Intent.ACTION_SEND_MULTIPLE)
+                .setType(kinds.singleOrNull() ?: if (kinds.all { it.startsWith("image/") }) "image/*" else "*/*")
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            if (uris.size == 1) send.putExtra(Intent.EXTRA_STREAM, uris[0])
+            else send.putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
+            send.clipData = ClipData.newRawUri(null, uris[0]).apply { uris.drop(1).forEach { addItem(ClipData.Item(it)) } }
+            toOpen.trySend(Intent.createChooser(send, null))
+        }
+    }
+
+    /** Into the phone's own photos. */
+    fun saveToPhone(photos: List<NodeSummary>) {
+        if (Build.VERSION.SDK_INT < 29) return say("This needs Android 10 or newer. Use \"Save a copy\" in Files.")
+        scope.launch {
+            val saved = photos.count { node ->
+                val file = fetch(node) ?: return@count false
+                io {
+                    try {
+                        savePhoto(node, file)
+                    } finally {
+                        file.delete()
+                    }
+                }.onFailure { say("${node.name}: ${plain(it)}") }.isSuccess
+            }
+            if (saved > 0) say(if (saved == 1) "Saved to this phone's photos" else "Saved $saved to this phone's photos")
+        }
+    }
+
+    @RequiresApi(29)
+    private fun savePhoto(node: NodeSummary, file: File) {
+        val video = isVideo(node)
+        val into = if (video) MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        else MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val about = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, safeName(node.name))
+            put(MediaStore.MediaColumns.MIME_TYPE, node.mimeType)
+            val folder = if (video) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES
+            put(MediaStore.MediaColumns.RELATIVE_PATH, "$folder/${PhotoBackup.SAVED}")
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val made = app.contentResolver.insert(into, about) ?: throw IOException("no room on this phone")
+        try {
+            app.contentResolver.openOutputStream(made)!!.use { out -> file.inputStream().use { it.copyTo(out) } }
+            app.contentResolver.update(made, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+        } catch (e: Throwable) {
+            app.contentResolver.delete(made, null, null)
+            throw e
+        }
+    }
+
+    private var lookingForDates = false
+
+    /**
+     * Looks once into each photo and video that has no date, such as videos from a computer. That fetches
+     * a small part of them, so only where it costs nothing.
+     */
+    fun findDates() {
+        val drive = client ?: return
+        val network = app.getSystemService(ConnectivityManager::class.java)
+        if (lookingForDates || network.isActiveNetworkMetered) return
+        val looked = settings.getStringSet("dates-looked", emptySet())!!.toMutableSet()
+        val open = days.flatMap { it.photos }.filter { it.datedAt == null && it.contentId.isNotEmpty() && it.contentId !in looked }
+        if (open.isEmpty()) return
+        lookingForDates = true
+        scope.launch {
+            var found = 0
+            for (node in open) {
+                if (client !== drive) break
+                val date = io { drive.findDate(node.nodeId) }
+                // Any problem on the way says nothing about the photo.
+                if (date.isFailure) {
+                    if (date.exceptionOrNull() is DriveException.Network) break
+                    continue
+                }
+                if (date.getOrNull() != null) found++
+                looked += node.contentId
+            }
+            // Whoever has signed out leaves nothing here.
+            if (client === drive) settings.edit().putStringSet("dates-looked", looked).apply()
+            lookingForDates = false
+            if (found > 0 && client === drive) refresh()
         }
     }
 
@@ -1055,6 +1505,10 @@ class DriveModel(private val app: Application) {
 
     private fun tellBackground() {
         val now = transfers.firstOrNull()
+        val photos = backingUp
+        if (now == null && photos != null) {
+            return Background.show(app, "Backing up photos · ${photos.at} of ${photos.all}")
+        }
         val more = if (transfers.size > 1) " and ${transfers.size - 1} more" else ""
         // Without names, as this also shows on the lock screen.
         val what = if (now?.upload == true) "Uploading" else "Downloading"
@@ -1070,7 +1524,7 @@ class DriveModel(private val app: Application) {
     private fun cache(name: String) = File(app.cacheDir, name).apply { mkdirs() }
 
     fun say(message: String) {
-        said.trySend(message)
+        said.trySend(Said(message))
     }
 
     private suspend fun <T> ask(work: () -> T): T = withContext(Dispatchers.IO) { work() }
@@ -1078,13 +1532,9 @@ class DriveModel(private val app: Application) {
     private suspend fun <T> io(work: () -> T): Result<T> = withContext(Dispatchers.IO) { runCatching(work) }
 }
 
-private val PICTURES = setOf("image/jpeg", "image/png", "image/webp", "image/gif", "image/bmp", "image/heif", "image/heic")
-
 /** Pictures, videos and small texts are shown in the app itself, so that no other app gets to see them. */
-fun isPicture(node: NodeSummary) = node.mimeType in PICTURES
-
 fun showsInGallery(node: NodeSummary) =
-    !node.isDir && (isVideo(node) || isPicture(node) && node.sizeBytes <= 50u * 1024u * 1024u)
+    !node.isDir && (isVideo(node) || isPhoto(node))
 
 fun showsHere(node: NodeSummary) =
     node.mimeType.startsWith("text/") && node.sizeBytes <= 1024u * 1024u

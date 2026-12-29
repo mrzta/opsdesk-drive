@@ -20,7 +20,7 @@ use std::{
 };
 
 use anyhow::{bail, Context, Result};
-use drive_core::CHUNK_SIZE;
+use drive_core::{Marks, CHUNK_SIZE};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -574,7 +574,7 @@ struct Job {
     version: u64,
     parent: Uuid,
     name: String,
-    starred: bool,
+    marks: Marks,
 }
 
 /// Stops reading when the user pauses, also in the middle of a large file.
@@ -793,7 +793,7 @@ fn send(
     };
     let unchanged = || disk.stamp(&job.local).is_ok_and(|now| now == job.stamp);
     let parent = Some(job.parent);
-    vault.finish_file(upload, parent, &job.name, job.starred, contents, unchanged, sent)
+    vault.finish_file(upload, parent, &job.name, job.marks.clone(), contents, unchanged, sent)
 }
 
 /// Where a recorded path is on disk.
@@ -1448,7 +1448,7 @@ impl<D: Disk> Run<'_, D> {
             self.save_sometimes()?;
             return Ok(None);
         }
-        let starred = node.as_ref().is_some_and(|n| n.starred);
+        let marks = node.as_ref().map(Node::marks).unwrap_or_default();
         let (id, version) = node.map_or((Uuid::new_v4(), 1), |n| (n.id, n.version + 1));
         Ok(Some(Job {
             path: path.to_string(),
@@ -1458,7 +1458,7 @@ impl<D: Disk> Run<'_, D> {
             version,
             parent,
             name: name.to_string(),
-            starred,
+            marks,
         }))
     }
 

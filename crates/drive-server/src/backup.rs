@@ -38,8 +38,8 @@ const MARKER_TEXT: &str = "OpsDesk Drive keeps its backups here. Without this fi
 because the disk is then probably not connected.\n";
 /// Newest copies that are kept whatever their age.
 const ALWAYS_KEEP: usize = 3;
-/// Tables that hold sign-ins, which a backup must not bring back.
-const LEFT_OUT: [&str; 3] = ["sessions", "two_step_challenges", "admin_login"];
+/// Tables that hold sign-ins, which a backup must not bring back, and what the devices make again.
+const LEFT_OUT: [&str; 4] = ["sessions", "two_step_challenges", "admin_login", "photo_previews"];
 const FORMAT: u32 = 1;
 /// One line of `blobs.list`: the id, the size and the start of the hash.
 const ENTRY: usize = 40;

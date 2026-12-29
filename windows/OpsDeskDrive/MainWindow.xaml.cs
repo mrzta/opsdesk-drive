@@ -79,6 +79,7 @@ public sealed partial class MainWindow : Window
         FileRequestsPageControl.Initialize(_vault, OnSessionEnded);
         StarredPageControl.Initialize(_vault);
         InitializeRecentPage();
+        InitializePhotos();
         Activated += (_, e) =>
         {
             _windowIsActive = e.WindowActivationState != WindowActivationState.Deactivated;
@@ -88,6 +89,10 @@ public sealed partial class MainWindow : Window
                 if (FilesPage.Visibility == Visibility.Visible)
                 {
                     _ = ReloadQuietlyAsync(TimeSpan.FromSeconds(60));
+                }
+                else if (PhotosPageControl.Visibility == Visibility.Visible)
+                {
+                    _ = PhotosPageControl.LoadAsync();
                 }
             }
         };
@@ -191,6 +196,7 @@ public sealed partial class MainWindow : Window
         ClearUndoState();
         // Nothing of the account may stay readable behind the sign-in page.
         _photoSearch.Stop();
+        ClearPhotos();
         ClearFiles();
         RecentPageControl.Clear();
         SearchBox.Text = string.Empty;
@@ -219,6 +225,12 @@ public sealed partial class MainWindow : Window
         MainNavigation.SelectedItem ??= FilesNavItem;
         _ = StorageUsageFooter.LoadAsync();
         _ = DevicesPageControl.RegisterThisDeviceAsync();
+        _ = _photoPreviews?.KeepOnThisPcAsync();
+        if (PhotosPageControl.Visibility == Visibility.Visible)
+        {
+            // It stayed open while somebody signed in again.
+            _ = PhotosPageControl.LoadAsync();
+        }
         if (_settings.PhotoSearch)
         {
             _photoSearch.Start();
@@ -401,6 +413,20 @@ public sealed partial class MainWindow : Window
             MainNavigation.SelectedItem = null;
         }
         FilesPage.Visibility = VisibleIf(page == "Files");
+        var photosWereShown = PhotosPageControl.Visibility == Visibility.Visible;
+        PhotosPageControl.Visibility = VisibleIf(page == "Photos");
+        if (photosWereShown != (page == "Photos"))
+        {
+            // The same box searches either the files or the photos. The page that is left has to know, too.
+            var searched = SearchBox.Text.Length > 0;
+            SearchBox.Text = string.Empty;
+            PhotosPageControl.Search(string.Empty);
+            if (searched && page == "Photos")
+            {
+                ShowFolder(_folder);
+            }
+            SearchBox.PlaceholderText = page == "Photos" ? "Search your photos" : "Search in Drive";
+        }
         RecentPageControl.Visibility = VisibleIf(page == "Recent");
         FilesGrid.SetPageVisible(page == "Files");
         StarredPageControl.Visibility = VisibleIf(page == "Starred");
@@ -424,7 +450,11 @@ public sealed partial class MainWindow : Window
         switch (page)
         {
             case "Files":
+                TakeTrashedFromFiles();
                 _ = ReloadQuietlyAsync(TimeSpan.FromSeconds(10));
+                break;
+            case "Photos":
+                _ = PhotosPageControl.LoadAsync();
                 break;
             case "Recent":
                 _ = RecentPageControl.LoadAsync();
@@ -921,6 +951,7 @@ public sealed partial class MainWindow : Window
             }
             await TransfersPanelControl.StopAllAsync();
             _photoSearch.ForgetHere();
+            _photoPreviews?.ForgetHere();
             await _vault.SignOutAsync();
             AppSettingsService.SetSavedSession(_settings, null);
             AppSettingsService.Save(_settings);

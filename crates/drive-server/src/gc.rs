@@ -266,6 +266,8 @@ async fn referenced(conn: &mut PgConnection, ids: &[Uuid]) -> Result<HashSet<Uui
         SELECT blob_id FROM file_request_upload_chunks WHERE blob_id = ANY($1)
         UNION
         SELECT blob_id FROM photo_search_packs WHERE blob_id = ANY($1)
+        UNION
+        SELECT blob_id FROM photo_previews WHERE blob_id = ANY($1)
         "#,
     )
     .bind(ids)

@@ -40,8 +40,13 @@ public sealed partial class MainWindow
         {
             "settings" or "update" => SettingsNavItem,
             "people" or "invite" or "invitation" or "mail" or "remove-person" => PeopleNavItem,
+            "photos" or "albums" or "photo" or "photos-small" => PhotosNavItem,
             _ => FilesNavItem,
         };
+        if (name is "photos" or "albums" or "photo" or "photos-small")
+        {
+            ShowSamplePhotos(name);
+        }
         if (name != "empty")
         {
             DriveItemViewModel[] sample =

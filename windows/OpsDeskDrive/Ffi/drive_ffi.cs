@@ -1044,6 +1044,36 @@ static class _UniFFILib {
     
     
     
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
 
     static _UniFFILib() {
         _UniFFILib.uniffiCheckContractApiVersion();
@@ -1357,7 +1387,7 @@ static class _UniFFILib {
     [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     RustBuffer uniffi_drive_ffi_fn_method_driveclient_upload_separate_file(ulong @ptr,RustBuffer @localPath,RustBuffer @fileName,RustBuffer @mimeType,RustBuffer @parentId,sbyte @resume,RustBuffer @takenAt,ref UniffiRustCallStatus _uniffi_out_err
+     RustBuffer uniffi_drive_ffi_fn_method_driveclient_upload_photo(ulong @ptr,RustBuffer @localPath,RustBuffer @fileName,RustBuffer @mimeType,RustBuffer @parentId,RustBuffer @known,ref UniffiRustCallStatus _uniffi_out_err
     );
 
     #if NET8_0_OR_GREATER
@@ -1402,6 +1432,72 @@ static class _UniFFILib {
     public static extern
 #endif
      void uniffi_drive_ffi_fn_method_driveclient_sign_out_device(ulong @ptr,RustBuffer @deviceId,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ulong uniffi_drive_ffi_fn_method_driveclient_change_albums(ulong @ptr,RustBuffer @nodeId,RustBuffer @add,RustBuffer @remove,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     uint uniffi_drive_ffi_fn_method_driveclient_fill_dates(ulong @ptr,RustBuffer @dates,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     RustBuffer uniffi_drive_ffi_fn_method_driveclient_find_date(ulong @ptr,RustBuffer @nodeId,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     RustBuffer uniffi_drive_ffi_fn_method_driveclient_photo_details(ulong @ptr,RustBuffer @nodeId,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ulong uniffi_drive_ffi_fn_method_driveclient_set_taken_at(ulong @ptr,RustBuffer @nodeId,RustBuffer @takenAt,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     RustBuffer uniffi_drive_ffi_fn_method_driveclient_stored_contents(ulong @ptr,RustBuffer @hashes,ref UniffiRustCallStatus _uniffi_out_err
     );
 
     #if NET8_0_OR_GREATER
@@ -1578,6 +1674,50 @@ static class _UniFFILib {
     public static extern
 #endif
      ulong uniffi_drive_ffi_fn_method_driveclient_open_photo_search(ulong @ptr,RustBuffer @folder,uint @model,ushort @dimensions,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     void uniffi_drive_ffi_fn_method_driveclient_keep_previews_in(ulong @ptr,RustBuffer @folder,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     RustBuffer uniffi_drive_ffi_fn_method_driveclient_photo_previews(ulong @ptr,RustBuffer @nodeIds,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     RustBuffer uniffi_drive_ffi_fn_method_driveclient_photos_without_preview(ulong @ptr,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     void uniffi_drive_ffi_fn_method_driveclient_store_photo_preview(ulong @ptr,RustBuffer @nodeId,RustBuffer @picture,ref UniffiRustCallStatus _uniffi_out_err
     );
 
     #if NET8_0_OR_GREATER
@@ -1787,6 +1927,61 @@ static class _UniFFILib {
     public static extern
 #endif
      sbyte uniffi_drive_ffi_fn_method_transferprogress_on_progress(ulong @ptr,ulong @doneBytes,ulong @totalBytes,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ulong uniffi_drive_ffi_fn_clone_contenthash(ulong @handle,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     void uniffi_drive_ffi_fn_free_contenthash(ulong @handle,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ulong uniffi_drive_ffi_fn_constructor_contenthash_new(ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     void uniffi_drive_ffi_fn_method_contenthash_add(ulong @ptr,RustBuffer @part,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     RustBuffer uniffi_drive_ffi_fn_method_contenthash_hex(ulong @ptr,ref UniffiRustCallStatus _uniffi_out_err
     );
 
     #if NET8_0_OR_GREATER
@@ -2117,6 +2312,17 @@ static class _UniFFILib {
     public static extern
 #endif
      RustBuffer uniffi_drive_ffi_fn_func_upgrade_vault(RustBuffer @serverUrl,RustBuffer @apiToken,RustBuffer @vaultPassword,RustBuffer @email,RustBuffer @newPassword,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     RustBuffer uniffi_drive_ffi_fn_func_photo_date_in_name(RustBuffer @name,ref UniffiRustCallStatus _uniffi_out_err
     );
 
     #if NET8_0_OR_GREATER
@@ -2963,6 +3169,17 @@ static class _UniFFILib {
     [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
+     ushort uniffi_drive_ffi_checksum_func_photo_date_in_name(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
      ushort uniffi_drive_ffi_checksum_func_looks_like_starting_password(
     );
 
@@ -3370,7 +3587,7 @@ static class _UniFFILib {
     [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
-     ushort uniffi_drive_ffi_checksum_method_driveclient_upload_separate_file(
+     ushort uniffi_drive_ffi_checksum_method_driveclient_upload_photo(
     );
 
     #if NET8_0_OR_GREATER
@@ -3415,6 +3632,72 @@ static class _UniFFILib {
     public static extern
 #endif
      ushort uniffi_drive_ffi_checksum_method_driveclient_sign_out_device(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_change_albums(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_fill_dates(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_find_date(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_photo_details(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_set_taken_at(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_stored_contents(
     );
 
     #if NET8_0_OR_GREATER
@@ -3601,6 +3884,50 @@ static class _UniFFILib {
     [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_keep_previews_in(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_photo_previews(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_photos_without_preview(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_store_photo_preview(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
      ushort uniffi_drive_ffi_checksum_method_driveclient_preview_file(
     );
 
@@ -3777,6 +4104,28 @@ static class _UniFFILib {
     [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
+     ushort uniffi_drive_ffi_checksum_method_contenthash_add(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_method_contenthash_hex(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
      ushort uniffi_drive_ffi_checksum_method_photosearch_add(
     );
 
@@ -3942,6 +4291,17 @@ static class _UniFFILib {
     [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
+     ushort uniffi_drive_ffi_checksum_constructor_contenthash_new(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
      ushort uniffi_drive_ffi_checksum_constructor_photowords_open(
     );
 
@@ -4023,6 +4383,12 @@ static class _UniFFILib {
             var checksum = _UniFFILib.uniffi_drive_ffi_checksum_func_upgrade_vault();
             if (checksum != 12226) {
                 throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_func_upgrade_vault` checksum `12226`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_func_photo_date_in_name();
+            if (checksum != 9593) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_func_photo_date_in_name` checksum `9593`, library returned `{checksum}`");
             }
         }
         {
@@ -4248,9 +4614,9 @@ static class _UniFFILib {
             }
         }
         {
-            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_upload_separate_file();
-            if (checksum != 36607) {
-                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_upload_separate_file` checksum `36607`, library returned `{checksum}`");
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_upload_photo();
+            if (checksum != 30464) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_upload_photo` checksum `30464`, library returned `{checksum}`");
             }
         }
         {
@@ -4275,6 +4641,42 @@ static class _UniFFILib {
             var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_sign_out_device();
             if (checksum != 30519) {
                 throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_sign_out_device` checksum `30519`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_change_albums();
+            if (checksum != 20254) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_change_albums` checksum `20254`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_fill_dates();
+            if (checksum != 32964) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_fill_dates` checksum `32964`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_find_date();
+            if (checksum != 22750) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_find_date` checksum `22750`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_photo_details();
+            if (checksum != 3766) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_photo_details` checksum `3766`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_set_taken_at();
+            if (checksum != 1534) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_set_taken_at` checksum `1534`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_stored_contents();
+            if (checksum != 16831) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_stored_contents` checksum `16831`, library returned `{checksum}`");
             }
         }
         {
@@ -4374,6 +4776,30 @@ static class _UniFFILib {
             }
         }
         {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_keep_previews_in();
+            if (checksum != 2114) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_keep_previews_in` checksum `2114`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_photo_previews();
+            if (checksum != 12218) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_photo_previews` checksum `12218`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_photos_without_preview();
+            if (checksum != 26437) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_photos_without_preview` checksum `26437`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_store_photo_preview();
+            if (checksum != 7724) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_store_photo_preview` checksum `7724`, library returned `{checksum}`");
+            }
+        }
+        {
             var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_preview_file();
             if (checksum != 13147) {
                 throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_preview_file` checksum `13147`, library returned `{checksum}`");
@@ -4470,6 +4896,18 @@ static class _UniFFILib {
             }
         }
         {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_contenthash_add();
+            if (checksum != 53281) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_contenthash_add` checksum `53281`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_contenthash_hex();
+            if (checksum != 42824) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_contenthash_hex` checksum `42824`, library returned `{checksum}`");
+            }
+        }
+        {
             var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_photosearch_add();
             if (checksum != 12441) {
                 throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_photosearch_add` checksum `12441`, library returned `{checksum}`");
@@ -4557,6 +4995,12 @@ static class _UniFFILib {
             var checksum = _UniFFILib.uniffi_drive_ffi_checksum_constructor_driveclient_new();
             if (checksum != 5533) {
                 throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_constructor_driveclient_new` checksum `5533`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_constructor_contenthash_new();
+            if (checksum != 16884) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_constructor_contenthash_new` checksum `16884`, library returned `{checksum}`");
             }
         }
         {
@@ -4834,6 +5278,157 @@ class FfiConverterByteArray: FfiConverterRustBuffer<byte[]> {
 
 
 /// <summary>
+/// Works out the BLAKE3 hash of contents that an app can only read piece by piece.
+/// </summary>
+internal interface IContentHash {
+    void Add(byte[] @part);
+    string Hex();
+}
+/// <summary>
+/// Works out the BLAKE3 hash of contents that an app can only read piece by piece.
+/// </summary>
+internal class ContentHash : IContentHash, IDisposable {
+    protected ulong pointer;
+    private int _wasDestroyed = 0;
+    private long _callCounter = 1;
+
+    public ContentHash(ulong pointer) {
+        this.pointer = pointer;
+    }
+
+    ~ContentHash() {
+        Destroy();
+    }
+    public ContentHash() :
+        this(
+    _UniffiHelpers.RustCall( (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_constructor_contenthash_new( ref _status)
+)) {}
+
+    protected void FreeRustArcPtr() {
+        _UniffiHelpers.RustCall((ref UniffiRustCallStatus status) => {
+            _UniFFILib.uniffi_drive_ffi_fn_free_contenthash(this.pointer, ref status);
+        });
+    }
+
+    protected ulong CloneRustArcPtr() {
+        return _UniffiHelpers.RustCall((ref UniffiRustCallStatus status) => {
+            return _UniFFILib.uniffi_drive_ffi_fn_clone_contenthash(this.pointer, ref status);
+        });
+    }
+
+    public void Destroy()
+    {
+        // Only allow a single call to this method.
+        if (Interlocked.CompareExchange(ref _wasDestroyed, 1, 0) == 0)
+        {
+            // This decrement always matches the initial count of 1 given at creation time.
+            if (Interlocked.Decrement(ref _callCounter) == 0)
+            {
+                FreeRustArcPtr();
+            }
+        }
+    }
+
+    public void Dispose()
+    {
+        Destroy();
+        GC.SuppressFinalize(this); // Suppress finalization to avoid unnecessary GC overhead.
+    }
+
+    private void IncrementCallCounter() 
+    {
+        // Check and increment the call counter, to keep the object alive.
+        // This needs a compare-and-set retry loop in case of concurrent updates.
+        long count;
+        do
+        {
+            count = Interlocked.Read(ref _callCounter);
+            if (count == 0L) throw new System.ObjectDisposedException(String.Format("'{0}' object has already been destroyed", this.GetType().Name));
+            if (count == long.MaxValue) throw new System.OverflowException(String.Format("'{0}' call counter would overflow", this.GetType().Name));
+
+        } while (Interlocked.CompareExchange(ref _callCounter, count + 1, count) != count);
+    }
+
+    private void DecrementCallCounter() 
+    {
+        // This decrement always matches the increment we performed above.
+        if (Interlocked.Decrement(ref _callCounter) == 0) {
+            FreeRustArcPtr();
+        }
+    }
+
+    internal void CallWithPointer(Action<ulong> action)
+    {
+        IncrementCallCounter();
+        try {
+            action(CloneRustArcPtr());
+        }
+        finally {
+            DecrementCallCounter();
+        }
+    }
+
+    internal T CallWithPointer<T>(Func<ulong, T> func)
+    {   
+        IncrementCallCounter();
+        try {
+            return func(CloneRustArcPtr());
+        }
+        finally {
+            DecrementCallCounter();
+        }
+    }
+
+    
+    public void Add(byte[] @part) {
+        CallWithPointer(thisPtr =>
+    _UniffiHelpers.RustCall( (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_contenthash_add(thisPtr, FfiConverterByteArray.INSTANCE.Lower(@part), ref _status)
+));
+    }
+    
+    
+    
+    public string Hex() {
+        return CallWithPointer(thisPtr => FfiConverterString.INSTANCE.Lift(
+    _UniffiHelpers.RustCall( (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_contenthash_hex(thisPtr,  ref _status)
+)));
+    }
+    
+    
+
+    
+}
+class FfiConverterTypeContentHash: FfiConverter<ContentHash, ulong> {
+    public static FfiConverterTypeContentHash INSTANCE = new FfiConverterTypeContentHash();
+
+
+    public override ulong Lower(ContentHash value) {
+        return value.CallWithPointer(thisPtr => thisPtr);
+    }
+
+    public override ContentHash Lift(ulong value) {
+        return new ContentHash(value);
+    }
+
+    public override ContentHash Read(BigEndianStream stream) {
+        return Lift(stream.ReadULong());
+    }
+
+    public override int AllocationSize(ContentHash value) {
+        return 8;
+    }
+
+    public override void Write(ContentHash value, BigEndianStream stream) {
+        stream.WriteULong(Lower(value));
+    }
+}
+
+
+
+/// <summary>
 /// Thread-safe UniFFI zero-knowledge drive client handling all file I/O, 1 MiB bounded-buffer
 /// streaming, post-quantum hybrid (`ML-KEM-1024 + X25519 + SHA3-256 + AES-256-GCM`) crypto, AAD
 /// binding, collision-free `v2` resumable uploads, and HTTP transport inside Rust.
@@ -4971,11 +5566,11 @@ internal interface IDriveClient {
     /// <exception cref="DriveException"></exception>
     UploadResult UploadFileWithProgress(string @localPath, string @fileName, string @mimeType, string? @parentId, bool @resume, TransferProgress? @progress);
     /// <summary>
-    /// Upload a file next to any other of the same name. For photos, where one name says nothing
-    /// about whether they are the same picture.
+    /// Upload a photo or video next to any other of the same name, as one name says nothing about
+    /// whether they are the same picture. Goes on where an earlier try stopped.
     /// </summary>
     /// <exception cref="DriveException"></exception>
-    UploadResult UploadSeparateFile(string @localPath, string @fileName, string @mimeType, string? @parentId, bool @resume, long? @takenAt);
+    UploadResult UploadPhoto(string @localPath, string @fileName, string @mimeType, string? @parentId, PhotoOrigin @known);
     /// <summary>
     /// Newest first activity, paged with `before_seq` (the oldest seq of the previous page).
     /// Names are decrypted here, never sent to the server.
@@ -4997,6 +5592,41 @@ internal interface IDriveClient {
     /// </summary>
     /// <exception cref="DriveException"></exception>
     void SignOutDevice(string @deviceId);
+    /// <summary>
+    /// Put a file into albums, by their names, and take it out of others. Both apps and all devices
+    /// see it. Returns the file's version, which only changes if something changed.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    ulong ChangeAlbums(string @nodeId, string[] @add, string[] @remove);
+    /// <summary>
+    /// Give photos and videos in the drive that have no date the one that this device knows, by the
+    /// BLAKE3 hash of their contents. Returns how many got one. An error means that it has to be done again.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    uint FillDates(Dictionary<string, long> @dates);
+    /// <summary>
+    /// Look into a photo or video that has no date yet, and note the one it says. It fetches a small
+    /// part of the file. Returns the date, or nothing if the file does not say. An error says nothing
+    /// about the file, which can be looked into again later.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    long? FindDate(string @nodeId);
+    /// <summary>
+    /// The camera, the place and more, for the details of a photo. Fetches its first piece.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    PhotoDetails PhotoDetails(string @nodeId);
+    /// <summary>
+    /// Note when a photo or video was taken, as its owner says. Nothing found later changes it.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    ulong SetTakenAt(string @nodeId, long? @takenAt);
+    /// <summary>
+    /// Which of these files, by the BLAKE3 hash of their contents, are in the drive and not in its
+    /// trash. For removing copies from a phone.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    string[] StoredContents(string[] @hashes);
     /// <summary>
     /// Move or rename a node using its existing name.
     /// </summary>
@@ -5069,6 +5699,27 @@ internal interface IDriveClient {
     /// </summary>
     /// <exception cref="DriveException"></exception>
     PhotoSearch OpenPhotoSearch(string @folder, uint @model, ushort @dimensions);
+    /// <summary>
+    /// Keep previews in this folder as well, sealed as they are on the server, and remove those of files
+    /// that are gone. Only this drive's previews may be in it.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    void KeepPreviewsIn(string @folder);
+    /// <summary>
+    /// The previews of these files, without those that have none. Many at once are quick.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    PhotoPreview[] PhotoPreviews(string[] @nodeIds);
+    /// <summary>
+    /// Those that a device with the originals can make previews of, the newest first.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    PhotoWithoutPreview[] PhotosWithoutPreview();
+    /// <summary>
+    /// Store a small picture of a photo or video for the other devices.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    void StorePhotoPreview(string @nodeId, byte[] @picture);
     /// <summary>
     /// Fetch a file's authenticated details and decrypt its contents into memory for a preview.
     /// Refuses files larger than 50 MB and anything that fails AAD, chunk, size or BLAKE3 checks.
@@ -5547,14 +6198,14 @@ internal class DriveClient : IDriveClient, IDisposable {
     
     
     /// <summary>
-    /// Upload a file next to any other of the same name. For photos, where one name says nothing
-    /// about whether they are the same picture.
+    /// Upload a photo or video next to any other of the same name, as one name says nothing about
+    /// whether they are the same picture. Goes on where an earlier try stopped.
     /// </summary>
     /// <exception cref="DriveException"></exception>
-    public UploadResult UploadSeparateFile(string @localPath, string @fileName, string @mimeType, string? @parentId, bool @resume, long? @takenAt) {
+    public UploadResult UploadPhoto(string @localPath, string @fileName, string @mimeType, string? @parentId, PhotoOrigin @known) {
         return CallWithPointer(thisPtr => FfiConverterTypeUploadResult.INSTANCE.Lift(
     _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
-    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_upload_separate_file(thisPtr, FfiConverterString.INSTANCE.Lower(@localPath), FfiConverterString.INSTANCE.Lower(@fileName), FfiConverterString.INSTANCE.Lower(@mimeType), FfiConverterOptionalString.INSTANCE.Lower(@parentId), FfiConverterBoolean.INSTANCE.Lower(@resume), FfiConverterOptionalInt64.INSTANCE.Lower(@takenAt), ref _status)
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_upload_photo(thisPtr, FfiConverterString.INSTANCE.Lower(@localPath), FfiConverterString.INSTANCE.Lower(@fileName), FfiConverterString.INSTANCE.Lower(@mimeType), FfiConverterOptionalString.INSTANCE.Lower(@parentId), FfiConverterTypePhotoOrigin.INSTANCE.Lower(@known), ref _status)
 )));
     }
     
@@ -5608,6 +6259,83 @@ internal class DriveClient : IDriveClient, IDisposable {
 ));
     }
     
+    
+    
+    /// <summary>
+    /// Put a file into albums, by their names, and take it out of others. Both apps and all devices
+    /// see it. Returns the file's version, which only changes if something changed.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public ulong ChangeAlbums(string @nodeId, string[] @add, string[] @remove) {
+        return CallWithPointer(thisPtr => FfiConverterUInt64.INSTANCE.Lift(
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_change_albums(thisPtr, FfiConverterString.INSTANCE.Lower(@nodeId), FfiConverterSequenceString.INSTANCE.Lower(@add), FfiConverterSequenceString.INSTANCE.Lower(@remove), ref _status)
+)));
+    }
+    
+    
+    /// <summary>
+    /// Give photos and videos in the drive that have no date the one that this device knows, by the
+    /// BLAKE3 hash of their contents. Returns how many got one. An error means that it has to be done again.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public uint FillDates(Dictionary<string, long> @dates) {
+        return CallWithPointer(thisPtr => FfiConverterUInt32.INSTANCE.Lift(
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_fill_dates(thisPtr, FfiConverterDictionaryStringInt64.INSTANCE.Lower(@dates), ref _status)
+)));
+    }
+    
+    
+    /// <summary>
+    /// Look into a photo or video that has no date yet, and note the one it says. It fetches a small
+    /// part of the file. Returns the date, or nothing if the file does not say. An error says nothing
+    /// about the file, which can be looked into again later.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public long? FindDate(string @nodeId) {
+        return CallWithPointer(thisPtr => FfiConverterOptionalInt64.INSTANCE.Lift(
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_find_date(thisPtr, FfiConverterString.INSTANCE.Lower(@nodeId), ref _status)
+)));
+    }
+    
+    
+    /// <summary>
+    /// The camera, the place and more, for the details of a photo. Fetches its first piece.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public PhotoDetails PhotoDetails(string @nodeId) {
+        return CallWithPointer(thisPtr => FfiConverterTypePhotoDetails.INSTANCE.Lift(
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_photo_details(thisPtr, FfiConverterString.INSTANCE.Lower(@nodeId), ref _status)
+)));
+    }
+    
+    
+    /// <summary>
+    /// Note when a photo or video was taken, as its owner says. Nothing found later changes it.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public ulong SetTakenAt(string @nodeId, long? @takenAt) {
+        return CallWithPointer(thisPtr => FfiConverterUInt64.INSTANCE.Lift(
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_set_taken_at(thisPtr, FfiConverterString.INSTANCE.Lower(@nodeId), FfiConverterOptionalInt64.INSTANCE.Lower(@takenAt), ref _status)
+)));
+    }
+    
+    
+    /// <summary>
+    /// Which of these files, by the BLAKE3 hash of their contents, are in the drive and not in its
+    /// trash. For removing copies from a phone.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public string[] StoredContents(string[] @hashes) {
+        return CallWithPointer(thisPtr => FfiConverterSequenceString.INSTANCE.Lift(
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_stored_contents(thisPtr, FfiConverterSequenceString.INSTANCE.Lower(@hashes), ref _status)
+)));
+    }
     
     
     /// <summary>
@@ -5801,6 +6529,57 @@ internal class DriveClient : IDriveClient, IDisposable {
     _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_open_photo_search(thisPtr, FfiConverterString.INSTANCE.Lower(@folder), FfiConverterUInt32.INSTANCE.Lower(@model), FfiConverterUInt16.INSTANCE.Lower(@dimensions), ref _status)
 )));
     }
+    
+    
+    /// <summary>
+    /// Keep previews in this folder as well, sealed as they are on the server, and remove those of files
+    /// that are gone. Only this drive's previews may be in it.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public void KeepPreviewsIn(string @folder) {
+        CallWithPointer(thisPtr =>
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_keep_previews_in(thisPtr, FfiConverterString.INSTANCE.Lower(@folder), ref _status)
+));
+    }
+    
+    
+    
+    /// <summary>
+    /// The previews of these files, without those that have none. Many at once are quick.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public PhotoPreview[] PhotoPreviews(string[] @nodeIds) {
+        return CallWithPointer(thisPtr => FfiConverterSequenceTypePhotoPreview.INSTANCE.Lift(
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_photo_previews(thisPtr, FfiConverterSequenceString.INSTANCE.Lower(@nodeIds), ref _status)
+)));
+    }
+    
+    
+    /// <summary>
+    /// Those that a device with the originals can make previews of, the newest first.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public PhotoWithoutPreview[] PhotosWithoutPreview() {
+        return CallWithPointer(thisPtr => FfiConverterSequenceTypePhotoWithoutPreview.INSTANCE.Lift(
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_photos_without_preview(thisPtr,  ref _status)
+)));
+    }
+    
+    
+    /// <summary>
+    /// Store a small picture of a photo or video for the other devices.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public void StorePhotoPreview(string @nodeId, byte[] @picture) {
+        CallWithPointer(thisPtr =>
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_store_photo_preview(thisPtr, FfiConverterString.INSTANCE.Lower(@nodeId), FfiConverterByteArray.INSTANCE.Lower(@picture), ref _status)
+));
+    }
+    
     
     
     /// <summary>
@@ -7444,9 +8223,22 @@ class FfiConverterTypeMobileSyncEvent: FfiConverterRustBuffer<MobileSyncEvent> {
 /// <summary>
 /// Decrypted node metadata summary returned by [`DriveClient::list_nodes`].
 /// </summary>
+/// <param name="AddedAt">
+/// When it came into the drive. Older servers only know the last change.
+/// </param>
 /// <param name="TakenAt">
 /// When a photo or video was taken: seconds since 1970 on the clock where that was, so without
 /// a time zone. Empty if the file does not say, or was stored before this was noted.
+/// </param>
+/// <param name="DatedAt">
+/// The same, or else from its name. Empty for anything but photos and videos.
+/// </param>
+/// <param name="Albums">
+/// The photo albums it is in.
+/// </param>
+/// <param name="ContentId">
+/// The same as long as the contents of a file are the same, for what an app keeps about them: the
+/// first 32 digits of their hash. Empty for folders, and for files that are not authenticated.
 /// </param>
 internal record NodeSummary (
     string NodeId, 
@@ -7459,10 +8251,28 @@ internal record NodeSummary (
     ulong Version, 
     long UpdatedAt, 
     /// <summary>
+    /// When it came into the drive. Older servers only know the last change.
+    /// </summary>
+    long AddedAt, 
+    /// <summary>
     /// When a photo or video was taken: seconds since 1970 on the clock where that was, so without
     /// a time zone. Empty if the file does not say, or was stored before this was noted.
     /// </summary>
-    long? TakenAt
+    long? TakenAt, 
+    /// <summary>
+    /// The same, or else from its name. Empty for anything but photos and videos.
+    /// </summary>
+    long? DatedAt, 
+    bool Starred, 
+    /// <summary>
+    /// The photo albums it is in.
+    /// </summary>
+    string[] Albums, 
+    /// <summary>
+    /// The same as long as the contents of a file are the same, for what an app keeps about them: the
+    /// first 32 digits of their hash. Empty for folders, and for files that are not authenticated.
+    /// </summary>
+    string ContentId
 ) {
 }
 
@@ -7480,7 +8290,12 @@ class FfiConverterTypeNodeSummary: FfiConverterRustBuffer<NodeSummary> {
             MimeType: FfiConverterString.INSTANCE.Read(stream),
             Version: FfiConverterUInt64.INSTANCE.Read(stream),
             UpdatedAt: FfiConverterInt64.INSTANCE.Read(stream),
-            TakenAt: FfiConverterOptionalInt64.INSTANCE.Read(stream)
+            AddedAt: FfiConverterInt64.INSTANCE.Read(stream),
+            TakenAt: FfiConverterOptionalInt64.INSTANCE.Read(stream),
+            DatedAt: FfiConverterOptionalInt64.INSTANCE.Read(stream),
+            Starred: FfiConverterBoolean.INSTANCE.Read(stream),
+            Albums: FfiConverterSequenceString.INSTANCE.Read(stream),
+            ContentId: FfiConverterString.INSTANCE.Read(stream)
         );
     }
 
@@ -7495,7 +8310,12 @@ class FfiConverterTypeNodeSummary: FfiConverterRustBuffer<NodeSummary> {
             + FfiConverterString.INSTANCE.AllocationSize(value.MimeType)
             + FfiConverterUInt64.INSTANCE.AllocationSize(value.Version)
             + FfiConverterInt64.INSTANCE.AllocationSize(value.UpdatedAt)
-            + FfiConverterOptionalInt64.INSTANCE.AllocationSize(value.TakenAt);
+            + FfiConverterInt64.INSTANCE.AllocationSize(value.AddedAt)
+            + FfiConverterOptionalInt64.INSTANCE.AllocationSize(value.TakenAt)
+            + FfiConverterOptionalInt64.INSTANCE.AllocationSize(value.DatedAt)
+            + FfiConverterBoolean.INSTANCE.AllocationSize(value.Starred)
+            + FfiConverterSequenceString.INSTANCE.AllocationSize(value.Albums)
+            + FfiConverterString.INSTANCE.AllocationSize(value.ContentId);
     }
 
     public override void Write(NodeSummary value, BigEndianStream stream) {
@@ -7508,7 +8328,12 @@ class FfiConverterTypeNodeSummary: FfiConverterRustBuffer<NodeSummary> {
             FfiConverterString.INSTANCE.Write(value.MimeType, stream);
             FfiConverterUInt64.INSTANCE.Write(value.Version, stream);
             FfiConverterInt64.INSTANCE.Write(value.UpdatedAt, stream);
+            FfiConverterInt64.INSTANCE.Write(value.AddedAt, stream);
             FfiConverterOptionalInt64.INSTANCE.Write(value.TakenAt, stream);
+            FfiConverterOptionalInt64.INSTANCE.Write(value.DatedAt, stream);
+            FfiConverterBoolean.INSTANCE.Write(value.Starred, stream);
+            FfiConverterSequenceString.INSTANCE.Write(value.Albums, stream);
+            FfiConverterString.INSTANCE.Write(value.ContentId, stream);
     }
 }
 
@@ -7600,6 +8425,87 @@ class FfiConverterTypePersonSummary: FfiConverterRustBuffer<PersonSummary> {
             FfiConverterOptionalInt64.INSTANCE.Write(value.JoinedAt, stream);
             FfiConverterOptionalInt64.INSTANCE.Write(value.InviteExpiresAt, stream);
             FfiConverterBoolean.INSTANCE.Write(value.Paused, stream);
+    }
+}
+
+
+
+/// <summary>
+/// What a photo or video says about itself.
+/// </summary>
+/// <param name="TakenAt">
+/// On the clock of the place where it was taken, in seconds since 1970.
+/// </param>
+/// <param name="Camera">
+/// Such as `Samsung SM-S942B`.
+/// </param>
+/// <param name="Exposure">
+/// Seconds.
+/// </param>
+/// <param name="FocalLength">
+/// Millimetres.
+/// </param>
+internal record PhotoDetails (
+    /// <summary>
+    /// On the clock of the place where it was taken, in seconds since 1970.
+    /// </summary>
+    long? TakenAt, 
+    /// <summary>
+    /// Such as `Samsung SM-S942B`.
+    /// </summary>
+    string? Camera, 
+    /// <summary>
+    /// Seconds.
+    /// </summary>
+    double? Exposure, 
+    double? Aperture, 
+    uint? Iso, 
+    /// <summary>
+    /// Millimetres.
+    /// </summary>
+    double? FocalLength, 
+    double? Latitude, 
+    double? Longitude
+) {
+}
+
+class FfiConverterTypePhotoDetails: FfiConverterRustBuffer<PhotoDetails> {
+    public static FfiConverterTypePhotoDetails INSTANCE = new FfiConverterTypePhotoDetails();
+
+    public override PhotoDetails Read(BigEndianStream stream) {
+        return new PhotoDetails(
+            TakenAt: FfiConverterOptionalInt64.INSTANCE.Read(stream),
+            Camera: FfiConverterOptionalString.INSTANCE.Read(stream),
+            Exposure: FfiConverterOptionalDouble.INSTANCE.Read(stream),
+            Aperture: FfiConverterOptionalDouble.INSTANCE.Read(stream),
+            Iso: FfiConverterOptionalUInt32.INSTANCE.Read(stream),
+            FocalLength: FfiConverterOptionalDouble.INSTANCE.Read(stream),
+            Latitude: FfiConverterOptionalDouble.INSTANCE.Read(stream),
+            Longitude: FfiConverterOptionalDouble.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(PhotoDetails value) {
+        return 0
+            + FfiConverterOptionalInt64.INSTANCE.AllocationSize(value.TakenAt)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.Camera)
+            + FfiConverterOptionalDouble.INSTANCE.AllocationSize(value.Exposure)
+            + FfiConverterOptionalDouble.INSTANCE.AllocationSize(value.Aperture)
+            + FfiConverterOptionalUInt32.INSTANCE.AllocationSize(value.Iso)
+            + FfiConverterOptionalDouble.INSTANCE.AllocationSize(value.FocalLength)
+            + FfiConverterOptionalDouble.INSTANCE.AllocationSize(value.Latitude)
+            + FfiConverterOptionalDouble.INSTANCE.AllocationSize(value.Longitude);
+    }
+
+    public override void Write(PhotoDetails value, BigEndianStream stream) {
+            FfiConverterOptionalInt64.INSTANCE.Write(value.TakenAt, stream);
+            FfiConverterOptionalString.INSTANCE.Write(value.Camera, stream);
+            FfiConverterOptionalDouble.INSTANCE.Write(value.Exposure, stream);
+            FfiConverterOptionalDouble.INSTANCE.Write(value.Aperture, stream);
+            FfiConverterOptionalUInt32.INSTANCE.Write(value.Iso, stream);
+            FfiConverterOptionalDouble.INSTANCE.Write(value.FocalLength, stream);
+            FfiConverterOptionalDouble.INSTANCE.Write(value.Latitude, stream);
+            FfiConverterOptionalDouble.INSTANCE.Write(value.Longitude, stream);
     }
 }
 
@@ -7698,6 +8604,71 @@ class FfiConverterTypePhotoModel: FfiConverterRustBuffer<PhotoModel> {
 
 
 
+/// <summary>
+/// What the phone or computer knows of a photo that it uploads.
+/// </summary>
+/// <param name="TakenAt">
+/// On the clock here, in seconds since 1970.
+/// </param>
+/// <param name="ChangedAt">
+/// When the file was last changed, for one that nothing else says anything about.
+/// </param>
+/// <param name="Albums">
+/// The albums that it starts in.
+/// </param>
+/// <param name="Preview">
+/// A small picture of it, such as a JPEG, for the other devices.
+/// </param>
+internal record PhotoOrigin (
+    /// <summary>
+    /// On the clock here, in seconds since 1970.
+    /// </summary>
+    long? TakenAt, 
+    /// <summary>
+    /// When the file was last changed, for one that nothing else says anything about.
+    /// </summary>
+    long? ChangedAt, 
+    /// <summary>
+    /// The albums that it starts in.
+    /// </summary>
+    string[] Albums, 
+    /// <summary>
+    /// A small picture of it, such as a JPEG, for the other devices.
+    /// </summary>
+    byte[]? Preview
+) {
+}
+
+class FfiConverterTypePhotoOrigin: FfiConverterRustBuffer<PhotoOrigin> {
+    public static FfiConverterTypePhotoOrigin INSTANCE = new FfiConverterTypePhotoOrigin();
+
+    public override PhotoOrigin Read(BigEndianStream stream) {
+        return new PhotoOrigin(
+            TakenAt: FfiConverterOptionalInt64.INSTANCE.Read(stream),
+            ChangedAt: FfiConverterOptionalInt64.INSTANCE.Read(stream),
+            Albums: FfiConverterSequenceString.INSTANCE.Read(stream),
+            Preview: FfiConverterOptionalByteArray.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(PhotoOrigin value) {
+        return 0
+            + FfiConverterOptionalInt64.INSTANCE.AllocationSize(value.TakenAt)
+            + FfiConverterOptionalInt64.INSTANCE.AllocationSize(value.ChangedAt)
+            + FfiConverterSequenceString.INSTANCE.AllocationSize(value.Albums)
+            + FfiConverterOptionalByteArray.INSTANCE.AllocationSize(value.Preview);
+    }
+
+    public override void Write(PhotoOrigin value, BigEndianStream stream) {
+            FfiConverterOptionalInt64.INSTANCE.Write(value.TakenAt, stream);
+            FfiConverterOptionalInt64.INSTANCE.Write(value.ChangedAt, stream);
+            FfiConverterSequenceString.INSTANCE.Write(value.Albums, stream);
+            FfiConverterOptionalByteArray.INSTANCE.Write(value.Preview, stream);
+    }
+}
+
+
+
 internal record PhotoPlace (
     float Latitude, 
     float Longitude
@@ -7723,6 +8694,42 @@ class FfiConverterTypePhotoPlace: FfiConverterRustBuffer<PhotoPlace> {
     public override void Write(PhotoPlace value, BigEndianStream stream) {
             FfiConverterFloat.INSTANCE.Write(value.Latitude, stream);
             FfiConverterFloat.INSTANCE.Write(value.Longitude, stream);
+    }
+}
+
+
+
+/// <param name="Picture">
+/// A JPEG or whatever the device that made it stored.
+/// </param>
+internal record PhotoPreview (
+    string NodeId, 
+    /// <summary>
+    /// A JPEG or whatever the device that made it stored.
+    /// </summary>
+    byte[] Picture
+) {
+}
+
+class FfiConverterTypePhotoPreview: FfiConverterRustBuffer<PhotoPreview> {
+    public static FfiConverterTypePhotoPreview INSTANCE = new FfiConverterTypePhotoPreview();
+
+    public override PhotoPreview Read(BigEndianStream stream) {
+        return new PhotoPreview(
+            NodeId: FfiConverterString.INSTANCE.Read(stream),
+            Picture: FfiConverterByteArray.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(PhotoPreview value) {
+        return 0
+            + FfiConverterString.INSTANCE.AllocationSize(value.NodeId)
+            + FfiConverterByteArray.INSTANCE.AllocationSize(value.Picture);
+    }
+
+    public override void Write(PhotoPreview value, BigEndianStream stream) {
+            FfiConverterString.INSTANCE.Write(value.NodeId, stream);
+            FfiConverterByteArray.INSTANCE.Write(value.Picture, stream);
     }
 }
 
@@ -7803,6 +8810,57 @@ class FfiConverterTypePhotoToSee: FfiConverterRustBuffer<PhotoToSee> {
 
     public override void Write(PhotoToSee value, BigEndianStream stream) {
             FfiConverterString.INSTANCE.Write(value.NodeId, stream);
+            FfiConverterString.INSTANCE.Write(value.Content, stream);
+            FfiConverterBoolean.INSTANCE.Write(value.IsVideo, stream);
+            FfiConverterUInt64.INSTANCE.Write(value.SizeBytes, stream);
+    }
+}
+
+
+
+/// <summary>
+/// A photo or video that other devices have to fetch in full so far, to show it small.
+/// </summary>
+/// <param name="Content">
+/// The BLAKE3 hash of its contents.
+/// </param>
+internal record PhotoWithoutPreview (
+    string NodeId, 
+    ulong Version, 
+    /// <summary>
+    /// The BLAKE3 hash of its contents.
+    /// </summary>
+    string Content, 
+    bool IsVideo, 
+    ulong SizeBytes
+) {
+}
+
+class FfiConverterTypePhotoWithoutPreview: FfiConverterRustBuffer<PhotoWithoutPreview> {
+    public static FfiConverterTypePhotoWithoutPreview INSTANCE = new FfiConverterTypePhotoWithoutPreview();
+
+    public override PhotoWithoutPreview Read(BigEndianStream stream) {
+        return new PhotoWithoutPreview(
+            NodeId: FfiConverterString.INSTANCE.Read(stream),
+            Version: FfiConverterUInt64.INSTANCE.Read(stream),
+            Content: FfiConverterString.INSTANCE.Read(stream),
+            IsVideo: FfiConverterBoolean.INSTANCE.Read(stream),
+            SizeBytes: FfiConverterUInt64.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(PhotoWithoutPreview value) {
+        return 0
+            + FfiConverterString.INSTANCE.AllocationSize(value.NodeId)
+            + FfiConverterUInt64.INSTANCE.AllocationSize(value.Version)
+            + FfiConverterString.INSTANCE.AllocationSize(value.Content)
+            + FfiConverterBoolean.INSTANCE.AllocationSize(value.IsVideo)
+            + FfiConverterUInt64.INSTANCE.AllocationSize(value.SizeBytes);
+    }
+
+    public override void Write(PhotoWithoutPreview value, BigEndianStream stream) {
+            FfiConverterString.INSTANCE.Write(value.NodeId, stream);
+            FfiConverterUInt64.INSTANCE.Write(value.Version, stream);
             FfiConverterString.INSTANCE.Write(value.Content, stream);
             FfiConverterBoolean.INSTANCE.Write(value.IsVideo, stream);
             FfiConverterUInt64.INSTANCE.Write(value.SizeBytes, stream);
@@ -9142,6 +10200,37 @@ class FfiConverterOptionalString: FfiConverterRustBuffer<string?> {
 
 
 
+class FfiConverterOptionalByteArray: FfiConverterRustBuffer<byte[]?> {
+    public static FfiConverterOptionalByteArray INSTANCE = new FfiConverterOptionalByteArray();
+
+    public override byte[]? Read(BigEndianStream stream) {
+        if (stream.ReadByte() == 0) {
+            return null;
+        }
+        return FfiConverterByteArray.INSTANCE.Read(stream);
+    }
+
+    public override int AllocationSize(byte[]? value) {
+        if (value == null) {
+            return 1;
+        } else {
+            return 1 + FfiConverterByteArray.INSTANCE.AllocationSize((byte[])value);
+        }
+    }
+
+    public override void Write(byte[]? value, BigEndianStream stream) {
+        if (value == null) {
+            stream.WriteByte(0);
+        } else {
+            stream.WriteByte(1);
+            FfiConverterByteArray.INSTANCE.Write((byte[])value, stream);
+        }
+    }
+}
+
+
+
+
 class FfiConverterOptionalTypeTransferProgress: FfiConverterRustBuffer<TransferProgress?> {
     public static FfiConverterOptionalTypeTransferProgress INSTANCE = new FfiConverterOptionalTypeTransferProgress();
 
@@ -9803,6 +10892,52 @@ class FfiConverterSequenceTypePhotoHit: FfiConverterRustBuffer<PhotoHit[]> {
 
 
 
+class FfiConverterSequenceTypePhotoPreview: FfiConverterRustBuffer<PhotoPreview[]> {
+    public static FfiConverterSequenceTypePhotoPreview INSTANCE = new FfiConverterSequenceTypePhotoPreview();
+
+    public override PhotoPreview[]  Read(BigEndianStream stream) {
+        var length = stream.ReadInt();
+        if (length == 0) {
+            return [];
+        }
+
+        var result = new PhotoPreview[length];
+        var readFn = FfiConverterTypePhotoPreview.INSTANCE.Read;
+        for (int i = 0; i < length; i++) {
+            result[i] = readFn(stream);
+        }
+        return result;
+    }
+
+    public override int AllocationSize(PhotoPreview[]  value) {
+        var sizeForLength = 4;
+
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            return sizeForLength;
+        }
+
+        var allocationSizeFn = FfiConverterTypePhotoPreview.INSTANCE.AllocationSize;
+        var sizeForItems = value.Sum(item => allocationSizeFn(item));
+        return sizeForLength + sizeForItems;
+    }
+
+    public override void Write(PhotoPreview[] value, BigEndianStream stream) {
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            stream.WriteInt(0);
+            return;
+        }
+
+        stream.WriteInt(value.Length);
+        var writerFn = FfiConverterTypePhotoPreview.INSTANCE.Write;
+        value.ForEach(item => writerFn(item, stream));
+    }
+}
+
+
+
+
 class FfiConverterSequenceTypePhotoToSee: FfiConverterRustBuffer<PhotoToSee[]> {
     public static FfiConverterSequenceTypePhotoToSee INSTANCE = new FfiConverterSequenceTypePhotoToSee();
 
@@ -9842,6 +10977,52 @@ class FfiConverterSequenceTypePhotoToSee: FfiConverterRustBuffer<PhotoToSee[]> {
 
         stream.WriteInt(value.Length);
         var writerFn = FfiConverterTypePhotoToSee.INSTANCE.Write;
+        value.ForEach(item => writerFn(item, stream));
+    }
+}
+
+
+
+
+class FfiConverterSequenceTypePhotoWithoutPreview: FfiConverterRustBuffer<PhotoWithoutPreview[]> {
+    public static FfiConverterSequenceTypePhotoWithoutPreview INSTANCE = new FfiConverterSequenceTypePhotoWithoutPreview();
+
+    public override PhotoWithoutPreview[]  Read(BigEndianStream stream) {
+        var length = stream.ReadInt();
+        if (length == 0) {
+            return [];
+        }
+
+        var result = new PhotoWithoutPreview[length];
+        var readFn = FfiConverterTypePhotoWithoutPreview.INSTANCE.Read;
+        for (int i = 0; i < length; i++) {
+            result[i] = readFn(stream);
+        }
+        return result;
+    }
+
+    public override int AllocationSize(PhotoWithoutPreview[]  value) {
+        var sizeForLength = 4;
+
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            return sizeForLength;
+        }
+
+        var allocationSizeFn = FfiConverterTypePhotoWithoutPreview.INSTANCE.AllocationSize;
+        var sizeForItems = value.Sum(item => allocationSizeFn(item));
+        return sizeForLength + sizeForItems;
+    }
+
+    public override void Write(PhotoWithoutPreview[] value, BigEndianStream stream) {
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            stream.WriteInt(0);
+            return;
+        }
+
+        stream.WriteInt(value.Length);
+        var writerFn = FfiConverterTypePhotoWithoutPreview.INSTANCE.Write;
         value.ForEach(item => writerFn(item, stream));
     }
 }
@@ -10029,6 +11210,57 @@ class FfiConverterSequenceTypeTrashItem: FfiConverterRustBuffer<TrashItem[]> {
         value.ForEach(item => writerFn(item, stream));
     }
 }
+
+
+
+
+class FfiConverterDictionaryStringInt64: FfiConverterRustBuffer<Dictionary<string, long>> {
+    public static FfiConverterDictionaryStringInt64 INSTANCE = new FfiConverterDictionaryStringInt64();
+
+    public override Dictionary<string, long> Read(BigEndianStream stream) {
+        var len = stream.ReadInt();
+        var result = new Dictionary<string, long>(len);
+        var readerKey = FfiConverterString.INSTANCE.Read;
+        var readerValue = FfiConverterInt64.INSTANCE.Read;
+        for (int i = 0; i < len; i++) {
+            var key = readerKey(stream);
+            var value = readerValue(stream);
+            result[key] = value;
+        }
+
+        return result;
+    }
+
+    public override int AllocationSize(Dictionary<string, long> value) {
+        var sizeForLength = 4;
+
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            return sizeForLength;
+        }
+
+        var allocationKeySizeFn = FfiConverterString.INSTANCE.AllocationSize;
+        var allocationKValueSizeFn = FfiConverterInt64.INSTANCE.AllocationSize;
+        var sizeForItems = value.Sum(item => allocationKeySizeFn(item.Key) + allocationKValueSizeFn(item.Value));
+        return sizeForLength + sizeForItems;
+    }
+
+    public override void Write(Dictionary<string, long> value, BigEndianStream stream) {
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            stream.WriteInt(0);
+            return;
+        }
+
+        stream.WriteInt(value.Count);
+        var writerKey = FfiConverterString.INSTANCE.Write;
+        var writerValue = FfiConverterInt64.INSTANCE.Write;
+        foreach (var item in value) {
+            writerKey(item.Key, stream);
+            writerValue(item.Value, stream);
+        }
+    }
+}
 #pragma warning restore 8625
 internal static class DriveFfiMethods {
     /// <summary>
@@ -10157,6 +11389,17 @@ internal static class DriveFfiMethods {
         return FfiConverterTypeAuthSessionInfo.INSTANCE.Lift(
     _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
     _UniFFILib.uniffi_drive_ffi_fn_func_upgrade_vault(FfiConverterString.INSTANCE.Lower(@serverUrl), FfiConverterString.INSTANCE.Lower(@apiToken), FfiConverterString.INSTANCE.Lower(@vaultPassword), FfiConverterString.INSTANCE.Lower(@email), FfiConverterString.INSTANCE.Lower(@newPassword), ref _status)
+));
+    }
+
+
+    /// <summary>
+    /// The date that a name says, for apps that have only the name so far.
+    /// </summary>
+    public static long? PhotoDateInName(string @name) {
+        return FfiConverterOptionalInt64.INSTANCE.Lift(
+    _UniffiHelpers.RustCall( (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_func_photo_date_in_name(FfiConverterString.INSTANCE.Lower(@name), ref _status)
 ));
     }
 

@@ -166,6 +166,7 @@ pub fn build_router_with(state: AppState, access: Access) -> Router {
         .merge(crate::activity::routes())
         .merge(crate::devices::routes())
         .merge(crate::photo_search::routes())
+        .merge(crate::photo_previews::routes())
         .merge(crate::two_step::routes())
         .layer(RequestBodyLimitLayer::new(MAX_JSON_BODY_BYTES))
         .layer(at_most(120));
@@ -901,6 +902,8 @@ async fn put_blob(
             SELECT 1 FROM file_request_upload_chunks WHERE blob_id = $1
             UNION ALL
             SELECT 1 FROM photo_search_packs WHERE blob_id = $1
+            UNION ALL
+            SELECT 1 FROM photo_previews WHERE blob_id = $1
         )
         "#,
     )
@@ -984,6 +987,10 @@ pub(crate) struct NodeRow {
     pub(crate) is_dir: bool,
     pub(crate) encrypted_meta: Vec<u8>,
     pub(crate) version: i64,
+    #[sqlx(default)]
+    pub(crate) created_at: Option<DateTime<Utc>>,
+    #[sqlx(default)]
+    pub(crate) contents_at: Option<DateTime<Utc>>,
     pub(crate) updated_at: DateTime<Utc>,
     pub(crate) deleted_at: Option<DateTime<Utc>>,
 }
@@ -1186,11 +1193,25 @@ async fn commit_node(
             if !current.is_dir {
                 history::keep_version(&mut tx, &current).await?;
             }
+            // Otherwise it only got another name, star or the like.
+            let new_contents = {
+                let mut pieces: Vec<_> = req.chunks.iter().map(|c| (c.chunk_index, c.blob_id)).collect();
+                pieces.sort_unstable();
+                !pieces.into_iter().eq(current_chunks.iter().map(|c| (c.chunk_index, c.blob_id)))
+            };
+            if new_contents {
+                // It shows the earlier ones, and no longer opens.
+                sqlx::query("DELETE FROM photo_previews WHERE node_id = $1")
+                    .bind(req.id)
+                    .execute(&mut *tx)
+                    .await?;
+            }
 
             sqlx::query_as::<_, NodeRow>(
                 r#"
                 UPDATE nodes
-                SET parent_id = $2, is_dir = $3, encrypted_meta = $4, version = $5, updated_at = NOW()
+                SET parent_id = $2, is_dir = $3, encrypted_meta = $4, version = $5, updated_at = NOW(),
+                    contents_at = CASE WHEN $6 THEN NOW() ELSE contents_at END
                 WHERE id = $1
                 RETURNING id, parent_id, is_dir, encrypted_meta, version, updated_at, deleted_at
                 "#,
@@ -1200,6 +1221,7 @@ async fn commit_node(
             .bind(req.is_dir)
             .bind(&encrypted_meta)
             .bind(req.version)
+            .bind(new_contents)
             .fetch_one(&mut *tx)
             .await?
         }
@@ -1297,7 +1319,8 @@ async fn list_nodes(State(state): State<AppState>) -> Result<Json<Vec<NodeRespon
         .await?;
     let nodes = sqlx::query_as::<_, NodeRow>(
         r#"
-        SELECT id, parent_id, is_dir, encrypted_meta, version, updated_at, deleted_at
+        SELECT id, parent_id, is_dir, encrypted_meta, version, created_at, contents_at, updated_at,
+               deleted_at
         FROM nodes
         WHERE deleted_at IS NULL
         ORDER BY updated_at DESC, id ASC
@@ -1327,7 +1350,8 @@ async fn get_node(
 ) -> Result<Json<NodeResponse>, AppError> {
     let node = sqlx::query_as::<_, NodeRow>(
         r#"
-        SELECT id, parent_id, is_dir, encrypted_meta, version, updated_at, deleted_at
+        SELECT id, parent_id, is_dir, encrypted_meta, version, created_at, contents_at, updated_at,
+               deleted_at
         FROM nodes
         WHERE id = $1
         "#,
@@ -1461,6 +1485,8 @@ pub(crate) fn build_node_response(node: NodeRow, chunks: Vec<ChunkRow>) -> NodeR
                 size_bytes: c.size_bytes,
             })
             .collect(),
+        created_at: node.created_at.map(|ts| ts.timestamp()),
+        contents_at: node.contents_at.map(|ts| ts.timestamp()),
         updated_at: node.updated_at.timestamp(),
         deleted_at: node.deleted_at.map(|ts| ts.timestamp()),
     }

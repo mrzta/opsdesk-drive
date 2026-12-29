@@ -235,7 +235,7 @@ Options go after the name:
 
 **Where the files are.** Without options, the installer asks for a folder and suggests the largest disk. Pressing Enter without a larger disk keeps them in Docker's own folder. It says at the end where they are. To move them later, run the line again with the name and `--data-dir FOLDER`: the drive is off while they are copied, and the old copy stays until you delete it. The folder needs a Linux disk format, such as ext4, and must be a folder on the disk instead of the whole disk. If the disk is missing, the server does not start, instead of going on without the files. The database with the encrypted names stays in Docker's folder. `install.sh --help` lists the other settings.
 
-The server is also published ready built, for amd64 and arm64: `ghcr.io/mrzta/opsdesk-drive-server:latest`, or with a version, such as `:v0.1.18`. `docker-compose.yml` in the root of this repository is for development, and only answers on the same computer.
+The server is also published ready built, for amd64 and arm64: `ghcr.io/mrzta/opsdesk-drive-server:latest`, or with a version, such as `:v1.0.0`. `docker-compose.yml` in the root of this repository is for development, and only answers on the same computer.
 
 ### Moving to a Newer PostgreSQL
 
@@ -268,6 +268,17 @@ Files are stored in pieces of 1 MiB. When a file larger than that changes on a P
 The server can see which pieces a new version shares with the one before, and so roughly where in a file something changed. It still learns nothing about the contents.
 
 Apps from before this feature show such files as unreadable until they are updated. They never change or damage them.
+
+### The Photo Gallery
+
+Both apps show the pictures and videos of the drive by month and day, with albums, memories of the same day in earlier years, stars and a viewer. All of it is worked out on the device:
+
+- **Dates** of photos come from the photo itself, then from the phone, then from the name (`IMG_20261227_181500.jpg`), then from the file. A video only says in UTC when it was recorded, so there the phone comes first, and a name with a time counts more if it fits. A date that somebody sets by hand stays, whatever the file says later. They are part of the sealed details, like the names of the albums that a photo is in. Items that were stored without a date get it later, from the phone that has the original or from the first piece of the file.
+- **Small pictures** save every new device from fetching whole files. The device that has the original makes one of at most 480 pixels, and seals it with AES-256-GCM under a key derived from the file's own key and the hash of its contents, bound to the file's ID (`crates/drive-core/src/photo_preview.rs`). So it opens for exactly these contents. The server keeps them beside the files (`/api/v1/photo-previews`), where they count towards a person's limit, and gives out up to 120 in one answer. A small picture goes when its file gets other contents.
+- **What the server learns:** which files have a small picture, so which are photos or videos, and its size rounded up to 4 KiB. It also sees which small pictures a device asks for together, such as one screen or one album, and which files change at the same moment, such as when an album is made. So it can guess which photos belong together, and roughly when those were taken that a phone backs up right away. It cannot see dates, places or what an album is called.
+- **Update all devices together.** An app from before the gallery shows these photos as usual, but if it renames, moves, stars or changes one, the photo leaves its albums. From this version on, apps keep what a newer one noted.
+- **Backups leave the small pictures out.** The devices make them again.
+- **Free up space** on Android reads each original again and offers only those whose BLAKE3 hash is in the drive, and not in its trash. Android itself asks before it removes them, and keeps them in its own trash for 30 days.
 
 ### Searching Photos by What They Show
 

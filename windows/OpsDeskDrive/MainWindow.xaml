@@ -220,6 +220,9 @@
                     <NavigationViewItem x:Name="FilesNavItem" Content="My Drive" Tag="Files">
                         <NavigationViewItem.Icon><FontIcon Glyph="&#xE8B7;" /></NavigationViewItem.Icon>
                     </NavigationViewItem>
+                    <NavigationViewItem x:Name="PhotosNavItem" Content="Photos" Tag="Photos">
+                        <NavigationViewItem.Icon><FontIcon Glyph="&#xEB9F;" /></NavigationViewItem.Icon>
+                    </NavigationViewItem>
                     <NavigationViewItem Content="Recent" Tag="Recent">
                         <NavigationViewItem.Icon><FontIcon Glyph="&#xE823;" /></NavigationViewItem.Icon>
                     </NavigationViewItem>
@@ -714,6 +717,7 @@
                     <Grid x:Name="TrashPage" Visibility="Collapsed">
                         <views:TrashView x:Name="TrashPageControl" />
                     </Grid>
+                    <views:PhotosPage x:Name="PhotosPageControl" Visibility="Collapsed" AllowDrop="True" DragOver="OnFilesDragOver" Drop="OnFilesDrop" />
                     <views:RecentPage x:Name="RecentPageControl" Visibility="Collapsed" />
                     <views:StarredPage x:Name="StarredPageControl" Visibility="Collapsed" />
                     <views:SharedLinksPage x:Name="SharedLinksPage" Visibility="Collapsed" />
@@ -724,18 +728,18 @@
                     <views:PeoplePage x:Name="PeoplePageControl" Visibility="Collapsed" />
                     <views:ImportPage x:Name="ImportPageControl" Visibility="Collapsed" />
                     <views:CleanUpPage x:Name="CleanUpPageControl" Visibility="Collapsed" />
-
-                    <InfoBar
-                        x:Name="StatusBar"
-                        MaxWidth="560"
-                        Margin="24"
-                        HorizontalAlignment="Center"
-                        VerticalAlignment="Bottom"
-                        Background="{ThemeResource SolidBackgroundFillColorBaseBrush}"
-                        IsOpen="False"
-                        IsClosable="True" />
                 </Grid>
             </NavigationView>
+            <views:PhotoViewer x:Name="PhotoViewerControl" Visibility="Collapsed" />
+            <InfoBar
+                x:Name="StatusBar"
+                MaxWidth="560"
+                Margin="24"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Bottom"
+                Background="{ThemeResource SolidBackgroundFillColorBaseBrush}"
+                IsOpen="False"
+                IsClosable="True" />
             <views:UndoBar x:Name="UndoBarControl" />
             <views:TransfersPanel
                 x:Name="TransfersPanelControl"

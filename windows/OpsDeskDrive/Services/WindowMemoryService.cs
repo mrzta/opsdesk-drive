@@ -49,10 +49,13 @@ public static class WindowMemoryService
     {
         try
         {
+            // While photos fill the whole screen, what was saved before stays.
             var presenter = window.AppWindow.Presenter as OverlappedPresenter;
-            settings.WindowIsMaximized = presenter?.State == OverlappedPresenterState.Maximized;
-
-            if (presenter?.State is null or OverlappedPresenterState.Restored)
+            if (presenter is not null)
+            {
+                settings.WindowIsMaximized = presenter.State == OverlappedPresenterState.Maximized;
+            }
+            if (presenter?.State is OverlappedPresenterState.Restored)
             {
                 var position = window.AppWindow.Position;
                 var size = window.AppWindow.Size;

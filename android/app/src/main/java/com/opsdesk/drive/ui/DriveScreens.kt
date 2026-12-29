@@ -57,13 +57,13 @@ import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.Devices
-import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.DriveFileRenameOutline
 import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.ImageSearch
 import androidx.compose.material.icons.outlined.Info
@@ -75,6 +75,7 @@ import androidx.compose.material.icons.outlined.OfflinePin
 import androidx.compose.material.icons.outlined.Password
 import androidx.compose.material.icons.outlined.PersonRemove
 import androidx.compose.material.icons.outlined.PhonelinkErase
+import androidx.compose.material.icons.outlined.PhotoAlbum
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Security
@@ -107,8 +108,10 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -123,8 +126,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -151,10 +154,10 @@ import com.opsdesk.drive.Sort
 import com.opsdesk.drive.Tab
 import com.opsdesk.drive.Transfer
 import com.opsdesk.drive.Updates
-import com.opsdesk.drive.inPhotos
 import com.opsdesk.drive.ffi.NodeSummary
 import com.opsdesk.drive.ffi.TrashItem
 import com.opsdesk.drive.ffi.shownAddress
+import com.opsdesk.drive.inPhotos
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
@@ -211,10 +214,17 @@ private fun LockedScreen(model: DriveModel, activity: Activity) {
 }
 
 @Composable
-private fun Messages(model: DriveModel): SnackbarHostState {
+fun Messages(model: DriveModel): SnackbarHostState {
     val snackbars = remember { SnackbarHostState() }
     LaunchedEffect(Unit) {
-        model.messages.collectLatest { snackbars.showSnackbar(it) }
+        model.messages.collectLatest {
+            // Whoever deleted the wrong photo needs a moment to notice.
+            val answer = snackbars.showSnackbar(
+                it.text, if (it.undo != null) "Undo" else null,
+                duration = if (it.undo != null) SnackbarDuration.Long else SnackbarDuration.Short,
+            )
+            if (answer == SnackbarResult.ActionPerformed) it.undo?.invoke()
+        }
     }
     return snackbars
 }
@@ -222,14 +232,14 @@ private fun Messages(model: DriveModel): SnackbarHostState {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PageScreen(model: DriveModel, page: Page, activity: Activity) {
-    BackHandler { model.page = null }
+    BackHandler { model.page = page.back }
     val snackbars = Messages(model)
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text(page.title) },
                 navigationIcon = {
-                    IconButton({ model.page = null }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
+                    IconButton({ model.page = page.back }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
                 },
             )
         },
@@ -247,6 +257,9 @@ private sealed interface Dialog {
     data class Share(val node: NodeSummary) : Dialog
     data class Forever(val item: TrashItem) : Dialog
     data object SignOut : Dialog
+    data class AddToAlbum(val ids: Set<String>) : Dialog
+    data class RenameAlbum(val name: String) : Dialog
+    data class DeleteAlbum(val name: String) : Dialog
 }
 
 private fun icon(tab: Tab) = when (tab) {
@@ -265,12 +278,15 @@ private fun Drive(model: DriveModel) {
     var dialog by remember { mutableStateOf<Dialog?>(null) }
     var chosen by remember { mutableStateOf<NodeSummary?>(null) }
     var adding by remember { mutableStateOf(false) }
-    var searching by rememberSaveable { mutableStateOf(false) }
-    // Not saved, as Android would write what was typed to disk.
-    var query by remember { mutableStateOf("") }
+    val searching = model.searching
+    val query = model.query
     val stopSearching = {
-        searching = false
-        query = ""
+        model.searching = false
+        model.query = ""
+    }
+    LifecycleResumeEffect(Unit) {
+        model.refreshIfOld()
+        onPauseOrDispose {}
     }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments(), model::upload)
     var saving by remember { mutableStateOf<NodeSummary?>(null) }
@@ -281,6 +297,7 @@ private fun Drive(model: DriveModel) {
 
     BackHandler(model.tab != Tab.Files) { model.tab = Tab.Files }
     BackHandler(model.tab == Tab.Files && model.folder != null) { model.up() }
+    BackHandler(model.tab == Tab.Photos && model.album != null) { model.album = null }
     BackHandler(searching) { stopSearching() }
     BackHandler(selected.isNotEmpty()) { selected = emptySet() }
     LaunchedEffect(model.received) { if (model.received.isNotEmpty()) dialog = Dialog.Receive }
@@ -293,7 +310,9 @@ private fun Drive(model: DriveModel) {
 
     Scaffold(
         topBar = {
-            if (selected.isNotEmpty()) {
+            if (selected.isNotEmpty() && model.tab == Tab.Photos) {
+                PhotoSelectionBar(model, selected, { selected = it }) { dialog = it }
+            } else if (selected.isNotEmpty()) {
                 SelectionBar(
                     selected.size, { selected = emptySet() },
                     { dialog = Dialog.Move(selected) },
@@ -303,10 +322,10 @@ private fun Drive(model: DriveModel) {
                     },
                 )
             } else if (searching) SearchBar(
-                query, { query = it }, if (model.tab == Tab.Photos) "Search your photos" else "Search your drive", stopSearching,
+                query, { model.query = it }, if (model.tab == Tab.Photos) "Search your photos" else "Search your drive", stopSearching,
             )
             else Column {
-                TopBar(model) { searching = true }
+                TopBar(model, { dialog = it }) { model.searching = true }
                 NewVersions(model)
             }
         },
@@ -320,6 +339,8 @@ private fun Drive(model: DriveModel) {
                             onClick = {
                                 stopSearching()
                                 selected = emptySet()
+                                // The tab that is open goes back to its start.
+                                if (tab == Tab.Photos && model.tab == tab) model.album = null
                                 model.tab = tab
                                 // Photo backup may have added some.
                                 if (tab == Tab.Photos) model.refresh()
@@ -345,29 +366,31 @@ private fun Drive(model: DriveModel) {
             if (selected.isNotEmpty()) {
                 toggle(node)
             } else {
-                stopSearching()
+                if (model.tab != Tab.Photos && node.isDir) stopSearching()
                 model.open(node)
             }
         }
-        PullToRefreshBox(model.refreshing && model.loaded, model::refresh, Modifier.fillMaxSize().padding(inside)) {
+        PullToRefreshBox(model.pulled && model.loaded, model::refreshByHand, Modifier.fillMaxSize().padding(inside)) {
             val problem = model.loadError
             when {
                 model.tab == Tab.Account -> Account(model) { dialog = Dialog.SignOut }
                 model.olderCopy -> OlderCopy(model)
-                !model.loaded && problem != null -> 
+                !model.loaded && problem != null && !(model.tab == Tab.Photos && model.days.isNotEmpty()) ->
                     Empty(Icons.Outlined.CloudOff, "Can't show your files", problem) {
                         OutlinedButton(model::refresh) { Text("Try again") }
                         if (model.kept.isNotEmpty()) {
                             TextButton({ model.page = Page.Offline }) { Text("Files on this phone") }
                         }
                     }
-                !model.loaded -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
+                !model.loaded && !(model.tab == Tab.Photos && model.days.isNotEmpty()) -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
                 model.tab == Tab.Trash -> Trash(model.trash, model::restore) { dialog = Dialog.Forever(it) }
-                model.tab == Tab.Photos && searching -> FoundPhotos(model, query, selected, open, toggle) {
+                model.tab == Tab.Photos && searching -> FoundPhotos(model, query, selected, { all, node ->
+                    if (selected.isNotEmpty()) toggle(node) else model.showPhotos(all, node)
+                }, toggle) {
                     stopSearching()
                     model.page = Page.Finder
                 }
-                model.tab == Tab.Photos -> PhotoGrid(model, selected, open, toggle) {
+                model.tab == Tab.Photos -> PhotosTab(model, selected, { selected = it }) {
                     Empty(
                         Icons.Outlined.PhotoLibrary, "No photos yet",
                         "Photo backup puts new photos and videos here by itself.",
@@ -467,6 +490,14 @@ private fun Drive(model: DriveModel) {
         is Dialog.Forever -> ConfirmDialog(
             "Delete for good?", "\"${now.item.name}\" can't be brought back after this.", "Delete", close,
         ) { model.deleteForever(now.item) }
+        is Dialog.AddToAlbum -> AlbumDialog(model, close) {
+            model.addToAlbum(now.ids, it)
+            selected = emptySet()
+        }
+        is Dialog.RenameAlbum -> NameDialog("Rename album", now.name, "Rename", close) { model.renameAlbum(now.name, it) }
+        is Dialog.DeleteAlbum -> ConfirmDialog(
+            "Delete this album?", "The photos in \"${now.name}\" stay in your drive.", "Delete", close,
+        ) { model.deleteAlbum(now.name) }
         Dialog.SignOut -> ConfirmDialog(
             "Sign out?", "You need your password to sign in again.", "Sign out", close, model::signOut,
         )
@@ -475,12 +506,14 @@ private fun Drive(model: DriveModel) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun TopBar(model: DriveModel, onSearch: () -> Unit) {
+private fun TopBar(model: DriveModel, show: (Dialog) -> Unit, onSearch: () -> Unit) {
     val inFolder = model.tab == Tab.Files && model.folder != null
+    val album = model.album?.takeIf { model.tab == Tab.Photos }
+    var more by remember { mutableStateOf(false) }
     var sorting by remember { mutableStateOf(false) }
     TopAppBar(
         title = {
-            val name = if (inFolder) model.nodes.find { it.nodeId == model.folder }?.name else null
+            val name = if (inFolder) model.nodes.find { it.nodeId == model.folder }?.name else album?.name
             Text(
                 name ?: if (model.tab == Tab.Files) "OpsDesk Drive" else model.tab.title,
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -488,9 +521,28 @@ private fun TopBar(model: DriveModel, onSearch: () -> Unit) {
         },
         navigationIcon = {
             if (inFolder) IconButton(model::up) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
+            else if (album != null) IconButton({ model.album = null }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
         },
         actions = {
             if (model.tab == Tab.Photos) IconButton(onSearch) { Icon(Icons.Filled.Search, "Search") }
+            if (model.tab == Tab.Photos && model.days.isNotEmpty()) Box {
+                IconButton({ more = true }) { Icon(Icons.Filled.MoreVert, "More") }
+                DropdownMenu(more, { more = false }) {
+                    val item = @Composable { text: String, on: Boolean, work: () -> Unit ->
+                        DropdownMenuItem({ Text(text) }, {
+                            more = false
+                            work()
+                        }, enabled = on)
+                    }
+                    // Two fingers do the same.
+                    item("Larger photos", model.tiles > 0) { model.showTiles(model.tiles - 1) }
+                    item("Smaller photos", model.tiles < TILES.lastIndex) { model.showTiles(model.tiles + 1) }
+                    if (album?.own == true) {
+                        item("Rename album", true) { show(Dialog.RenameAlbum(album.name)) }
+                        item("Delete album", true) { show(Dialog.DeleteAlbum(album.name)) }
+                    }
+                }
+            }
             if (model.tab == Tab.Files || model.tab == Tab.Starred) {
                 IconButton(onSearch) { Icon(Icons.Filled.Search, "Search") }
                 IconButton({ model.showGrid(!model.grid) }) {
@@ -544,7 +596,7 @@ private fun SearchBar(query: String, onChange: (String) -> Unit, hint: String, o
 }
 
 @Composable
-private fun TransferBar(transfers: List<Transfer>) {
+fun TransferBar(transfers: List<Transfer>) {
     AnimatedVisibility(transfers.isNotEmpty()) {
         val now = transfers.firstOrNull() ?: return@AnimatedVisibility
         Surface(color = MaterialTheme.colorScheme.secondaryContainer) {
@@ -578,6 +630,49 @@ private fun SelectionBar(count: Int, onClose: () -> Unit, onMove: () -> Unit, on
     colors = TopAppBarDefaults.topAppBarColors(MaterialTheme.colorScheme.secondaryContainer),
 )
 
+/** For photos: albums, sharing and saving come before moving them between folders. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PhotoSelectionBar(
+    model: DriveModel, selected: Set<String>, select: (Set<String>) -> Unit, show: (Dialog) -> Unit,
+) {
+    var more by remember { mutableStateOf(false) }
+    val photos = { model.photos(selected) }
+    TopAppBar(
+        title = { Text(selected.size.toString()) },
+        navigationIcon = { IconButton({ select(emptySet()) }) { Icon(Icons.Filled.Close, "Stop selecting") } },
+        actions = {
+            IconButton({
+                model.sendFiles(photos())
+                select(emptySet())
+            }) { Icon(Icons.Outlined.Share, "Share") }
+            IconButton({ show(Dialog.AddToAlbum(selected)) }) { Icon(Icons.Outlined.PhotoAlbum, "Add to an album") }
+            IconButton({
+                model.moveToTrash(selected)
+                select(emptySet())
+            }) { Icon(Icons.Outlined.Delete, "Move to Trash") }
+            Box {
+                IconButton({ more = true }) { Icon(Icons.Filled.MoreVert, "More") }
+                DropdownMenu(more, { more = false }) {
+                    val item = @Composable { text: String, work: () -> Unit ->
+                        DropdownMenuItem({ Text(text) }, {
+                            more = false
+                            work()
+                            select(emptySet())
+                        })
+                    }
+                    val starred = photos().all { it.starred }
+                    item(if (starred) "Remove from Starred" else "Add to Starred") { model.starAll(selected, !starred) }
+                    model.album?.takeIf { it.own }?.let { item("Take out of this album") { model.removeFromAlbum(selected, it.name) } }
+                    item("Save to this phone") { model.saveToPhone(photos()) }
+                    item("Move to a folder") { show(Dialog.Move(selected)) }
+                }
+            }
+        },
+        colors = TopAppBarDefaults.topAppBarColors(MaterialTheme.colorScheme.secondaryContainer),
+    )
+}
+
 @Composable
 private fun Files(
     model: DriveModel, query: String, selected: Set<String>,
@@ -585,7 +680,7 @@ private fun Files(
 ) {
     val nodes = model.nodes
     val folder = model.folder
-    val showing = photosShowing(model, if (model.tab == Tab.Files) query else "")
+    val showing = photosShowing(model, if (model.tab == Tab.Files) query else "").orEmpty()
     val listed = remember(nodes, folder, query, model.tab, model.starred, model.sort) {
         nodes.filter {
             when {
@@ -1082,7 +1177,7 @@ private fun DayChips(days: Int?, choose: (Int?) -> Unit) = Row(horizontalArrange
 }
 
 @Composable
-private fun ShareDialog(node: NodeSummary, close: () -> Unit, onShare: (Int?, String) -> Unit) {
+fun ShareDialog(node: NodeSummary, close: () -> Unit, onShare: (Int?, String) -> Unit) {
     var days by remember { mutableStateOf<Int?>(7) }
     var password by remember { mutableStateOf("") }
     AlertDialog(

@@ -732,7 +732,11 @@ async fn replaced_versions_are_kept_and_can_be_committed_again(pool: PgPool) {
     let (a, b, c) = (s.put_blob().await, s.put_blob().await, s.put_blob().await);
     assert_eq!(s.commit(node, 1, "AAAA", &[a, b]).await, StatusCode::OK);
     assert_eq!(s.version_numbers(node).await, [0i64; 0]);
-    let (_, first) = s.get(node).await;
+    let (_, mut first) = s.get(node).await;
+    // These are about the item, not the version.
+    for only_now in ["created_at", "contents_at"] {
+        assert!(first.as_object_mut().unwrap().remove(only_now).is_some());
+    }
     assert_eq!(s.commit(node, 2, "BBBB", &[c]).await, StatusCode::OK);
     // Neither a retry nor a rejected commit adds a version.
     assert_eq!(s.commit(node, 2, "BBBB", &[c]).await, StatusCode::OK);

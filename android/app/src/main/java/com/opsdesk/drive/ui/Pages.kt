@@ -1,13 +1,18 @@
 package com.opsdesk.drive.ui
 
+import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
+import android.provider.MediaStore
 import android.provider.Settings
 import android.text.format.DateUtils
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,6 +34,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
@@ -39,13 +45,16 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,7 +67,9 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.opsdesk.drive.DriveModel
+import com.opsdesk.drive.Freeable
 import com.opsdesk.drive.Page
+import com.opsdesk.drive.PhoneFolder
 import com.opsdesk.drive.PhotoBackup
 import com.opsdesk.drive.ffi.ActivityEntry
 import com.opsdesk.drive.ffi.DriveClient
@@ -77,8 +88,11 @@ import com.opsdesk.drive.ffi.photoModel
 import com.opsdesk.drive.ffi.replaceVaultKeys
 import com.opsdesk.drive.ffi.startTwoStepSetup
 import com.opsdesk.drive.plain
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun PageContents(model: DriveModel, page: Page, activity: Activity) {
@@ -92,6 +106,8 @@ fun PageContents(model: DriveModel, page: Page, activity: Activity) {
                 Page.Links -> LinksPage(model)
                 Page.Offline -> OfflinePage(model)
                 Page.Backup -> BackupPage(model)
+                Page.PhoneFolders -> PhoneFoldersPage(model)
+                Page.FreeSpace -> FreeSpacePage(model)
                 Page.Finder -> FinderPage(model)
                 Page.Lock -> LockPage(model, activity)
                 Page.TwoStep -> TwoStepPage(model)
@@ -403,12 +419,16 @@ private fun BackupPage(model: DriveModel) {
     var on by remember { mutableStateOf(backup.on) }
     var wifiOnly by remember { mutableStateOf(backup.wifiOnly) }
     var everything by remember { mutableStateOf(backup.everything) }
-    var status by remember { mutableStateOf(backup.status) }
+    var status by remember { mutableStateOf(backup.state) }
+    var onlySome by remember { mutableStateOf(PhotoBackup.mayReadOnlySome(context)) }
+    var places by remember { mutableStateOf(PhotoBackup.mayReadPlaces(context)) }
     var allowed by remember { mutableStateOf(PhotoBackup.mayRead(context)) }
     LaunchedEffect(on) {
         while (true) {
-            status = backup.status
+            status = withContext(Dispatchers.IO) { backup.state }
             allowed = PhotoBackup.mayRead(context)
+            onlySome = PhotoBackup.mayReadOnlySome(context)
+            places = PhotoBackup.mayReadPlaces(context)
             delay(2000)
         }
     }
@@ -416,11 +436,14 @@ private fun BackupPage(model: DriveModel) {
         model.session?.let {
             backup.turnOn(it, wifiOnly, everything)
             on = true
+            // To hear when it stops, and while it works in the background.
+            if (Build.VERSION.SDK_INT >= 33) model.askFor(Manifest.permission.POST_NOTIFICATIONS)
+            model.backUpNow()
         }
     }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         if (PhotoBackup.mayRead(context)) turnOn()
-        else model.say("Photo backup needs access to all photos and videos.")
+        else model.say("Choose \"Allow all\". With some photos only, the others would not be safe.")
     }
     Explain(
         "New photos and videos are encrypted on this phone and go into the folder \"Camera\" in your drive. " +
@@ -449,8 +472,23 @@ private fun BackupPage(model: DriveModel) {
             if (on) turnOn()
         }
     }
+    if (allowed) {
+        Card(Modifier.fillMaxWidth()) {
+            Line("Folders on this phone", "Choose what is backed up", Modifier.clickable { model.page = Page.PhoneFolders })
+            if (Build.VERSION.SDK_INT >= 30) {
+                HorizontalDivider()
+                Line(
+                    "Free up space", "Remove photos from this phone that are safe in your drive",
+                    Modifier.clickable { model.page = Page.FreeSpace },
+                )
+            }
+        }
+    }
     if (on && !allowed) {
-        Text("Android no longer lets the app see your photos.")
+        Text(
+            if (onlySome) "The app may see only some of your photos, so the others are not backed up. Allow all of them."
+            else "Android no longer lets the app see your photos."
+        )
         OutlinedButton({
             model.willPick()
             context.startActivity(
@@ -458,9 +496,101 @@ private fun BackupPage(model: DriveModel) {
             )
         }) { Text("Open Android's settings") }
     } else if (on) {
-        Explain(status.ifEmpty { "Waiting for new photos." })
+        if (status.working) LinearProgressIndicator({ (status.at - 1f) / status.all }, Modifier.fillMaxWidth())
+        Text(
+            status.text.ifEmpty { "Waiting for new photos." },
+            color = if (status.trouble) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (!places) {
+            Explain("Android leaves out where your photos were taken, so your drive does not have it either.")
+            OutlinedButton({
+                model.willPick()
+                ask.launch(PhotoBackup.permissions)
+            }) { Text("Allow places") }
+        }
     }
 }
+
+@Composable
+private fun PhoneFoldersPage(model: DriveModel) {
+    val backup = model.backup
+    val folders by produceState<List<PhoneFolder>?>(null) {
+        value = withContext(Dispatchers.IO) { runCatching { backup.folders() }.getOrDefault(emptyList()) }
+    }
+    var leftOut by remember { mutableStateOf(backup.leftOut) }
+    Explain("New folders are backed up too, until you turn them off here. What is in your drive already stays there.")
+    val all = folders ?: return CircularProgressIndicator()
+    Rows(all, "There are no photos on this phone.") { folder ->
+        Toggle(folder.name.ifEmpty { "Other" }, if (folder.count == 1) "1 item" else "${folder.count} items", folder.id !in leftOut) {
+            leftOut = if (it) leftOut - folder.id else leftOut + folder.id
+            backup.leftOut = leftOut
+        }
+    }
+}
+
+@Composable
+private fun FreeSpacePage(model: DriveModel) {
+    val context = LocalContext.current
+    DisposableEffect(Unit) { onDispose { if (!turning(context)) model.forgetFreeing() } }
+    var places by remember { mutableStateOf(PhotoBackup.mayReadPlaces(context)) }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        places = PhotoBackup.mayReadPlaces(context)
+    }
+    val check = model.freeing
+    val remove = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
+        if (it.resultCode == Activity.RESULT_OK) {
+            // Android takes no more than this at once.
+            val left = check.found?.items.orEmpty().drop(MOST_TO_REMOVE)
+            model.say("Moved to this phone's trash. Android deletes them there after 30 days.")
+            check.found = if (left.isEmpty()) null else Freeable(left)
+        }
+    }
+    LaunchedEffect(check.sure) {
+        val some = check.sure ?: return@LaunchedEffect
+        check.sure = null
+        if (Build.VERSION.SDK_INT >= 30) {
+            model.willPick()
+            val request = MediaStore.createTrashRequest(context.contentResolver, some.map { it.uri }, true)
+            remove.launch(IntentSenderRequest.Builder(request.intentSender).build())
+        }
+    }
+    Explain(
+        "Every photo and video is read again and compared with your drive. Only what is there, byte for byte, " +
+            "is offered. Nothing in your drive changes."
+    )
+    if (!places) {
+        Explain("For this, the app has to see where your photos were taken. Otherwise it could not tell that this is missing in your drive.")
+        Button({
+            model.willPick()
+            ask.launch(PhotoBackup.permissions)
+        }) { Text("Allow places") }
+        return
+    }
+    val now = check.progress
+    val safe = check.found
+    if (now == null) Choices(
+        listOf(30 to "Keep the last 30 days on this phone", 7 to "Keep the last 7 days", 0 to "Keep nothing"), model.keepDays,
+        model::keepDays,
+    )
+    if (now != null) {
+        Explain(if (now.second == 0) "Checking…" else "Checking ${now.first} of ${now.second}")
+        LinearProgressIndicator({ if (now.second == 0) 0f else now.first.toFloat() / now.second }, Modifier.fillMaxWidth())
+        OutlinedButton(model::stopFreeing) { Text("Stop") }
+    } else if (safe == null || safe.items.isEmpty()) {
+        if (safe != null) Explain("There is nothing to remove. Photos that are not backed up yet are never offered.")
+        check.problem?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        Button({ model.findFreeable() }) { Text("Check") }
+    } else {
+        Title("${safe.items.size} photos and videos, ${size(safe.bytes.toULong())}")
+        Explain(
+            "They are safe in your drive. Android asks once more, and keeps them in its own trash for 30 days. " +
+                "To have the space at once, empty the trash in your phone's gallery app."
+        )
+        Button({ model.removeFreeable(MOST_TO_REMOVE) }) { Text("Remove from this phone") }
+    }
+}
+
+private const val MOST_TO_REMOVE = 1500
 
 @Composable
 private fun LockPage(model: DriveModel, activity: Activity) {

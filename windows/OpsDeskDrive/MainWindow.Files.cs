@@ -101,9 +101,15 @@ public sealed partial class MainWindow
                 return;
             }
             SetAll(items, index);
+            _trashedAsPhotos.Clear();
             _hasLoadedNodes = true;
             _lastLoad = DateTimeOffset.UtcNow;
             ShowFolder(_folder);
+            if (PhotosPageControl.Visibility == Visibility.Visible || PhotoViewerControl.IsOpen)
+            {
+                // After an upload or an undo, for example.
+                _ = PhotosPageControl.LoadAsync();
+            }
         }
         finally
         {
@@ -137,6 +143,7 @@ public sealed partial class MainWindow
     private void ClearFiles()
     {
         SetAll([]);
+        _trashedAsPhotos.Clear();
         _hasLoadedNodes = false;
         ShowFolder(null);
     }
@@ -306,6 +313,11 @@ public sealed partial class MainWindow
 
     private void OnSearchChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs e)
     {
+        if (PhotosPageControl.Visibility == Visibility.Visible)
+        {
+            PhotosPageControl.Search(sender.Text.Trim());
+            return;
+        }
         if (sender.Text.Length > 0)
         {
             MainNavigation.SelectedItem = FilesNavItem;
@@ -488,7 +500,7 @@ public sealed partial class MainWindow
                 Open(selected[0]);
                 break;
             case VirtualKey.Space when selected is [{ IsDir: false } file] && !_isBusy:
-                _ = PreviewDialog.OpenAsync(_vault, _shown, file.NodeId, Content.XamlRoot);
+                _ = ShowPhotoAsync(file);
                 break;
             case VirtualKey.Delete when selected.Count > 0:
                 OnDeleteClick(sender, e);
@@ -542,7 +554,7 @@ public sealed partial class MainWindow
             var one = FilesListView.SelectedItems.Count == 1;
             var files = Selected.All(i => !i.IsDir);
             if (one) Add("Open", "\uE8E5", (_, _) => Open(item));
-            if (one && files) Add("Preview", "\uE890", (_, _) => _ = PreviewDialog.OpenAsync(_vault, _shown, item.NodeId, Content.XamlRoot));
+            if (one && files) Add("Preview", "\uE890", (_, _) => _ = ShowPhotoAsync(item));
             if (one) Add("Share link", "\uE71B", OnShareLinkClick);
             if (Selected.Count > 0) Add("Download", "\uE896", OnDownloadClick);
             if (one) Add("Rename", "\uE8AC", OnRenameClick);
@@ -688,14 +700,30 @@ public sealed partial class MainWindow
         }
     }
 
-    /// <summary>Upload files, and folders with everything in them, to the open folder.</summary>
-    private Task UploadAsync(IReadOnlyList<string> paths)
+    /// <summary>
+    /// Upload files, and folders with everything in them, to the open folder. From the Photos page, which
+    /// shows no folder, they go into one called Photos.
+    /// </summary>
+    private async Task UploadAsync(IReadOnlyList<string> paths)
     {
-        if (paths.Count > 0 && _vault.IsConnected)
+        if (paths.Count == 0 || !_vault.IsConnected)
         {
-            TransfersPanelControl.EnqueueUploadPaths(paths, _folder);
+            return;
         }
-        return Task.CompletedTask;
+        var into = _folder;
+        if (PhotosPageControl.Visibility == Visibility.Visible)
+        {
+            try
+            {
+                into = await _vault.CreateFolderAsync("Photos", null);
+            }
+            catch (Exception ex)
+            {
+                ((IPhotoHost)this).Failed("Could not add the photos", ex);
+                return;
+            }
+        }
+        TransfersPanelControl.EnqueueUploadPaths(paths, into);
     }
 
     private async void OnTransferFinished(TransferItem item)
@@ -818,9 +846,10 @@ public sealed partial class MainWindow
     // With the chosen files
     // -------------------------------------------------------------------------
 
-    private async void OnDownloadClick(object sender, RoutedEventArgs e)
+    private async void OnDownloadClick(object sender, RoutedEventArgs e) => await SaveCopiesAsync(Selected);
+
+    private async Task SaveCopiesAsync(IReadOnlyList<DriveItemViewModel> files)
     {
-        var files = Selected;
         if (files.Count == 0)
         {
             return;
@@ -862,9 +891,10 @@ public sealed partial class MainWindow
         return path;
     }
 
-    private async void OnDeleteClick(object sender, RoutedEventArgs e)
+    private async void OnDeleteClick(object sender, RoutedEventArgs e) => await MoveToTrashAsync(Selected);
+
+    private async Task MoveToTrashAsync(IReadOnlyList<DriveItemViewModel> items)
     {
-        var items = Selected;
         if (items.Count == 0)
         {
             return;

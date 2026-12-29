@@ -21,11 +21,11 @@ use drive_core::{
     decrypt_node_metadata, decrypt_node_metadata_pq, decrypt_pq_secret_key, derive_account_id,
     derive_kek, derive_split_auth_keys, encode_b64, encrypt_chunk, encrypt_metadata,
     encrypt_metadata_pq, encrypt_node_metadata, encrypt_node_metadata_pq, encrypt_pq_secret_key,
-    generate_key, generate_pq_keypair, generate_salt, mime_type_of, node_metadata_aad, photo_taken_at, older_keys_for, open_older_keys,
+    generate_key, generate_pq_keypair, generate_salt, mime_type_of, node_metadata_aad, older_keys_for, open_older_keys,
     read_chunk_into,
     unwrap_master_key_with_kek,
     verify_metadata, wrap_master_key_with_kek, EncryptedMasterKey, FileMetadata,
-    DirectoryMetadata, FolderShareEntry, NodeBinding, NodeKind, NodeMetadata, PqKeyPair, PqPublicKey,
+    DirectoryMetadata, Marks, PreviewKey, FolderShareEntry, NodeBinding, NodeKind, NodeMetadata, PqKeyPair, PqPublicKey,
     SealedMetadata, SecretKey, ValidatedServerUrl, OlderKeys, VaultKeys, UNKNOWN_MIME_TYPE, CHUNK_SIZE, KEY_LEN, PQ_CIPHER_SUITE, PQ_ENVELOPE_MAGIC, SALT_LEN,
 };
 use reqwest::{
@@ -44,6 +44,7 @@ pub mod release;
 pub mod trust;
 pub mod two_step;
 pub use devices::DeviceSummary;
+pub mod gallery;
 mod usage;
 pub use usage::UsageSummary;
 mod retention;
@@ -53,6 +54,8 @@ mod names;
 mod parallel;
 pub mod people;
 pub mod photo_index;
+mod photo_previews;
+pub use photo_previews::{PhotoPreview, PhotoWithoutPreview};
 mod reader;
 pub use reader::OpenFile;
 mod stars;
@@ -143,9 +146,8 @@ impl From<reqwest::Error> for DriveError {
 
 impl From<std::io::Error> for DriveError {
     fn from(err: std::io::Error) -> Self {
-        Self::Io {
-            message: err.to_string(),
-        }
+        // One of ours, on its way through something that reads files.
+        err.downcast().unwrap_or_else(|err| Self::Io { message: err.to_string() })
     }
 }
 
@@ -172,9 +174,19 @@ pub struct NodeSummary {
     pub mime_type: String,
     pub version: u64,
     pub updated_at: i64,
+    /// When it came into the drive. Older servers only know the last change.
+    pub added_at: i64,
     /// When a photo or video was taken: seconds since 1970 on the clock where that was, so without
     /// a time zone. Empty if the file does not say, or was stored before this was noted.
     pub taken_at: Option<i64>,
+    /// The same, or else from its name. Empty for anything but photos and videos.
+    pub dated_at: Option<i64>,
+    pub starred: bool,
+    /// The photo albums it is in.
+    pub albums: Vec<String>,
+    /// The same as long as the contents of a file are the same, for what an app keeps about them: the
+    /// first 32 digits of their hash. Empty for folders, and for files that are not authenticated.
+    pub content_id: String,
 }
 
 /// Deleted item returned by [`DriveClient::list_trash`]. `path` is where it was.
@@ -358,6 +370,11 @@ struct NodeResponse {
     encrypted_meta_b64: String,
     version: i64,
     chunks: Vec<ChunkRefDto>,
+    /// Not from older servers, nor for versions.
+    #[serde(default)]
+    created_at: Option<i64>,
+    #[serde(default)]
+    contents_at: Option<i64>,
     updated_at: i64,
     deleted_at: Option<i64>,
 }
@@ -373,6 +390,13 @@ struct TrashItemDto {
     expires_at: i64,
 }
 
+impl NodeResponse {
+    /// When a file's contents last changed. For folders, and from older servers, when anything did.
+    fn changed_at(&self) -> i64 {
+        self.contents_at.filter(|_| !self.is_dir).unwrap_or(self.updated_at)
+    }
+}
+
 impl TrashItemDto {
     /// The node as far as needed to decrypt its metadata.
     fn to_node(&self) -> NodeResponse {
@@ -383,6 +407,8 @@ impl TrashItemDto {
             encrypted_meta_b64: self.encrypted_meta_b64.clone(),
             version: self.version,
             chunks: Vec::new(),
+            created_at: None,
+            contents_at: None,
             updated_at: self.deleted_at,
             deleted_at: Some(self.deleted_at),
         }
@@ -420,6 +446,8 @@ impl NodeVersionDto {
             encrypted_meta_b64: self.encrypted_meta_b64.clone(),
             version: self.version,
             chunks: Vec::new(),
+            created_at: None,
+            contents_at: None,
             updated_at: self.created_at,
             deleted_at: None,
         }
@@ -483,7 +511,7 @@ struct NewFile {
     mime_type: String,
     size_bytes: u64,
     file_key: SecretKey,
-    starred: bool,
+    marks: Marks,
     taken_at: Option<i64>,
     /// Of all its contents, to skip what an earlier attempt already sent.
     resume_digest: Option<[u8; 32]>,
@@ -505,6 +533,8 @@ pub struct DriveClient {
     http: Client,
     vault_cache: Mutex<Option<Arc<UnlockedVault>>>,
     names: names::Names,
+    /// Where this device keeps previews, if it does.
+    previews: Mutex<Option<PathBuf>>,
 }
 
 /// Follows no redirects, which could send the sign-in elsewhere. Large requests set their own,
@@ -766,6 +796,7 @@ impl DriveClient {
             http,
             vault_cache: Mutex::new(None),
             names: names::Names::default(),
+            previews: Mutex::default(),
         }))
     }
 
@@ -800,6 +831,7 @@ impl DriveClient {
             http,
             vault_cache: Mutex::new(None),
             names: names::Names::default(),
+            previews: Mutex::default(),
         }))
     }
 
@@ -900,24 +932,23 @@ impl DriveClient {
         resume: bool,
         progress: Option<Arc<dyn TransferProgress>>,
     ) -> Result<UploadResult, DriveError> {
-        self.store_file(local_path, file_name, mime_type, parent_id, resume, true, None, progress)
+        self.store_file(local_path, file_name, mime_type, parent_id, resume, None, progress)
     }
 }
 
 #[uniffi::export]
 impl DriveClient {
-    /// Upload a file next to any other of the same name. For photos, where one name says nothing
-    /// about whether they are the same picture.
-    pub fn upload_separate_file(
+    /// Upload a photo or video next to any other of the same name, as one name says nothing about
+    /// whether they are the same picture. Goes on where an earlier try stopped.
+    pub fn upload_photo(
         &self,
         local_path: String,
         file_name: String,
         mime_type: String,
         parent_id: Option<String>,
-        resume: bool,
-        taken_at: Option<i64>,
+        known: gallery::PhotoOrigin,
     ) -> Result<UploadResult, DriveError> {
-        self.store_file(local_path, file_name, mime_type, parent_id, resume, false, taken_at, None)
+        self.store_file(local_path, file_name, mime_type, parent_id, true, Some(known), None)
     }
 }
 
@@ -930,8 +961,7 @@ impl DriveClient {
         mime_type: String,
         parent_id: Option<String>,
         resume: bool,
-        same_name_is_same_file: bool,
-        taken_at: Option<i64>,
+        photo: Option<gallery::PhotoOrigin>,
         progress: Option<Arc<dyn TransferProgress>>,
     ) -> Result<UploadResult, DriveError> {
         if file_name.trim().is_empty() {
@@ -944,6 +974,9 @@ impl DriveClient {
             _ => None,
         };
 
+        let same_name_is_same_file = photo.is_none();
+        let origin = photo.unwrap_or_default();
+        let albums = gallery::first_albums(&origin.albums);
         let path = Path::new(&local_path);
         let effective_mime = if mime_type.trim().is_empty() {
             mime_type_of(&file_name).to_string()
@@ -953,14 +986,9 @@ impl DriveClient {
 
         let total = fs::metadata(path)?.len();
         report(progress.as_ref(), 0, total)?;
-        let taken_at = match taken_at {
-            None if effective_mime.starts_with("image/") => {
-                let mut start = Vec::new();
-                File::open(path)?.take(CHUNK_SIZE as u64).read_to_end(&mut start)?;
-                photo_taken_at(&start)
-            }
-            known => known,
-        };
+        // Whatever is wrong with a photo's details, the photo itself is stored.
+        let taken_at = gallery::first_date(&mut File::open(path)?, &file_name, &effective_mime, &origin)
+            .unwrap_or(origin.taken_at.or(origin.changed_at));
 
         let vault = self.fetch_and_unlock_vault()?;
         let digest = match resume {
@@ -986,7 +1014,7 @@ impl DriveClient {
                 None => None,
             };
             let replaces = current.is_some();
-            let (node_id, version, file_key, starred) = if let Some(node) = current {
+            let (node_id, version, file_key, marks) = if let Some(node) = current {
                 let stored = open_verified_file_metadata(&vault, &node)?;
                 let old_version = node_binding(&node)?.version;
                 let contents = match digest {
@@ -1012,15 +1040,16 @@ impl DriveClient {
                     }
                     None => generate_key(),
                 };
-                (node.id, version, file_key, stored.starred)
+                (node.id, version, file_key, stored.marks())
             } else if let Some(digest) = &digest {
                 let version = DEFAULT_FILE_VERSION;
                 let (id, key) =
                     self.plan_resume(&vault, digest, version, &file_name, parsed_parent)?;
-                (id, version, key, false)
+                (id, version, key, Marks { albums: albums.clone(), ..Marks::default() })
             } else {
-                (Uuid::new_v4(), DEFAULT_FILE_VERSION, generate_key(), false)
+                (Uuid::new_v4(), DEFAULT_FILE_VERSION, generate_key(), Marks::default())
             };
+            let sealed_with = origin.preview.as_ref().map(|_| file_key.clone());
             let new = NewFile {
                 node_id,
                 version,
@@ -1029,7 +1058,7 @@ impl DriveClient {
                 mime_type: effective_mime.clone(),
                 size_bytes: total,
                 file_key,
-                starred,
+                marks,
                 taken_at,
                 resume_digest: digest,
             };
@@ -1037,7 +1066,17 @@ impl DriveClient {
             match self.store_contents(&vault, new, reader, progress.clone()) {
                 // Another device stored a version at the same time: go on top of that one.
                 Err(DriveError::Server { status: 409, .. }) if replaces && attempts < 4 => {}
-                result => return result,
+                Err(error) => return Err(error),
+                Ok(stored) => {
+                    if let (Some(picture), Some(key)) = (&origin.preview, sealed_with)
+                        && let Ok(hash) = blake3::Hash::from_hex(&stored.blake3_hash)
+                    {
+                        let key = PreviewKey::new(&key, hash.as_bytes());
+                        // The photo is safe. Without its preview, a device makes one later.
+                        let _ = self.put_preview(node_id, &key, None, picture);
+                    }
+                    return Ok(stored);
+                }
             }
         }
     }
@@ -1058,7 +1097,7 @@ impl DriveClient {
             mime_type: effective_mime,
             size_bytes: total,
             file_key,
-            starred,
+            marks,
             taken_at,
             resume_digest,
         } = new;
@@ -1136,6 +1175,7 @@ impl DriveClient {
         )?;
 
         let blake3_hash = hasher.finalize().to_hex().to_string();
+        let taken_at = marks.date(taken_at, &file_name);
         let metadata = FileMetadata {
             name: file_name,
             size_bytes: total_plaintext_bytes,
@@ -1143,8 +1183,11 @@ impl DriveClient {
             file_key,
             blake3_hash: blake3_hash.clone(),
             content_version: None,
-            starred,
+            starred: marks.starred,
             taken_at,
+            albums: marks.albums,
+            dated_by_owner: marks.dated_by_owner,
+            other: marks.other,
             earlier: Vec::new(),
         };
 
@@ -2300,24 +2343,45 @@ struct Details {
     size_bytes: u64,
     mime_type: String,
     taken_at: Option<i64>,
+    marks: Marks,
     /// The hash of a file's contents, if they are proven to be the owner's.
     content: Option<[u8; 32]>,
+    /// For the small picture of a photo or video.
+    preview_key: Option<PreviewKey>,
+}
+
+impl Details {
+    fn content_id(&self) -> String {
+        let mut digits = self.content.map(|hash| blake3::Hash::from(hash).to_hex().to_string());
+        digits.iter_mut().for_each(|digits| digits.truncate(32));
+        digits.unwrap_or_default()
+    }
+
+    fn dated_at(&self) -> Option<i64> {
+        gallery::dated(self.taken_at, &self.name, &self.mime_type)
+    }
 }
 
 impl From<FileMetadata> for Details {
     fn from(file: FileMetadata) -> Self {
+        let marks = file.marks();
         // What stored it may not have known, such as the sync of earlier versions.
         let mime_type = match file.mime_type.as_str() {
             "" | UNKNOWN_MIME_TYPE => mime_type_of(&file.name).to_string(),
             _ => file.mime_type,
         };
         let content = blake3::Hash::from_hex(&file.blake3_hash).ok().map(|hash| *hash.as_bytes());
+        let preview_key = content
+            .filter(|_| gallery::is_media(&mime_type))
+            .map(|content| PreviewKey::new(&file.file_key, &content));
         Self {
+            marks,
             name: file.name,
             size_bytes: file.size_bytes,
             mime_type,
             taken_at: file.taken_at,
             content,
+            preview_key,
         }
     }
 }
@@ -2331,7 +2395,9 @@ impl From<NodeMetadata> for Details {
                 size_bytes: 0,
                 mime_type: "inode/directory".to_string(),
                 taken_at: None,
+                marks: Marks { starred: folder.starred, ..Marks::default() },
                 content: None,
+                preview_key: None,
             },
         }
     }
@@ -2348,14 +2414,17 @@ fn shown_entry(node_id: Uuid, opened: Result<(Details, bool), DriveError>) -> De
     match opened {
         Ok((details, true)) => details,
         Ok((details, false)) => {
-            Details { name: format!("[UNVERIFIED] {}", details.name), content: None, ..details }
+            let name = format!("[UNVERIFIED] {}", details.name);
+            Details { name, marks: Marks::default(), content: None, preview_key: None, ..details }
         }
         Err(_) => Details {
             name: format!("[UNREADABLE] {node_id}"),
             size_bytes: 0,
             mime_type: UNKNOWN_MIME_TYPE.to_string(),
             taken_at: None,
+            marks: Marks::default(),
             content: None,
+            preview_key: None,
         },
     }
 }
@@ -2728,7 +2797,10 @@ mod tests {
             content_version: None,
             starred: false,
             taken_at: None,
+            albums: Vec::new(),
+            dated_by_owner: false,
             earlier: Vec::new(),
+            other: Default::default(),
         };
         let aad = node_metadata_aad(id, 1, NodeKind::File.as_u8());
         NodeResponse {
@@ -2738,6 +2810,8 @@ mod tests {
             encrypted_meta_b64: encode_b64(&encrypt_metadata_pq(public, &metadata, &aad).unwrap()),
             version: 1,
             chunks: Vec::new(),
+            created_at: None,
+            contents_at: None,
             updated_at: 0,
             deleted_at: None,
         }

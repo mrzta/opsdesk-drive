@@ -45,6 +45,9 @@ The app and its sync program keep data under your Windows user profile:
   - `photo-search` and `photo-model`, only if you turn on finding photos by what
     they show: the encrypted results, removed when you sign out, and the
     recognition model.
+  - `PhotoPreviews`: small pictures of your photos, as encrypted as they are on your
+    server, and a list of codes for photos that hold no date, which does not say what
+    they are. Removed when you sign out.
   - `status.json`, `details-pane.txt` and `crash.log`: UI state and error
     details. `crash.log` stays on your PC.
 - **Updates folder** (GitHub-installer build only): a downloaded installer.
@@ -122,6 +125,17 @@ it. The app does not send it anywhere; you decide whether to share it.
 The app contains no advertising, analytics or crash-uploading code. The
 Microsoft Store may itself collect installation and usage information under
 Microsoft's own privacy statement; that is outside the app.
+
+## Your photos
+
+The Photos page sorts pictures and videos on your PC. Dates and the names of albums
+are encrypted together with the file names. So that your other devices need not
+download whole photos to show many of them, the app makes a small picture of each,
+encrypts it and stores it on your server. The server can see which files have one
+and which ones a device asks for together, not what is in them.
+
+If a photo holds the place where it was taken, its details show the coordinates.
+Only when you click "Map" does your web browser open openstreetmap.org with them.
 
 ## Finding photos by what they show
 

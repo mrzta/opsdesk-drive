@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The same cloud as the Cloud component in ui/app.slint. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="180" android:viewportHeight="180">
+    <group android:translateX="40" android:translateY="55">
+        <path android:pathData="M23 70 A21 21 0 0 1 21 28 A29 29 0 0 1 76 23 A23.5 23.5 0 0 1 76 70 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient android:type="linear" android:startX="35" android:startY="0"
+                    android:endX="65" android:endY="70"
+                    android:startColor="#38bdf8" android:endColor="#4338ca" />
+            </aapt:attr>
+        </path>
+        <path android:fillColor="#ffffff"
+            android:pathData="M46 27 A7 7 0 0 1 49.5 40 L52 55 L40 55 L42.5 40 A7 7 0 0 1 46 27 Z" />
+    </group>
+</vector>

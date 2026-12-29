@@ -1,0 +1,54 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- The tests are a program of their own: dotnet run. -->
+    <PackageReference Include="xunit.v3" Version="4.0.4" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\OpsDeskDrive\Services\ActivationRequest.cs"
+             Link="Linked\ActivationRequest.cs" />
+    <Compile Include="..\OpsDeskDrive\Services\AppSettingsMigration.cs"
+             Link="Linked\AppSettingsMigration.cs" />
+    <Compile Include="..\OpsDeskDrive\Services\ServerAddress.cs"
+             Link="Linked\ServerAddress.cs" />
+    <Compile Include="..\OpsDeskDrive\Services\PresentationFormat.cs"
+             Link="Linked\PresentationFormat.cs" />
+    <Compile Include="..\OpsDeskDrive\Services\FileRequestRules.cs"
+             Link="Linked\FileRequestRules.cs" />
+    <Compile Include="..\OpsDeskDrive\Services\TransferService.cs"
+             Link="Linked\TransferService.cs" />
+    <Compile Include="..\OpsDeskDrive\Services\AutoUpdateService.cs"
+             Link="Linked\AutoUpdateService.cs" />
+    <Compile Include="..\OpsDeskDrive\Services\CleanUpPlanner.cs"
+             Link="Linked\CleanUpPlanner.cs" />
+    <Compile Include="..\OpsDeskDrive\Services\UndoService.cs"
+             Link="Linked\UndoService.cs" />
+    <Compile Include="..\OpsDeskDrive\Services\FolderDownloadService.cs"
+             Link="Linked\FolderDownloadService.cs" />
+    <Compile Include="..\OpsDeskDrive\Services\ErrorText.cs"
+             Link="Linked\ErrorText.cs" />
+    <Compile Include="..\OpsDeskDrive\Services\AppSettingsService.cs"
+             Link="Linked\AppSettingsService.cs" />
+    <Compile Include="..\OpsDeskDrive\Ffi\drive_ffi.cs"
+             Link="Linked\drive_ffi.cs" />
+    <Compile Include="..\OpsDeskDrive\Services\ThumbnailRules.cs"
+             Link="Linked\ThumbnailRules.cs" />
+    <Compile Include="..\OpsDeskDrive\Services\FolderIndex.cs"
+             Link="Linked\FolderIndex.cs" />
+    <Compile Include="..\OpsDeskDrive\Services\ItemListDiff.cs"
+             Link="Linked\ItemListDiff.cs" />
+    <Compile Include="..\OpsDeskDrive\Services\LocalPath.cs"
+             Link="Linked\LocalPath.cs" />
+    <Compile Include="..\OpsDeskDrive\Services\WindowsEventLog.cs"
+             Link="Linked\WindowsEventLog.cs" />
+  </ItemGroup>
+</Project>

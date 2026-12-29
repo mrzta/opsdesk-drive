@@ -1,0 +1,225 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - "**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  clippy:
+    name: Clippy
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy
+          rustup default stable
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+  test:
+    name: Tests and e2e
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      DATABASE_URL: postgres://drive:drive@127.0.0.1:5432/opsdesk_drive
+    services:
+      postgres:
+        image: postgres:19-alpine
+        env:
+          POSTGRES_USER: drive
+          POSTGRES_PASSWORD: drive
+          POSTGRES_DB: opsdesk_drive
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U drive -d opsdesk_drive"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      # --include-ignored adds the tests that need PostgreSQL.
+      - name: Run all tests
+        run: cargo test --workspace --locked -- --include-ignored
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
+        with:
+          dotnet-version: "11.0.x"
+      - name: Test the logic of the Windows app
+        run: dotnet run --project windows/OpsDeskDrive.Tests
+      - name: Run the end-to-end script
+        run: ./scripts/test-e2e.sh
+      - name: Trust a server that made its own certificate
+        run: |
+          cargo build --locked -p drive-ffi --example trust-check
+          scripts/test-self-signed.sh target/debug/examples/trust-check
+
+  install:
+    name: Install the server
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: shellcheck deploy/install.sh deploy/uninstall.sh scripts/test-guide.sh
+      - run: bash scripts/test-guide.sh
+      - run: docker build -t drive-server:test .
+      - run: sudo DRIVE_IMAGE=drive-server:test scripts/test-install.sh
+
+  windows:
+    name: File Explorer folder on Windows
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      # The runner's own PostgreSQL, with its published default password.
+      DATABASE_URL: postgres://postgres:root@127.0.0.1:5432/postgres
+      API_TOKEN: test-token
+      BIND_ADDR: 127.0.0.1:18080
+      DATA_DIR: server-data
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy
+          rustup default stable
+      - run: cargo clippy -p drive-sync --all-targets --locked -- -D warnings
+      - run: cargo build -p drive-server -p drive-sync --locked
+      # Windows checks certificates in its own way.
+      - name: Trust a server that made its own certificate
+        shell: bash
+        run: |
+          cargo build --locked -p drive-ffi --example trust-check
+          scripts/test-self-signed.sh target/debug/examples/trust-check.exe
+      - name: Test the folder against a real server
+        shell: pwsh
+        run: |
+          Get-Service postgresql* | Set-Service -StartupType Manual -PassThru | Start-Service
+          New-Item -ItemType Directory -Force server-data | Out-Null
+          $server = Start-Process -PassThru -NoNewWindow target\debug\drive-server.exe
+          try {
+            curl.exe -sf --retry 30 --retry-delay 1 --retry-all-errors http://127.0.0.1:18080/healthz
+            if ($LASTEXITCODE -ne 0) { throw "the server did not start" }
+            $env:STARTING_PASSWORD = (target\debug\drive-server.exe new-admin-login | Select-Object -Last 1).Trim()
+            if ($env:STARTING_PASSWORD -notmatch '^([A-Z2-9]{4}-){3}[A-Z2-9]{4}$') { throw "there is no starting password" }
+            # Into files: a program left running by a failed test would keep a pipe open for ever.
+            $test = Start-Process -PassThru -NoNewWindow cargo -RedirectStandardOutput test.log -RedirectStandardError test.err `
+              -ArgumentList 'test -p drive-sync --locked -- --include-ignored --nocapture'
+            $null = $test.Handle
+            $ended = $test.WaitForExit(900000)
+            Get-Content test.log, test.err
+            if (-not $ended -or $test.ExitCode -ne 0) {
+              # Annotations can be read without signing in, unlike the log.
+              $sync = "$env:LOCALAPPDATA\OpsDeskDrive\sync.log"
+              $why = if ($ended) { "failed" } else { "did not end" }
+              $text = @(Get-Content test.log -Tail 25) + @(Get-Content test.err -Tail 15) + @(Get-Content $sync -Tail 15 -ErrorAction SilentlyContinue)
+              Write-Output "::error title=Explorer folder test $why::$(($text -join '%0A'))"
+              throw "tests $why"
+            }
+          } finally {
+            Stop-Process -Id $server.Id
+            Get-Content "$env:LOCALAPPDATA\OpsDeskDrive\sync.log" -ErrorAction SilentlyContinue
+          }
+
+  windows-app:
+    name: Windows app
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
+        with:
+          dotnet-version: "11.0.x"
+      - name: Build the app and open its window
+        shell: pwsh
+        run: |
+          # Only the pages first: they fail fast, and cannot be checked on Linux.
+          dotnet build windows\OpsDeskDrive\OpsDeskDrive.csproj -c Release -p:Platform=x64 2>&1 | Tee-Object build.log
+          if ($LASTEXITCODE -ne 0) {
+            # Annotations can be read without signing in, unlike the log.
+            $errors = Get-Content build.log | Select-String 'error' | Select-Object -Unique -First 25
+            Write-Output "::error title=Windows app build::$($errors -join '%0A')"
+            throw "the app failed to build"
+          }
+          cargo build --locked -p drive-ffi
+          if ($LASTEXITCODE -ne 0) { throw "drive-ffi failed to build" }
+          New-Item -ItemType Directory -Force windows\OpsDeskDrive\Native\x64 | Out-Null
+          Copy-Item target\debug\drive_ffi.dll windows\OpsDeskDrive\Native\x64
+          dotnet publish windows\OpsDeskDrive\OpsDeskDrive.csproj -c Release -r win-x64 -p:Platform=x64 --self-contained true -o dist\app
+          if ($LASTEXITCODE -ne 0) { throw "the app failed to publish" }
+          if (Test-Path dist\app\OpsDeskDrive.pri) { Copy-Item dist\app\OpsDeskDrive.pri dist\app\resources.pri }
+          $app = Start-Process dist\app\OpsDeskDrive.exe "--smoke-test","--smoke-test-out=$PWD\smoke.txt" -PassThru
+          if (-not $app.WaitForExit(60000)) { $app.Kill() }
+          $result = Get-Content smoke.txt -Raw -ErrorAction SilentlyContinue
+          Write-Output $result
+          if ($result -notmatch "SMOKE_TEST_OK") {
+            Write-Output "::error title=Windows app start::$("$result" -replace '\r?\n', '%0A')"
+            throw "the app did not start"
+          }
+      - name: Take pictures of the pages
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Drawing, System.Windows.Forms
+          New-Item -ItemType Directory pictures | Out-Null
+          $jpeg = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object MimeType -eq "image/jpeg"
+          $quality = [System.Drawing.Imaging.EncoderParameters]::new(1)
+          $quality.Param[0] = [System.Drawing.Imaging.EncoderParameter]::new([System.Drawing.Imaging.Encoder]::Quality, [long]80)
+          foreach ($page in "sign-in", "files", "empty", "settings", "update", "new-key", "recovery-key") {
+            $app = Start-Process dist\app\OpsDeskDrive.exe "--sample=$page" -PassThru
+            Start-Sleep -Seconds 6
+            if ($app.HasExited) {
+              Write-Output "::error title=Windows app $page::It closed with code $($app.ExitCode)"
+              throw "$page closed the app"
+            }
+            $size = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Size
+            $screen = [System.Drawing.Bitmap]::new($size.Width, $size.Height)
+            [System.Drawing.Graphics]::FromImage($screen).CopyFromScreen(0, 0, 0, 0, $size)
+            $screen.Save("$PWD\pictures\$page.jpg", $jpeg, $quality)
+            Stop-Process $app
+          }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: pictures
+          path: pictures
+
+  # Kept in a branch, where they can be seen without signing in.
+  pictures:
+    name: Save the pictures
+    needs: windows-app
+    if: github.event_name == 'push' && github.ref != 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          sparse-checkout: scripts
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: pictures
+          path: pictures
+      - run: scripts/save-pictures.sh pictures pictures-windows

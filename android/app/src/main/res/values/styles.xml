@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="AppTheme" parent="@android:style/Theme.DeviceDefault.DayNight">
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowActionBar">false</item>
+        <!-- The colour of the first screen, so that opening the app does not flash. -->
+        <item name="android:windowBackground">@color/window_back</item>
+    </style>
+</resources>

@@ -1,0 +1,71 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <Version>0.1.9</Version>
+    <InformationalVersion>0.1.9</InformationalVersion>
+    <TargetFramework>net11.0-windows10.0.19041.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.19041.0</TargetPlatformMinVersion>
+    <RootNamespace>OpsDeskDrive</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Platforms>x64</Platforms>
+    <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
+    <UseWinUI>true</UseWinUI>
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <SelfContained>true</SelfContained>
+    <EnableMsixTooling>true</EnableMsixTooling>
+    <AppxGenerateProjectPriFile>true</AppxGenerateProjectPriFile>
+    <GenerateAppxPackageOnBuild>false</GenerateAppxPackageOnBuild>
+    <PublishSingleFile>false</PublishSingleFile>
+    <PublishTrimmed>false</PublishTrimmed>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <LangVersion>15</LangVersion>
+    <ApplicationIcon>Assets\OpsDeskDrive.ico</ApplicationIcon>
+  </PropertyGroup>
+
+  <!-- People type their server's address. A build can fill one in with -p:DefaultServerUrl=... or the
+       repository variable DEFAULT_SERVER_URL on GitHub. -->
+  <ItemGroup Condition="'$(DefaultServerUrl)' != ''">
+    <AssemblyMetadata Include="DefaultServerUrl" Value="$(DefaultServerUrl)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.7.2" />
+    <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.28000.3231" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Update="Assets\OpsDeskDrive.ico">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+
+  <!-- The Microsoft Store package, built by scripts/build-store.ps1 -->
+  <PropertyGroup Condition="'$(StorePackage)' == 'true'">
+    <WindowsPackageType>MSIX</WindowsPackageType>
+    <GenerateAppxPackageOnBuild>true</GenerateAppxPackageOnBuild>
+    <!-- The Store signs it. -->
+    <AppxPackageSigningEnabled>false</AppxPackageSigningEnabled>
+    <AppxBundle>Never</AppxBundle>
+    <AppxSymbolPackageEnabled>false</AppxSymbolPackageEnabled>
+  </PropertyGroup>
+  <ItemGroup>
+    <Content Remove="Store\**" />
+    <None Remove="Store\**" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(StorePackage)' == 'true'">
+    <AppxManifest Include="$(StoreManifest)" />
+    <Content Include="Store\Assets\*.png" Link="Assets\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Native\store\*" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!-- Native Rust UniFFI library built by scripts/build-windows.ps1 or CI -->
+  <ItemGroup>
+    <Content Include="Native\x64\drive_ffi.dll" Condition="Exists('Native\x64\drive_ffi.dll')">
+      <Link>drive_ffi.dll</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+</Project>

@@ -1,0 +1,650 @@
+//! Two devices syncing through a real server. They need PostgreSQL:
+//! `DATABASE_URL=... cargo test -p drive-sync -- --ignored`
+#![cfg(not(windows))]
+
+mod common;
+
+use std::{
+    collections::HashSet,
+    path::Path,
+    sync::Arc,
+};
+
+use drive_ffi::DriveClient;
+use drive_server::{build_router, AppState, BlobStore};
+use drive_sync::{
+    delete_guard::DeleteGuard,
+    engine::Engine,
+    vault::Vault,
+};
+use sqlx::PgPool;
+use uuid::Uuid;
+
+use common::Device;
+
+const MIB: usize = 1024 * 1024;
+
+struct Setup {
+    url: String,
+    vault: Arc<Vault>,
+    app: Arc<DriveClient>,
+    a: Device,
+    b: Device,
+    _data: tempfile::TempDir,
+}
+
+/// Run `test` against a fresh vault, with a server on a real port.
+async fn with_server(pool: PgPool, test: impl FnOnce(Setup) + Send + 'static) {
+    let data = tempfile::tempdir().unwrap();
+    let router = build_router(AppState {
+        pool,
+        blobs: BlobStore::new(data.path(), 2 * MIB as u64),
+        api_token: "token".to_string(),
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, router).await });
+    tokio::task::spawn_blocking(move || {
+        let app = DriveClient::new(url.clone(), Some("token".into()), "pw".into()).unwrap();
+        app.init_keystore(false).unwrap();
+        let vault = Arc::new(Vault::unlock(&url, "token", "pw").unwrap());
+        test(Setup {
+            a: Device::new(&vault),
+            b: Device::new(&vault),
+            url,
+            vault,
+            app,
+            _data: data,
+        });
+    })
+    .await
+    .unwrap();
+}
+
+#[sqlx::test(migrations = "../drive-server/migrations")]
+#[ignore = "needs PostgreSQL (set DATABASE_URL)"]
+async fn everyday_use(pool: PgPool) {
+    with_server(pool, |Setup { url, app, a, b, _data, .. }| {
+        assert!(Vault::unlock(&url, "token", "wrong").is_err());
+        assert!(Vault::unlock(&url, "wrong", "pw").is_err());
+
+        // Files and folders appear on the other device without being downloaded.
+        let big: Vec<u8> = (0..2 * MIB + 12345).map(|i| (i % 251) as u8).collect();
+        a.mkdir("Photos");
+        a.mkdir("Photos/2026");
+        a.write("Photos/2026/big.jpg", &big);
+        a.write("empty.txt", b"");
+        a.write("~$lock.docx", b"x");
+        a.settle();
+        b.settle();
+        let expected = ["Photos", "Photos/2026", "Photos/2026/big.jpg", "empty.txt"];
+        assert_eq!(b.paths(), expected);
+        assert!(!b.is_downloaded("Photos/2026/big.jpg"));
+        assert_eq!(b.read("Photos/2026/big.jpg"), big);
+
+        // Renames and moves carry over, with contents intact, also for files not downloaded yet.
+        a.mv("Photos/2026/big.jpg", "Photos/sun.jpg");
+        a.mv("Photos", "Pictures");
+        a.settle();
+        b.settle();
+        let expected = ["Pictures", "Pictures/2026", "Pictures/sun.jpg", "empty.txt"];
+        assert_eq!(b.paths(), expected);
+        let fresh = Device::new(&a.vault);
+        fresh.settle();
+        assert_eq!(fresh.read("Pictures/sun.jpg"), big);
+
+        // The app can still download a renamed file.
+        let node = app.list_nodes().unwrap().into_iter();
+        let node = node.filter(|n| n.name == "sun.jpg").collect::<Vec<_>>();
+        let out = _data.path().join("sun.jpg");
+        let dest = out.to_str().unwrap().to_string();
+        app.download_file(node[0].node_id.clone(), dest).unwrap();
+        assert_eq!(std::fs::read(out).unwrap(), big);
+
+        // Edits carry over, replacing what was downloaded, also right after a rename.
+        b.write("Pictures/sun.jpg", b"edited on b");
+        b.mv("Pictures/sun.jpg", "Pictures/moon.jpg");
+        b.settle();
+        a.settle();
+        assert_eq!(a.read("Pictures/moon.jpg"), b"edited on b");
+        assert!(!a.paths().contains(&"Pictures/sun.jpg".to_string()));
+
+        // Deleting a folder deletes what is in it, but not what was moved out first.
+        a.mv("Pictures/moon.jpg", "moon.jpg");
+        a.delete("Pictures");
+        a.settle();
+        b.settle();
+        assert_eq!(b.paths(), ["empty.txt", "moon.jpg"]);
+        assert_eq!(a.paths(), ["empty.txt", "moon.jpg", "~$lock.docx"]);
+        assert_eq!(b.read("moon.jpg"), b"edited on b");
+    })
+    .await;
+}
+
+#[sqlx::test(migrations = "../drive-server/migrations")]
+#[ignore = "needs PostgreSQL (set DATABASE_URL)"]
+async fn nothing_is_lost_when_devices_disagree(pool: PgPool) {
+    with_server(pool, |Setup { vault, a, b, app, _data, .. }| {
+        a.write("note.txt", b"one");
+        a.write("other.txt", b"other");
+        a.settle();
+        b.settle();
+
+        // Edited in two places: one file, showing the newest save, with the other in its history.
+        let note = vault.list().unwrap().0.into_values().find(|n| n.name == "note.txt").unwrap();
+        let history = || {
+            let mut seen = Vec::new();
+            for old in app.list_versions(note.id.to_string()).unwrap() {
+                app.restore_version(note.id.to_string(), old.version).unwrap();
+                a.settle();
+                seen.push(a.read("note.txt"));
+            }
+            seen
+        };
+        for (b_saved_at, shown, kept) in [
+            (i64::MAX, b"from b".to_vec(), b"from a".to_vec()),
+            (0, b"from a".to_vec(), b"from b".to_vec()),
+        ] {
+            a.write("note.txt", b"from a");
+            b.write("note.txt", b"from b");
+            b.saved_at.set(b_saved_at);
+            a.settle();
+            b.settle();
+            a.settle();
+            for device in [&a, &b] {
+                assert_eq!(device.paths(), ["note.txt", "other.txt"]);
+                assert_eq!(device.read("note.txt"), shown);
+            }
+            assert!(history().contains(&kept));
+            b.settle();
+        }
+        b.saved_at.set(i64::MAX);
+
+        // Renamed there as well: still one file, under its new name.
+        a.write("note.txt", b"a again");
+        a.mv("note.txt", "minutes.txt");
+        b.write("note.txt", b"b again");
+        a.settle();
+        b.settle();
+        a.settle();
+        for device in [&a, &b] {
+            assert_eq!(device.paths(), ["minutes.txt", "other.txt"]);
+            assert_eq!(device.read("minutes.txt"), b"b again");
+        }
+
+        // Renamed in one place and edited in the other: one file with both changes.
+        a.mv("other.txt", "renamed.txt");
+        b.write("other.txt", b"edited");
+        a.settle();
+        b.settle();
+        a.settle();
+        assert_eq!(a.read("renamed.txt"), b"edited");
+        assert_eq!(a.paths(), b.paths());
+
+        // Deleted in one place and edited in the other: the edit survives.
+        a.delete("renamed.txt");
+        b.write("renamed.txt", b"still needed");
+        a.settle();
+        b.settle();
+        a.settle();
+        assert_eq!(a.read("renamed.txt"), b"still needed");
+
+        // The same inside a folder: the folder survives too, without the rest of its contents.
+        a.mkdir("Work");
+        a.write("Work/keep.txt", b"1");
+        a.write("Work/drop.txt", b"2");
+        a.settle();
+        b.settle();
+        a.delete("Work");
+        b.write("Work/keep.txt", b"edited");
+        b.write("Work/new.txt", b"new");
+        a.settle();
+        b.settle();
+        a.settle();
+        assert_eq!(a.paths(), b.paths());
+        assert_eq!(a.read("Work/keep.txt"), b"edited");
+        assert_eq!(a.read("Work/new.txt"), b"new");
+        assert!(!a.paths().contains(&"Work/drop.txt".to_string()));
+
+        // A folder deleted without its contents, as other clients can do, hides nothing.
+        let (nodes, _) = vault.list().unwrap();
+        let work = nodes.values().find(|n| n.name == "Work").unwrap();
+        vault.delete(work.id).unwrap();
+        a.settle();
+        b.settle();
+        assert_eq!(a.read("keep.txt"), b"edited");
+        assert_eq!(a.paths(), b.paths());
+        assert!(!a.paths().contains(&"Work".to_string()));
+        a.delete("keep.txt");
+        a.delete("new.txt");
+        a.settle();
+        b.settle();
+
+        // Missing without the user deleting it is not a deletion: it comes back.
+        a.items.borrow_mut().clear();
+        a.settle();
+        assert_eq!(a.paths(), b.paths());
+        assert_eq!(vault.list().unwrap().0.len(), 2);
+
+        // Saved again while uploading: only the final contents are stored.
+        a.write("draft.txt", b"half written");
+        *a.edit_on_open.borrow_mut() = Some("draft.txt".into());
+        assert!(a.sync().again);
+        assert_eq!(vault.list().unwrap().0.len(), 2);
+        a.settle();
+        b.settle();
+        assert_eq!(b.read("draft.txt"), b"saved again");
+    })
+    .await;
+}
+
+#[sqlx::test(migrations = "../drive-server/migrations")]
+#[ignore = "needs PostgreSQL (set DATABASE_URL)"]
+async fn awkward_names_and_reinstalls(pool: PgPool) {
+    with_server(pool, |Setup { url, vault, a, b, _data, .. }| {
+        // Names that Windows cannot hold, that clash, or that point outside the folder.
+        let names = ["a:b.txt", "same.txt", "same.txt", "../escape.txt", "CON"];
+        for (name, contents) in names.iter().zip(["a:b.txt", "one", "two", "", "CON"]) {
+            let id = Uuid::new_v4();
+            let put = vault.put_file(id, None, 1, name, contents.as_bytes(), || true);
+            put.unwrap();
+        }
+        a.settle();
+        let expected = [".._escape.txt", "_CON", "a_b.txt", "same (2).txt", "same.txt"];
+        assert_eq!(a.paths(), expected);
+        assert_eq!(a.read("a_b.txt"), b"a:b.txt");
+
+        // Editing such a file keeps its stored name.
+        a.write("a_b.txt", b"new");
+        a.settle();
+        let (nodes, _) = vault.list().unwrap();
+        assert_eq!(nodes.len(), 5);
+        assert!(nodes.values().any(|n| n.name == "a:b.txt" && n.size() == 3));
+
+        // A folder that lost its sync state is linked up again instead of stored twice.
+        a.mkdir("Docs");
+        a.write("Docs/x.txt", b"x");
+        a.settle();
+        b.mkdir("Docs");
+        b.write("Docs/x.txt", b"x");
+        b.write("same.txt", b"different");
+        b.settle();
+        a.settle();
+        assert_eq!(vault.list().unwrap().0.len(), 7);
+        assert_eq!(a.paths().len(), 7);
+
+        // Another vault's items are neither uploaded nor removed.
+        let other = Vault::unlock(&url, "token", "pw").unwrap();
+        assert_eq!(other.fingerprint(), vault.fingerprint());
+        let stray = Uuid::new_v4();
+        {
+            let mut items = a.items.borrow_mut();
+            let entry = items.get_mut(Path::new("_CON")).unwrap();
+            entry.tag.as_mut().unwrap().id = stray;
+        }
+        let report = a.sync();
+        assert!(report.problems[0].contains("different vault"), "{report:?}");
+        assert!(a.paths().contains(&"_CON".to_string()));
+    })
+    .await;
+}
+
+#[sqlx::test(migrations = "../drive-server/migrations")]
+#[ignore = "needs PostgreSQL (set DATABASE_URL)"]
+async fn works_with_an_account(pool: PgPool) {
+    let keys = pool.clone();
+    with_server(pool, move |Setup { url, .. }| {
+        // An account needs a server without a vault.
+        tokio::runtime::Handle::current()
+            .block_on(sqlx::query("DELETE FROM key_store").execute(&keys))
+            .unwrap();
+        let (mail, pw) = ("me@example.com", "long enough");
+        let made = drive_ffi::register_account(url.clone(), mail.into(), pw.into()).unwrap();
+        let first = Vault::from_session(&url, &made.session_token, &made.kek_b64).unwrap();
+        let device = Device::new(&Arc::new(first));
+        device.write("hello.txt", b"hello");
+        device.settle();
+
+        let again = drive_ffi::sign_in_account(url.clone(), mail.into(), pw.into()).unwrap();
+        let second = Vault::from_session(&url, &again.session_token, &again.kek_b64).unwrap();
+        let other = Device::new(&Arc::new(second));
+        other.settle();
+        assert_eq!(other.read("hello.txt"), b"hello");
+        assert!(Vault::from_session(&url, "opsd_wrong", &again.kek_b64).is_err());
+    })
+    .await;
+}
+
+#[sqlx::test(migrations = "../drive-server/migrations")]
+#[ignore = "needs PostgreSQL (set DATABASE_URL)"]
+async fn saving_by_replacing_the_file_keeps_its_history(pool: PgPool) {
+    with_server(pool, |Setup { vault, a, b, .. }| {
+        a.write("doc.txt", b"first");
+        a.settle();
+        b.settle();
+        let id = a.items.borrow()[Path::new("doc.txt")].tag.clone().unwrap().id;
+
+        a.mv("doc.txt", "doc.txt.tmp");
+        a.write("doc.txt", b"second");
+        a.delete("doc.txt.tmp");
+        a.settle();
+        assert_eq!(vault.list().unwrap().0.len(), 1);
+        assert_eq!(vault.node(id).unwrap().version, 2);
+        b.settle();
+        assert_eq!(b.paths(), ["doc.txt"]);
+        assert_eq!(b.read("doc.txt"), b"second");
+    })
+    .await;
+}
+
+#[sqlx::test(migrations = "../drive-server/migrations")]
+#[ignore = "needs PostgreSQL (set DATABASE_URL)"]
+async fn overwriting_a_file_makes_a_new_version(pool: PgPool) {
+    with_server(pool, |Setup { vault, a, b, .. }| {
+        a.write("doc.txt", b"first");
+        a.settle();
+        b.settle();
+        let id = a.items.borrow()[Path::new("doc.txt")].tag.clone().unwrap().id;
+
+        a.overwrite("doc.txt", b"second");
+        a.settle();
+        assert_eq!(vault.list().unwrap().0.len(), 1);
+        assert_eq!(vault.node(id).unwrap().version, 2);
+
+        // Changed on the other device as well, or stored under the same name by both: one file.
+        b.overwrite("doc.txt", b"from b");
+        a.write("new.txt", b"new on a");
+        b.write("new.txt", b"new on b");
+        a.settle();
+        b.settle();
+        a.settle();
+        for device in [&a, &b] {
+            assert_eq!(device.paths(), ["doc.txt", "new.txt"]);
+            assert_eq!(device.read("doc.txt"), b"from b");
+            assert_eq!(device.read("new.txt"), b"new on b");
+        }
+
+        // The same file stored twice under one name: the spare one goes to the trash.
+        for _ in 0..2 {
+            vault.put_file(Uuid::new_v4(), None, 1, "twin.txt", &b"twin"[..], || true).unwrap();
+        }
+        a.settle();
+        b.settle();
+        for device in [&a, &b] {
+            assert_eq!(device.paths(), ["doc.txt", "new.txt", "twin.txt"]);
+        }
+    })
+    .await;
+}
+
+#[sqlx::test(migrations = "../drive-server/migrations")]
+#[ignore = "needs PostgreSQL (set DATABASE_URL)"]
+async fn case_and_windows_forms_keep_stored_names(pool: PgPool) {
+    with_server(pool, |Setup { vault, a, b, _data, .. }| {
+        let put = |id: u128, name: &str| {
+            let id = Uuid::from_u128(id);
+            vault.put_file(id, None, 1, name, name.as_bytes(), || true).unwrap();
+        };
+        let stored = || {
+            let nodes = vault.list().unwrap().0;
+            let mut names: Vec<String> = nodes.into_values().map(|n| n.name).collect();
+            names.sort();
+            names
+        };
+        put(1, "Same.txt");
+        put(2, "same.txt");
+        put(3, "a:b.txt");
+        a.settle();
+        b.settle();
+        assert_eq!(a.paths(), ["Same.txt", "a_b.txt", "same (2).txt"]);
+
+        // Saved by writing a new file and deleting the old one.
+        a.mv("a_b.txt", "a_b.txt.tmp");
+        a.write("a_b.txt", b"saved");
+        a.delete("a_b.txt.tmp");
+        a.settle();
+        assert_eq!(stored(), ["Same.txt", "a:b.txt", "same.txt"]);
+        assert_eq!(vault.node(Uuid::from_u128(3)).unwrap().version, 2);
+
+        // Renames that change only case, made on either device, for files and folders.
+        a.mkdir("work");
+        a.write("work/notes.txt", b"n");
+        a.settle();
+        b.settle();
+        a.mv("work", "Work");
+        a.settle();
+        b.settle();
+        b.mv("Work/notes.txt", "Work/Notes.txt");
+        b.settle();
+        a.settle();
+        assert_eq!(a.paths(), b.paths());
+        assert!(a.paths().contains(&"Work/Notes.txt".to_string()));
+        assert_eq!(a.read("Work/Notes.txt"), b"n");
+        assert_eq!(stored(), ["Notes.txt", "Same.txt", "Work", "a:b.txt", "same.txt"]);
+    })
+    .await;
+}
+
+#[sqlx::test(migrations = "../drive-server/migrations")]
+#[ignore = "needs PostgreSQL (set DATABASE_URL)"]
+async fn folders_moved_into_each_other_stay_reachable(pool: PgPool) {
+    with_server(pool, |Setup { vault, a, b, _data, .. }| {
+        a.mkdir("One");
+        a.mkdir("Two");
+        a.write("One/1.txt", b"1");
+        a.write("Two/2.txt", b"2");
+        a.settle();
+        b.settle();
+
+        // What both devices send if neither has heard of the other's move.
+        let nodes = vault.list().unwrap().0;
+        let find = |name: &str| nodes.values().find(|n| n.name == name).unwrap();
+        let (one, two) = (find("One"), find("Two"));
+        vault.relocate(one, Some(two.id), "One").unwrap();
+        vault.relocate(two, Some(one.id), "Two").unwrap();
+
+        a.settle();
+        b.settle();
+        a.settle();
+        assert_eq!(a.paths().len(), 4);
+        assert_eq!(a.paths(), b.paths());
+        assert_eq!(vault.list().unwrap().0.values().filter(|n| n.parent.is_none()).count(), 1);
+    })
+    .await;
+}
+
+struct Rng(u64);
+
+impl Rng {
+    /// SplitMix64.
+    fn below(&mut self, end: usize) -> usize {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        ((z ^ (z >> 31)) % end as u64) as usize
+    }
+}
+
+#[sqlx::test(migrations = "../drive-server/migrations")]
+#[ignore = "needs PostgreSQL (set DATABASE_URL)"]
+async fn large_local_deletions_need_a_choice(pool: PgPool) {
+    with_server(pool, |Setup { vault, a, .. }| {
+        for n in 0..21 {
+            a.write(&format!("f{n}.txt"), b"x");
+        }
+        a.settle();
+
+        for n in 0..11 {
+            a.delete(&format!("f{n}.txt"));
+        }
+        let first = {
+            let engine = Engine {
+                vault: &vault,
+                folder: &a,
+            };
+            engine
+                .sync_with(&mut a.deleted.borrow_mut(), &DeleteGuard::memory(), &HashSet::new())
+                .unwrap()
+        };
+        let held = first.held_deletions.expect("half the files should be held");
+        assert_eq!((held.deleted, held.total), (11, 21));
+        assert_eq!(vault.list().unwrap().0.len(), 21);
+        assert!(!a.paths().contains(&"f0.txt".to_string()));
+
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("delete-guard.json");
+        let mut guard = DeleteGuard::load(file.clone());
+        guard.approve(held.ids.iter().copied()).unwrap();
+        drop(guard);
+        let guard = DeleteGuard::load(file.clone());
+        let second = {
+            let engine = Engine {
+                vault: &vault,
+                folder: &a,
+            };
+            engine
+                .sync_with(&mut a.deleted.borrow_mut(), &guard, &HashSet::new())
+                .unwrap()
+        };
+        assert!(second.held_deletions.is_none());
+        assert_eq!(vault.list().unwrap().0.len(), 10);
+    })
+    .await;
+}
+
+/// Three devices do random things and sync at random moments. Afterwards they must agree, and what
+/// was written must still exist, unless a device that had it replaced or deleted it. Where another
+/// device deleted or replaced a file without having seen the newest edit, that edit is in the trash
+/// or the version history.
+#[sqlx::test(migrations = "../drive-server/migrations")]
+#[ignore = "needs PostgreSQL (set DATABASE_URL)"]
+async fn random_changes_on_three_devices_lose_nothing(pool: PgPool) {
+    with_server(pool, |Setup { vault, app, .. }| {
+        // Set OPS_RANDOM_SEED to repeat a failure or to try others.
+        let seed = std::env::var("OPS_RANDOM_SEED").map_or(1, |s| s.parse().unwrap());
+        let mut rng = Rng(seed);
+        let devices = [Device::new(&vault), Device::new(&vault), Device::new(&vault)];
+        let mut expected: HashSet<Vec<u8>> = HashSet::new();
+        let settle = || {
+            let mut last = Vec::new();
+            for _ in 0..12 {
+                last.clear();
+                let quiet = devices.iter().fold(true, |quiet, device| {
+                    let report = device.sync();
+                    last.push(format!("{report:?}"));
+                    assert!(report.problems.is_empty(), "seed {seed}: {report:?}");
+                    quiet && !report.again && report.activity.is_empty()
+                });
+                if quiet {
+                    return;
+                }
+            }
+            panic!("seed {seed}: never settled: {last:#?}");
+        };
+
+        for step in 0..250 {
+            let device = &devices[rng.below(3)];
+            let (files, dirs): (Vec<String>, Vec<String>) = device
+                .paths()
+                .into_iter()
+                .partition(|p| !device.items.borrow()[Path::new(p)].is_dir);
+            let some_dir = |rng: &mut Rng| match rng.below(dirs.len() + 1) {
+                0 => String::new(),
+                n => format!("{}/", dirs[n - 1]),
+            };
+            match rng.below(10) {
+                0 => {
+                    let path = format!("{}dir{}", some_dir(&mut rng), rng.below(6));
+                    if !device.items.borrow().contains_key(Path::new(&path)) {
+                        device.mkdir(&path);
+                    }
+                }
+                1..=3 => {
+                    let path = format!("{}file{}", some_dir(&mut rng), rng.below(8));
+                    if files.contains(&path) {
+                        match device.try_read(&path) {
+                            Some(old) => expected.remove(&old),
+                            None => continue,
+                        };
+                    }
+                    let data = format!("step {step} seed {seed}").into_bytes();
+                    device.write(&path, &data);
+                    expected.insert(data);
+                }
+                4 | 5 => {
+                    let all: Vec<&String> = files.iter().chain(&dirs).collect();
+                    if !all.is_empty() {
+                        let from = all[rng.below(all.len())].clone();
+                        let to = format!("{}moved{step}", some_dir(&mut rng));
+                        if !to.starts_with(&format!("{from}/")) {
+                            device.mv(&from, &to);
+                        }
+                    }
+                }
+                6 if !files.is_empty() => {
+                    let path = &files[rng.below(files.len())];
+                    if let Some(old) = device.try_read(path) {
+                        expected.remove(&old);
+                        device.delete(path);
+                    }
+                }
+                _ => drop(device.sync()),
+            }
+            if step % 50 == 49 {
+                settle();
+            }
+        }
+        settle();
+
+        let [a, b, c] = &devices;
+        // Two items with the same name in one folder may be numbered differently on each device.
+        let tree = |device: &Device| {
+            let items = device.items.borrow();
+            let tree: Vec<_> = items.values().map(|e| e.tag.clone().expect("all are stored")).collect();
+            let mut tree: Vec<_> = tree.iter().map(|t| (t.id, t.version, t.parent)).collect();
+            tree.sort();
+            tree
+        };
+        for other in [b, c] {
+            let (one, two) = (tree(a), tree(other));
+            let differ: Vec<_> = one
+                .iter()
+                .filter(|t| !two.contains(t))
+                .chain(two.iter().filter(|t| !one.contains(t)))
+                .map(|t| (t, vault.node(t.0).map(|n| (n.name, n.version, n.parent))))
+                .collect();
+            assert!(differ.is_empty(), "seed {seed}: devices differ: {differ:#?}");
+        }
+        assert_eq!(tree(a).len(), vault.list().unwrap().0.len(), "seed {seed}");
+        let is_file = |p: &String| !a.items.borrow()[Path::new(p)].is_dir;
+        let files: Vec<String> = a.paths().into_iter().filter(is_file).collect();
+        let mut stored: HashSet<Vec<u8>> = files.iter().map(|p| a.read(p)).collect();
+        if !expected.is_subset(&stored) {
+            for item in app.list_trash().unwrap() {
+                app.restore_from_trash(item.node_id, false).unwrap();
+            }
+            let mut read = |id: Uuid| {
+                let node = vault.node(id).unwrap();
+                let mut data = Vec::new();
+                let sink = |_, piece: &[u8]| {
+                    data.extend_from_slice(piece);
+                    Ok(())
+                };
+                vault.read(&node, 0..node.size(), sink).unwrap();
+                stored.insert(data);
+            };
+            for node in vault.list().unwrap().0.into_values().filter(|n| !n.is_dir()) {
+                read(node.id);
+                for old in app.list_versions(node.id.to_string()).unwrap() {
+                    app.restore_version(node.id.to_string(), old.version).unwrap();
+                    read(node.id);
+                }
+            }
+        }
+        for data in &expected {
+            assert!(stored.contains(data), "seed {seed}: lost {}", String::from_utf8_lossy(data));
+        }
+    })
+    .await;
+}

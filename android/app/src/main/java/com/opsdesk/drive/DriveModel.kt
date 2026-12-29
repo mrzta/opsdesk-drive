@@ -1,0 +1,1062 @@
+package com.opsdesk.drive
+
+import android.Manifest
+import android.app.Activity
+import android.app.Application
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.media.MediaDataSource
+import android.net.Uri
+import android.os.Build
+import android.os.SystemClock
+import android.provider.OpenableColumns
+import android.text.format.DateUtils
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.core.content.FileProvider
+import com.opsdesk.drive.ffi.AuthSessionInfo
+import com.opsdesk.drive.ffi.DriveClient
+import com.opsdesk.drive.ffi.DriveException
+import com.opsdesk.drive.ffi.NodeSummary
+import com.opsdesk.drive.ffi.PhotoHit
+import com.opsdesk.drive.ffi.PhotoSearch
+import com.opsdesk.drive.ffi.TransferProgress
+import com.opsdesk.drive.ffi.TrashItem
+import com.opsdesk.drive.ffi.UnknownCertificate
+import com.opsdesk.drive.ffi.UsageSummary
+import com.opsdesk.drive.ffi.beginTwoStepSignIn
+import com.opsdesk.drive.ffi.checkServerAuthStatus
+import com.opsdesk.drive.ffi.checkStartingPassword
+import com.opsdesk.drive.ffi.completeTwoStepSignIn
+import com.opsdesk.drive.ffi.createRecoveryKey
+import com.opsdesk.drive.ffi.findUnknownCertificate
+import com.opsdesk.drive.ffi.recoverAccountWithNotice
+import com.opsdesk.drive.ffi.setUpAccount
+import com.opsdesk.drive.ffi.photoModel
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.IOException
+import java.net.InetAddress
+import java.util.UUID
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+
+enum class Tab(val title: String) { Files("Files"), Photos("Photos"), Starred("Starred"), Trash("Trash"), Account("Account") }
+
+enum class Sort(val title: String, by: Comparator<NodeSummary>) {
+    Name("Name", compareBy(String.CASE_INSENSITIVE_ORDER) { it.name }),
+    Newest("Last changed", compareByDescending { it.updatedAt }),
+    Largest("Size", compareByDescending { it.sizeBytes });
+
+    /** Folders first. */
+    val order: Comparator<NodeSummary> = compareByDescending<NodeSummary> { it.isDir }.then(by)
+}
+
+enum class SignInWay { SignIn, Recover }
+
+/** Where the app is before the drive is on screen. */
+sealed interface Gate {
+    data object Opening : Gate
+    data object SignIn : Gate
+    data object Locked : Gate
+    data class Code(val server: String, val email: String, val password: String, val challenge: String) : Gate {
+        override fun toString() = "Code"
+    }
+    /** The first sign-in to a new server, after the starting password that its setup showed. */
+    data class OwnPassword(val server: String, val email: String, val startingPassword: String) : Gate {
+        override fun toString() = "OwnPassword"
+    }
+    data class RecoveryKey(val key: String) : Gate {
+        override fun toString() = "RecoveryKey"
+    }
+    data object Open : Gate
+}
+
+/** An upload or download. The progress is null until the size is known. */
+class Transfer(val name: String, val upload: Boolean) {
+    var progress by mutableStateOf<Float?>(null)
+    val percent: Int? get() = progress?.let { (it * 100).toInt() }
+    @Volatile var cancelled = false
+}
+
+/** A file received from another app, already copied, as the permission to read it does not last. */
+class Received(val name: String, val mime: String, val copy: File)
+
+/** A text that is shown. The contents are only ever in memory. */
+class TextPreview(val node: NodeSummary) {
+    var bytes by mutableStateOf<ByteArray?>(null)
+    var problem by mutableStateOf<String?>(null)
+}
+
+/** Pictures and videos to swipe through. */
+class Gallery(val nodes: List<NodeSummary>, val start: Int)
+
+/** All of the app apart from what is drawn. There is one, and only the main thread touches it. */
+class DriveModel(private val app: Application) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val store = SessionStore(app)
+    private val settings = app.getSharedPreferences("look", Context.MODE_PRIVATE)
+    private val offline = OfflineFiles(app)
+    val lock = AppLock(app)
+    val backup = PhotoBackup(app)
+    val finder = PhotoFinder(app)
+    val previews = Thumbnails(app)
+    var session: Session? = null
+        private set
+    private var client: DriveClient? = null
+
+    var gate by mutableStateOf<Gate>(Gate.Opening)
+        private set
+    var busy by mutableStateOf(false)
+        private set
+    var signInError by mutableStateOf<String?>(null)
+    var certificate by mutableStateOf<UnknownCertificate?>(null)
+    var server by mutableStateOf(store.server.ifEmpty { BuildConfig.DEFAULT_SERVER })
+    var email by mutableStateOf(store.email)
+
+    var nodes by mutableStateOf<List<NodeSummary>>(emptyList())
+        private set
+    var starred by mutableStateOf<Set<String>>(emptySet())
+        private set
+    var trash by mutableStateOf<List<TrashItem>>(emptyList())
+        private set
+    var usage by mutableStateOf<UsageSummary?>(null)
+        private set
+    /** What GitHub has. Stays empty in the app from Google Play. */
+    private var newest by mutableStateOf<Updates.Newest?>(null)
+    /** A newer version of this app. */
+    val update get() = newest?.app
+    /** A newer version than the server runs. */
+    val serverUpdate get() = newest?.version?.takeIf { new -> usage?.serverVersion?.let { Updates.isOlder(it, new) } == true }
+    var updateStatus by mutableStateOf<String?>(null)
+        private set
+    private var updating = false
+    private var lookedAt: Long? = null
+    var loaded by mutableStateOf(false)
+        private set
+    var refreshing by mutableStateOf(false)
+        private set
+    var loadError by mutableStateOf<String?>(null)
+        private set
+    /** The server went back to something older. Nothing is shown or changed until the person decides. */
+    var olderCopy by mutableStateOf(false)
+        private set
+    val transfers = mutableStateListOf<Transfer>()
+
+    var kept by mutableStateOf<List<Kept>>(emptyList())
+        private set
+    var received by mutableStateOf<List<Received>>(emptyList())
+        private set
+    var preview by mutableStateOf<TextPreview?>(null)
+        private set
+    var gallery by mutableStateOf<Gallery?>(null)
+        private set
+
+    var tab by mutableStateOf(Tab.Files)
+    var page by mutableStateOf<Page?>(null)
+    var sort by mutableStateOf(Sort.entries.getOrElse(settings.getInt("sort", 0)) { Sort.Name })
+        private set
+    var grid by mutableStateOf(settings.getBoolean("grid", false))
+        private set
+
+    /** Folder IDs from the top down, never names, as this is written to disk. */
+    var folders by mutableStateOf(settings.getString("folders", "").orEmpty().split(',').filter { it.isNotEmpty() })
+        private set
+
+    fun sortBy(to: Sort) {
+        sort = to
+        settings.edit().putInt("sort", to.ordinal).apply()
+    }
+
+    fun showGrid(on: Boolean) {
+        grid = on
+        settings.edit().putBoolean("grid", on).apply()
+    }
+
+    private val said = Channel<String>(Channel.BUFFERED)
+    val messages = said.receiveAsFlow()
+    private val toOpen = Channel<Intent>(Channel.BUFFERED)
+    val intents = toOpen.receiveAsFlow()
+
+    init {
+        scope.launch {
+            io {
+                backup.goOn()
+                finder.goOn()
+            }
+        }
+        scope.launch {
+            val found = io {
+                store.load()?.let { it to it.connect(app) }
+            }.getOrNull()
+            when {
+                lock.on -> gate = Gate.Locked
+                found == null -> gate = Gate.SignIn
+                else -> {
+                    enter(found.first, found.second)
+                    allowLocalNetwork(found.first.server)
+                }
+            }
+        }
+    }
+
+    // --- The app lock ---
+
+    var unlockProblem by mutableStateOf<String?>(null)
+        private set
+    private var unlocking = false
+    private var left: Long? = null
+
+    private var pickingSince = -5000L
+    private var picking = false
+
+    /** Call before showing another app to come back from, such as the file picker. */
+    fun willPick() {
+        pickingSince = SystemClock.elapsedRealtime()
+    }
+
+    fun hidden() {
+        if (left != null) return
+        val now = SystemClock.elapsedRealtime()
+        left = now
+        // Later than this, the person left for another reason.
+        picking = now - pickingSince < 5000
+        pickingSince = -5000
+    }
+
+    fun shown() {
+        val away = left?.let { (SystemClock.elapsedRealtime() - it) / 1000 }
+        left = null
+        val allowed = if (picking) maxOf(lock.timeout, 120) else lock.timeout
+        if (away != null && away >= allowed && lock.on && gate == Gate.Open && !unlocking) lockNow()
+    }
+
+    private fun lockNow() {
+        forgetDrive()
+        gate = Gate.Locked
+    }
+
+    fun unlock(activity: Activity) = withPrompt {
+        val opened = lock.open(activity)
+        val drive = ask { opened.connect(app) }
+        enter(opened, drive)
+        allowLocalNetwork(opened.server)
+    }
+
+    fun turnLockOn(activity: Activity) = withPrompt {
+        lock.turnOn(activity, session ?: return@withPrompt)
+        store.forget()
+        say("App lock is on")
+    }
+
+    fun turnLockOff(activity: Activity) = withPrompt {
+        val opened = lock.open(activity)
+        ask { store.save(opened) }
+        lock.forget()
+        say("App lock is off")
+    }
+
+    private fun withPrompt(work: suspend () -> Unit) {
+        if (unlocking) return
+        unlocking = true
+        unlockProblem = null
+        scope.launch {
+            try {
+                work()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val why = if (e is AppLock.NotUnlocked) "Not unlocked. Try again."
+                else "Couldn't use the lock. If the screen lock changed, sign out and sign in again."
+                if (gate == Gate.Locked) unlockProblem = why else say(why)
+            } finally {
+                unlocking = false
+                left = null
+            }
+        }
+    }
+
+    // --- Signing in ---
+
+    fun signIn(way: SignInWay, password: String, recoveryKey: String) {
+        val email = email.trim()
+        val address = server.trim().let { if (it.isEmpty() || "://" in it) it else "https://$it" }
+        attempt {
+            if (!allowLocalNetwork(address)) {
+                signInError = "Android keeps this app away from your own network. In Android's settings, allow " +
+                    "\"Nearby devices\" for OpsDesk Drive. Then try again."
+                return@attempt
+            }
+            certificate = findUnknownCertificateOf(address)
+            if (certificate != null) return@attempt
+            when (way) {
+                SignInWay.SignIn -> {
+                    val status = ask { checkServerAuthStatus(address) }
+                    if (!status.hasUsers) {
+                        if (!status.needsAdminLogin) {
+                            signInError = "This server has no account yet and runs an older version. Run its " +
+                                "setup line again, and sign in with the admin login that it shows."
+                            return@attempt
+                        }
+                        ask { checkStartingPassword(address, password) }
+                        gate = Gate.OwnPassword(address, email, password)
+                        return@attempt
+                    }
+                    val step = ask { beginTwoStepSignIn(address, email, password) }
+                    val ready = step.session
+                    if (ready != null) start(address, email, ready)
+                    else gate = Gate.Code(address, email, password, step.challengeToken.orEmpty())
+                }
+                SignInWay.Recover -> {
+                    val outcome = ask { recoverAccountWithNotice(address, email, recoveryKey.trim(), password) }
+                    start(address, email, outcome.session)
+                    say(outcome.notice)
+                }
+            }
+        }
+    }
+
+    fun enterCode(code: String) {
+        val step = gate as? Gate.Code ?: return
+        attempt {
+            val made = try {
+                ask { completeTwoStepSignIn(step.server, step.email, step.password, step.challenge, code.trim()) }
+            } catch (e: DriveException.Unauthorized) {
+                signInError = "That code is not right, or it took too long. Try again, or go back and sign in again."
+                return@attempt
+            }
+            start(step.server, step.email, made)
+        }
+    }
+
+    /** From here on only this password opens the files, and the starting password is worth nothing. */
+    fun chooseOwnPassword(password: String) {
+        val step = gate as? Gate.OwnPassword ?: return
+        attempt {
+            val made = ask { setUpAccount(step.server, step.email, step.startingPassword, password) }
+            val key = io { createRecoveryKey(step.server, made.sessionToken, step.email, password) }
+            start(step.server, step.email, made)
+            key.onSuccess { gate = Gate.RecoveryKey(it) }
+                .onFailure { say("You are signed in, but have no recovery key yet. ${plain(it)}") }
+        }
+    }
+
+    fun leaveCode() {
+        signInError = null
+        gate = Gate.SignIn
+    }
+
+    fun trustCertificate() {
+        certificate?.let { server = it.trustedAddress }
+        certificate = null
+    }
+
+    fun recoveryKeyKept() {
+        gate = Gate.Open
+    }
+
+    private val permissions = Channel<Array<String>>(Channel.BUFFERED)
+    val permissionRequests = permissions.receiveAsFlow()
+    private var networkAnswer: CompletableDeferred<Unit>? = null
+
+    fun askFor(vararg wanted: String) {
+        permissions.trySend(arrayOf(*wanted))
+    }
+
+    fun permissionsAnswered() {
+        networkAnswer?.complete(Unit)
+    }
+
+    /** From Android 17 on, reaching a server in the same network needs the person's permission. */
+    private suspend fun allowLocalNetwork(address: String): Boolean {
+        if (Build.VERSION.SDK_INT < 37 || mayUseLocalNetwork() || !isLocal(address)) return true
+        val answer = CompletableDeferred<Unit>().also { networkAnswer = it }
+        askFor(Manifest.permission.ACCESS_LOCAL_NETWORK)
+        answer.await()
+        if (mayUseLocalNetwork()) refresh()
+        return mayUseLocalNetwork()
+    }
+
+    private fun mayUseLocalNetwork() = Build.VERSION.SDK_INT < 37 ||
+        app.checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) == PackageManager.PERMISSION_GRANTED
+
+    private suspend fun isLocal(address: String): Boolean {
+        val host = Uri.parse(address).host?.removeSurrounding("[", "]") ?: return false
+        // Even looking up such a name needs the permission.
+        if (host.endsWith(".local")) return true
+        return io { InetAddress.getAllByName(host).any(::isLocal) }.getOrDefault(false)
+    }
+
+    private fun isLocal(found: InetAddress): Boolean {
+        val raw = found.address.map { it.toInt() and 0xff }
+        val uniqueLocal = raw.size == 16 && raw[0] and 0xfe == 0xfc
+        val carrierShared = raw.size == 4 && raw[0] == 100 && raw[1] and 0xc0 == 64
+        return found.isSiteLocalAddress || found.isLinkLocalAddress || uniqueLocal || carrierShared
+    }
+
+    private suspend fun findUnknownCertificateOf(address: String) = io { findUnknownCertificate(address) }.getOrNull()
+
+    private fun attempt(work: suspend () -> Unit) {
+        if (busy) return
+        busy = true
+        signInError = null
+        scope.launch {
+            try {
+                work()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                signInError = plainSignIn(e)
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    private suspend fun start(server: String, email: String, made: AuthSessionInfo) {
+        val new = Session(server, made.sessionToken, made.kekB64)
+        val drive = ask { new.connect(app) }
+        io {
+            store.save(new)
+            store.remember(server, email)
+            backup.resume(new, email)
+            finder.resume(new, email)
+        }.onFailure { say("Signed in, but this device couldn't remember it for next time.") }
+        this.server = server
+        scope.launch { io { drive.registerDevice(Build.MODEL, "Android") } }
+        enter(new, drive)
+    }
+
+    private fun enter(new: Session, drive: DriveClient) {
+        session = new
+        client = drive
+        gate = Gate.Open
+        refresh()
+    }
+
+    fun signOut() = leave {
+        backup.turnOff()
+        finder.turnOffAndTidy()
+        finder.forgetHere()
+    }
+
+    private fun leave(stopWork: () -> Unit) {
+        val leaving = client
+        transfers.forEach { it.cancelled = true }
+        forgetDrive()
+        go(emptyList())
+        kept = emptyList()
+        received = emptyList()
+        gate = Gate.SignIn
+        lock.forget()
+        stopWork()
+        scope.launch {
+            io {
+                store.clear()
+                offline.clear()
+                previews.clear()
+            }
+            io { leaving?.signOut() }
+        }
+    }
+
+    /** Everything that came out of the vault leaves the memory. */
+    private fun forgetDrive() {
+        client = null
+        session = null
+        nodes = emptyList()
+        starred = emptySet()
+        trash = emptyList()
+        usage = null
+        loaded = false
+        olderCopy = false
+        preview = null
+        gallery = null
+        previews.forget()
+        closeSearch()
+        page = null
+        tab = Tab.Files
+    }
+
+    /** After changing the password, which changes what opens the vault, and perhaps the session too. */
+    suspend fun renew(made: AuthSessionInfo) {
+        val new = Session(session?.server ?: server, made.sessionToken, made.kekB64)
+        val drive = ask { new.connect(app) }
+        val locked = lock.on
+        ask {
+            store.save(new)
+            if (backup.on) backup.turnOn(new, backup.wifiOnly, backup.everything)
+            if (finder.on) finder.turnOn(new, finder.anyNetwork)
+        }
+        if (new.token != session?.token) scope.launch { io { drive.registerDevice(Build.MODEL, "Android") } }
+        // It holds the old session, and Android would ask for a fingerprint to change it.
+        lock.forget()
+        session = new
+        client = drive
+        say(if (locked) "Password changed. Turn the app lock on again." else "Password changed")
+    }
+
+    /** For the pages with settings, which ask the server for what they show. */
+    suspend fun <T> withDrive(work: (DriveClient) -> T): Result<T> {
+        val drive = client ?: return Result.failure(IOException("signed out"))
+        return io { work(drive) }
+    }
+
+    // --- Finding photos ---
+
+    /** What is open for searching, with the client that it belongs to. */
+    private class Finding(val drive: DriveClient, val search: PhotoSearch, val model: PhotoModel) {
+        var refreshed = 0L
+
+        fun close() {
+            search.close()
+            model.close()
+        }
+    }
+
+    private var finding: Finding? = null
+    private val findOne = Mutex()
+    private var closing: Job? = null
+
+    /** Photos and videos that show what the words say, the best first. Empty while it is not ready. */
+    suspend fun findPhotos(words: String): List<NodeSummary> {
+        val drive = client ?: return emptyList()
+        if (words.length < 2) return emptyList()
+        closing?.cancel()
+        val hits: List<PhotoHit> = locked {
+            if (!finder.ready) emptyList() else {
+                val open = finding?.takeIf { it.drive === drive }
+                    ?: Finding(drive, finder.open(drive), finder.openModel()).also {
+                        finding?.close()
+                        finding = it
+                    }
+                if (SystemClock.elapsedRealtime() - open.refreshed > 60_000 || open.refreshed == 0L) {
+                    // Without a connection, what was found before still helps.
+                    runCatching { open.search.refresh() }
+                    open.refreshed = SystemClock.elapsedRealtime()
+                }
+                open.search.search(open.model.understand(words), photoModel().lowestScore, PhotoFinder.MOST_HITS)
+            }
+        }.getOrElse {
+            if (it is CancellationException) throw it
+            emptyList()
+        }
+        // The words part of the model takes a lot of memory.
+        closing = scope.launch {
+            delay(5 * 60_000)
+            closeSearch()
+        }
+        val byId = nodes.associateBy { it.nodeId }
+        return hits.mapNotNull { byId[it.nodeId] }
+    }
+
+    private fun closeSearch() {
+        scope.launch {
+            locked {
+                finding?.close()
+                finding = null
+            }
+        }
+    }
+
+    /** One at a time, as the model and what was found are shared. */
+    private suspend fun <T> locked(work: () -> T): Result<T> =
+        withContext(Dispatchers.IO) { findOne.withLock { runCatching(work) } }
+
+    // --- Looking around ---
+
+    val folder: String? get() = folders.lastOrNull()
+
+    fun open(node: NodeSummary) {
+        when {
+            node.isDir -> {
+                tab = Tab.Files
+                go(pathTo(node.nodeId))
+            }
+            showsInGallery(node) -> showGallery(node)
+            showsHere(node) -> showPreview(node)
+            else -> openFile(node)
+        }
+    }
+
+    private fun showPreview(node: NodeSummary) {
+        val shown = TextPreview(node)
+        preview = shown
+        scope.launch {
+            contents(node).onSuccess { shown.bytes = it }.onFailure { shown.problem = plain(it) }
+        }
+    }
+
+    /** With those around it: the whole drive by day, or its folder in the order on screen. */
+    private fun showGallery(node: NodeSummary) {
+        val around = if (tab == Tab.Photos) photosOf(nodes).flatMap { it.second }
+        else nodes.filter { it.parentId == node.parentId }.sortedWith(sort.order)
+        val shown = around.filter(::showsInGallery)
+        gallery = Gallery(shown, shown.indexOfFirst { it.nodeId == node.nodeId }.coerceAtLeast(0))
+    }
+
+    fun closePreview() {
+        preview = null
+        gallery = null
+    }
+
+    fun explain(error: Throwable) = plain(error)
+
+    suspend fun previewOf(node: NodeSummary, fetch: Boolean) = previews.of(node, if (fetch) client else null)
+
+    /** To play. From the copy on this phone if there is one, else as it arrives. */
+    suspend fun video(node: NodeSummary): Result<MediaDataSource> {
+        val copy = kept.find { it.id == node.nodeId && it.version >= node.version.toLong() }
+        if (copy != null) return io {
+            // Without a name as soon as it is open, so that it is gone when the player is done.
+            val plain = File.createTempFile("video", null, app.cacheDir)
+            try {
+                plain.outputStream().use { offline.read(copy, it) }
+                LocalVideo(plain)
+            } finally {
+                plain.delete()
+            }
+        }
+        val drive = client ?: return Result.failure(IOException("signed out"))
+        return io { RemoteVideo(drive.openFile(node.nodeId)) }
+    }
+
+    suspend fun contents(node: NodeSummary): Result<ByteArray> {
+        val copy = kept.find { it.id == node.nodeId }
+        val read = { it: Kept -> ByteArrayOutputStream().also { out -> offline.read(it, out) }.toByteArray() }
+        if (copy != null && copy.version >= node.version.toLong()) return io { read(copy) }
+        val drive = client ?: return Result.failure(IOException("signed out"))
+        return io { drive.previewFile(node.nodeId).data }.recoverCatching {
+            if (copy == null) throw it
+            say("This is the copy on this phone. It may be out of date.")
+            ask { read(copy) }
+        }
+    }
+
+    fun up() = go(folders.dropLast(1))
+
+    private fun go(to: List<String>) {
+        folders = to
+        settings.edit().putString("folders", to.joinToString(",")).apply()
+    }
+
+    private fun pathTo(id: String): List<String> {
+        val byId = nodes.associateBy { it.nodeId }
+        val path = ArrayDeque<String>()
+        var next: String? = id
+        while (next != null && next !in path) {
+            path.addFirst(next)
+            next = byId[next]?.parentId
+        }
+        return path
+    }
+
+    fun refresh() {
+        val drive = client ?: return
+        scope.launch { io { offline.all() }.onSuccess { kept = it } }
+        if (refreshing) return
+        refreshing = true
+        scope.launch {
+            io { drive.listNodes() }.onSuccess { found ->
+                if (client !== drive) return@onSuccess
+                nodes = found
+                loadError = null
+                olderCopy = false
+                loaded = true
+                // Another device may have removed or moved the open folder.
+                val known = found.filter { it.isDir }.mapTo(HashSet()) { it.nodeId }
+                folder?.let { go(if (it in known) pathTo(it) else folders.takeWhile(known::contains)) }
+            }.onFailure {
+                if (client !== drive) return@onFailure
+                if (it is DriveException.Unauthorized) {
+                    val account = email
+                    leave {
+                        backup.interrupt(account)
+                        finder.interrupt(account)
+                    }
+                    signInError = "You were signed out. Sign in again."
+                } else {
+                    olderCopy = it is DriveException.OlderCopy
+                    loadError = plain(it)
+                }
+            }
+            if (client === drive && !olderCopy) {
+                io { drive.listStarred() }.onSuccess { found -> starred = found.mapTo(HashSet()) { it.nodeId } }
+                io { drive.listTrash() }.onSuccess { trash = it }
+                io { drive.getUsage() }.onSuccess { usage = it }
+            }
+            refreshing = false
+            if (client === drive && loaded && !olderCopy) {
+                followOffline()
+                val all = nodes
+                io { previews.tidy(all) }
+            }
+        }
+    }
+
+    fun acceptOlderCopy() {
+        val drive = client ?: return
+        scope.launch {
+            io {
+                drive.acceptOlderCopy()
+                backup.startOver()
+            }.onSuccess { refresh() }.onFailure { say(plain(it)) }
+        }
+    }
+
+    // --- Changes ---
+
+    fun createFolder(name: String) = change("Folder created") { it.createFolder(name, folder) }
+
+    fun rename(node: NodeSummary, name: String) =
+        change("Renamed") { it.renameNode(node.nodeId, name, node.parentId) }
+
+    fun move(ids: Set<String>, to: String?) =
+        change(if (ids.size == 1) "Moved" else "Moved ${ids.size} items") { drive -> ids.forEach { drive.moveNode(it, to) } }
+
+    fun moveToTrash(ids: Set<String>) {
+        val all = nodes
+        change(if (ids.size == 1) "Moved to Trash" else "Moved ${ids.size} items to Trash") { drive ->
+            ids.forEach { drive.trashWithContents(it) }
+        }
+    }
+
+    fun restore(item: TrashItem) = change("Restored") { it.restoreFromTrash(item.nodeId, true) }
+
+    fun deleteForever(item: TrashItem) = change("Deleted for good") { it.deleteForever(item.nodeId) }
+
+    fun star(node: NodeSummary) {
+        val on = node.nodeId !in starred
+        change(if (on) "Added to Starred" else "Removed from Starred") { it.setStarred(node.nodeId, on) }
+    }
+
+    private fun change(done: String, work: (DriveClient) -> Unit) {
+        val drive = client ?: return
+        scope.launch {
+            io { work(drive) }.onSuccess { say(done) }.onFailure { say(plain(it)) }
+            refresh()
+        }
+    }
+
+    /** Makes a link and hands it to Android's own share menu. */
+    fun share(node: NodeSummary, days: Int?, password: String) {
+        val drive = client ?: return
+        val until = until(days)
+        scope.launch {
+            io {
+                val locked = password.ifEmpty { null }
+                if (node.isDir) drive.shareFolderWithPassword(node.nodeId, until, locked)
+                else drive.shareFileWithPassword(node.nodeId, until, locked)
+            }.onSuccess {
+                shareText(it.url)
+            }.onFailure { say(plain(it)) }
+        }
+    }
+
+    fun requestFiles(folder: NodeSummary, largest: ULong, most: UInt, days: Int?) {
+        val drive = client ?: return
+        scope.launch {
+            io { drive.createFileRequest(folder.nodeId, largest, most, until(days)) }
+                .onSuccess { shareText(it.url) }.onFailure { say(plain(it)) }
+        }
+    }
+
+    private fun until(days: Int?) = days?.let { System.currentTimeMillis() / 1000 + it * 86_400L }
+
+    // --- Uploads and downloads ---
+
+    private val oneAtATime = Mutex()
+
+    /** Copies at once, as the permission to read these ends when the other app goes away. */
+    fun receive(files: List<Uri>) {
+        scope.launch {
+            var failed = 0
+            files.forEach { uri ->
+                io {
+                    if (uri.scheme != "content" || uri.authority.orEmpty().startsWith(app.packageName)) {
+                        throw IOException("not a file to upload")
+                    }
+                    val copy = File(cache("picked"), UUID.randomUUID().toString())
+                    val input = app.contentResolver.openInputStream(uri) ?: throw IOException("no such file")
+                    input.use { from -> copy.outputStream().use { from.copyTo(it) } }
+                    Received(nameOf(uri), app.contentResolver.getType(uri) ?: "application/octet-stream", copy)
+                }.onSuccess { received = received + it }.onFailure { failed++ }
+            }
+            if (failed > 0) say("$failed of ${files.size} files could not be copied. Share them again.")
+        }
+    }
+
+    fun forgetReceived() {
+        val gone = received
+        received = emptyList()
+        scope.launch { io { gone.forEach { it.copy.delete() } } }
+    }
+
+    fun uploadReceived(into: String?) {
+        val drive = client ?: return
+        val files = received
+        received = emptyList()
+        files.forEach { file ->
+            scope.launch {
+                transfer(file.name, true) {
+                    try {
+                        drive.upload(file.copy, file.name, file.mime, into, it)
+                    } finally {
+                        file.copy.delete()
+                    }
+                }?.let { uploaded(file.name) }
+                file.copy.delete()
+            }
+        }
+    }
+
+    private fun uploaded(name: String) {
+        say("$name uploaded")
+        refresh()
+    }
+
+    private fun nameOf(uri: Uri): String {
+        val name = app.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+            if (it.moveToFirst()) it.getString(0) else null
+        }
+        return name?.replace(Regex("[/\\\\\\p{Cntrl}]"), "_")?.trim()?.takeIf { it.isNotEmpty() } ?: "File"
+    }
+
+    fun upload(files: List<Uri>) {
+        val drive = client ?: return
+        val into = folder
+        val resolver = app.contentResolver
+        files.forEach { uri ->
+            scope.launch {
+                val name = io { nameOf(uri) }.getOrDefault("File")
+                transfer(name, true) { progress ->
+                    val copy = File(cache("picked"), UUID.randomUUID().toString())
+                    try {
+                        val input = resolver.openInputStream(uri) ?: throw IOException("no such file")
+                        input.use { from -> copy.outputStream().use { from.copyTo(it) } }
+                        val type = resolver.getType(uri) ?: "application/octet-stream"
+                        drive.upload(copy, name, type, into, progress)
+                    } finally {
+                        copy.delete()
+                    }
+                }?.let { uploaded(name) }
+            }
+        }
+    }
+
+    fun openElsewhere(node: NodeSummary) = openFile(node)
+
+    fun openKept(copy: Kept) {
+        scope.launch {
+            io { plainCopy(copy) }.onSuccess { view(it, copy.mime) }.onFailure { say(plain(it)) }
+        }
+    }
+
+    private fun plainCopy(copy: Kept) = File(cache("open/${copy.id}"), safeName(copy.name)).also { file ->
+        file.outputStream().use { offline.read(copy, it) }
+    }
+
+    fun keepOffline(node: NodeSummary) {
+        scope.launch { if (keep(node)) say("${node.name} is kept on this phone") }
+    }
+
+    fun dropOffline(id: String) {
+        scope.launch {
+            io {
+                offline.remove(id)
+                offline.all()
+            }.onSuccess { kept = it }.onFailure { say(plain(it)) }
+        }
+    }
+
+    private suspend fun keep(node: NodeSummary): Boolean {
+        val file = fetch(node) ?: return false
+        val stored = io {
+            try {
+                offline.keep(node, file)
+            } finally {
+                file.delete()
+            }
+            offline.all()
+        }
+        stored.onSuccess { if (client != null) kept = it else io { offline.clear() } }.onFailure { say(plain(it)) }
+        return stored.isSuccess
+    }
+
+    private suspend fun followOffline() {
+        val byId = nodes.associateBy { it.nodeId }
+        val stale = io { offline.follow(byId) }.getOrElse { return }
+        io { offline.all() }.onSuccess { kept = it }
+        stale.forEach { keep(it) }
+    }
+
+    private fun openFile(node: NodeSummary) {
+        scope.launch {
+            val file = fetch(node) ?: return@launch
+            view(file, node.mimeType)
+        }
+    }
+
+    /** Every few hours while the app is in use, or now if the person [asked]. */
+    fun lookForUpdate(asked: Boolean = false) {
+        val now = SystemClock.elapsedRealtime()
+        if (!Updates.HERE || updating || !asked && lookedAt?.let { now - it < 4 * DateUtils.HOUR_IN_MILLIS } == true) return
+        lookedAt = now
+        if (asked) updateStatus = "Looking for a new version…"
+        scope.launch {
+            io { Updates.find() }.onSuccess {
+                newest = it
+                updateStatus = if (asked && it.app == null) "This is the newest version" else null
+            }.onFailure {
+                // Without a connection it tries again the next time that the app is opened.
+                lookedAt = null
+                if (asked) updateStatus = "Couldn't look for a new version. Check your connection."
+            }
+        }
+    }
+
+    /** Android asks the person before it installs anything. */
+    fun installUpdate() {
+        val new = update ?: return
+        if (updating) return
+        updating = true
+        updateStatus = "Downloading…"
+        scope.launch {
+            io { Updates.download(app, new) { updateStatus = "Downloading… $it%" } }.onSuccess {
+                updateStatus = null
+                view(it, "application/vnd.android.package-archive")
+            }.onFailure { updateStatus = "Couldn't download it. Try again." }
+            updating = false
+        }
+    }
+
+    fun view(file: File, mime: String) {
+        val uri = FileProvider.getUriForFile(app, "com.opsdesk.drive.files", file)
+        toOpen.trySend(
+            Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime.ifEmpty { "*/*" })
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        )
+    }
+
+    fun shareText(text: String) {
+        val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
+        toOpen.trySend(Intent.createChooser(send, null))
+    }
+
+    fun browse(address: String) {
+        toOpen.trySend(Intent(Intent.ACTION_VIEW, Uri.parse(address)))
+    }
+
+    fun saveTo(node: NodeSummary, to: Uri) {
+        scope.launch {
+            val file = fetch(node) ?: return@launch
+            io {
+                val out = app.contentResolver.openOutputStream(to, "wt")
+                    ?: throw IOException("could not write")
+                out.use { file.inputStream().use { from -> from.copyTo(it) } }
+            }.onSuccess { say("${node.name} saved") }.onFailure { say(plain(it)) }
+            io { file.delete() }
+        }
+    }
+
+    private suspend fun fetch(node: NodeSummary): File? {
+        val drive = client ?: return null
+        return transfer(node.name, false) { progress ->
+            val file = File(cache("open/${node.nodeId}"), safeName(node.name))
+            drive.downloadFileWithProgress(node.nodeId, file.path, progress)
+            file
+        }
+    }
+
+    private suspend fun <T> transfer(name: String, upload: Boolean, work: (TransferProgress) -> T): T? {
+        val shown = Transfer(name, upload)
+        transfers += shown
+        tellBackground()
+        val progress = object : TransferProgress {
+            override fun onProgress(doneBytes: ULong, totalBytes: ULong): Boolean {
+                if (totalBytes > 0u) {
+                    val before = shown.percent
+                    shown.progress = (doneBytes.toDouble() / totalBytes.toDouble()).toFloat()
+                    if (shown.percent != before) scope.launch { tellBackground() }
+                }
+                return !shown.cancelled
+            }
+        }
+        return try {
+            oneAtATime.withLock {
+                if (shown.cancelled) null else ask { work(progress) }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            if (e !is DriveException.Cancelled) say("$name: ${plain(e)}")
+            null
+        } finally {
+            transfers -= shown
+            tellBackground()
+        }
+    }
+
+    private fun tellBackground() {
+        val now = transfers.firstOrNull()
+        val more = if (transfers.size > 1) " and ${transfers.size - 1} more" else ""
+        // Without names, as this also shows on the lock screen.
+        val what = if (now?.upload == true) "Uploading" else "Downloading"
+        Background.show(app, if (now == null) "" else "$what a file$more" + (now.percent?.let { " · $it%" } ?: ""))
+    }
+
+    private fun safeName(name: String): String {
+        val safe = name.replace(Regex("[/\\\\\\p{Cntrl}]"), "_").trimStart('.').ifEmpty { "file" }
+        // Android allows 255 bytes, and a letter can take four.
+        return if (safe.length <= 60) safe else safe.take(40) + safe.takeLast(20)
+    }
+
+    private fun cache(name: String) = File(app.cacheDir, name).apply { mkdirs() }
+
+    fun say(message: String) {
+        said.trySend(message)
+    }
+
+    private suspend fun <T> ask(work: () -> T): T = withContext(Dispatchers.IO) { work() }
+
+    private suspend fun <T> io(work: () -> T): Result<T> = withContext(Dispatchers.IO) { runCatching(work) }
+}
+
+private val PICTURES = setOf("image/jpeg", "image/png", "image/webp", "image/gif", "image/bmp", "image/heif", "image/heic")
+
+/** Pictures, videos and small texts are shown in the app itself, so that no other app gets to see them. */
+fun isPicture(node: NodeSummary) = node.mimeType in PICTURES
+
+fun showsInGallery(node: NodeSummary) =
+    !node.isDir && (isVideo(node) || isPicture(node) && node.sizeBytes <= 50u * 1024u * 1024u)
+
+fun showsHere(node: NodeSummary) =
+    node.mimeType.startsWith("text/") && node.sizeBytes <= 1024u * 1024u
+
+/**
+ * Goes on where an earlier try stopped. That is refused when the same contents are already somewhere
+ * else in the drive, and then they are stored once more, as the person chose this place.
+ */
+private fun DriveClient.upload(file: File, name: String, mime: String, into: String?, progress: TransferProgress) =
+    try {
+        uploadFileWithProgress(file.path, name, mime, into, true, progress)
+    } catch (e: DriveException) {
+        val again = e is DriveException.InvalidArgument || e is DriveException.Integrity ||
+            e is DriveException.Server && e.status == 409.toUShort()
+        if (!again) throw e
+        uploadFileWithProgress(file.path, name, mime, into, false, progress)
+    }

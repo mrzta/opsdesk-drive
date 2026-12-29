@@ -1,0 +1,37 @@
+{
+	https_port {$HTTPS_PORT:443}
+	# Visitors who use an address instead of a name do not say which one they want.
+	default_sni {$DOMAIN}
+	servers {
+		# The proxies in front of this one, if any. Nobody else is believed about who the visitor is.
+		{$PROXY_LINE}
+		trusted_proxies_strict
+		timeouts {
+			read_header 10s
+			idle 5m
+		}
+	}
+}
+
+# A name without http:// in front is served over HTTPS only; port 80 just redirects there.
+{$DOMAIN} {
+	{$TLS_LINE}
+
+	# Match drive-server's MAX_COMMIT_BODY_BYTES (256 MiB): the final request of an
+	# upload lists every chunk (~95 bytes per 1 MiB chunk).
+	request_body {
+		max_size 256MiB
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+		-Server
+	}
+
+	# No CORS headers are added: drive-server intentionally serves native clients only.
+	reverse_proxy drive-server:8080 {
+		header_up X-Forwarded-For {client_ip}
+	}
+}

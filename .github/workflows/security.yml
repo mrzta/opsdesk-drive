@@ -1,0 +1,33 @@
+name: Security check
+
+on:
+  push:
+    branches:
+      - main
+  # New holes are found in old libraries too.
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  libraries:
+    name: Known holes in libraries
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: "25"
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
+        with:
+          dotnet-version: "11.0.x"
+      - run: dotnet restore windows/OpsDeskDrive -r win-x64
+      - run: dotnet restore windows/OpsDeskDrive.Tests
+      - run: python scripts/check-libraries.py rust windows android

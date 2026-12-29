@@ -1,0 +1,53 @@
+services:
+  postgres:
+    image: postgres:19-alpine
+    container_name: opsdesk-drive-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-drive}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-drive}
+      POSTGRES_DB: ${POSTGRES_DB:-opsdesk_drive}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      # After an older version, run scripts/upgrade-postgres.sh first. PostgreSQL refuses to start
+      # on the files of another version, so nothing is lost by forgetting it.
+      - ./data/pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-drive} -d ${POSTGRES_DB:-opsdesk_drive}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+
+  drive-server:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: opsdesk-drive-server
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-drive}:${POSTGRES_PASSWORD:-drive}@postgres:5432/${POSTGRES_DB:-opsdesk_drive}
+      DATA_DIR: /data
+      BIND_ADDR: 0.0.0.0:8080
+      API_TOKEN: ${API_TOKEN:-}
+      TRUST_PROXY: ${TRUST_PROXY:-false}
+      MAX_BLOB_BYTES: ${MAX_BLOB_BYTES:-2097152}
+      GC_INTERVAL_SECS: ${GC_INTERVAL_SECS:-3600}
+      GC_GRACE_SECS: ${GC_GRACE_SECS:-604800}
+      UNFINISHED_UPLOAD_HOURS: ${UNFINISHED_UPLOAD_HOURS:-48}
+      RUST_LOG: ${RUST_LOG:-drive_server=info,tower_http=info}
+    ports:
+      - "127.0.0.1:${BIND_PORT:-8080}:8080"
+    volumes:
+      # Point BLOBS_PATH to your mounted 2 TB disk (e.g. /mnt/tank/opsdesk-drive)
+      - ${BLOBS_PATH:-./data}:/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8080/healthz || exit 1"]
+      interval: 15s
+      timeout: 5s
+      start_period: 10s
+      retries: 3

@@ -1,0 +1,20 @@
+<ContentDialog
+    x:Class="OpsDeskDrive.Views.MoveDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="Move to"
+    PrimaryButtonText="Move"
+    CloseButtonText="Cancel"
+    DefaultButton="Primary">
+
+    <StackPanel Spacing="12" MinWidth="460">
+        <TextBlock
+            Text="Choose a destination folder."
+            Style="{StaticResource FaintTextStyle}" />
+        <ScrollViewer MaxHeight="360" VerticalScrollBarVisibility="Auto">
+            <StackPanel x:Name="FolderTreePanel" Spacing="2" />
+        </ScrollViewer>
+        <ProgressBar x:Name="MoveBusyBar" IsIndeterminate="True" Visibility="Collapsed" />
+        <InfoBar x:Name="MoveProblemBar" IsOpen="False" IsClosable="True" Severity="Error" />
+    </StackPanel>
+</ContentDialog>

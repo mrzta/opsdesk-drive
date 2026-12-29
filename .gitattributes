@@ -1,0 +1,6 @@
+# Checking out on Windows must not change these, as they would not run.
+*.sh text eol=lf
+# The server compares these with what set up its database, down to the line endings.
+*.sql text eol=lf
+gradlew text eol=lf
+*.jar binary

@@ -1,0 +1,789 @@
+package com.opsdesk.drive.ui
+
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
+import android.text.format.DateUtils
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.dp
+import com.opsdesk.drive.DriveModel
+import com.opsdesk.drive.Page
+import com.opsdesk.drive.PhotoBackup
+import com.opsdesk.drive.ffi.ActivityEntry
+import com.opsdesk.drive.ffi.DriveClient
+import com.opsdesk.drive.ffi.NodeSummary
+import com.opsdesk.drive.ffi.RetentionSettings
+import com.opsdesk.drive.ffi.TwoStepSetup
+import com.opsdesk.drive.ffi.changePassword
+import com.opsdesk.drive.ffi.confirmTwoStepSetup
+import com.opsdesk.drive.ffi.createRecoveryKey
+import com.opsdesk.drive.ffi.deleteAccount
+import com.opsdesk.drive.ffi.disableTwoStep
+import com.opsdesk.drive.ffi.getTwoStepStatus
+import com.opsdesk.drive.ffi.photoModel
+import com.opsdesk.drive.ffi.replaceVaultKeys
+import com.opsdesk.drive.ffi.startTwoStepSetup
+import com.opsdesk.drive.plain
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+@Composable
+fun PageContents(model: DriveModel, page: Page, activity: Activity) {
+    Box(Modifier.fillMaxSize(), Alignment.TopCenter) {
+        Column(
+            Modifier.widthIn(max = 640.dp).fillMaxSize().imePadding().verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            when (page) {
+                Page.Links -> LinksPage(model)
+                Page.Offline -> OfflinePage(model)
+                Page.Backup -> BackupPage(model)
+                Page.Finder -> FinderPage(model)
+                Page.Lock -> LockPage(model, activity)
+                Page.TwoStep -> TwoStepPage(model)
+                Page.Password -> PasswordPage(model)
+                Page.LostDevice -> LostDevicePage(model)
+                Page.DeleteAccount -> DeleteAccountPage(model)
+                Page.RecoveryKey -> RecoveryKeyPage(model)
+                Page.Devices -> DevicesPage(model)
+                Page.Activity -> ActivityPage(model)
+                Page.Keeping -> KeepingPage(model)
+                is Page.Versions -> VersionsPage(model, page.node)
+            }
+        }
+    }
+}
+
+// --- Parts ---
+
+@Composable
+private fun Explain(text: String) = Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+@Composable
+private fun Title(text: String) = Text(text, style = MaterialTheme.typography.titleMedium)
+
+@Composable
+private fun <T> Rows(items: List<T>, empty: String, row: @Composable (T) -> Unit) {
+    if (items.isEmpty()) return Explain(empty)
+    Card(Modifier.fillMaxWidth()) {
+        items.forEachIndexed { at, item ->
+            if (at > 0) HorizontalDivider()
+            row(item)
+        }
+    }
+}
+
+@Composable
+private fun Line(title: String, detail: String?, modifier: Modifier = Modifier, end: (@Composable () -> Unit)? = null) {
+    ListItem(
+        headlineContent = { Text(title) },
+        supportingContent = detail?.let { { Text(it) } },
+        trailingContent = end,
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+        modifier = modifier,
+    )
+}
+
+@Composable
+private fun Toggle(title: String, detail: String?, on: Boolean, enabled: Boolean = true, change: (Boolean) -> Unit) =
+    Line(title, detail, Modifier.toggleable(on, enabled, Role.Switch, onValueChange = change)) {
+        Switch(on, null, enabled = enabled)
+    }
+
+@Composable
+private fun <T> Choices(options: List<Pair<T, String>>, chosen: T, choose: (T) -> Unit) = Card(Modifier.fillMaxWidth()) {
+    options.forEach { (value, label) ->
+        ListItem(
+            headlineContent = { Text(label) },
+            leadingContent = { RadioButton(chosen == value, null) },
+            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+            modifier = Modifier.selectable(chosen == value, role = Role.RadioButton) { choose(value) },
+        )
+    }
+}
+
+@Composable
+private fun Input(
+    label: String, value: String, type: KeyboardType = KeyboardType.Password, change: (String) -> Unit,
+) = OutlinedTextField(
+    value, change, Modifier.fillMaxWidth(), label = { Text(label) }, singleLine = true,
+    visualTransformation = if (type == KeyboardType.Password) PasswordVisualTransformation() else VisualTransformation.None,
+    keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = type),
+)
+
+@Composable
+private fun Secret(text: String) = Card(Modifier.fillMaxWidth()) {
+    SelectionContainer { Text(text, Modifier.padding(20.dp), fontFamily = FontFamily.Monospace) }
+}
+
+/** Something the server has to be asked for. Shows that it is busy, or what went wrong. */
+private class Asked<T>(private val get: suspend () -> Result<T>) {
+    var value by mutableStateOf<T?>(null)
+    private var problem by mutableStateOf<String?>(null)
+    var round by mutableIntStateOf(0)
+
+    suspend fun load() {
+        get().onSuccess {
+            value = it
+            problem = null
+        }.onFailure { problem = plain(it) }
+    }
+
+    fun again() {
+        round++
+    }
+
+    @Composable
+    fun Show(content: @Composable (T) -> Unit) {
+        val now = value
+        val wrong = problem
+        when {
+            now != null -> content(now)
+            wrong != null -> {
+                Text(wrong)
+                OutlinedButton(::again) { Text("Try again") }
+            }
+            else -> CircularProgressIndicator()
+        }
+    }
+}
+
+@Composable
+private fun <T> asked(model: DriveModel, work: (DriveClient) -> T): Asked<T> {
+    val asked = remember { Asked { model.withDrive(work) } }
+    LaunchedEffect(asked.round) { asked.load() }
+    return asked
+}
+
+/** For buttons that ask the server for something: one at a time, with the problem as a message. */
+private class Doing(private val model: DriveModel, private val launch: (suspend () -> Unit) -> Unit) {
+    var busy by mutableStateOf(false)
+        private set
+
+    fun <T> start(work: (DriveClient) -> T, done: suspend (T) -> Unit) {
+        if (busy) return
+        busy = true
+        launch {
+            try {
+                model.withDrive(work).onSuccess { done(it) }.onFailure { model.say(plain(it)) }
+            } finally {
+                busy = false
+            }
+        }
+    }
+}
+
+@Composable
+private fun doing(model: DriveModel): Doing {
+    val scope = rememberCoroutineScope()
+    return remember { Doing(model) { work -> scope.launch { work() } } }
+}
+
+private fun day(context: Context, seconds: Long) = DateUtils.formatDateTime(
+    context, seconds * 1000, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_YEAR or DateUtils.FORMAT_ABBREV_MONTH,
+)
+
+private fun moment(context: Context, seconds: Long) = DateUtils.formatDateTime(
+    context, seconds * 1000, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_ABBREV_MONTH,
+)
+
+private fun nameOf(model: DriveModel, id: String) =
+    model.nodes.find { it.nodeId == id }?.name ?: "Something no longer in the drive"
+
+// --- Pages ---
+
+@Composable
+private fun LinksPage(model: DriveModel) {
+    val context = LocalContext.current
+    val shares = asked(model) { it.listShares() }
+    val requests = asked(model) { it.listFileRequests() }
+    val doing = doing(model)
+    val now = System.currentTimeMillis() / 1000
+
+    Title("Shared links")
+    shares.Show { all ->
+        Rows(all, "Nothing is shared. To share, tap the dots next to a file or folder.") { share ->
+            Line(
+                nameOf(model, share.nodeId),
+                share.expires?.let { "Works until ${day(context, it)}" } ?: "Works until you turn it off",
+            ) {
+                TextButton({
+                    doing.start({ it.revokeShare(share.shareId) }) {
+                        model.say("Link turned off")
+                        shares.again()
+                    }
+                }) { Text("Turn off") }
+            }
+        }
+    }
+    Title("File requests")
+    requests.Show { all ->
+        Rows(all, "No requests. To let someone send you files, tap the dots next to a folder.") { request ->
+            Column {
+                val until = request.expiresAt
+                Line(
+                    "Into ${nameOf(model, request.folderId)}",
+                    "${request.uploadsPending} waiting, ${request.uploadsReceived} of ${request.maxFiles} received" + when {
+                        until == null -> ""
+                        until <= now -> ", ended"
+                        else -> ", until ${day(context, until)}"
+                    },
+                )
+                Row(Modifier.padding(start = 4.dp, bottom = 4.dp)) {
+                    TextButton({
+                        doing.start({ it.fetchFileRequestUploads(request.requestId) }) { files ->
+                            model.say(
+                                when (files.size) {
+                                    0 -> "No new files yet"
+                                    1 -> "Collected 1 file into its folder"
+                                    else -> "Collected ${files.size} files into their folder"
+                                }
+                            )
+                            requests.again()
+                            model.refresh()
+                        }
+                    }) { Text("Collect files") }
+                    TextButton({
+                        doing.start({ it.fileRequestLink(request.requestId) }) { model.shareText(it) }
+                    }) { Text("Share link") }
+                    TextButton({
+                        doing.start({ it.disableFileRequest(request.requestId) }) {
+                            model.say("Request turned off")
+                            requests.again()
+                        }
+                    }) { Text("Turn off") }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OfflinePage(model: DriveModel) {
+    Explain("These files open without a connection. They are encrypted on this phone.")
+    Rows(model.kept.sortedBy { it.path }, "Nothing yet. Tap the dots next to a file and choose \"Keep on this phone\".") {
+        Line(it.name, if (it.missing) "No longer in the drive" else it.path) {
+            Row {
+                TextButton({ model.openKept(it) }) { Text("Open") }
+                TextButton({ model.dropOffline(it.id) }) { Text("Remove") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FinderPage(model: DriveModel) {
+    val finder = model.finder
+    val doing = doing(model)
+    var on by remember { mutableStateOf(finder.on) }
+    var anyNetwork by remember { mutableStateOf(finder.anyNetwork) }
+    var status by remember { mutableStateOf(finder.status) }
+    var sure by remember { mutableStateOf(false) }
+    LaunchedEffect(on) {
+        while (true) {
+            status = finder.status
+            delay(1000)
+        }
+    }
+    val turnOn = {
+        model.session?.let {
+            finder.turnOn(it, anyNetwork)
+            on = true
+        }
+    }
+    Explain("Search for words such as \"dog on a beach\". Tap the magnifying glass in Photos.")
+    Explain(
+        "This phone looks at your photos itself, while it is charging. Your server sees neither the photos nor what " +
+            "you search for. What was found is encrypted and shared with your other devices."
+    )
+    Card(Modifier.fillMaxWidth()) {
+        Toggle("Find photos by what they show", "Needs ${photoModel().sizeBytes / 1_000_000u} MB on this phone", on) {
+            if (it) turnOn() else {
+                finder.turnOffAndTidy()
+                on = false
+            }
+        }
+        HorizontalDivider()
+        Toggle("Also use mobile data", "Otherwise only on Wi-Fi", anyNetwork) {
+            anyNetwork = it
+            if (on) turnOn()
+        }
+    }
+    if (on) {
+        Explain(status.ifEmpty { "Starts when this phone is charging." })
+        OutlinedButton({
+            finder.lookNow()
+            model.say("It works for some minutes now, and goes on when this phone is charging")
+        }) { Text("Start now, without the charger") }
+    }
+    TextButton({ sure = true }, enabled = !doing.busy) {
+        Text("Erase what was found, on all devices", color = MaterialTheme.colorScheme.error)
+    }
+    if (sure) AlertDialog(
+        { sure = false },
+        confirmButton = {
+            TextButton({
+                sure = false
+                doing.start({ finder.erase(it) }) {
+                    on = false
+                    model.say("Erased. Your photos stay as they are")
+                }
+            }) { Text("Erase", color = MaterialTheme.colorScheme.error) }
+        },
+        dismissButton = { TextButton({ sure = false }) { Text("Cancel") } },
+        title = { Text("Erase photo search?") },
+        text = {
+            Text(
+                "What was found out about your photos is erased from your server and all your devices. Your photos stay " +
+                    "as they are. If you turn photo search on again, it starts over."
+            )
+        },
+    )
+}
+
+@Composable
+private fun BackupPage(model: DriveModel) {
+    val context = LocalContext.current
+    val backup = model.backup
+    var on by remember { mutableStateOf(backup.on) }
+    var wifiOnly by remember { mutableStateOf(backup.wifiOnly) }
+    var everything by remember { mutableStateOf(backup.everything) }
+    var status by remember { mutableStateOf(backup.status) }
+    var allowed by remember { mutableStateOf(PhotoBackup.mayRead(context)) }
+    LaunchedEffect(on) {
+        while (true) {
+            status = backup.status
+            allowed = PhotoBackup.mayRead(context)
+            delay(2000)
+        }
+    }
+    val turnOn = {
+        model.session?.let {
+            backup.turnOn(it, wifiOnly, everything)
+            on = true
+        }
+    }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        if (PhotoBackup.mayRead(context)) turnOn()
+        else model.say("Photo backup needs access to all photos and videos.")
+    }
+    Explain(
+        "New photos and videos are encrypted on this phone and go into the folder \"Camera\" in your drive. " +
+            "What was here before stays out unless you include it."
+    )
+    Card(Modifier.fillMaxWidth()) {
+        Toggle("Back up new photos and videos", null, on) {
+            if (!it) {
+                backup.turnOff()
+                on = false
+            } else if (PhotoBackup.mayRead(context)) {
+                turnOn()
+            } else {
+                model.willPick()
+                ask.launch(PhotoBackup.permissions)
+            }
+        }
+        HorizontalDivider()
+        Toggle("Include older photos and videos", "Everything that is on this phone already", everything) {
+            everything = it
+            if (on) turnOn()
+        }
+        HorizontalDivider()
+        Toggle("Also use mobile data", "Otherwise only on Wi-Fi", !wifiOnly) {
+            wifiOnly = !it
+            if (on) turnOn()
+        }
+    }
+    if (on && !allowed) {
+        Text("Android no longer lets the app see your photos.")
+        OutlinedButton({
+            model.willPick()
+            context.startActivity(
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
+            )
+        }) { Text("Open Android's settings") }
+    } else if (on) {
+        Explain(status.ifEmpty { "Waiting for new photos." })
+    }
+}
+
+@Composable
+private fun LockPage(model: DriveModel, activity: Activity) {
+    val lock = model.lock
+    var on by remember { mutableStateOf(lock.on) }
+    var timeout by remember { mutableStateOf(lock.timeout) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            on = lock.on
+            delay(300)
+        }
+    }
+    Explain("Asks for your fingerprint, face or screen lock before showing your files.")
+    Card(Modifier.fillMaxWidth()) {
+        Toggle(
+            "Lock the app", if (lock.available || on) null else "First set up a screen lock in Android's settings",
+            on, lock.available || on,
+        ) { if (it) model.turnLockOn(activity) else model.turnLockOff(activity) }
+    }
+    if (on) {
+        Title("Lock after leaving the app")
+        Choices(
+            listOf(0L to "At once", 60L to "1 minute", 300L to "5 minutes", 900L to "15 minutes", 1800L to "30 minutes"),
+            timeout,
+        ) {
+            timeout = it
+            lock.timeout = it
+        }
+        Explain("While the app is locked, other apps can't open files from your drive. Photo backup goes on.")
+    }
+}
+
+@Composable
+private fun TwoStepPage(model: DriveModel) {
+    val session = model.session ?: return
+    val status = asked(model) { getTwoStepStatus(session.server, session.token) }
+    val doing = doing(model)
+    var setup by remember { mutableStateOf<TwoStepSetup?>(null) }
+    var backupCodes by remember { mutableStateOf<List<String>>(emptyList()) }
+    var password by remember { mutableStateOf("") }
+    var code by remember { mutableStateOf("") }
+    val clear = {
+        password = ""
+        code = ""
+        status.again()
+    }
+    if (backupCodes.isNotEmpty()) {
+        Title("Save your backup codes")
+        Explain("Each code works once if you lose your authenticator app. They are shown only now.")
+        Secret(backupCodes.joinToString("\n"))
+        Button({ backupCodes = emptyList() }, Modifier.fillMaxWidth()) { Text("I saved them") }
+        return
+    }
+    Explain("When this is on, signing in also asks for a code from an authenticator app.")
+    status.Show { now ->
+        val step = setup
+        when {
+            now.enabled -> {
+                Text("Two-step sign-in is on. You have ${now.backupCodesRemaining} backup codes left.")
+                Input("Password", password) { password = it }
+                Input("Code from the app, or a backup code", code, KeyboardType.Ascii) { code = it }
+                OutlinedButton(
+                    {
+                        doing.start({ disableTwoStep(session.server, session.token, model.email, password, code.trim()) }) {
+                            model.say("Two-step sign-in is off")
+                            clear()
+                        }
+                    },
+                    enabled = !doing.busy && password.isNotEmpty() && code.isNotBlank(),
+                ) { Text("Turn off") }
+            }
+            step == null -> {
+                Input("Password", password) { password = it }
+                Button(
+                    {
+                        doing.start({ startTwoStepSetup(session.server, session.token, model.email, password) }) {
+                            setup = it
+                            password = ""
+                        }
+                    },
+                    Modifier.fillMaxWidth(), enabled = !doing.busy && password.isNotEmpty(),
+                ) { Text("Set up") }
+            }
+            else -> {
+                Title("Add this key to your authenticator app")
+                Secret(step.secretBase32)
+                OutlinedButton({ model.browse(step.otpauthUri) }) { Text("Open my authenticator app") }
+                Input("Code the app shows", code, KeyboardType.Number) { code = it }
+                Button(
+                    {
+                        doing.start({ confirmTwoStepSetup(session.server, session.token, code.trim()) }) {
+                            backupCodes = it
+                            setup = null
+                            clear()
+                        }
+                    },
+                    Modifier.fillMaxWidth(), enabled = !doing.busy && code.isNotBlank(),
+                ) { Text("Turn on") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PasswordPage(model: DriveModel) {
+    val session = model.session ?: return
+    val doing = doing(model)
+    var old by remember { mutableStateOf("") }
+    var new by remember { mutableStateOf("") }
+    var again by remember { mutableStateOf("") }
+    Explain("Your other devices are signed out and need the new password. Your files and recovery key stay as they are.")
+    Input("Current password", old) { old = it }
+    Input("New password", new) { new = it }
+    Input("New password again", again) { again = it }
+    if (again.isNotEmpty() && again != new) Text("The new passwords are not the same.", color = MaterialTheme.colorScheme.error)
+    Button(
+        {
+            doing.start({ changePassword(session.server, session.token, model.email, old, new) }) {
+                model.renew(it)
+                model.page = null
+            }
+        },
+        Modifier.fillMaxWidth(), enabled = !doing.busy && old.isNotEmpty() && new.isNotEmpty() && new == again,
+    ) { Text(if (doing.busy) "Changing…" else "Change password") }
+}
+
+@Composable
+private fun LostDevicePage(model: DriveModel) {
+    val session = model.session ?: return
+    val doing = doing(model)
+    var old by remember { mutableStateOf("") }
+    var new by remember { mutableStateOf("") }
+    var again by remember { mutableStateOf("") }
+    Explain(
+        "This signs out every other device and gives your drive new keys and a new password. " +
+            "The lost device can't open anything you add from now on."
+    )
+    Explain(
+        "Files that are already here keep their old keys until they change. Your recovery key and the links of " +
+            "file requests stop working, so make new ones afterwards."
+    )
+    Input("Current password", old) { old = it }
+    Input("New password", new) { new = it }
+    Input("New password again", again) { again = it }
+    if (again.isNotEmpty() && again != new) Text("The new passwords are not the same.", color = MaterialTheme.colorScheme.error)
+    Button(
+        {
+            doing.start({ replaceVaultKeys(session.server, session.token, model.email, old, new) }) {
+                model.renew(it)
+                model.page = Page.RecoveryKey
+            }
+        },
+        Modifier.fillMaxWidth(), enabled = !doing.busy && old.isNotEmpty() && new.isNotEmpty() && new == again,
+    ) { Text(if (doing.busy) "Making new keys…" else "Lock the lost device out") }
+}
+
+@Composable
+private fun DeleteAccountPage(model: DriveModel) {
+    val session = model.session ?: return
+    val doing = doing(model)
+    var password by remember { mutableStateOf("") }
+    var sure by remember { mutableStateOf(false) }
+    Title("This can't be undone")
+    Explain(
+        "Your account and everything in it are deleted from the server: files, photos, earlier versions, Trash and " +
+            "shared links. Nobody can bring them back."
+    )
+    if (model.usage?.backupsOn == true) {
+        Explain("Encrypted copies in the server's own backups are deleted as those get too old, usually after 30 days.")
+    }
+    Explain("Save anything you want to keep first. Photos in this phone's own gallery stay.")
+    Input("Password", password) { password = it }
+    Button(
+        { sure = true },
+        Modifier.fillMaxWidth(), enabled = !doing.busy && password.isNotEmpty(),
+        colors = ButtonDefaults.buttonColors(MaterialTheme.colorScheme.error, MaterialTheme.colorScheme.onError),
+    ) { Text(if (doing.busy) "Deleting…" else "Delete my account") }
+    if (sure) AlertDialog(
+        { sure = false },
+        confirmButton = {
+            TextButton({
+                sure = false
+                doing.start({ deleteAccount(session.server, session.token, model.email, password) }) {
+                    model.signOut()
+                    model.say("Your account was deleted")
+                }
+            }) { Text("Delete everything", color = MaterialTheme.colorScheme.error) }
+        },
+        dismissButton = { TextButton({ sure = false }) { Text("Cancel") } },
+        title = { Text("Delete everything?") },
+        text = { Text("Your account, files and photos are deleted from the server for good.") },
+    )
+}
+
+@Composable
+private fun RecoveryKeyPage(model: DriveModel) {
+    val session = model.session ?: return
+    val doing = doing(model)
+    var password by remember { mutableStateOf("") }
+    var key by remember { mutableStateOf("") }
+    if (key.isEmpty()) {
+        Explain(
+            "A recovery key is the only way back into your files if you forget your password. " +
+                "A new one replaces the one you had."
+        )
+        Input("Password", password) { password = it }
+        Button(
+            {
+                doing.start({ createRecoveryKey(session.server, session.token, model.email, password) }) {
+                    key = it
+                    password = ""
+                }
+            },
+            Modifier.fillMaxWidth(), enabled = !doing.busy && password.isNotEmpty(),
+        ) { Text("Make a new recovery key") }
+    } else {
+        Title("Write this down and keep it safe")
+        Explain("It is shown only now. Neither this phone nor the server keeps it.")
+        Secret(key)
+        Button({ model.page = null }, Modifier.fillMaxWidth()) { Text("I wrote it down") }
+    }
+}
+
+@Composable
+private fun DevicesPage(model: DriveModel) {
+    val context = LocalContext.current
+    val devices = asked(model) { it.listDevices() }
+    val doing = doing(model)
+    Explain("Signing a device out makes it ask for your password again. Files already on it stay there.")
+    devices.Show { all ->
+        Rows(all.sortedByDescending { it.isCurrent }, "No devices were found.") { device ->
+            val used = device.lastUsedAt ?: device.createdAt
+            Line(
+                device.name ?: device.platform ?: if (device.isCurrent) "This phone" else "Another device",
+                if (device.isCurrent) "In use now" else "Last used ${moment(context, used)}",
+            ) {
+                if (!device.isCurrent) {
+                    TextButton({
+                        doing.start({ it.signOutDevice(device.deviceId) }) {
+                            model.say("Device signed out")
+                            devices.again()
+                        }
+                    }) { Text("Sign out") }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActivityPage(model: DriveModel) {
+    val context = LocalContext.current
+    val entries = remember { mutableStateListOf<ActivityEntry>() }
+    var next by remember { mutableStateOf<Long?>(null) }
+    val doing = doing(model)
+    val first = asked(model) { it.listActivity(50u, null) }
+    LaunchedEffect(first.value) {
+        first.value?.let {
+            entries.clear()
+            entries += it.entries
+            next = it.nextBeforeSeq.takeIf { _ -> it.hasMore }
+        }
+    }
+    first.Show {
+        Rows(entries, "Nothing has happened yet.") {
+            val what = when (it.kind) {
+                "added" -> "Added"
+                "changed" -> "Changed"
+                "moved" -> "Moved"
+                "restored" -> "Restored"
+                "deleted" -> "Moved to Trash"
+                else -> it.kind.replaceFirstChar(Char::uppercase)
+            }
+            Line(it.name, "$what, ${moment(context, it.timestamp)}")
+        }
+        next?.let { before ->
+            OutlinedButton(
+                {
+                    doing.start({ it.listActivity(50u, before) }) {
+                        entries += it.entries
+                        next = it.nextBeforeSeq.takeIf { _ -> it.hasMore }
+                    }
+                },
+                enabled = !doing.busy,
+            ) { Text("Show more") }
+        }
+    }
+}
+
+@Composable
+private fun KeepingPage(model: DriveModel) {
+    val settings = asked(model) { it.getRetention() }
+    val doing = doing(model)
+    val days = { list: List<Int> -> list.map { it.toUInt() to "$it days" } + (null to "Always") }
+    val save = { new: RetentionSettings ->
+        doing.start({ it.setRetention(new.versionsDays, new.trashDays) }) {
+            settings.value = it
+            model.say("Saved")
+        }
+    }
+    settings.Show { now ->
+        Title("Keep earlier versions of files for")
+        Choices(days(listOf(30, 90, 365)), now.versionsDays) { save(RetentionSettings(it, now.trashDays)) }
+        Title("Keep files in Trash for")
+        Choices(days(listOf(30, 90)), now.trashDays) { save(RetentionSettings(now.versionsDays, it)) }
+    }
+}
+
+@Composable
+private fun VersionsPage(model: DriveModel, node: NodeSummary) {
+    val context = LocalContext.current
+    val versions = asked(model) { it.listVersions(node.nodeId) }
+    val doing = doing(model)
+    Title(node.name)
+    Explain("Going back to an earlier version keeps the current one too.")
+    versions.Show { all ->
+        Rows(all, "There are no earlier versions.") { version ->
+            Line(moment(context, version.createdAt), size(version.sizeBytes)) {
+                TextButton({
+                    doing.start({ it.restoreVersion(node.nodeId, version.version) }) {
+                        model.say("Version restored")
+                        versions.again()
+                        model.refresh()
+                    }
+                }) { Text("Restore") }
+            }
+        }
+    }
+}

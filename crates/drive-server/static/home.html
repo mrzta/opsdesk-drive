@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>OpsDesk Drive</title>
+  <style>
+    :root { --bg: #f5f6f8; --panel: #fff; --text: #1c1d21; --muted: #575c69; --accent: #2257d6; --accent-text: #fff; }
+    @media (prefers-color-scheme: dark) {
+      :root { --bg: #17181b; --panel: #232529; --text: #eee; --muted: #b9bdc8; --accent: #6d9dff; --accent-text: #10131a; }
+    }
+    body { font: 16px/1.5 system-ui, sans-serif; margin: 0; background: var(--bg); color: var(--text); }
+    main { width: min(100% - 2rem, 34rem); box-sizing: border-box; margin: 10vh auto 2rem; padding: 2rem; background: var(--panel); border-radius: 12px; }
+    h1 { font-size: 1.5rem; margin: 0 0 .5rem; }
+    p { margin: .75rem 0; }
+    .apps { display: flex; flex-wrap: wrap; gap: .75rem; margin: 1.5rem 0 .5rem; }
+    .apps a { flex: 1 1 12rem; padding: .75rem 1rem; border-radius: 8px; background: var(--accent); color: var(--accent-text); font-weight: 600; text-align: center; text-decoration: none; }
+    a { color: var(--accent); }
+    a:focus-visible { outline: 3px solid #d97706; outline-offset: 2px; }
+    .small { color: var(--muted); font-size: .9rem; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>OpsDesk Drive</h1>
+    <p>This is an OpsDesk Drive server. You open your files with the app, which encrypts them before they leave your device.</p>
+    <div class="apps">
+      <a href="https://github.com/mrzta/opsdesk-drive/releases/latest/download/OpsDeskDrive-android.apk">Get it for Android</a>
+      <a href="https://apps.microsoft.com/detail/9NJK8L97RDM1">Get it for Windows</a>
+    </div>
+    <p class="small">Always the newest version: Android from GitHub, Windows from the Microsoft Store.</p>
+    <p>In the app, type the address of this page as the server.</p>
+    <p class="small"><a href="https://github.com/mrzta/opsdesk-drive/blob/main/docs/simple-guide.md">Step-by-step guide</a></p>
+  </main>
+</body>
+</html>

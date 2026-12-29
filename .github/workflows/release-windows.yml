@@ -1,0 +1,365 @@
+name: Release Windows App
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to create/update (e.g. v0.1.9)"
+        required: true
+        default: "v0.1.9"
+
+permissions:
+  contents: write
+  # To sign the installer as built by this repository.
+  id-token: write
+  attestations: write
+
+concurrency:
+  group: release-windows
+  cancel-in-progress: false
+
+jobs:
+  # Every commit on main gets its own release. GitHub drops a waiting run when a newer one arrives,
+  # so each run also releases any earlier commits that have none yet.
+  plan:
+    name: Find commits without a release
+    runs-on: ubuntu-latest
+    outputs:
+      releases: ${{ steps.plan.outputs.releases }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+      - id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git fetch --tags --force
+          python3 .github/scripts/plan-releases.py | tee -a "$GITHUB_OUTPUT"
+
+  build-and-release-windows:
+    name: ${{ matrix.release.tag }}
+    needs: plan
+    if: needs.plan.outputs.releases != '[]'
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        release: ${{ fromJSON(needs.plan.outputs.releases) }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          ref: ${{ matrix.release.sha }}
+
+      - name: Set version
+        id: meta
+        shell: pwsh
+        env:
+          TAG: ${{ matrix.release.tag }}
+          PREV_TAG: ${{ matrix.release.prev }}
+        run: |
+          $appVersion = if ($env:TAG -match '^v?(\d+\.\d+\.\d+)') { $Matches[1] } else { "0.1.0" }
+          "tag=$env:TAG" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "app_version=$appVersion" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "prev_tag=$env:PREV_TAG" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Setup Rust toolchain (x86_64-pc-windows-msvc)
+        run: |
+          rustup toolchain install stable --profile minimal --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { throw "Rust was not installed" }
+          rustup default stable
+
+      - name: Setup .NET 11 SDK
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
+        with:
+          dotnet-version: "11.0.x"
+          dotnet-quality: "ga"
+
+      - name: Print toolchain versions
+        shell: pwsh
+        run: |
+          rustc --version
+          cargo --version
+          dotnet --version
+
+      - name: Run Rust unit tests for drive-ffi
+        shell: pwsh
+        run: cargo test --locked --target x86_64-pc-windows-msvc -p drive-ffi
+
+      - name: Build drive_ffi.dll (Release)
+        shell: pwsh
+        run: |
+          cargo build --release --locked --target x86_64-pc-windows-msvc -p drive-ffi
+          $dll = "target\x86_64-pc-windows-msvc\release\drive_ffi.dll"
+          if (-not (Test-Path $dll)) { throw "drive_ffi.dll not found at $dll" }
+          New-Item -ItemType Directory -Force -Path "windows\OpsDeskDrive\Native\x64" | Out-Null
+          Copy-Item -Force $dll "windows\OpsDeskDrive\Native\x64\drive_ffi.dll"
+
+      - name: Build OpsDeskDriveSync.exe (Release)
+        shell: pwsh
+        run: |
+          # Commits from before the File Explorer folder can still be waiting for a release.
+          if (-not (Test-Path crates\drive-sync)) { exit 0 }
+          cargo build --release --locked --target x86_64-pc-windows-msvc -p drive-sync
+          if ($LASTEXITCODE -ne 0) { throw "drive-sync failed to build" }
+
+      - name: Publish WinUI 3 app (self-contained win-x64)
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+          APP_VERSION: ${{ steps.meta.outputs.app_version }}
+          DefaultServerUrl: ${{ vars.DEFAULT_SERVER_URL }}
+        run: |
+          dotnet publish windows\OpsDeskDrive\OpsDeskDrive.csproj `
+            -c Release `
+            -r win-x64 `
+            -p:Platform=x64 `
+            -p:Version=$env:APP_VERSION `
+            -p:InformationalVersion=$env:RELEASE_TAG `
+            --self-contained true `
+            -o dist\opsdesk-drive-windows-x64
+          if ($LASTEXITCODE -ne 0) { throw "the app failed to build" }
+          if (Test-Path crates\drive-sync) {
+            Copy-Item -Force "target\x86_64-pc-windows-msvc\release\OpsDeskDriveSync.exe" "dist\opsdesk-drive-windows-x64"
+          }
+
+          # Bundle app-local Visual C++ x64 CRT DLLs so the installer runs on clean Windows machines
+          $crtNames = @(
+            "vcruntime140.dll",
+            "vcruntime140_1.dll",
+            "msvcp140.dll",
+            "msvcp140_1.dll",
+            "msvcp140_2.dll",
+            "concrt140.dll"
+          )
+          $vsRedist = Get-ChildItem -Path "C:\Program Files\Microsoft Visual Studio" -Directory -Recurse -Filter "Microsoft.VC14*.CRT" -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -like "*\x64\*" } |
+            Sort-Object FullName -Descending |
+            Select-Object -First 1
+
+          foreach ($crt in $crtNames) {
+            $dest = Join-Path "dist\opsdesk-drive-windows-x64" $crt
+            if (-not (Test-Path $dest)) {
+              $src = $null
+              if ($vsRedist -and (Test-Path (Join-Path $vsRedist.FullName $crt))) {
+                $src = Join-Path $vsRedist.FullName $crt
+              } elseif (Test-Path (Join-Path "C:\Windows\System32" $crt)) {
+                $src = Join-Path "C:\Windows\System32" $crt
+              }
+              if ($src) {
+                Copy-Item -Force $src $dest
+                Write-Host "Bundled CRT: $src"
+              }
+            }
+          }
+
+      - name: Verify published WinUI 3 assets & run launch smoke test
+        shell: pwsh
+        run: |
+          $pubDir = (Resolve-Path "dist\opsdesk-drive-windows-x64").Path
+          Write-Host "=== .pri and .xbf files in publish dir ==="
+          Get-ChildItem -Path $pubDir -Recurse -Include *.pri,*.xbf | Select-Object FullName, Length | Format-Table -AutoSize
+
+          $requiredFiles = @(
+            "OpsDeskDrive.exe",
+            "drive_ffi.dll",
+            "Microsoft.WindowsAppRuntime.dll",
+            "vcruntime140.dll"
+          )
+          if (Test-Path crates\drive-sync) { $requiredFiles += "OpsDeskDriveSync.exe" }
+          foreach ($f in $requiredFiles) {
+            if (-not (Test-Path (Join-Path $pubDir $f))) {
+              throw "Required publish asset missing: $f"
+            }
+          }
+
+          $appPri = Join-Path $pubDir "OpsDeskDrive.pri"
+          $resPri = Join-Path $pubDir "resources.pri"
+          if ((Test-Path $appPri) -and -not (Test-Path $resPri)) {
+            Copy-Item -Force $appPri $resPri
+            Write-Host "Copied OpsDeskDrive.pri -> resources.pri for MRT Core compatibility"
+          }
+          if (-not ((Test-Path $resPri) -or (Test-Path $appPri))) {
+            throw "Required PRI index missing (neither resources.pri nor OpsDeskDrive.pri found)"
+          }
+
+          $smokeOut = Join-Path (Resolve-Path "dist").Path "smoke.txt"
+          if (Test-Path $smokeOut) { Remove-Item -Force $smokeOut }
+
+          Write-Host "Launching OpsDeskDrive.exe --smoke-test..."
+          $proc = Start-Process -FilePath (Join-Path $pubDir "OpsDeskDrive.exe") `
+            -ArgumentList "--smoke-test", "--smoke-test-out=$smokeOut" `
+            -WorkingDirectory $pubDir `
+            -PassThru
+
+          if (-not $proc.WaitForExit(30000)) {
+            $proc.Kill()
+            throw "OpsDeskDrive.exe --smoke-test timed out after 30s"
+          }
+
+          $crashLog = Join-Path $env:LOCALAPPDATA "OpsDeskDrive\crash.log"
+          if (Test-Path $crashLog) {
+            Write-Host "=== crash.log ==="
+            Get-Content $crashLog
+          }
+          if (Test-Path $smokeOut) {
+            Write-Host "=== smoke.txt ==="
+            Get-Content $smokeOut
+          }
+
+          if ($proc.ExitCode -ne 0) {
+            Write-Host "=== Recent Application Event Log Errors ==="
+            Get-WinEvent -LogName Application -MaxEvents 15 -ErrorAction SilentlyContinue |
+              Where-Object { $_.LevelDisplayName -eq "Error" } |
+              Select-Object TimeCreated, ProviderName, Message |
+              Format-List
+            throw "OpsDeskDrive.exe --smoke-test failed with exit code $($proc.ExitCode)"
+          }
+
+          $smokeText = if (Test-Path $smokeOut) { Get-Content $smokeOut -Raw } else { "" }
+          if ($smokeText -notmatch "SMOKE_TEST_OK") {
+            throw "Smoke test did not report SMOKE_TEST_OK (got: '$smokeText')"
+          }
+          Write-Host "Launch smoke test PASSED: $smokeText"
+
+      - name: Build Windows installer (Inno Setup)
+        id: installer
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+          APP_VERSION: ${{ steps.meta.outputs.app_version }}
+        run: |
+          $isccCandidates = @(
+            (Get-Command iscc -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -ErrorAction SilentlyContinue),
+            "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
+            "C:\Program Files\Inno Setup 6\ISCC.exe"
+          ) | Where-Object { $_ -and (Test-Path $_) }
+
+          $iscc = $isccCandidates | Select-Object -First 1
+          if (-not $iscc) {
+            Write-Host "Inno Setup not found; installing via Chocolatey..."
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw "Failed to install Inno Setup" }
+            $iscc = @(
+              "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
+              "C:\Program Files\Inno Setup 6\ISCC.exe"
+            ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+          }
+          if (-not $iscc) { throw "ISCC.exe not found after installation" }
+
+          New-Item -ItemType Directory -Force -Path dist\release | Out-Null
+          $sourceDir = (Resolve-Path "dist\opsdesk-drive-windows-x64").Path
+          $outputDir = (Resolve-Path "dist\release").Path
+          $baseName = "OpsDeskDrive-Setup-x64-$env:RELEASE_TAG"
+
+          & $iscc `
+            "/DAppVersion=$env:APP_VERSION" `
+            "/DSourceDir=$sourceDir" `
+            "/DOutputDir=$outputDir" `
+            "/DOutputBaseFilename=$baseName" `
+            "windows\installer\OpsDeskDrive.iss"
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup compilation failed" }
+
+          $installerPath = Join-Path $outputDir "$baseName.exe"
+          if (-not (Test-Path $installerPath)) {
+            throw "Installer not found at $installerPath"
+          }
+          $sha256 = (Get-FileHash -Algorithm SHA256 -Path $installerPath).Hash.ToLowerInvariant()
+          Write-Host "Built installer: $installerPath"
+          Write-Host "SHA-256: $sha256"
+          # Byte for byte, as checking out on Windows changes the line endings.
+          cmd /c "git show HEAD:deploy/install.sh > dist\release\install.sh"
+          if ($LASTEXITCODE -ne 0) { throw "deploy/install.sh is missing" }
+          "server=$(Join-Path $outputDir 'install.sh')" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          cmd /c "git show HEAD:deploy/uninstall.sh > dist\release\uninstall.sh"
+          if ($LASTEXITCODE -ne 0) { throw "deploy/uninstall.sh is missing" }
+          "uninstall=$(Join-Path $outputDir 'uninstall.sh')" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "path=$installerPath" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "name=$baseName.exe" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "sha256=$sha256" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      # Nothing is published if this fails.
+      - name: Sign the installers
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-path: |
+            ${{ steps.installer.outputs.path }}
+            ${{ steps.installer.outputs.server }}
+            ${{ steps.installer.outputs.uninstall }}
+
+      - name: Create or update GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+          PREV_TAG: ${{ steps.meta.outputs.prev_tag }}
+          INSTALLER_PATH: ${{ steps.installer.outputs.path }}
+          SERVER_SCRIPT: ${{ steps.installer.outputs.server }}
+          UNINSTALL_SCRIPT: ${{ steps.installer.outputs.uninstall }}
+          INSTALLER_NAME: ${{ steps.installer.outputs.name }}
+          INSTALLER_SHA256: ${{ steps.installer.outputs.sha256 }}
+        run: |
+          $ErrorActionPreference = "Continue"
+          gh release view $env:RELEASE_TAG *> $null
+          $exists = ($LASTEXITCODE -eq 0)
+          $ErrorActionPreference = "Stop"
+
+          if ($exists) {
+            gh release upload $env:RELEASE_TAG $env:INSTALLER_PATH $env:SERVER_SCRIPT $env:UNINSTALL_SCRIPT --clobber
+            if ($LASTEXITCODE -ne 0) { throw "gh release upload failed" }
+          } else {
+            git rev-parse -q --verify "refs/tags/$env:PREV_TAG" *> $null
+            if ($env:PREV_TAG -and $LASTEXITCODE -eq 0) {
+              $changes = @(git log "$env:PREV_TAG..HEAD" --no-merges --pretty=format:"- %s (%h)")
+            } else {
+              $changes = @(git log -n 10 --no-merges --pretty=format:"- %s (%h)")
+            }
+            if ($changes.Count -eq 0) {
+              $shortSha = git rev-parse --short HEAD
+              $changes = @("- Build from commit $shortSha")
+            }
+
+            $notesLines = @(
+              "## OpsDesk Drive $env:RELEASE_TAG (Windows x64 Installer)",
+              "",
+              "Native **WinUI 3 (.NET 11 / Windows App SDK 2.7.2)** zero-knowledge post-quantum desktop client (``ML-KEM-1024 + X25519 + SHA3-256 + AES-256-GCM`` with ``AU01`` authenticated file metadata).",
+              "",
+              "### What's New"
+            ) + $changes + @(
+              "",
+              "### Windows",
+              "Get it from the [Microsoft Store](https://apps.microsoft.com/detail/9NJK8L97RDM1), which also keeps it up to date. **``$env:INSTALLER_NAME``** is for PCs that got the app from here before.",
+              "",
+              "### Server",
+              "On a server with Debian or Ubuntu. It asks for everything it needs: ``curl -fsSL https://github.com/$env:GITHUB_REPOSITORY/releases/latest/download/install.sh | sudo bash``",
+              "",
+              "### SHA-256",
+              "``````",
+              "$env:INSTALLER_SHA256  $env:INSTALLER_NAME",
+              "``````",
+              "",
+              "### Signature",
+              "Check that this repository built the file: ``gh attestation verify $env:INSTALLER_NAME --repo $env:GITHUB_REPOSITORY``"
+            )
+            $notesFile = "dist\release\RELEASE_NOTES.md"
+            $notesLines | Set-Content -Path $notesFile -Encoding utf8
+
+            gh release create $env:RELEASE_TAG $env:INSTALLER_PATH $env:SERVER_SCRIPT $env:UNINSTALL_SCRIPT `
+              --target "${{ matrix.release.sha }}" `
+              --title "OpsDesk Drive $env:RELEASE_TAG (Windows x64)" `
+              --notes-file $notesFile
+            if ($LASTEXITCODE -ne 0) { throw "gh release create failed" }
+          }

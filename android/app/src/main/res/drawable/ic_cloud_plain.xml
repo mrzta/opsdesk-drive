@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- ic_cloud in one colour, so its keyhole is a real hole. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="180" android:viewportHeight="180">
+    <group android:translateX="40" android:translateY="55">
+        <path android:fillColor="#000000" android:fillType="evenOdd"
+            android:pathData="M23 70 A21 21 0 0 1 21 28 A29 29 0 0 1 76 23 A23.5 23.5 0 0 1 76 70 Z M46 27 A7 7 0 0 1 49.5 40 L52 55 L40 55 L42.5 40 A7 7 0 0 1 46 27 Z" />
+    </group>
+</vector>

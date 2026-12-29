@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Microsoft Store package. Name, Publisher and PublisherDisplayName must match Partner Center,
+     under Product identity. scripts/build-store.ps1 sets the version. -->
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:uap5="http://schemas.microsoft.com/appx/manifest/uap/windows10/5"
+  xmlns:com="http://schemas.microsoft.com/appx/manifest/com/windows10"
+  xmlns:desktop3="http://schemas.microsoft.com/appx/manifest/desktop/windows10/3"
+  xmlns:desktop4="http://schemas.microsoft.com/appx/manifest/desktop/windows10/4"
+  xmlns:desktop5="http://schemas.microsoft.com/appx/manifest/desktop/windows10/5"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  IgnorableNamespaces="uap uap5 com desktop3 desktop4 desktop5 rescap">
+
+  <Identity
+    Name="ZeshanTariq.OpsDeskDrive"
+    Publisher="CN=2D1C4C43-47D2-4416-8A18-F8B62096712E"
+    Version="1.0.0.0"
+    ProcessorArchitecture="x64" />
+
+  <Properties>
+    <DisplayName>OpsDesk Drive</DisplayName>
+    <PublisherDisplayName>Zeshan Tariq</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+  </Properties>
+
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+
+  <Resources>
+    <Resource Language="en-US" />
+  </Resources>
+
+  <Applications>
+    <Application Id="App" Executable="OpsDeskDrive.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements
+        DisplayName="OpsDesk Drive"
+        Description="Your own encrypted cloud drive."
+        BackgroundColor="transparent"
+        Square150x150Logo="Assets\Square150x150Logo.png"
+        Square44x44Logo="Assets\Square44x44Logo.png">
+        <uap:DefaultTile Wide310x150Logo="Assets\Wide310x150Logo.png" />
+      </uap:VisualElements>
+      <Extensions>
+        <!-- Syncing. Ends right away if nobody is signed in. -->
+        <uap5:Extension
+          Category="windows.startupTask"
+          Executable="OpsDeskDriveSync.exe"
+          EntryPoint="Windows.FullTrustApplication">
+          <uap5:StartupTask TaskId="OpsDeskDriveSync" Enabled="true" DisplayName="OpsDesk Drive sync" />
+        </uap5:Extension>
+        <!-- Without this Windows now and then refuses to register the synced folder. -->
+        <desktop3:Extension Category="windows.cloudFiles">
+          <desktop3:CloudFiles />
+        </desktop3:Extension>
+        <!-- The right-click menu, from crates/drive-menu -->
+        <com:Extension Category="windows.comServer">
+          <com:ComServer>
+            <com:SurrogateServer DisplayName="OpsDesk Drive menu">
+              <com:Class Id="841424c1-9a40-4c58-97cc-3f1fb01af9dc" Path="OpsDeskDriveMenu.dll" ThreadingModel="STA" />
+              <com:Class Id="5bec8588-b0c1-4d8b-b4c0-00ca8b07de79" Path="OpsDeskDriveMenu.dll" ThreadingModel="STA" />
+              <com:Class Id="d443783f-8a44-4965-8ce6-9ee08ca238ce" Path="OpsDeskDriveMenu.dll" ThreadingModel="STA" />
+            </com:SurrogateServer>
+          </com:ComServer>
+        </com:Extension>
+        <desktop4:Extension Category="windows.fileExplorerContextMenus">
+          <desktop4:FileExplorerContextMenus>
+            <desktop5:ItemType Type="*">
+              <desktop5:Verb Id="OpenInApp" Clsid="5bec8588-b0c1-4d8b-b4c0-00ca8b07de79" />
+              <desktop5:Verb Id="CopyShareLink" Clsid="841424c1-9a40-4c58-97cc-3f1fb01af9dc" />
+              <desktop5:Verb Id="VersionHistory" Clsid="d443783f-8a44-4965-8ce6-9ee08ca238ce" />
+            </desktop5:ItemType>
+            <desktop5:ItemType Type="Directory">
+              <desktop5:Verb Id="OpenInAppFolder" Clsid="5bec8588-b0c1-4d8b-b4c0-00ca8b07de79" />
+            </desktop5:ItemType>
+          </desktop4:FileExplorerContextMenus>
+        </desktop4:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+
+  <Capabilities>
+    <Capability Name="internetClient" />
+    <Capability Name="privateNetworkClientServer" />
+    <rescap:Capability Name="runFullTrust" />
+  </Capabilities>
+</Package>

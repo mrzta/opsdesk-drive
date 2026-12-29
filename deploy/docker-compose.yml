@@ -1,0 +1,130 @@
+name: opsdesk-drive
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  postgres:
+    image: postgres:19-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-drive}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-opsdesk_drive}
+    volumes:
+      # After an older version, run upgrade-postgres.sh first. PostgreSQL refuses to start
+      # on the files of another version, so nothing is lost by forgetting it.
+      - pgdata:/var/lib/postgresql
+    networks:
+      - opsdesk
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    security_opt:
+      - no-new-privileges:true
+    # Only what it needs to hand its folder to its own user at the start.
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    pids_limit: 512
+    logging: *default-logging
+
+  drive-server:
+    image: ${DRIVE_IMAGE:-ghcr.io/mrzta/opsdesk-drive-server:latest}
+    restart: unless-stopped
+    # Give in-flight chunk writes and graceful shutdown time to finish on updates.
+    stop_grace_period: 30s
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-drive}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}@postgres:5432/${POSTGRES_DB:-opsdesk_drive}
+      DATA_DIR: /data
+      BIND_ADDR: 0.0.0.0:8080
+      API_TOKEN: ${API_TOKEN:?API_TOKEN must be set in .env}
+      # Only Caddy can reach the server, and it reports each visitor's address.
+      TRUST_PROXY: "true"
+      MAX_BLOB_BYTES: ${MAX_BLOB_BYTES:-2097152}
+      GC_INTERVAL_SECS: ${GC_INTERVAL_SECS:-3600}
+      GC_GRACE_SECS: ${GC_GRACE_SECS:-604800}
+      UNFINISHED_UPLOAD_HOURS: ${UNFINISHED_UPLOAD_HOURS:-48}
+      RUST_LOG: ${RUST_LOG:-drive_server=info,tower_http=info}
+      # Empty: no backups. install.sh --backup-to fills in both.
+      BACKUP_DIR: ${BACKUP_DIR:-}
+      BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-30}
+      # What install.sh installed, so that the apps can say when there is a newer version.
+      DRIVE_VERSION: ${DRIVE_VERSION:-}
+    volumes:
+      # Defaults to the managed drive_blobs volume; set BLOBS_PATH to an absolute path
+      # (e.g. /mnt/tank/opsdesk-drive) in .env to store blobs on a dedicated disk.
+      - ${BLOBS_PATH:-drive_blobs}:/data
+      - ${BACKUP_PATH:-no_backups}:/backup
+    networks:
+      - opsdesk
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8080/healthz || exit 1"]
+      interval: 15s
+      timeout: 5s
+      start_period: 15s
+      retries: 5
+    security_opt:
+      - no-new-privileges:true
+    # Nothing but its folders can be written, and it has no special rights.
+    cap_drop: [ALL]
+    read_only: true
+    tmpfs: [/tmp]
+    pids_limit: 512
+    logging: *default-logging
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      drive-server:
+        condition: service_healthy
+    environment:
+      DOMAIN: ${DOMAIN:?DOMAIN must be set in .env}
+      # Empty: Caddy gets and renews the certificate. install.sh fills it in for other kinds.
+      TLS_LINE: ${TLS_LINE:-}
+      HTTPS_PORT: ${HTTPS_PORT:-443}
+      PROXY_LINE: ${PROXY_LINE:-}
+    # Port 80 only sends visitors to HTTPS and answers the certificate authority.
+    ports:
+      - "${HTTP_PUBLISH:-80}:80"
+      - "${HTTPS_PUBLISH:-443}:${HTTPS_PORT:-443}"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./certs:/certs:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      - opsdesk
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    read_only: true
+    tmpfs: [/tmp]
+    pids_limit: 512
+    logging: *default-logging
+
+networks:
+  opsdesk:
+    driver: bridge
+    # Without it, all visitors over IPv6 would look like one, and share one limit on wrong passwords.
+    enable_ipv6: ${ENABLE_IPV6:-false}
+    # Not marked internal:true because Caddy needs outbound internet access for ACME
+    # certificate issuance and renewal. Only Caddy publishes ports; postgres and
+    # drive-server are reachable only on this private network.
+
+volumes:
+  pgdata:
+  drive_blobs:
+  no_backups:
+  caddy_data:
+  caddy_config:

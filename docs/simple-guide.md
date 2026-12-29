@@ -1,0 +1,160 @@
+# OpsDesk Drive, the simple guide
+
+Your own private cloud for files and photos, like Google Drive and Google Photos, but nobody else can look inside. You need no technical knowledge. Take the steps in order.
+
+## What it is, in one minute
+
+- **The server** is a computer that keeps your files and is always on. It only ever holds scrambled data.
+- **The apps** are on your Windows PC and your Android phone. They scramble everything before it leaves the device, and unscramble it when you open it.
+- **Your password** is the key. Only you have it.
+
+### What "end-to-end encrypted" means for you
+
+| | Who can read it |
+|---|---|
+| Your files and photos | Only you |
+| Their names and your folder names | Only you |
+| What you search for | Only you |
+| Your password | Only you. It never leaves your device |
+
+Whoever runs the server, or steals it, sees scrambled data, how big it is, and when it was sent. That is all. The scrambling is also made to withstand the quantum computers of the future.
+
+**This has a price: nobody can reset your password for you.** If you lose both your password and your recovery key, your files are gone for good. Step 3 takes care of that.
+
+---
+
+## Step 1: Set up the server
+
+Skip this step if someone gave you a server address.
+
+You need two things:
+
+1. **A server with Ubuntu, used for nothing else.** You can rent one from many companies, often called a "VPS". Choose the newest Ubuntu, and enough disk space for your photos.
+2. **A domain of your own,** such as `yourname.com`. You can buy one from any domain company for a few euros or pounds a year.
+
+Now do this:
+
+1. On your PC, open the Start menu, type `terminal` and press Enter.
+2. Connect to the server. Use its number in place of `1.2.3.4`:
+
+   ```
+   ssh root@1.2.3.4
+   ```
+
+   Type the password that the company gave you. You see nothing while you type. That is normal.
+3. Copy this line and press Enter:
+
+   ```
+   curl -fsSL https://github.com/mrzta/opsdesk-drive/releases/latest/download/install.sh | sudo bash
+   ```
+
+4. Answer the questions. There are only a few, and nothing is changed before you agree:
+
+   - **Which name should your drive have?** Your domain with a word in front, such as `drive.yourname.com`.
+   - **Shall it share with your web server?** You only see this if something like Caddy or nginx runs there already. Type `y`, and both work side by side.
+   - **Does the name point to your server?** It shows both, one below the other, and says whether they match. If not, it tells you exactly what to type in at your domain company. Leave the window open, do that, and press Enter to look again.
+   - **Do you accept Docker's terms?** Docker is the free program that runs your drive. Type `y` for yes. You only see this if it is not there yet.
+
+5. Wait a few minutes. It gets the certificate for the lock in the address bar by itself. At the end it shows **your admin login**: the server's address, a username and a starting password. You need it in the next step. Nobody can get into your server without it.
+
+**It stops with an error?** It says what is wrong. Run the same line again when that is solved. Nothing breaks if you run it twice.
+
+**Only for use at home?** You can use an old PC with Ubuntu instead, without a domain. Add its number in your home network to the end of the line, like this: `| sudo bash -s -- 192.168.1.20 --self-signed`. The apps then show a long code once. Say yes only if it is the same code that the installer showed. It works only while you are at home.
+
+## Step 2: Install the app on your PC
+
+1. Open [OpsDesk Drive in the Microsoft Store](https://apps.microsoft.com/detail/9NJK8L97RDM1).
+2. Click **Get** or **Install**, and open it.
+3. Click **Server** and type the address from step 1.
+4. Type the username and the starting password from step 1, and click **Sign in**.
+5. Now choose **your own password**: a long one that you use nowhere else. Four or five random words are good. From then on only this one works, and only you know it.
+6. The app shows your recovery key. **Write it on paper** (see step 3).
+
+Use the same username and your own password on all your devices.
+
+**Lost the starting password before you used it?** Run the line from step 1 again. It shows a new one.
+
+You now have a folder called **OpsDesk Drive** in File Explorer. Whatever you put there is on all your devices.
+
+## Step 3: Save your recovery key. Do not skip this
+
+The recovery key is the only way back in if you forget your password.
+
+1. In the app, open **Settings**.
+2. Next to **Recovery key**, click **New recovery key**.
+3. **Write it on paper** and keep it somewhere safe, like your passport. Do not keep it only on the same PC.
+
+Anyone who has this key and your server address can get in, so treat it like a house key.
+
+## Step 4: Install the app on your phone
+
+1. On the phone, open your server's address in the browser and tap **Get it for Android**. Or use [this link](https://github.com/mrzta/opsdesk-drive/releases/latest/download/OpsDeskDrive-android.apk).
+2. Android asks whether your browser may install apps. Allow it, and install.
+3. Open the app. Type the server address, your username and your own password, and tap **Sign in**. If the phone is your first device, use the admin login from step 1 instead, and choose your own password there.
+
+Now turn on three useful things. All are under **Account**:
+
+- **Photo backup:** new photos and videos go to your drive by themselves.
+- **App lock:** opens the app with your fingerprint or face.
+- **Find photos by what they show:** your phone looks at the photos itself while it is charging. Nobody else sees them, and nobody sees what you search for.
+
+## Step 5: Make a second copy of everything
+
+If the server's disk breaks, everything on it is gone, unless there is a copy on another disk. Connect a second disk to the server, or ask whoever set it up to do so. Then run this line, with your own name and the folder of that disk:
+
+```
+curl -fsSL https://github.com/mrzta/opsdesk-drive/releases/latest/download/install.sh | sudo bash -s -- drive.yourname.com --backup-to /mnt/backup/opsdesk
+```
+
+From then on it copies everything once a day. The copies are scrambled too.
+
+---
+
+## Everyday use
+
+| I want to | On the PC | On the phone |
+|---|---|---|
+| Add a file | Put it into the **OpsDesk Drive** folder | Tap **+**, then **Upload files** |
+| See my photos | Open the **Camera** folder | Tap **Photos** |
+| Find a photo by what it shows | Type it in the search box, such as "dog on a beach" | **Photos**, then the magnifying glass |
+| Share something | Right-click the file, **Copy share link** | Tap the dots next to it |
+| Let someone send me files | **File requests** | The dots next to a folder |
+| Get back something I deleted | **Trash** | **Trash** |
+| Get back an older version | Right-click the file, **Version history** | The dots, then **Earlier versions** |
+| Open a file without internet | Files that you opened before stay on the PC | The dots, then **Keep on this phone** |
+
+A share link opens for anyone who has it. Send it only to people you trust, and set a password for private things.
+
+## If something goes wrong
+
+**I forgot my password.** Tap **Forgot password?** on the sign-in page and type your recovery key.
+
+**I lost my phone or PC.** Use another device: **I lost a device** on the phone, or **Settings** and **Lost a device?** on the PC. It signs the lost device out and changes the locks. Afterwards save a new recovery key, as the old one stops working.
+
+**The app can't reach the server.** Check your internet first. Then check that the server is on. Files that are already on the PC still open.
+
+**The app says that the server went back in time.** The server shows an older copy than your device has seen. If you just restored a backup, go on. If not, choose nothing and find out first what happened to the server.
+
+**I want to update.** The first screen on your phone tells you when there is a new version, for the phone and for the server. Always do the server first: run the line from step 1 again and press Enter. Then tap **Update** on the phone. On the PC, the Microsoft Store does it by itself.
+
+**I want to take it off my server, or start again from nothing.** Run this line on the server. It asks whether to keep your files:
+
+```
+curl -fsSL https://github.com/mrzta/opsdesk-drive/releases/latest/download/uninstall.sh | sudo bash
+```
+
+**I want to leave.** Save your files somewhere else first. Then choose **Delete my account** on the phone, or **Settings** and **Delete account** on the PC. [What is deleted and when](delete-account.md).
+
+## Five rules to stay safe
+
+1. A long password that you use nowhere else.
+2. The recovery key on paper, not only on your PC.
+3. A second copy on another disk (step 5).
+4. App lock on the phone.
+5. Update when the app asks you to.
+
+---
+
+*Some of this comes with the version after v0.1.25: "I lost a device", "Delete my account", the warning about an older copy, daily backups, the setup that asks you everything, the **Photos** page sorted by date, and finding photos by what they show.*
+
+*Want the technical details? They are in the [README](../README.md).*

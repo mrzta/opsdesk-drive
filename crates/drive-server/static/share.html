@@ -1,0 +1,1395 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="referrer" content="no-referrer">
+  <title>OpsDesk shared file</title>
+  <style nonce="__CSP_NONCE__">
+    :root {
+      color-scheme: light dark;
+      --bg: #f5f6f8;
+      --panel: #fff;
+      --text: #1c1d21;
+      --muted: #575c69;
+      --border: #c4c8d2;
+      --accent: #2257d6;
+      --accent-text: #fff;
+      --code-bg: #f1f3f7;
+      --focus: #d97706;
+      --shadow: #0002;
+    }
+    :root[data-theme="dark"] {
+      color-scheme: dark;
+      --bg: #17181b;
+      --panel: #232529;
+      --text: #eee;
+      --muted: #b9bdc8;
+      --border: #4a4d55;
+      --accent: #6d9dff;
+      --accent-text: #10131a;
+      --code-bg: #1a1b1e;
+      --focus: #ffb84d;
+      --shadow: #0008;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) {
+        color-scheme: dark;
+        --bg: #17181b;
+        --panel: #232529;
+        --text: #eee;
+        --muted: #b9bdc8;
+        --border: #4a4d55;
+        --accent: #6d9dff;
+        --accent-text: #10131a;
+        --code-bg: #1a1b1e;
+        --focus: #ffb84d;
+        --shadow: #0008;
+      }
+    }
+    * { box-sizing: border-box; }
+    body { font: 16px/1.5 system-ui, sans-serif; margin: 0; min-height: 100vh; background: var(--bg); color: var(--text); }
+    .page { width: min(100% - 2rem, 60rem); margin: 0 auto; padding: 1rem 0 3rem; }
+    .topbar { display: flex; align-items: center; justify-content: space-between; gap: .75rem; margin-bottom: .85rem; }
+    .brand { font-weight: 600; color: var(--muted); }
+    main { background: var(--panel); padding: clamp(1rem, 4vw, 2rem); border-radius: 12px; box-shadow: 0 2px 12px var(--shadow); overflow-wrap: anywhere; }
+    h1 { font-size: clamp(1.15rem, 4vw, 1.4rem); margin: 0 0 .5rem; line-height: 1.25; }
+    #status { margin: .5rem 0 0; color: var(--muted); }
+    #status.error { color: #b00020; }
+    :root[data-theme="dark"] #status.error { color: #ff8a9a; }
+    @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) #status.error { color: #ff8a9a; } }
+    a, button { display: inline-flex; align-items: center; justify-content: center; padding: .6rem 1rem; border: 0; border-radius: 8px; background: var(--accent); color: var(--accent-text); text-decoration: none; font: inherit; cursor: pointer; line-height: 1.2; }
+    button:disabled { opacity: .55; cursor: default; }
+    button.theme-toggle { background: transparent; color: var(--text); border: 1px solid var(--border); padding: .45rem .8rem; }
+    #files { display: grid; gap: .5rem; margin-top: 1rem; }
+    #files > button { justify-content: flex-start; text-align: left; width: 100%; background: transparent; color: var(--text); border: 1px solid var(--border); overflow-wrap: anywhere; }
+    #files > button:hover { border-color: var(--accent); }
+    .actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: 1rem; }
+    .pager { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-top: 1rem; }
+    #page-info { color: var(--muted); }
+    [hidden] { display: none !important; }
+    form { display: grid; gap: .6rem; margin-top: 1rem; max-width: 24rem; }
+    input { font: inherit; padding: .6rem .75rem; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); color: inherit; }
+    progress { display: block; width: 100%; height: .65rem; margin-top: .75rem; accent-color: var(--accent); }
+    #preview { margin-top: 1.25rem; }
+    #preview img, #preview video { display: block; max-width: 100%; max-height: 75vh; height: auto; border-radius: 8px; background: var(--code-bg); }
+    #preview audio { display: block; width: 100%; }
+    #preview pre { margin: 0; padding: 1rem; max-height: 70vh; overflow: auto; border: 1px solid var(--border); border-radius: 8px; background: var(--code-bg); color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; font: .9rem/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    a:focus-visible, button:focus-visible, input:focus-visible, #preview pre:focus-visible, #preview audio:focus-visible, #preview video:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+    @media (max-width: 600px) {
+      .page { width: 100%; padding: 0 0 2rem; }
+      .topbar { padding: .6rem .75rem 0; }
+      main { border-radius: 0; padding: 1rem; box-shadow: none; }
+      a, button { min-height: 44px; }
+      .actions > * { flex: 1 1 auto; }
+      #preview pre { max-height: 60vh; }
+    }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <header class="topbar">
+      <span class="brand">OpsDesk Drive</span>
+      <button id="theme-toggle" type="button" class="theme-toggle" aria-label="Switch to dark mode">Dark mode</button>
+    </header>
+    <main>
+      <h1 id="title">Loading shared file...</h1>
+      <p id="status" role="status" aria-live="polite">Decrypting share metadata.</p>
+      <progress id="progress" max="1" value="0" aria-label="Download progress" hidden></progress>
+      <form id="password-form" hidden>
+        <label for="password">This link is password protected.</label>
+        <input id="password" type="password" autocomplete="off" autofocus>
+        <button id="unlock" type="submit">Unlock</button>
+      </form>
+      <div id="files" hidden></div>
+      <nav class="pager" aria-label="Folder pages">
+        <button id="prev" type="button" hidden>Previous</button>
+        <span id="page-info" hidden></span>
+        <button id="next" type="button" hidden>Next</button>
+      </nav>
+      <div class="actions">
+        <a id="download" hidden>Download</a>
+        <button id="download-all" type="button" hidden>Download all (.zip)</button>
+      </div>
+      <section id="preview" hidden aria-label="File preview"></section>
+    </main>
+  </div>
+  <script nonce="__CSP_NONCE__">
+    "use strict";
+
+    const shareId = "__SHARE_ID__";
+    const textEncoder = new TextEncoder();
+    const PAYLOAD_AAD = "opsdesk-share-payload-v1";
+    const PASSWORD_PAYLOAD_MAGIC = textEncoder.encode("OSDSPW0");
+    const ARGON2_SALT_LEN = 16;
+    const ARGON2_MEMORY_KIB = 64 * 1024;
+    const ARGON2_ITERATIONS = 3;
+    const ARGON2_PARALLELISM = 1;
+
+    function base64ToBytes(value) {
+      const padded = value.replace(/-/g, "+").replace(/_/g, "/") +
+        "=".repeat((4 - (value.length % 4)) % 4);
+      return Uint8Array.from(atob(padded), c => c.charCodeAt(0));
+    }
+
+    function hexUuidBytes(uuid) {
+      const hex = uuid.replace(/-/g, "");
+      if (!/^[0-9a-fA-F]{32}$/.test(hex)) throw new Error("Invalid UUID");
+      return Uint8Array.from(hex.match(/.{2}/g), part => parseInt(part, 16));
+    }
+
+    function concatBytes(parts) {
+      const length = parts.reduce((sum, part) => sum + part.length, 0);
+      const out = new Uint8Array(length);
+      let offset = 0;
+      for (const part of parts) {
+        out.set(part, offset);
+        offset += part.length;
+      }
+      return out;
+    }
+
+    function uint32be(value) {
+      const out = new Uint8Array(4);
+      new DataView(out.buffer).setUint32(0, value, false);
+      return out;
+    }
+
+    function uint64be(value) {
+      const out = new Uint8Array(8);
+      new DataView(out.buffer).setBigUint64(0, BigInt(value), false);
+      return out;
+    }
+
+    // "OSDSPW01", or "OSDSPW02" with the salt authenticated too.
+    function isPasswordPayload(payload) {
+      const version = payload[PASSWORD_PAYLOAD_MAGIC.length];
+      if (version !== 0x31 && version !== 0x32) return false;
+      for (let i = 0; i < PASSWORD_PAYLOAD_MAGIC.length; i++) {
+        if (payload[i] !== PASSWORD_PAYLOAD_MAGIC[i]) return false;
+      }
+      return true;
+    }
+
+    async function decryptEnvelopeBytes(key, blob, aad) {
+      if (blob.length < 29 || blob[0] !== 1) throw new Error("Invalid encrypted envelope");
+      const nonce = blob.slice(1, 13);
+      const ciphertext = blob.slice(13);
+      return crypto.subtle.decrypt(
+        { name: "AES-GCM", iv: nonce, additionalData: aad, tagLength: 128 },
+        key,
+        ciphertext
+      );
+    }
+
+    const FETCH_RETRIES = 4;
+    const RETRY_DELAY_MS = 200;
+    const TEXT_PREVIEW_LIMIT = 2 * 1024 * 1024;
+    const IMAGE_MIMES = new Set([
+      "image/jpeg", "image/png", "image/gif", "image/webp",
+      "image/bmp", "image/avif", "image/x-icon", "image/vnd.microsoft.icon"
+    ]);
+    const AUDIO_MIMES = new Set([
+      "audio/mpeg", "audio/mp3", "audio/ogg", "audio/wav", "audio/x-wav",
+      "audio/webm", "audio/mp4", "audio/aac", "audio/flac"
+    ]);
+    const VIDEO_MIMES = new Set([
+      "video/mp4", "video/webm", "video/ogg", "video/quicktime"
+    ]);
+    const TEXT_MIMES = new Set([
+      "text/plain", "text/markdown", "text/csv", "text/tab-separated-values",
+      "text/x-log", "application/json", "application/x-ndjson"
+    ]);
+    // Active formats are never rendered or given an active type, even if a name and type disagree.
+    const ACTIVE_EXTENSIONS = new Set(["html", "htm", "xhtml", "xht", "svg", "svgz", "xml", "xsl", "xslt"]);
+    const EXTENSION_MIMES = {
+      jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", gif: "image/gif",
+      webp: "image/webp", bmp: "image/bmp", avif: "image/avif", ico: "image/x-icon",
+      txt: "text/plain", text: "text/plain", md: "text/markdown", markdown: "text/markdown",
+      csv: "text/csv", tsv: "text/tab-separated-values", json: "application/json",
+      log: "text/plain", yaml: "text/plain", yml: "text/plain", toml: "text/plain",
+      ini: "text/plain", conf: "text/plain", cfg: "text/plain", rst: "text/plain",
+      rs: "text/plain", py: "text/plain", js: "text/plain", mjs: "text/plain",
+      cjs: "text/plain", ts: "text/plain", tsx: "text/plain", jsx: "text/plain",
+      css: "text/plain", c: "text/plain", h: "text/plain", cpp: "text/plain",
+      java: "text/plain", go: "text/plain", sh: "text/plain", sql: "text/plain",
+      mp3: "audio/mpeg", ogg: "audio/ogg", oga: "audio/ogg", opus: "audio/ogg",
+      wav: "audio/wav", m4a: "audio/mp4", flac: "audio/flac", aac: "audio/aac",
+      mp4: "video/mp4", m4v: "video/mp4", webm: "video/webm", ogv: "video/ogg",
+      mov: "video/quicktime"
+    };
+
+    let pending = null;
+    let manifest = null;
+    let unlocking = false;
+    let shareKey = null;
+    let currentObjectUrl = null;
+    let folderPayload = null;
+    let folderPageIndex = 0;
+    let folderPageCount = 0;
+    let folderButtons = [];
+    let pagesCache = new Map();
+    let zipRunning = false;
+    let themeChoice = null;
+
+    function sizeText(value) {
+      let bytes = Number(value) || 0;
+      const units = ["bytes", "KB", "MB", "GB", "TB"];
+      let unit = 0;
+      while (bytes >= 1024 && unit < units.length - 1) {
+        bytes /= 1024;
+        unit++;
+      }
+      return (unit ? bytes.toFixed(1) : bytes) + " " + units[unit];
+    }
+
+    function sleep(ms) {
+      return new Promise(resolve => setTimeout(resolve, ms));
+    }
+
+    function setProgress(done, total, label) {
+      const status = document.getElementById("status");
+      if (status) {
+        if (total > 0) {
+          const percent = Math.floor(Math.min(done, total) * 100 / total);
+          status.textContent = label + " " + sizeText(done) + " of " + sizeText(total) + " (" + percent + "%)";
+        } else {
+          status.textContent = label;
+        }
+      }
+      const bar = document.getElementById("progress");
+      if (bar) {
+        bar.hidden = false;
+        bar.max = Math.max(total, 1);
+        bar.value = Math.min(Math.max(done, 0), Math.max(total, 1));
+      }
+    }
+
+    function hideProgress() {
+      const bar = document.getElementById("progress");
+      if (bar) {
+        bar.hidden = true;
+        bar.value = 0;
+      }
+    }
+
+    async function fetchWithRetry(url, options, description, read) {
+      let lastError = null;
+      for (let attempt = 0; attempt <= FETCH_RETRIES; attempt++) {
+        try {
+          const response = await fetch(url, options);
+          if (!response.ok) {
+            let detail = "";
+            try { detail = await response.text(); } catch (_ignore) {}
+            const error = new Error(detail || (description + " (HTTP " + response.status + ")"));
+            error.permanent = response.status >= 400 && response.status < 500 &&
+              response.status !== 408 && response.status !== 429;
+            throw error;
+          }
+          return await read(response);
+        } catch (error) {
+          if (error && error.permanent) throw error;
+          lastError = error;
+          if (attempt < FETCH_RETRIES) {
+            const status = document.getElementById("status");
+            if (status) {
+              status.textContent = "Connection lost. Retrying (" + (attempt + 1) + "/" + FETCH_RETRIES + ")...";
+            }
+            await sleep(RETRY_DELAY_MS * Math.pow(2, attempt));
+          }
+        }
+      }
+      throw lastError instanceof Error ? lastError : new Error(description);
+    }
+
+    function fetchBytes(url, options, description) {
+      return fetchWithRetry(url, options, description, async response =>
+        new Uint8Array(await response.arrayBuffer())
+      );
+    }
+
+    function fetchJson(url, options, description) {
+      return fetchWithRetry(url, options, description, async response => response.json());
+    }
+
+    function normalizeMime(value) {
+      const mime = String(value || "").split(";")[0].trim().toLowerCase();
+      if (mime === "image/jpg") return "image/jpeg";
+      if (mime === "audio/mp3") return "audio/mpeg";
+      return mime;
+    }
+
+    function extensionOf(name) {
+      const clean = String(name || "").split(/[?#]/)[0];
+      const dot = clean.lastIndexOf(".");
+      return dot > 0 && dot < clean.length - 1 ? clean.slice(dot + 1).toLowerCase() : "";
+    }
+
+    function isActiveMime(mime) {
+      return mime === "text/html" || mime === "application/xhtml+xml" ||
+        mime === "image/svg+xml" || mime === "application/xml" ||
+        mime === "text/xml" || mime.endsWith("+xml") ||
+        mime === "application/javascript" || mime === "text/javascript" ||
+        mime === "application/ecmascript" || mime === "text/ecmascript" ||
+        mime === "application/x-shockwave-flash";
+    }
+
+    function safeDownloadMime(mimeRaw, name) {
+      const mime = normalizeMime(mimeRaw);
+      const ext = extensionOf(name);
+      if (isActiveMime(mime) || ACTIVE_EXTENSIONS.has(ext)) return "application/octet-stream";
+      if (IMAGE_MIMES.has(mime) || AUDIO_MIMES.has(mime) ||
+          VIDEO_MIMES.has(mime) || TEXT_MIMES.has(mime)) return mime;
+      const inferred = EXTENSION_MIMES[ext];
+      return inferred || "application/octet-stream";
+    }
+
+    function previewType(mimeRaw, name) {
+      const mime = normalizeMime(mimeRaw);
+      const ext = extensionOf(name);
+      if (isActiveMime(mime) || ACTIVE_EXTENSIONS.has(ext)) {
+        return { kind: "none", mime: "application/octet-stream" };
+      }
+      if (IMAGE_MIMES.has(mime)) return { kind: "image", mime };
+      if (AUDIO_MIMES.has(mime)) return { kind: "audio", mime };
+      if (VIDEO_MIMES.has(mime)) return { kind: "video", mime };
+      if (TEXT_MIMES.has(mime)) return { kind: "text", mime: "text/plain" };
+      if (!mime || mime === "application/octet-stream") {
+        const inferred = EXTENSION_MIMES[ext];
+        if (inferred) {
+          if (IMAGE_MIMES.has(inferred)) return { kind: "image", mime: inferred };
+          if (AUDIO_MIMES.has(inferred)) return { kind: "audio", mime: inferred };
+          if (VIDEO_MIMES.has(inferred)) return { kind: "video", mime: inferred };
+          if (TEXT_MIMES.has(inferred)) return { kind: "text", mime: "text/plain" };
+        }
+      }
+      return { kind: "none", mime: safeDownloadMime(mimeRaw, name) };
+    }
+
+    function clearPreview() {
+      const preview = document.getElementById("preview");
+      if (!preview) return;
+      if (typeof preview.replaceChildren === "function") preview.replaceChildren();
+      else preview.children = [];
+      preview.hidden = true;
+      preview.dataset.kind = "none";
+    }
+
+    function renderPreview(name, mimeRaw, chunks, blobUrl) {
+      const preview = document.getElementById("preview");
+      if (!preview) return;
+      if (typeof preview.replaceChildren === "function") preview.replaceChildren();
+      else preview.children = [];
+      const type = previewType(mimeRaw, name);
+      if (type.kind === "text") {
+        const bytes = concatBytes(chunks);
+        let text;
+        if (bytes.length > TEXT_PREVIEW_LIMIT) {
+          text = new TextDecoder("utf-8").decode(bytes.subarray(0, TEXT_PREVIEW_LIMIT)) +
+            "\n\n[Preview shows the first " + sizeText(TEXT_PREVIEW_LIMIT) +
+            ". Download the file for all " + sizeText(bytes.length) + ".]";
+        } else {
+          text = new TextDecoder("utf-8").decode(bytes);
+        }
+        const pre = document.createElement("pre");
+        pre.textContent = text;
+        pre.tabIndex = 0;
+        pre.setAttribute?.("tabindex", "0");
+        preview.appendChild(pre);
+        preview.dataset.kind = "text";
+        preview.hidden = false;
+        return;
+      }
+      if (type.kind === "image") {
+        const img = document.createElement("img");
+        img.src = blobUrl;
+        img.alt = name || "Shared picture";
+        img.decoding = "async";
+        preview.appendChild(img);
+        preview.dataset.kind = "image";
+        preview.hidden = false;
+        return;
+      }
+      if (type.kind === "audio" || type.kind === "video") {
+        const media = document.createElement(type.kind);
+        media.controls = true;
+        media.preload = "metadata";
+        media.src = blobUrl;
+        if (type.kind === "video") {
+          media.playsInline = true;
+          media.setAttribute?.("playsinline", "");
+        }
+        media.addEventListener("error", () => {
+          const status = document.getElementById("status");
+          if (status) {
+            status.textContent = "This " + type.kind +
+              " could not be played in this browser. Download it instead.";
+          }
+        });
+        preview.appendChild(media);
+        preview.dataset.kind = type.kind;
+        preview.hidden = false;
+        return;
+      }
+      preview.dataset.kind = "none";
+      preview.hidden = true;
+    }
+
+    function showDownload(name, blob, label) {
+      const url = URL.createObjectURL(blob);
+      if (currentObjectUrl && currentObjectUrl !== url &&
+          typeof URL.revokeObjectURL === "function") {
+        try { URL.revokeObjectURL(currentObjectUrl); } catch (_ignore) {}
+      }
+      currentObjectUrl = url;
+      const link = document.getElementById("download");
+      link.href = url;
+      link.download = name;
+      link.textContent = label || ("Download " + name);
+      link.hidden = false;
+      link.setAttribute?.("download", name);
+      return url;
+    }
+
+    async function importFileKey(fileKeyB64) {
+      const fileKeyBytes = base64ToBytes(fileKeyB64 || "");
+      if (fileKeyBytes.length !== 32) throw new Error("Invalid file key");
+      return crypto.subtle.importKey("raw", fileKeyBytes, "AES-GCM", false, ["decrypt"]);
+    }
+
+    // Pieces that did not change since an earlier version of the file have that version's key.
+    async function importPieceKeys(file) {
+      const newest = { key: await importFileKey(file.file_key_b64), version: file.chunk_version };
+      const runs = [];
+      for (const earlier of Array.isArray(file.earlier) ? file.earlier : []) {
+        const from = { key: await importFileKey(earlier.file_key_b64), version: earlier.chunk_version };
+        for (const [first, count] of earlier.pieces) runs.push({ first, end: first + count, from });
+      }
+      return index => runs.find(run => index >= run.first && index < run.end)?.from || newest;
+    }
+
+    async function decryptChunks(fileId, chunkList, pieceKey, sizeBytes, onProgress) {
+      const chunks = [];
+      let received = 0;
+      const expectedBytes = Number(sizeBytes) || 0;
+      const list = Array.isArray(chunkList) ? chunkList : [];
+      if (onProgress) onProgress(0, expectedBytes);
+      for (let index = 0; index < list.length; index++) {
+        const chunk = list[index];
+        const response = await fetchBytes(
+          "/api/v1/share/" + encodeURIComponent(shareId) +
+          "/blobs/" + encodeURIComponent(chunk.blob_id),
+          { credentials: "omit", cache: "no-store" },
+          "Could not download an encrypted chunk"
+        );
+        const from = pieceKey(index);
+        const aad = concatBytes([
+          Uint8Array.of(1),
+          textEncoder.encode("opsdesk-chunk-v1"),
+          hexUuidBytes(fileId),
+          uint32be(index),
+          uint64be(from.version)
+        ]);
+        let plaintext;
+        try {
+          plaintext = new Uint8Array(await decryptEnvelopeBytes(from.key, response, aad));
+        } catch (_error) {
+          throw new Error("This file could not be verified. It may have been changed.");
+        }
+        chunks.push(plaintext);
+        received += plaintext.byteLength;
+        if (onProgress) onProgress(received, expectedBytes);
+      }
+      if (received !== expectedBytes) throw new Error("The server sent an incomplete file");
+      return chunks;
+    }
+
+    async function main() {
+      try {
+        if (!globalThis.crypto?.subtle) {
+          throw new Error("Your browser only decrypts files on pages opened over https.");
+        }
+        const hash = location.hash.slice(1);
+        if (!hash) throw new Error("Share key is missing");
+
+        manifest = await fetchJson("/api/v1/share/" + encodeURIComponent(shareId), {
+          credentials: "omit",
+          cache: "no-store"
+        }, "Could not load this share link");
+
+        const payloadBytes = base64ToBytes(manifest.encrypted_payload_b64);
+        const linkBytes = base64ToBytes(hash);
+        if (isPasswordPayload(payloadBytes)) {
+          if (linkBytes.length < 29) throw new Error("Invalid share key");
+          const saltStart = PASSWORD_PAYLOAD_MAGIC.length + 1;
+          const inner = payloadBytes.slice(saltStart + ARGON2_SALT_LEN);
+          if (inner.length < 29) throw new Error("Invalid encrypted envelope");
+          pending = {
+            wrappedKey: linkBytes,
+            salt: payloadBytes.slice(saltStart, saltStart + ARGON2_SALT_LEN),
+            inner,
+            saltIsAuthenticated: payloadBytes[PASSWORD_PAYLOAD_MAGIC.length] === 0x32,
+          };
+          document.getElementById("title").textContent = "Password required";
+          document.getElementById("status").textContent =
+            "Enter the password to open this shared file.";
+          const form = document.getElementById("password-form");
+          if (form) form.hidden = false;
+          const input = document.getElementById("password");
+          if (input?.focus) input.focus();
+          return;
+        }
+
+        if (linkBytes.length !== 32) throw new Error("Invalid share key");
+        const key = await crypto.subtle.importKey(
+          "raw",
+          linkBytes,
+          "AES-GCM",
+          false,
+          ["decrypt"]
+        );
+        shareKey = key;
+        const payloadAad = concatBytes([Uint8Array.of(1), textEncoder.encode(PAYLOAD_AAD)]);
+        const payloadPlaintext = await decryptEnvelopeBytes(key, payloadBytes, payloadAad);
+        await openPayload(JSON.parse(new TextDecoder().decode(payloadPlaintext)));
+      } catch (error) {
+        showFailure(error);
+      }
+    }
+
+    async function onPasswordSubmit(event) {
+      if (event?.preventDefault) event.preventDefault();
+      if (!pending || unlocking) return;
+      const input = document.getElementById("password");
+      const button = document.getElementById("unlock");
+      const password = input?.value ?? "";
+      if (!password) {
+        document.getElementById("status").textContent = "Enter the password.";
+        return;
+      }
+      unlocking = true;
+      if (input) input.disabled = true;
+      if (button) button.disabled = true;
+      document.getElementById("status").textContent = "Checking password...";
+      // Let the page paint before the synchronous Argon2id work starts.
+      await new Promise(resolve => setTimeout(resolve, 0));
+      let payload;
+      try {
+        const kekBytes = argon2id(
+          textEncoder.encode(password),
+          pending.salt,
+          ARGON2_MEMORY_KIB,
+          ARGON2_ITERATIONS,
+          ARGON2_PARALLELISM,
+          32
+        );
+        const kek = await crypto.subtle.importKey("raw", kekBytes, "AES-GCM", false, ["decrypt"]);
+        const keyWrapAad = pending.saltIsAuthenticated
+          ? concatBytes([Uint8Array.of(1), textEncoder.encode("opsdesk-share-key-v2"), pending.salt])
+          : concatBytes([Uint8Array.of(1), textEncoder.encode("opsdesk-share-key-v1")]);
+        const keyBytes = new Uint8Array(
+          await decryptEnvelopeBytes(kek, pending.wrappedKey, keyWrapAad)
+        );
+        if (keyBytes.length !== 32) throw new Error("Invalid share key");
+        const key = await crypto.subtle.importKey("raw", keyBytes, "AES-GCM", false, ["decrypt"]);
+        shareKey = key;
+        const payloadAad = concatBytes([Uint8Array.of(1), textEncoder.encode(PAYLOAD_AAD)]);
+        const payloadPlaintext = await decryptEnvelopeBytes(key, pending.inner, payloadAad);
+        payload = JSON.parse(new TextDecoder().decode(payloadPlaintext));
+      } catch (_error) {
+        if (input) {
+          input.disabled = false;
+          input.value = "";
+          if (input.focus) input.focus();
+        }
+        if (button) button.disabled = false;
+        unlocking = false;
+        document.getElementById("title").textContent = "Unable to open share";
+        document.getElementById("status").textContent = "Wrong password or damaged link.";
+        return;
+      }
+      unlocking = false;
+      if (input) input.disabled = false;
+      if (button) button.disabled = false;
+      pending = null;
+      const form = document.getElementById("password-form");
+      if (form) form.hidden = true;
+      try {
+        await openPayload(payload);
+      } catch (error) {
+        showFailure(error);
+      }
+    }
+
+    const CRC32_TABLE = (() => {
+      const table = new Uint32Array(256);
+      for (let n = 0; n < 256; n++) {
+        let value = n;
+        for (let bit = 0; bit < 8; bit++) {
+          value = (value & 1) ? (0xedb88320 ^ (value >>> 1)) : (value >>> 1);
+        }
+        table[n] = value >>> 0;
+      }
+      return table;
+    })();
+
+    function crc32(bytes) {
+      let crc = 0xffffffff;
+      for (let i = 0; i < bytes.length; i++) {
+        crc = CRC32_TABLE[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
+      }
+      return (crc ^ 0xffffffff) >>> 0;
+    }
+
+    function dosDateTime(date) {
+      const year = Math.max(1980, date.getFullYear());
+      const time = ((date.getHours() & 31) << 11) |
+        ((date.getMinutes() & 63) << 5) |
+        (Math.floor(date.getSeconds() / 2) & 31);
+      const day = (((year - 1980) & 127) << 9) |
+        (((date.getMonth() + 1) & 15) << 5) |
+        (date.getDate() & 31);
+      return { time, day };
+    }
+
+    function normalizeZipPath(path) {
+      const segments = String(path || "").replace(/\\/g, "/").split("/")
+        .filter(part => part !== "" && part !== ".")
+        .map(part => (part === ".." ? "_" : part.replace(/[\u0000-\u001f]/g, "_")));
+      return segments.length ? segments.join("/") : "file";
+    }
+
+    function createZipWriter() {
+      const parts = [];
+      const central = [];
+      const { time, day } = dosDateTime(new Date());
+      let offset = 0;
+      let count = 0;
+
+      function push(bytes) {
+        parts.push(bytes);
+        offset += bytes.length;
+      }
+
+      function checkLarge() {
+        if (offset > 0xffffffff) {
+          throw new Error("This folder is too large for a zip made in the browser.");
+        }
+      }
+
+      function addFile(name, data) {
+        if (count >= 0xffff || data.length > 0xffffffff) {
+          throw new Error("This folder is too large for a zip made in the browser.");
+        }
+        checkLarge();
+        const nameBytes = textEncoder.encode(name);
+        if (!nameBytes.length) throw new Error("A file in this folder has no name.");
+        const checksum = crc32(data);
+        const header = new Uint8Array(30 + nameBytes.length);
+        const view = new DataView(header.buffer);
+        view.setUint32(0, 0x04034b50, true);
+        view.setUint16(4, 20, true);
+        view.setUint16(6, 0x0800, true);
+        view.setUint16(8, 0, true);
+        view.setUint16(10, time, true);
+        view.setUint16(12, day, true);
+        view.setUint32(14, checksum, true);
+        view.setUint32(18, data.length, true);
+        view.setUint32(22, data.length, true);
+        view.setUint16(26, nameBytes.length, true);
+        view.setUint16(28, 0, true);
+        header.set(nameBytes, 30);
+        const localOffset = offset;
+        push(header);
+        push(data);
+        central.push({ nameBytes, checksum, size: data.length, offset: localOffset });
+        count++;
+      }
+
+      function finish() {
+        const centralOffset = offset;
+        for (const entry of central) {
+          const record = new Uint8Array(46 + entry.nameBytes.length);
+          const view = new DataView(record.buffer);
+          view.setUint32(0, 0x02014b50, true);
+          view.setUint16(4, 20, true);
+          view.setUint16(6, 20, true);
+          view.setUint16(8, 0x0800, true);
+          view.setUint16(10, 0, true);
+          view.setUint16(12, time, true);
+          view.setUint16(14, day, true);
+          view.setUint32(16, entry.checksum, true);
+          view.setUint32(20, entry.size, true);
+          view.setUint32(24, entry.size, true);
+          view.setUint16(28, entry.nameBytes.length, true);
+          view.setUint16(30, 0, true);
+          view.setUint16(32, 0, true);
+          view.setUint16(34, 0, true);
+          view.setUint16(36, 0, true);
+          view.setUint32(38, 0, true);
+          view.setUint32(42, entry.offset, true);
+          record.set(entry.nameBytes, 46);
+          push(record);
+        }
+        const centralSize = offset - centralOffset;
+        if (offset > 0xffffffff || centralSize > 0xffffffff) {
+          throw new Error("This folder is too large for a zip made in the browser.");
+        }
+        const end = new Uint8Array(22);
+        const view = new DataView(end.buffer);
+        view.setUint32(0, 0x06054b50, true);
+        view.setUint16(4, 0, true);
+        view.setUint16(6, 0, true);
+        view.setUint16(8, count, true);
+        view.setUint16(10, count, true);
+        view.setUint32(12, centralSize, true);
+        view.setUint32(16, centralOffset, true);
+        view.setUint16(20, 0, true);
+        push(end);
+        return new Blob(parts, { type: "application/zip" });
+      }
+
+      return { addFile, finish };
+    }
+
+    async function openFolderPayload(payload) {
+      folderPayload = payload;
+      pagesCache = new Map();
+      folderButtons = [];
+      folderPageIndex = 0;
+      folderPageCount = Number(payload.page_count) || 0;
+      clearPreview();
+      document.getElementById("title").textContent = payload.name || "Shared folder";
+      document.getElementById("status").textContent =
+        String(payload.file_count) + " files, " + sizeText(payload.total_bytes);
+      const files = document.getElementById("files");
+      files.hidden = false;
+      files.dataset.kind = "folder";
+      if (typeof files.replaceChildren === "function") files.replaceChildren();
+      const downloadAll = document.getElementById("download-all");
+      const hasFiles = Number(payload.file_count) > 0 && folderPageCount > 0;
+      if (downloadAll) downloadAll.hidden = !hasFiles;
+      if (folderPageCount === 0) {
+        const pageInfo = document.getElementById("page-info");
+        if (pageInfo) pageInfo.hidden = true;
+        const prev = document.getElementById("prev");
+        if (prev) prev.hidden = true;
+        const next = document.getElementById("next");
+        if (next) next.hidden = true;
+        files.textContent = "This folder is empty.";
+        return;
+      }
+      const pageInfo = document.getElementById("page-info");
+      if (pageInfo) pageInfo.hidden = false;
+      await renderFolderPage(0);
+    }
+
+    async function loadFolderPage(index) {
+      if (pagesCache.has(index)) return pagesCache.get(index);
+      const encrypted = await fetchBytes(
+        "/api/v1/share/" + encodeURIComponent(shareId) + "/pages/" + index,
+        { credentials: "omit", cache: "no-store" },
+        "Could not download the folder page"
+      );
+      const aad = concatBytes([
+        Uint8Array.of(1),
+        textEncoder.encode("opsdesk-share-page-v1"),
+        uint32be(index)
+      ]);
+      let plain;
+      try {
+        plain = await decryptEnvelopeBytes(shareKey, encrypted, aad);
+      } catch (_error) {
+        throw new Error("The folder page could not be verified.");
+      }
+      const page = JSON.parse(new TextDecoder().decode(plain));
+      const list = Array.isArray(page.files) ? page.files : [];
+      pagesCache.set(index, list);
+      return list;
+    }
+
+    async function renderFolderPage(index) {
+      if (index < 0 || index >= folderPageCount) return;
+      const pageFiles = await loadFolderPage(index);
+      folderPageIndex = index;
+      const files = document.getElementById("files");
+      if (typeof files.replaceChildren === "function") files.replaceChildren();
+      else files.children = [];
+      folderButtons = [];
+      for (let i = 0; i < pageFiles.length; i++) {
+        const file = pageFiles[i];
+        const button = document.createElement("button");
+        button.type = "button";
+        button.dataset.fileId = file.id;
+        button.dataset.name = file.name;
+        button.dataset.path = file.path;
+        button.textContent = file.path + " (" + sizeText(file.size_bytes) + ")";
+        button.addEventListener("click", async () => {
+          try {
+            await openFolderFile(file);
+          } catch (error) {
+            hideProgress();
+            document.getElementById("status").textContent =
+              "Could not download this file. " +
+              (error instanceof Error ? error.message : String(error));
+          }
+        });
+        button.addEventListener("keydown", event => {
+          const key = event?.key;
+          let target = null;
+          if (key === "ArrowDown") target = folderButtons[Math.min(folderButtons.length - 1, i + 1)];
+          else if (key === "ArrowUp") target = folderButtons[Math.max(0, i - 1)];
+          else if (key === "Home") target = folderButtons[0];
+          else if (key === "End") target = folderButtons[folderButtons.length - 1];
+          if (target) {
+            if (target !== button || key === "Home" || key === "End") {
+              event.preventDefault?.();
+              target.focus?.();
+            }
+          }
+        });
+        files.appendChild(button);
+        folderButtons.push(button);
+      }
+      const pageInfo = document.getElementById("page-info");
+      if (pageInfo) pageInfo.textContent = "Page " + (index + 1) + " of " + folderPageCount;
+      const prev = document.getElementById("prev");
+      if (prev) prev.hidden = index === 0;
+      const next = document.getElementById("next");
+      if (next) next.hidden = index + 1 >= folderPageCount;
+    }
+
+    async function openFolderFile(file) {
+      const name = file.name || "shared file";
+      const sizeBytes = Number(file.size_bytes) || 0;
+      clearPreview();
+      const pieceKey = await importPieceKeys(file);
+      const fileManifest = await fetchJson(
+        "/api/v1/share/" + encodeURIComponent(shareId) +
+        "/files/" + encodeURIComponent(file.id),
+        { credentials: "omit", cache: "no-store" },
+        "Could not open this file"
+      );
+      const chunks = await decryptChunks(
+        file.id,
+        fileManifest.chunks || [],
+        pieceKey,
+        sizeBytes,
+        received => setProgress(received, sizeBytes, "Downloading " + name)
+      );
+      const blob = new Blob(chunks, {
+        type: safeDownloadMime(file.mime_type, file.name || file.path || name)
+      });
+      const url = showDownload(file.name || "shared-file", blob, "Download " + name);
+      renderPreview(file.name || file.path || name, file.mime_type, chunks, url);
+      hideProgress();
+      document.getElementById("status").textContent =
+        "Ready. " + sizeText(sizeBytes) + " (" + sizeBytes + " bytes).";
+    }
+
+    async function fetchFolderFileBytes(file, onProgress) {
+      const pieceKey = await importPieceKeys(file);
+      const fileManifest = await fetchJson(
+        "/api/v1/share/" + encodeURIComponent(shareId) +
+        "/files/" + encodeURIComponent(file.id),
+        { credentials: "omit", cache: "no-store" },
+        "Could not open this file"
+      );
+      const chunks = await decryptChunks(
+        file.id,
+        fileManifest.chunks || [],
+        pieceKey,
+        Number(file.size_bytes) || 0,
+        onProgress
+      );
+      return concatBytes(chunks);
+    }
+
+    async function downloadAllZip() {
+      if (!folderPayload || zipRunning) return;
+      const count = Number(folderPayload.file_count) || 0;
+      if (count === 0 || folderPageCount === 0) return;
+      zipRunning = true;
+      const button = document.getElementById("download-all");
+      if (button) button.disabled = true;
+      try {
+        const allFiles = [];
+        for (let pageIndex = 0; pageIndex < folderPageCount; pageIndex++) {
+          const pageFiles = await loadFolderPage(pageIndex);
+          for (const file of pageFiles) allFiles.push(file);
+        }
+        if (allFiles.length !== count) {
+          throw new Error("The folder listing is incomplete.");
+        }
+        const totalBytes = Number(folderPayload.total_bytes) ||
+          allFiles.reduce((sum, file) => sum + (Number(file.size_bytes) || 0), 0);
+        const zip = createZipWriter();
+        let done = 0;
+        for (let i = 0; i < allFiles.length; i++) {
+          const file = allFiles[i];
+          const label = "Downloading " + (file.path || file.name) +
+            " (" + (i + 1) + " of " + allFiles.length + ")";
+          setProgress(done, totalBytes, label);
+          const bytes = await fetchFolderFileBytes(file, received => {
+            setProgress(done + received, totalBytes, label);
+          });
+          zip.addFile(normalizeZipPath(file.path || file.name || "file-" + (i + 1)), bytes);
+          done += bytes.byteLength;
+        }
+        setProgress(totalBytes, totalBytes, "Building zip");
+        const zipBlob = zip.finish();
+        const baseName = String(folderPayload.name || "shared-folder")
+          .replace(/[\\/:*?"<>|\u0000-\u001f]+/g, "_").trim() || "shared-folder";
+        const zipName = baseName + ".zip";
+        showDownload(zipName, zipBlob, "Download " + zipName);
+        hideProgress();
+        document.getElementById("status").textContent =
+          "Ready. Zip with " + allFiles.length + " files, " +
+          sizeText(totalBytes) + " (" + totalBytes + " bytes).";
+      } catch (error) {
+        hideProgress();
+        document.getElementById("status").textContent =
+          "Could not make the zip. " +
+          (error instanceof Error ? error.message : String(error));
+      } finally {
+        zipRunning = false;
+        if (button) button.disabled = false;
+      }
+    }
+
+    async function openPayload(payload) {
+      if (payload.kind === "folder") {
+        await openFolderPayload(payload);
+        return;
+      }
+      const name = payload.name || "Shared file";
+      const sizeBytes = Number(payload.size_bytes) || 0;
+      document.getElementById("title").textContent = name;
+      const pieceKey = await importPieceKeys(payload);
+      const chunks = await decryptChunks(
+        manifest.node_id,
+        manifest.chunks || [],
+        pieceKey,
+        sizeBytes,
+        received => setProgress(received, sizeBytes, "Downloading " + name)
+      );
+      const blob = new Blob(chunks, {
+        type: safeDownloadMime(payload.mime_type, payload.name || name)
+      });
+      const url = showDownload(
+        payload.name || "shared-file",
+        blob,
+        "Download " + (payload.name || "shared file")
+      );
+      renderPreview(payload.name || name, payload.mime_type, chunks, url);
+      hideProgress();
+      document.getElementById("status").textContent =
+        "Ready. " + sizeText(sizeBytes) + " (" + sizeBytes + " bytes).";
+    }
+
+    function showFailure(error) {
+      hideProgress();
+      document.getElementById("title").textContent = "Unable to open share";
+      document.getElementById("status").textContent =
+        error instanceof Error ? error.message : "Unknown error";
+    }
+
+    function preferredDark() {
+      try {
+        return !!globalThis.matchMedia?.("(prefers-color-scheme: dark)").matches;
+      } catch (_error) {
+        return false;
+      }
+    }
+
+    function applyTheme(theme) {
+      const root = document.documentElement;
+      if (root) {
+        if (theme) root.setAttribute?.("data-theme", theme);
+        else root.removeAttribute?.("data-theme");
+      }
+      const button = document.getElementById("theme-toggle");
+      if (button) {
+        const dark = theme ? theme === "dark" : preferredDark();
+        button.textContent = dark ? "Light mode" : "Dark mode";
+        button.setAttribute?.("aria-label", dark ? "Switch to light mode" : "Switch to dark mode");
+        button.setAttribute?.("aria-pressed", dark ? "true" : "false");
+      }
+    }
+
+    function initTheme() {
+      try {
+        const saved = globalThis.localStorage?.getItem("opsdesk-share-theme");
+        if (saved === "dark" || saved === "light") themeChoice = saved;
+      } catch (_error) {
+        // Private mode or a mock browser without storage: use the system preference.
+      }
+      applyTheme(themeChoice);
+      const button = document.getElementById("theme-toggle");
+      if (button && typeof button.addEventListener === "function") {
+        button.addEventListener("click", () => {
+          const dark = themeChoice ? themeChoice === "dark" : preferredDark();
+          themeChoice = dark ? "light" : "dark";
+          applyTheme(themeChoice);
+          try {
+            globalThis.localStorage?.setItem("opsdesk-share-theme", themeChoice);
+          } catch (_error) {
+            // The toggle still works for this page view.
+          }
+        });
+      }
+    }
+
+    initTheme();
+    const passwordForm = document.getElementById("password-form");
+    if (passwordForm && typeof passwordForm.addEventListener === "function") {
+      passwordForm.addEventListener("submit", onPasswordSubmit);
+    }
+    const prev = document.getElementById("prev");
+    const next = document.getElementById("next");
+    if (prev) {
+      prev.addEventListener("click", () =>
+        renderFolderPage(folderPageIndex - 1).catch(error => showFailure(error))
+      );
+    }
+    if (next) {
+      next.addEventListener("click", () =>
+        renderFolderPage(folderPageIndex + 1).catch(error => showFailure(error))
+      );
+    }
+    const downloadAllButton = document.getElementById("download-all");
+    if (downloadAllButton && typeof downloadAllButton.addEventListener === "function") {
+      downloadAllButton.addEventListener("click", () => downloadAllZip());
+    }
+
+    // --- Argon2id (v1.3, 1 lane) matching drive-core's derive_kek; only used for password links. ---
+    const MASK64 = (1n << 64n) - 1n;
+    const BLAKE2B_IV = [
+      0x6a09e667f3bcc908n, 0xbb67ae8584caa73bn, 0x3c6ef372fe94f82bn, 0xa54ff53a5f1d36f1n,
+      0x510e527fade682d1n, 0x9b05688c2b3e6c1fn, 0x1f83d9abfb41bd6bn, 0x5be0cd19137e2179n
+    ];
+    const BLAKE2B_SIGMA = [
+      [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+      [14, 10, 4, 8, 9, 15, 13, 6, 1, 12, 0, 2, 11, 7, 5, 3],
+      [11, 8, 12, 0, 5, 2, 15, 13, 10, 14, 3, 6, 7, 1, 9, 4],
+      [7, 9, 3, 1, 13, 12, 11, 14, 2, 6, 5, 10, 4, 0, 15, 8],
+      [9, 0, 5, 7, 2, 4, 10, 15, 14, 1, 11, 12, 6, 8, 3, 13],
+      [2, 12, 6, 10, 0, 11, 8, 3, 4, 13, 7, 5, 15, 14, 1, 9],
+      [12, 5, 1, 15, 14, 13, 4, 10, 0, 7, 6, 3, 9, 2, 8, 11],
+      [13, 11, 7, 14, 12, 1, 3, 9, 5, 0, 15, 4, 8, 6, 2, 10],
+      [6, 15, 14, 9, 11, 3, 0, 8, 12, 2, 13, 7, 1, 4, 10, 5],
+      [10, 2, 8, 4, 7, 6, 1, 5, 15, 11, 9, 14, 3, 12, 13, 0],
+      [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+      [14, 10, 4, 8, 9, 15, 13, 6, 1, 12, 0, 2, 11, 7, 5, 3]
+    ];
+
+    function rotr64(value, bits) {
+      return ((value >> BigInt(bits)) | (value << BigInt(64 - bits))) & MASK64;
+    }
+
+    function blake2bG(v, a, b, c, d, x, y) {
+      v[a] = (v[a] + v[b] + x) & MASK64;
+      v[d] = rotr64(v[d] ^ v[a], 32);
+      v[c] = (v[c] + v[d]) & MASK64;
+      v[b] = rotr64(v[b] ^ v[c], 24);
+      v[a] = (v[a] + v[b] + y) & MASK64;
+      v[d] = rotr64(v[d] ^ v[a], 16);
+      v[c] = (v[c] + v[d]) & MASK64;
+      v[b] = rotr64(v[b] ^ v[c], 63);
+    }
+
+    function blake2b(data, outLen) {
+      const h = BLAKE2B_IV.slice();
+      h[0] ^= 0x01010000n ^ BigInt(outLen);
+      let offset = 0;
+      for (;;) {
+        const blockLen = Math.min(128, data.length - offset);
+        const isLast = offset + blockLen >= data.length;
+        const block = new Uint8Array(128);
+        block.set(data.subarray(offset, offset + blockLen));
+        const view = new DataView(block.buffer);
+        const m = new Array(16);
+        for (let i = 0; i < 16; i++) m[i] = view.getBigUint64(i * 8, true);
+        const v = new Array(16);
+        for (let i = 0; i < 8; i++) {
+          v[i] = h[i];
+          v[i + 8] = BLAKE2B_IV[i];
+        }
+        const count = BigInt(offset + blockLen);
+        v[12] ^= count & MASK64;
+        v[13] ^= (count >> 64n) & MASK64;
+        if (isLast) v[14] ^= MASK64;
+        for (let round = 0; round < 12; round++) {
+          const s = BLAKE2B_SIGMA[round];
+          blake2bG(v, 0, 4, 8, 12, m[s[0]], m[s[1]]);
+          blake2bG(v, 1, 5, 9, 13, m[s[2]], m[s[3]]);
+          blake2bG(v, 2, 6, 10, 14, m[s[4]], m[s[5]]);
+          blake2bG(v, 3, 7, 11, 15, m[s[6]], m[s[7]]);
+          blake2bG(v, 0, 5, 10, 15, m[s[8]], m[s[9]]);
+          blake2bG(v, 1, 6, 11, 12, m[s[10]], m[s[11]]);
+          blake2bG(v, 2, 7, 8, 13, m[s[12]], m[s[13]]);
+          blake2bG(v, 3, 4, 9, 14, m[s[14]], m[s[15]]);
+        }
+        for (let i = 0; i < 8; i++) h[i] = (h[i] ^ v[i] ^ v[i + 8]) & MASK64;
+        offset += blockLen;
+        if (isLast) break;
+      }
+      const out = new Uint8Array(outLen);
+      for (let i = 0; i < outLen; i++) {
+        out[i] = Number((h[i >> 3] >> BigInt((i & 7) * 8)) & 0xffn);
+      }
+      return out;
+    }
+
+    function le32(value) {
+      const out = new Uint8Array(4);
+      new DataView(out.buffer).setUint32(0, value, true);
+      return out;
+    }
+
+    function blake2bLong(input, outLen) {
+      const prefixed = concatBytes([le32(outLen), input]);
+      if (outLen <= 64) return blake2b(prefixed, outLen);
+      const r = Math.ceil(outLen / 32) - 2;
+      const out = new Uint8Array(outLen);
+      let v = blake2b(prefixed, 64);
+      out.set(v.subarray(0, 32), 0);
+      let pos = 32;
+      for (let i = 2; i <= r; i++) {
+        v = blake2b(v, 64);
+        out.set(v.subarray(0, 32), pos);
+        pos += 32;
+      }
+      v = blake2b(v, outLen - 32 * r);
+      out.set(v, pos);
+      return out;
+    }
+
+    function gNoMsg(b, ai, bi, ci, di) {
+      let alo = b[ai] >>> 0, ahi = b[ai + 1] >>> 0;
+      let blo = b[bi] >>> 0, bhi = b[bi + 1] >>> 0;
+      let clo = b[ci] >>> 0, chi = b[ci + 1] >>> 0;
+      let dlo = b[di] >>> 0, dhi = b[di + 1] >>> 0;
+
+      let a0 = alo & 0xffff, a1 = alo >>> 16;
+      let b0 = blo & 0xffff, b1 = blo >>> 16;
+      let mid = (a0 * b1 + a1 * b0) * 65536 + a0 * b0;
+      let prodLo = mid % 4294967296;
+      let prodHi = (a1 * b1 + Math.floor(mid / 4294967296)) % 4294967296;
+      let twoLo = (prodLo * 2) % 4294967296;
+      let twoHi = (prodHi * 2 + Math.floor(prodLo / 2147483648)) % 4294967296;
+      let sum = alo + blo + twoLo;
+      let carry = Math.floor(sum / 4294967296);
+      alo = sum % 4294967296;
+      ahi = (ahi + bhi + twoHi + carry) % 4294967296;
+
+      let tlo = (dlo ^ alo) >>> 0, thi = (dhi ^ ahi) >>> 0;
+      dlo = thi;
+      dhi = tlo;
+
+      let c0 = clo & 0xffff, c1 = clo >>> 16;
+      let d0 = dlo & 0xffff, d1 = dlo >>> 16;
+      let cmid = (c0 * d1 + c1 * d0) * 65536 + c0 * d0;
+      let cprodLo = cmid % 4294967296;
+      let cprodHi = (c1 * d1 + Math.floor(cmid / 4294967296)) % 4294967296;
+      let ctwoLo = (cprodLo * 2) % 4294967296;
+      let ctwoHi = (cprodHi * 2 + Math.floor(cprodLo / 2147483648)) % 4294967296;
+      let csum = clo + dlo + ctwoLo;
+      let ccarry = Math.floor(csum / 4294967296);
+      clo = csum % 4294967296;
+      chi = (chi + dhi + ctwoHi + ccarry) % 4294967296;
+
+      tlo = (blo ^ clo) >>> 0;
+      thi = (bhi ^ chi) >>> 0;
+      blo = ((tlo >>> 24) | (thi << 8)) >>> 0;
+      bhi = ((thi >>> 24) | (tlo << 8)) >>> 0;
+
+      a0 = alo & 0xffff; a1 = alo >>> 16;
+      b0 = blo & 0xffff; b1 = blo >>> 16;
+      mid = (a0 * b1 + a1 * b0) * 65536 + a0 * b0;
+      prodLo = mid % 4294967296;
+      prodHi = (a1 * b1 + Math.floor(mid / 4294967296)) % 4294967296;
+      twoLo = (prodLo * 2) % 4294967296;
+      twoHi = (prodHi * 2 + Math.floor(prodLo / 2147483648)) % 4294967296;
+      sum = alo + blo + twoLo;
+      carry = Math.floor(sum / 4294967296);
+      alo = sum % 4294967296;
+      ahi = (ahi + bhi + twoHi + carry) % 4294967296;
+
+      tlo = (dlo ^ alo) >>> 0;
+      thi = (dhi ^ ahi) >>> 0;
+      dlo = ((tlo >>> 16) | (thi << 16)) >>> 0;
+      dhi = ((thi >>> 16) | (tlo << 16)) >>> 0;
+
+      c0 = clo & 0xffff; c1 = clo >>> 16;
+      d0 = dlo & 0xffff; d1 = dlo >>> 16;
+      cmid = (c0 * d1 + c1 * d0) * 65536 + c0 * d0;
+      cprodLo = cmid % 4294967296;
+      cprodHi = (c1 * d1 + Math.floor(cmid / 4294967296)) % 4294967296;
+      ctwoLo = (cprodLo * 2) % 4294967296;
+      ctwoHi = (cprodHi * 2 + Math.floor(cprodLo / 2147483648)) % 4294967296;
+      csum = clo + dlo + ctwoLo;
+      ccarry = Math.floor(csum / 4294967296);
+      clo = csum % 4294967296;
+      chi = (chi + dhi + ctwoHi + ccarry) % 4294967296;
+
+      tlo = (blo ^ clo) >>> 0;
+      thi = (bhi ^ chi) >>> 0;
+      blo = ((tlo << 1) | (thi >>> 31)) >>> 0;
+      bhi = ((thi << 1) | (tlo >>> 31)) >>> 0;
+
+      b[ai] = alo; b[ai + 1] = ahi;
+      b[bi] = blo; b[bi + 1] = bhi;
+      b[ci] = clo; b[ci + 1] = chi;
+      b[di] = dlo; b[di + 1] = dhi;
+    }
+
+    const ARGON2_GROUPS = [];
+    for (let row = 0; row < 8; row++) {
+      const group = [];
+      for (let i = 0; i < 16; i++) group.push((row * 16 + i) * 2);
+      ARGON2_GROUPS.push(group);
+    }
+    for (let col = 0; col < 8; col++) {
+      const group = [];
+      for (let row = 0; row < 8; row++) {
+        group.push((row * 16 + 2 * col) * 2);
+        group.push((row * 16 + 2 * col + 1) * 2);
+      }
+      ARGON2_GROUPS.push(group);
+    }
+
+    function argon2Round(b, g) {
+      gNoMsg(b, g[0], g[4], g[8], g[12]);
+      gNoMsg(b, g[1], g[5], g[9], g[13]);
+      gNoMsg(b, g[2], g[6], g[10], g[14]);
+      gNoMsg(b, g[3], g[7], g[11], g[15]);
+      gNoMsg(b, g[0], g[5], g[10], g[15]);
+      gNoMsg(b, g[1], g[6], g[11], g[12]);
+      gNoMsg(b, g[2], g[7], g[8], g[13]);
+      gNoMsg(b, g[3], g[4], g[9], g[14]);
+    }
+
+    function fillBlock(prev, prevOff, ref, refOff, next, nextOff, withXor, blockR, blockTmp) {
+      for (let i = 0; i < 256; i++) {
+        const x = (prev[prevOff + i] ^ ref[refOff + i]) >>> 0;
+        blockR[i] = x;
+        blockTmp[i] = withXor ? ((x ^ next[nextOff + i]) >>> 0) : x;
+      }
+      for (let i = 0; i < 16; i++) argon2Round(blockR, ARGON2_GROUPS[i]);
+      for (let i = 0; i < 256; i++) {
+        next[nextOff + i] = (blockTmp[i] ^ blockR[i]) >>> 0;
+      }
+    }
+
+    function bytesToBlock(bytes, target, offset) {
+      const view = new DataView(bytes.buffer, bytes.byteOffset, 1024);
+      for (let i = 0; i < 256; i++) target[offset + i] = view.getUint32(i * 4, true);
+    }
+
+    function blockToBytes(block, offset) {
+      const out = new Uint8Array(1024);
+      const view = new DataView(out.buffer);
+      for (let i = 0; i < 256; i++) view.setUint32(i * 4, block[offset + i], true);
+      return out;
+    }
+
+    function argon2id(password, salt, memoryKib, iterations, parallelism, tagLen) {
+      if (parallelism !== 1) throw new Error("Unsupported Argon2id parallelism");
+      const memoryBlocks = Math.floor(memoryKib / (4 * parallelism)) * 4 * parallelism;
+      const laneLength = memoryBlocks / parallelism;
+      const segmentLength = laneLength / 4;
+
+      const h0Input = concatBytes([
+        le32(parallelism), le32(tagLen), le32(memoryKib), le32(iterations),
+        le32(0x13), le32(2),
+        le32(password.length), password,
+        le32(salt.length), salt,
+        le32(0), le32(0)
+      ]);
+      const h0 = blake2b(h0Input, 64);
+
+      const mem = new Uint32Array(memoryBlocks * 256);
+      for (let block = 0; block < 2; block++) {
+        const bytes = blake2bLong(concatBytes([h0, le32(block), le32(0)]), 1024);
+        bytesToBlock(bytes, mem, block * 256);
+      }
+
+      const zeroBlock = new Uint32Array(256);
+      const inputBlock = new Uint32Array(256);
+      const addressBlock = new Uint32Array(256);
+      const blockR = new Uint32Array(256);
+      const blockTmp = new Uint32Array(256);
+
+      function nextAddresses() {
+        inputBlock[12] = (inputBlock[12] + 1) >>> 0;
+        fillBlock(zeroBlock, 0, inputBlock, 0, addressBlock, 0, false, blockR, blockTmp);
+        fillBlock(zeroBlock, 0, addressBlock, 0, addressBlock, 0, false, blockR, blockTmp);
+      }
+
+      for (let pass = 0; pass < iterations; pass++) {
+        for (let slice = 0; slice < 4; slice++) {
+          const dataIndependent = pass === 0 && slice < 2;
+          if (dataIndependent) {
+            inputBlock.fill(0);
+            addressBlock.fill(0);
+            inputBlock[0] = pass;
+            inputBlock[2] = 0;
+            inputBlock[4] = slice;
+            inputBlock[6] = memoryBlocks;
+            inputBlock[8] = iterations;
+            inputBlock[10] = 2;
+          }
+          const startIndex = pass === 0 && slice === 0 ? 2 : 0;
+          if (dataIndependent && startIndex !== 0) nextAddresses();
+          for (let i = startIndex; i < segmentLength; i++) {
+            const pos = slice * segmentLength + i;
+            const prevPos = pos === 0 ? laneLength - 1 : pos - 1;
+            let pseudoLo;
+            if (dataIndependent) {
+              if ((i & 127) === 0) nextAddresses();
+              pseudoLo = addressBlock[(i & 127) * 2] >>> 0;
+            } else {
+              pseudoLo = mem[prevPos * 256] >>> 0;
+            }
+            let refAreaSize, startPosition;
+            if (pass === 0) {
+              if (slice === 0) {
+                refAreaSize = i - 1;
+                startPosition = 0;
+              } else {
+                refAreaSize = slice * segmentLength + i - 1;
+                startPosition = 0;
+              }
+            } else {
+              refAreaSize = laneLength - segmentLength + i - 1;
+              startPosition = slice === 3 ? 0 : (slice + 1) * segmentLength;
+            }
+            const a = pseudoLo >>> 16;
+            const b = pseudoLo & 0xffff;
+            const cross = 2 * a * b;
+            const q = Math.floor(cross / 65536);
+            const rem = cross - q * 65536;
+            const high = a * a + q + Math.floor((rem * 65536 + b * b) / 4294967296);
+            const relative = refAreaSize - 1 - Math.floor((refAreaSize * high) / 4294967296);
+            const refPos = (startPosition + relative) % laneLength;
+            fillBlock(
+              mem, prevPos * 256,
+              mem, refPos * 256,
+              mem, pos * 256,
+              pass !== 0,
+              blockR, blockTmp
+            );
+          }
+        }
+      }
+
+      const finalBlock = blockToBytes(mem, (laneLength - 1) * 256);
+      return blake2bLong(finalBlock, tagLen);
+    }
+
+    main();
+  </script>
+</body>
+</html>

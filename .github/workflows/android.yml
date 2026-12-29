@@ -1,0 +1,286 @@
+name: Android app
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_NDK_VERSION: "4.1.2"
+  NDK_VERSION: "30.0.16248370"
+  BUILD_TOOLS_VERSION: "37.0.0"
+  PLATFORM_VERSION: "37.2"
+  MIN_SDK: "26"
+
+jobs:
+  build:
+    name: Build the app (arm64, x86_64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: "25"
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add aarch64-linux-android x86_64-linux-android
+          cargo install cargo-ndk --version "$CARGO_NDK_VERSION" --locked
+
+      # The runner usually has all three already.
+      - name: Check the Android SDK and NDK
+        run: |
+          missing=()
+          [ -d "$ANDROID_HOME/ndk/$NDK_VERSION" ] || missing+=("ndk;$NDK_VERSION")
+          [ -d "$ANDROID_HOME/build-tools/$BUILD_TOOLS_VERSION" ] || missing+=("build-tools;$BUILD_TOOLS_VERSION")
+          [ -d "$ANDROID_HOME/platforms/android-$PLATFORM_VERSION" ] || missing+=("platforms;android-$PLATFORM_VERSION")
+          if [ ${#missing[@]} -gt 0 ]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "${missing[@]}"
+          fi
+          {
+            echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION"
+            echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/$NDK_VERSION"
+          } >> "$GITHUB_ENV"
+
+      # release-windows.yml tags each commit on main within about a minute.
+      - name: Find the version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            version="$GITHUB_REF_NAME"
+          else
+            version=development
+          fi
+          if [ "$GITHUB_REF" = refs/heads/main ]; then
+            for _ in $(seq 20); do
+              tag=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v" --paginate \
+                --jq ".[] | select(.object.sha == \"$GITHUB_SHA\") | .ref | ltrimstr(\"refs/tags/\")" | head -n 1)
+              if [ -n "$tag" ]; then version=$tag; break; fi
+              sleep 10
+            done
+          fi
+          echo "OPS_DESK_RELEASE=$version" >> "$GITHUB_ENV"
+
+      - name: Build the core
+        run: |
+          set -o pipefail
+          if ! bash android/core.sh 2>&1 | tee build.log; then
+            # Annotations can be read without signing in, unlike the log.
+            lines=$(grep -vE '^ *(Compiling|Downloaded|Downloading) ' build.log | tail -n 40 | cut -c1-300)
+            echo "::error title=Android build::${lines//$'\n'/%0A}"
+            exit 1
+          fi
+          # Run on the test phone by the next job.
+          cargo ndk --platform "$MIN_SDK" -t x86_64 build --release --locked -p drive-ffi --example https-check
+          mkdir -p checks && cp target/x86_64-linux-android/release/examples/https-check checks/
+
+      - name: Build and sign the app
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          OPS_DESK_DEFAULT_SERVER_URL: ${{ vars.DEFAULT_SERVER_URL }}
+        run: |
+          export OPS_DESK_KEYSTORE="$RUNNER_TEMP/signing.keystore" OPS_DESK_VERSION_CODE=$GITHUB_RUN_NUMBER
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            # A half-configured key fails the build rather than falling back to a debug key.
+            : "${KEYSTORE_PASSWORD:?set ANDROID_KEYSTORE_PASSWORD}" "${KEY_ALIAS:?set ANDROID_KEY_ALIAS}"
+            export KEY_PASSWORD="${KEY_PASSWORD:-$KEYSTORE_PASSWORD}"
+            base64 --decode <<< "$KEYSTORE_BASE64" > "$OPS_DESK_KEYSTORE"
+            name=OpsDeskDrive-android.apk
+          elif [ "$GITHUB_REF" = refs/heads/main ] || [ "$GITHUB_REF_TYPE" = tag ]; then
+            echo "::error::A release must be signed. Set the ANDROID_KEYSTORE_* and ANDROID_KEY_* secrets."
+            exit 1
+          else
+            export KEYSTORE_PASSWORD=android KEY_PASSWORD=android KEY_ALIAS=androiddebugkey
+            keytool -genkeypair -keystore "$OPS_DESK_KEYSTORE" -storepass android -keypass android \
+              -alias "$KEY_ALIAS" -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug"
+            name=OpsDeskDrive-android-test.apk
+            echo "::warning::No signing secrets; signed with a new debug key."
+          fi
+          set -o pipefail
+          if ! bash android/gradlew -p android --no-daemon --console=plain \
+            :app:assembleGithubRelease :app:bundlePlayRelease 2>&1 | tee build.log; then
+            rm -f "$OPS_DESK_KEYSTORE"
+            lines=$(grep -E '^(e:|FAILURE|\*|>|Caused)' build.log | tail -n 40 | cut -c1-300)
+            echo "::error title=Android build::${lines//$'\n'/%0A}"
+            exit 1
+          fi
+          rm -f "$OPS_DESK_KEYSTORE"
+          mkdir -p dist play
+          cp android/app/build/outputs/apk/github/release/app-github-release.apk "dist/$name"
+          cp android/app/build/outputs/bundle/playRelease/app-play-release.aab play/OpsDeskDrive-play.aab
+          tools="$ANDROID_HOME/build-tools/$BUILD_TOOLS_VERSION"
+          # Devices with 16 KB memory pages need this alignment.
+          "$tools/zipalign" -c -P 16 4 "dist/$name"
+          # ONNX Runtime comes with a part that reports its use to Microsoft. The manifest takes it out.
+          "$tools/aapt2" dump xmltree --file AndroidManifest.xml "dist/$name" > manifest.txt
+          if grep -qi telemetry manifest.txt; then
+            echo "::error::Something in the app wants to report how it is used. See AndroidManifest.xml."
+            exit 1
+          fi
+          # An update only installs over the app if this stays the same.
+          key=$("$tools/apksigner" verify --print-certs "dist/$name" | grep -m 1 'SHA-256 digest' | grep -oE '[0-9a-f]{64}')
+          echo "::notice title=Signed $name::Key ${key:?the app is not signed}"
+          "$tools/apksigner" verify --verbose "dist/$name"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: opsdesk-drive-play
+          path: play/*.aab
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: opsdesk-drive-android
+          path: dist/*.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: phone-checks
+          path: checks
+          if-no-files-found: error
+
+  try:
+    name: Open it on an emulator
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      DATABASE_URL: postgres://drive:drive@127.0.0.1:55432/drive
+      API_TOKEN: test-token
+      BIND_ADDR: 0.0.0.0:18080
+      DATA_DIR: server-data
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: opsdesk-drive-android
+          path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: phone-checks
+          path: checks
+      - name: Start an emulator
+        run: |
+          sudo chmod 666 /dev/kvm
+          # avdmanager and the emulator do not agree on where test phones are kept.
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          image="system-images;android-37.2;default;x86_64"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install emulator platform-tools "$image" > /dev/null
+          echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n test -k "$image" -d pixel_6
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          nohup "$ANDROID_HOME/emulator/emulator" -avd test -no-window -no-audio -no-boot-anim -no-snapshot \
+            -gpu swiftshader_indirect > emulator.log 2>&1 &
+      - name: Start a server with an account
+        run: |
+          docker run -d --name db -p 127.0.0.1:55432:5432 -e POSTGRES_USER=drive -e POSTGRES_PASSWORD=drive postgres:19-alpine
+          rustup toolchain install stable --profile minimal && rustup default stable
+          cargo build --locked -p drive-server
+          cargo build --locked -p drive-ffi --example create-account
+          mkdir -p server-data
+          nohup target/debug/drive-server > server.log 2>&1 &
+          curl -sf --retry 30 --retry-delay 1 --retry-all-errors http://127.0.0.1:18080/healthz
+          start=$(target/debug/drive-server new-admin-login | tail -n 1)
+          target/debug/examples/create-account http://127.0.0.1:18080 bob@mail.test hunterhunter "$start"
+      - name: Install the app, sign in and make a folder
+        run: bash android/try-on-emulator.sh dist/*.apk
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: android-pictures
+          path: pictures
+
+  pictures:
+    name: Save the pictures
+    needs: try
+    if: always() && needs.try.result != 'skipped' && github.event_name == 'push' && github.ref != 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          sparse-checkout: scripts
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: android-pictures
+          path: pictures
+      - run: scripts/save-pictures.sh pictures pictures-android
+
+  sign:
+    name: Sign as built here
+    needs: build
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: opsdesk-drive-android
+          path: dist
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-path: dist/*.apk
+
+  # release-windows.yml alone creates releases. This waits for the one for this commit and only adds
+  # a file to it, so the two cannot race.
+  attach:
+    name: Attach APK to the release
+    needs: [build, try, sign]
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: opsdesk-drive-android
+          path: dist
+
+      - name: Wait for the release and upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          deadline=$((SECONDS + 340 * 60))
+          apk=$(ls dist/*.apk)
+          while [ "$SECONDS" -lt "$deadline" ]; do
+            if [ "$GITHUB_REF_TYPE" = tag ]; then
+              tag="$GITHUB_REF_NAME"
+            else
+              tag=$(gh api --paginate "repos/$GH_REPO/git/matching-refs/tags/v" \
+                --jq ".[] | select(.object.sha == \"$GITHUB_SHA\") | .ref | ltrimstr(\"refs/tags/\")" | head -n 1) || tag=""
+            fi
+            # A draft is still being filled by the other workflow.
+            if [ -n "$tag" ] && [ "$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null)" = false ]; then
+              # A re-run leaves the APK people may already have downloaded as it is.
+              if gh release view "$tag" --json assets --jq '.assets[].name' | grep -qxF "$(basename "$apk")"; then
+                echo "$tag already has this APK."
+              else
+                gh release upload "$tag" "$apk"
+              fi
+              exit 0
+            fi
+            sleep 60
+          done
+          echo "::error::No release for $GITHUB_SHA appeared. Check the Release Windows App run, then re-run this job."
+          exit 1

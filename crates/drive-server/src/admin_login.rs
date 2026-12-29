@@ -105,7 +105,7 @@ async fn has_account(conn: &mut PgConnection) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM users)").fetch_one(conn).await
 }
 
-fn random_password() -> String {
+pub(crate) fn random_password() -> String {
     let mut password = String::with_capacity(LENGTH + 3);
     let mut letters = 0;
     while letters < LENGTH {

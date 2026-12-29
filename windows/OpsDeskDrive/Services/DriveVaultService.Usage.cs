@@ -9,7 +9,9 @@ public sealed record StorageUsageViewModel(
     ulong FolderCount,
     ulong FreeBytes,
     bool? BackupsOn,
-    DateTimeOffset? LastBackup);
+    DateTimeOffset? LastBackup,
+    bool IsAdmin,
+    ulong? LimitBytes);
 
 public sealed partial class DriveVaultService
 {
@@ -26,7 +28,9 @@ public sealed partial class DriveVaultService
                 usage.FolderCount,
                 usage.FreeBytes,
                 usage.BackupsOn,
-                usage.LastBackupAt is { } at ? DateTimeOffset.FromUnixTimeMilliseconds(at) : null);
+                usage.LastBackupAt is { } at ? DateTimeOffset.FromUnixTimeMilliseconds(at) : null,
+                usage.IsAdmin == true,
+                usage.LimitBytes);
         });
     }
 }

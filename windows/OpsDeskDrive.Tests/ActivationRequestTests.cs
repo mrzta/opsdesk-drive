@@ -34,6 +34,33 @@ public class ActivationRequestTests
         Assert.Null(request.NodeId);
     }
 
+    [Theory]
+    [InlineData("opsdeskdrive://join?server=drive.example.com#K7QF-92MD-WX4T-HB3N", "drive.example.com")]
+    [InlineData("opsdeskdrive://join/?server=drive.example.com#K7QF-92MD-WX4T-HB3N", "drive.example.com")]
+    [InlineData("opsdeskdrive://join?server=drive.example.com%3A9443#K7QF-92MD-WX4T-HB3N", "drive.example.com:9443")]
+    public void ReadsInvitations(string link, string server)
+    {
+        var request = ActivationRequest.Parse(["OpsDeskDrive.exe", link]);
+        Assert.Equal(ActivationAction.Join, request.Action);
+        Assert.Equal((server, "K7QF-92MD-WX4T-HB3N"), (request.Server, request.Code));
+        // The same for the copy that runs already.
+        Assert.Equal(request, ActivationRequest.ParseMessage(request.ToMessage()));
+    }
+
+    [Theory]
+    [InlineData("opsdeskdrive://join")]
+    [InlineData("opsdeskdrive://join?server=drive.example.com")]
+    [InlineData("opsdeskdrive://join?server=drive.example.com#short")]
+    [InlineData("opsdeskdrive://join?server=drive.example.com/evil#K7QF-92MD-WX4T-HB3N")]
+    [InlineData("opsdeskdrive://join?server=me@evil.example#K7QF-92MD-WX4T-HB3N")]
+    [InlineData("opsdeskdrive://join?server=drive.example.com#K7QF-92MD-WX4T-HB3N\n--open-item=x")]
+    [InlineData("opsdeskdrive://other?server=drive.example.com#K7QF-92MD-WX4T-HB3N")]
+    public void RefusesMalformedInvitations(string link)
+    {
+        Assert.Equal(ActivationAction.None, ActivationRequest.Parse(["OpsDeskDrive.exe", link]).Action);
+        Assert.Equal(ActivationAction.None, ActivationRequest.ParseMessage(link).Action);
+    }
+
     [Fact]
     public void RefusesTwoTargets()
     {

@@ -10,6 +10,8 @@ pub mod gc;
 pub mod history;
 pub mod limits;
 pub mod live;
+pub mod mail;
+pub mod people;
 pub mod photo_search;
 pub mod recovery;
 pub mod requests;
@@ -27,6 +29,7 @@ pub use gc::{run_gc_once, spawn_gc_worker, GcStats, GC_LOCK_KEY};
 pub use history::{
     NEVER_EXPIRES_AT, RETENTION_DAYS, TRASH_RETENTION_DAYS, VERSION_RETENTION_DAYS,
 };
+pub use people::{build_server, People};
 pub use routes::{build_router, build_router_with, Access, AppState};
 pub use storage::BlobStore;
 

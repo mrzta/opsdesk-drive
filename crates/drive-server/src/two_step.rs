@@ -29,7 +29,7 @@ const TOTP_DIGITS: u32 = 6;
 const TOTP_SECRET_LEN: usize = 20;
 const BACKUP_CODE_COUNT: usize = 10;
 const BACKUP_SALT_LEN: usize = 16;
-const CHALLENGE_PREFIX: &str = "opsd_2fa_";
+pub(crate) const CHALLENGE_PREFIX: &str = "opsd_2fa_";
 const CHALLENGE_TTL_MINUTES: i64 = 5;
 const SETUP_TTL_MINUTES: i64 = 10;
 const MAX_CHALLENGE_ATTEMPTS: i32 = 5;
@@ -487,7 +487,8 @@ pub(crate) async fn create_challenge(
     .await?;
     let mut raw = [0u8; 32];
     fill_random(&mut raw);
-    let token = format!("{CHALLENGE_PREFIX}{}", B64_URL.encode(raw));
+    let place = crate::people::token_part(conn).await?;
+    let token = format!("{CHALLENGE_PREFIX}{place}{}", B64_URL.encode(raw));
     let token_hash = challenge_hash(&token);
     let expires_at = Utc::now() + Duration::minutes(CHALLENGE_TTL_MINUTES);
     sqlx::query(

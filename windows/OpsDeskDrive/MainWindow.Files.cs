@@ -375,12 +375,36 @@ public sealed partial class MainWindow
     /// <summary>Show the item that File Explorer's right-click menu asked for.</summary>
     public void HandleActivation(ActivationRequest request)
     {
+        if (request.Action == ActivationAction.Join)
+        {
+            ShowInvitation(request);
+            return;
+        }
         if (request.Action == ActivationAction.None || request.NodeId is null)
         {
             return;
         }
         _pendingActivation = request;
         ApplyPendingActivation();
+    }
+
+    /// <summary>Fills in the sign-in page from the link of an invitation. Nothing is sent before the person signs in.</summary>
+    private void ShowInvitation(ActivationRequest request)
+    {
+        if (_vault.IsConnected || RestoringView.Visibility == Visibility.Visible)
+        {
+            SetStatus(InfoBarSeverity.Warning, "You are signed in already", "Sign out in Settings first, then open the invitation again.");
+            return;
+        }
+        ServerPanel.Visibility = Visibility.Visible;
+        AuthServerUrlBox.Text = $"https://{request.Server}";
+        AuthPasswordBox.Password = request.Code ?? string.Empty;
+        AuthEmailBox.Text = string.Empty;
+        AuthEmailBox.Focus(FocusState.Programmatic);
+        SetAuthStatus(
+            InfoBarSeverity.Informational,
+            $"You are invited to {request.Server}",
+            "Type a username that you like, then choose Sign in. The starting password is filled in.");
     }
 
     private void ApplyPendingActivation()

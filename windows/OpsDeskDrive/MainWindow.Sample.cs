@@ -39,6 +39,7 @@ public sealed partial class MainWindow
         MainNavigation.SelectedItem = name switch
         {
             "settings" or "update" => SettingsNavItem,
+            "people" or "invite" or "invitation" or "mail" or "remove-person" => PeopleNavItem,
             _ => FilesNavItem,
         };
         if (name != "empty")
@@ -79,6 +80,26 @@ public sealed partial class MainWindow
             if (name == "own-password")
             {
                 _ = new Views.OwnPasswordDialog("admin").AskAsync(Content.XamlRoot, () => Task.CompletedTask);
+            }
+            if (name is "people" or "invite" or "invitation" or "mail" or "remove-person")
+            {
+                PeopleNavItem.Visibility = Microsoft.UI.Xaml.Visibility.Visible;
+                PeoplePageControl.ShowSample();
+                ShowPage("People");
+                const string code = "K7QF-92MD-WX4T-HB3N";
+                var invitation = new OpsDesk.Drive.Ffi.Invitation(
+                    "4", code, $"https://drive.example.com/join#{code}", DateTimeOffset.Now.AddDays(7).ToUnixTimeMilliseconds());
+                Func<Task> nothing = () => Task.CompletedTask;
+                _ = name switch
+                {
+                    "invite" => new Views.PersonDialog().AskAsync(Content.XamlRoot, nothing),
+                    "invitation" => Views.DialogForm.ShowAsync(new Views.InvitationDialog(
+                        invitation, "Mia", "mia@example.com", true, _ => Task.CompletedTask) { XamlRoot = Content.XamlRoot }),
+                    "mail" => new Views.MailSettingsDialog(null).AskAsync(Content.XamlRoot, nothing),
+                    "remove-person" => new Views.RemovePersonDialog(new OpsDesk.Drive.Ffi.PersonSummary(
+                        "1", "Ben", null, null, 91UL << 30, 1, 1, null, 0, 1, null, false)).AskAsync(Content.XamlRoot, nothing),
+                    _ => Task.CompletedTask,
+                };
             }
             if (name == "lost-device")
             {

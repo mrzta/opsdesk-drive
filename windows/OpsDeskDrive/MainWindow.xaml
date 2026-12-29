@@ -149,7 +149,7 @@
                         </Grid>
 
                         <TextBlock
-                            Text="First time? Use the admin login that the setup of your server showed."
+                            Text="First time? Use the starting password from your invitation, or from the setup of your server."
                             Style="{StaticResource FaintTextStyle}"
                             HorizontalTextAlignment="Center" />
 
@@ -246,6 +246,9 @@
                     </NavigationViewItem>
                 </NavigationView.MenuItems>
                 <NavigationView.FooterMenuItems>
+                    <NavigationViewItem x:Name="PeopleNavItem" Content="People and server" Tag="People" AccessKey="U" Visibility="Collapsed">
+                        <NavigationViewItem.Icon><FontIcon Glyph="&#xE716;" /></NavigationViewItem.Icon>
+                    </NavigationViewItem>
                     <NavigationViewItem x:Name="SettingsNavItem" Content="Settings" Tag="Settings" AutomationProperties.Name="Settings" AccessKey="G">
                         <NavigationViewItem.Icon><FontIcon Glyph="&#xE713;" /></NavigationViewItem.Icon>
                     </NavigationViewItem>
@@ -718,6 +721,7 @@
                     <views:BackupPage x:Name="BackupPageControl" Visibility="Collapsed" />
                     <views:DevicesPage x:Name="DevicesPageControl" Visibility="Collapsed" />
                     <views:ActivityPage x:Name="ActivityPageControl" Visibility="Collapsed" />
+                    <views:PeoplePage x:Name="PeoplePageControl" Visibility="Collapsed" />
                     <views:ImportPage x:Name="ImportPageControl" Visibility="Collapsed" />
                     <views:CleanUpPage x:Name="CleanUpPageControl" Visibility="Collapsed" />
 

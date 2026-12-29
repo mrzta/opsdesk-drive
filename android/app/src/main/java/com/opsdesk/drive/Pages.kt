@@ -16,6 +16,7 @@ sealed class Page(val title: String) {
     data object RecoveryKey : Page("Recovery key")
     data object Devices : Page("Devices")
     data object Activity : Page("Activity")
+    data object People : Page("People on this server")
     data object Keeping : Page("Old versions and Trash")
     class Versions(val node: NodeSummary) : Page("Earlier versions")
 }

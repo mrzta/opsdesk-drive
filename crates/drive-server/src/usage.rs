@@ -8,7 +8,7 @@ use crate::{backup::last_backup, dto::UsageResponse, error::AppError, routes::Ap
 
 /// The release this server was installed from, such as `v0.1.26`, so that the apps can say when there is
 /// a newer one. install.sh fills it in.
-static VERSION: LazyLock<Option<String>> =
+pub(crate) static VERSION: LazyLock<Option<String>> =
     LazyLock::new(|| std::env::var("DRIVE_VERSION").ok().filter(|version| !version.is_empty()));
 
 /// `GET /api/v1/usage` — bytes in files, bytes that only the trash, older versions, share links and
@@ -43,7 +43,12 @@ pub(crate) async fn get_usage(
     .fetch_one(&state.pool)
     .await?;
     let dir = state.blobs.dir().to_path_buf();
-    let free_bytes = run_blocking(move || free_bytes(&dir)).await?;
+    let mut free_bytes = run_blocking(move || disk(&dir)).await?.0;
+    let room = state.blobs.room();
+    if let Some(limit) = room.limit() {
+        free_bytes = free_bytes.min(limit.saturating_sub(room.used()));
+    }
+    let guest = state.blobs.is_guest();
     let backup_dir = state.blobs.backup_dir();
     let last_backup_at = match backup_dir {
         Some(dir) => last_backup(dir).await.map(|at| at.timestamp_millis()),
@@ -57,18 +62,22 @@ pub(crate) async fn get_usage(
         free_bytes,
         backups_on: backup_dir.is_some(),
         last_backup_at,
-        server_version: VERSION.clone(),
+        // Only the admin can update the server.
+        server_version: VERSION.clone().filter(|_| !guest),
+        is_admin: !guest,
+        limit_bytes: room.limit(),
     }))
 }
 
+/// Free bytes and all bytes of a disk.
 #[cfg(unix)]
-fn free_bytes(dir: &std::path::Path) -> std::io::Result<u64> {
+pub(crate) fn disk(dir: &std::path::Path) -> std::io::Result<(u64, u64)> {
     let disk = rustix::fs::statvfs(dir)?;
-    Ok(disk.f_bavail.saturating_mul(disk.f_frsize))
+    Ok((disk.f_bavail.saturating_mul(disk.f_frsize), disk.f_blocks.saturating_mul(disk.f_frsize)))
 }
 
 /// The server only runs on Windows for tests.
 #[cfg(not(unix))]
-fn free_bytes(_: &std::path::Path) -> std::io::Result<u64> {
-    Ok(0)
+pub(crate) fn disk(_: &std::path::Path) -> std::io::Result<(u64, u64)> {
+    Ok((0, 0))
 }

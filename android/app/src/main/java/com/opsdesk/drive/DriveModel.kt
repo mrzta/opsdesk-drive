@@ -34,6 +34,7 @@ import com.opsdesk.drive.ffi.completeTwoStepSignIn
 import com.opsdesk.drive.ffi.createRecoveryKey
 import com.opsdesk.drive.ffi.findUnknownCertificate
 import com.opsdesk.drive.ffi.recoverAccountWithNotice
+import com.opsdesk.drive.ffi.looksLikeStartingPassword
 import com.opsdesk.drive.ffi.setUpAccount
 import com.opsdesk.drive.ffi.photoModel
 import java.io.ByteArrayOutputStream
@@ -105,6 +106,9 @@ class TextPreview(val node: NodeSummary) {
 /** Pictures and videos to swipe through. */
 class Gallery(val nodes: List<NodeSummary>, val start: Int)
 
+private val PLACE = Regex("[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?")
+private val CODE = Regex("([A-Z2-9]{4}-){3}[A-Z2-9]{4}")
+
 /** All of the app apart from what is drawn. There is one, and only the main thread touches it. */
 class DriveModel(private val app: Application) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -127,6 +131,9 @@ class DriveModel(private val app: Application) {
     var certificate by mutableStateOf<UnknownCertificate?>(null)
     var server by mutableStateOf(store.server.ifEmpty { BuildConfig.DEFAULT_SERVER })
     var email by mutableStateOf(store.email)
+    /** The starting password from the link of an invitation. */
+    var invitation by mutableStateOf<String?>(null)
+        private set
 
     var nodes by mutableStateOf<List<NodeSummary>>(emptyList())
         private set
@@ -292,6 +299,28 @@ class DriveModel(private val app: Application) {
 
     // --- Signing in ---
 
+    /** Fills in the sign-in page. Nothing is sent before the person signs in. */
+    fun openInvitation(link: Uri) {
+        val place = link.getQueryParameter("server").orEmpty()
+        val code = link.fragment.orEmpty()
+        if (link.scheme != "opsdeskdrive" || link.host != "join" || !PLACE.matches(place) || !CODE.matches(code)) {
+            return say("This invitation is not complete. Open the whole link again.")
+        }
+        scope.launch {
+            // The app may just have started, and not know yet whether somebody is signed in.
+            while (gate == Gate.Opening) delay(50)
+            if (gate != Gate.SignIn && gate !is Gate.OwnPassword) {
+                say("You are signed in already. Sign out first, then open the invitation again.")
+                return@launch
+            }
+            signInError = null
+            server = place
+            email = ""
+            invitation = code
+            gate = Gate.SignIn
+        }
+    }
+
     fun signIn(way: SignInWay, password: String, recoveryKey: String) {
         val email = email.trim()
         val address = server.trim().let { if (it.isEmpty() || "://" in it) it else "https://$it" }
@@ -313,6 +342,18 @@ class DriveModel(private val app: Application) {
                             return@attempt
                         }
                         ask { checkStartingPassword(address, password) }
+                        gate = Gate.OwnPassword(address, email, password)
+                        return@attempt
+                    }
+                    // Somebody who was invited joins in the same way as the admin did.
+                    if (looksLikeStartingPassword(password)) {
+                        try {
+                            ask { checkStartingPassword(address, password) }
+                        } catch (e: DriveException.Unauthorized) {
+                            signInError = "This starting password was used already, or it ran out. Ask the person " +
+                                "who invited you for a new one."
+                            return@attempt
+                        }
                         gate = Gate.OwnPassword(address, email, password)
                         return@attempt
                     }
@@ -348,6 +389,7 @@ class DriveModel(private val app: Application) {
         val step = gate as? Gate.OwnPassword ?: return
         attempt {
             val made = ask { setUpAccount(step.server, step.email, step.startingPassword, password) }
+            invitation = null
             val key = io { createRecoveryKey(step.server, made.sessionToken, step.email, password) }
             start(step.server, step.email, made)
             key.onSuccess { gate = Gate.RecoveryKey(it) }

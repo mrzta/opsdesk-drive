@@ -64,6 +64,7 @@ class MainActivity : ComponentActivity() {
     private fun receive(intent: Intent) {
         // Android hands out the old files again when the app is opened from the list of recent apps.
         if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        if (intent.action == Intent.ACTION_VIEW) return model.openInvitation(intent.data ?: return)
         val files = when (intent.action) {
             Intent.ACTION_SEND -> listOfNotNull(one(intent))
             Intent.ACTION_SEND_MULTIPLE -> several(intent)

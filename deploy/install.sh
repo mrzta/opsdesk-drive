@@ -10,7 +10,11 @@ IMAGE="ghcr.io/mrzta/opsdesk-drive-server"
 INSTALL_DIR="${INSTALL_DIR:-/opt/opsdesk-drive}"
 ENV_FILE="${INSTALL_DIR}/.env"
 TMP_ENV=""
+# Set while the files are copied to another folder, when the server is off.
+MOVING=""
 BACKUP_MARKER=opsdesk-backup.txt
+# In a folder that the files are being copied to, until all of them are there.
+COPY_MARKER=opsdesk-copy-not-finished.txt
 # The recognition model that the apps get from the server, with the SHA-256 of each file. The apps check
 # them once more.
 MODEL_VERSION=1
@@ -57,6 +61,9 @@ Options, after the name:
                            too, with --port (default 9443) and a certificate made here.
                            For a proxy in a Docker container on this machine: docker:NAME, with the
                            name that "docker ps" shows. Nothing is opened to the outside then.
+  --data-dir FOLDER        Keep the encrypted files in this folder, such as /mnt/data/opsdesk-drive. On a
+                           server that runs already, they are copied there first. Without this, a new
+                           server has them in Docker's own folder.
   --backup-to FOLDER       Copy the database and the encrypted files there once a day, and keep 30 days.
                            Use a folder on another disk, or one that another machine shares. "off"
                            stops it.
@@ -76,8 +83,7 @@ Optional settings, as environment variables:
   VERSION                  The release to install, such as v0.1.21 (default: the newest)
   SKIP_DNS_CHECK=1         Do not check that the name points here
 Used by the first install only:
-  BLOBS_PATH               Where the encrypted files go, such as /mnt/tank/opsdesk-drive
-                           (default: a Docker volume)
+  BLOBS_PATH               The same as --data-dir
   POSTGRES_USER, POSTGRES_DB, MAX_BLOB_BYTES, GC_INTERVAL_SECS, GC_GRACE_SECS,
   UNFINISHED_UPLOAD_HOURS, RUST_LOG
 BACKUP_KEEP_DAYS changes the 30 days, whenever it is given.
@@ -130,6 +136,11 @@ stop_here() {
 
 cleanup() {
   if [ -n "$TMP_ENV" ]; then rm -f "$TMP_ENV"; fi
+  if [ -n "$MOVING" ]; then
+    MOVING=""
+    echo "==> Starting the drive again, with its files where they were..." >&2
+    compose --progress quiet start drive-server > /dev/null 2>&1 || true
+  fi
 }
 
 is_dns_name() {
@@ -454,6 +465,122 @@ EOF
 }
 
 # Sets DOMAIN, after everything that could go wrong with it is out of the way.
+# Where Docker keeps its own data. The files are there too, unless another folder is chosen.
+docker_folder() {
+  local dir
+  dir="$(docker info -f '{{.DockerRootDir}}' 2> /dev/null || true)"
+  echo "${dir:-/var/lib/docker}"
+}
+
+# The part of a path that is there already.
+existing_part() {
+  local path="$1"
+  while [ ! -e "$path" ]; do path="$(dirname "$path")"; done
+  echo "$path"
+}
+
+free_kb() {
+  df -Pk "$(existing_part "$1")" | awk 'NR == 2 { print $4 }'
+}
+
+size_text() {
+  numfmt --from-unit=1024 --to=si --suffix=B "$1"
+}
+
+disk_kind() {
+  findmnt -no FSTYPE -T "$(existing_part "$1")" 2> /dev/null || true
+}
+
+is_whole_disk() {
+  mountpoint -q "$1" 2> /dev/null
+}
+
+# A disk with more room than the one that Docker uses.
+bigger_disk() {
+  local kind free place most best=""
+  most="$(free_kb "$(docker_folder)")"
+  while read -r kind free place; do
+    case "$kind" in ext2 | ext3 | ext4 | xfs | btrfs | zfs | f2fs | bcachefs) ;; *) continue ;; esac
+    if [ "$place" = / ] || ! [[ "$place" =~ ^/[a-zA-Z0-9_./-]+$ ]] || is_system_folder "${place}/opsdesk-drive"; then
+      continue
+    fi
+    if [ "$free" -gt "$most" ]; then most="$free"; best="$place"; fi
+  done <<< "$(df -PTk 2> /dev/null | awk 'NR > 1 && NF == 7 { print $2, $5, $7 }')"
+  echo "$best"
+}
+
+is_system_folder() {
+  case "$1" in
+    / | /home | /media | /mnt | /opt | /root | /srv | /var | /var/lib) return 0 ;;
+  esac
+  case "$1/" in
+    /bin/* | /boot/* | /dev/* | /etc/* | /lib/* | /lib32/* | /lib64/* | /proc/* | /run/* | /sbin/* | /sys/*) return 0 ;;
+    /tmp/* | /usr/* | /var/tmp/* | "$INSTALL_DIR"/* | "$(docker_folder)"/*) return 0 ;;
+  esac
+  return 1
+}
+
+# The path without links and "..", if it is a full one.
+full_path() {
+  if [[ "$1" == /* ]]; then realpath -m -- "$1"; else echo "$1"; fi
+}
+
+# Why the files cannot go into a folder. Says nothing if they can.
+folder_problem() {
+  local dir="$1" kind
+  if ! [[ "$dir" =~ ^/[a-zA-Z0-9_./-]+$ ]]; then
+    echo "Give the full path of a folder, without spaces, such as /mnt/data/opsdesk-drive."
+    return 0
+  fi
+  kind="$(disk_kind "$dir")"
+  if is_system_folder "$dir"; then
+    echo "${dir} is for the system itself. Choose another folder, such as /srv/opsdesk-drive."
+  elif [ -e "$dir" ] && [ ! -d "$dir" ]; then
+    echo "${dir} is a file, not a folder."
+  elif is_whole_disk "$dir"; then
+    # An empty place for a disk looks the same as an empty disk, so nobody would notice a missing one.
+    echo "${dir} is a whole disk. Choose a folder on it, such as ${dir}/opsdesk-drive."
+  elif [[ "$kind" =~ ^(vfat|msdos|exfat|ntfs|ntfs3|fuseblk)$ ]]; then
+    echo "The disk of ${dir} has a format for Windows (${kind}), which the server cannot use. It needs one for Linux, such as ext4."
+  elif [ -d "$dir" ] && [ ! -e "${dir}/${COPY_MARKER}" ] && [ -n "$(ls -A "$dir")" ]; then
+    echo "There is something in ${dir} already. Choose a new folder, such as ${dir}/opsdesk-drive."
+  fi
+}
+
+# Where the files of this new server go.
+ask_data_dir() {
+  if [ -n "$DATA_DIR" ]; then return 0; fi
+  local disk suggestion="" docker folder problem
+  docker="$(docker_folder)"
+  disk="$(bigger_disk)"
+  if [ -n "$disk" ]; then
+    suggestion="${disk}/opsdesk-drive"
+    if [ -n "$(folder_problem "$suggestion")" ]; then suggestion=""; fi
+  fi
+  echo ""
+  echo "Where shall your files be kept? They are encrypted before they get here."
+  if [ -n "$suggestion" ]; then
+    echo "  Your largest disk has the most room: ${suggestion} ($(size_text "$(free_kb "$disk")") free)"
+    echo "  Press Enter to use that folder, or type another one."
+  else
+    echo "  Press Enter for the usual place, in ${docker} ($(size_text "$(free_kb "$docker")") free),"
+    echo "  or type a folder of your own, such as /mnt/data/opsdesk-drive."
+  fi
+  while true; do
+    ask "Folder:"
+    folder="$(full_path "${ANSWER:-$suggestion}")"
+    if [ -z "$folder" ]; then
+      echo "Your files will be in the usual place."
+      return 0
+    fi
+    problem="$(folder_problem "$folder")"
+    if [ -z "$problem" ]; then break; fi
+    echo "$problem"
+  done
+  DATA_DIR="$folder"
+  echo "Your files will be in ${DATA_DIR} ($(size_text "$(free_kb "$DATA_DIR")") free)."
+}
+
 guide() {
   GUIDED=1
   exec 3< "$TERMINAL"
@@ -478,6 +605,7 @@ EOF
   if [ -z "$PROXY" ]; then share_ports; fi
   ask_name
   check_name
+  ask_data_dir
   if [ -n "$PROXY" ]; then
     cat <<EOF
 
@@ -715,7 +843,7 @@ POSTGRES_USER=${POSTGRES_USER:-drive}
 POSTGRES_PASSWORD=$(openssl rand -hex 32)
 POSTGRES_DB=${POSTGRES_DB:-opsdesk_drive}
 API_TOKEN=$(openssl rand -hex 32)
-BLOBS_PATH=${BLOBS_PATH:-drive_blobs}
+BLOBS_PATH=${DATA_DIR:-drive_blobs}
 MAX_BLOB_BYTES=${MAX_BLOB_BYTES:-2097152}
 GC_INTERVAL_SECS=${GC_INTERVAL_SECS:-3600}
 GC_GRACE_SECS=${GC_GRACE_SECS:-604800}
@@ -752,7 +880,6 @@ EOF
   # Also for whoever runs "docker compose" in this folder.
   set_env_value PROXY_NETWORK "$PROXY_NETWORK"
   if [ -n "$PROXY_NETWORK" ]; then
-    set_env_value COMPOSE_FILE docker-compose.yml:docker-compose.proxy.yml
     cat > "${INSTALL_DIR}/docker-compose.proxy.yml" <<'EOF'
 # Made by install.sh --behind-proxy docker:NAME. The proxy finds this server as "opsdesk-drive".
 services:
@@ -767,10 +894,10 @@ networks:
     external: true
     name: ${PROXY_NETWORK}
 EOF
-  elif [ -f "${INSTALL_DIR}/docker-compose.proxy.yml" ]; then
-    set_env_value COMPOSE_FILE docker-compose.yml
-    rm "${INSTALL_DIR}/docker-compose.proxy.yml"
+  else
+    rm -f "${INSTALL_DIR:?}/docker-compose.proxy.yml"
   fi
+  write_data_file
 
   local certs="${INSTALL_DIR}/certs"
   mkdir -p "$certs"
@@ -799,15 +926,145 @@ EOF
   esac
   set_env_value TLS_MODE "$TLS"
 
-  # The server runs as user 10001. Only the top folders, as there may be terabytes below them.
+  prepare_data_dir
+}
+
+# The server gets a folder that was chosen as it is. Otherwise Docker would make an empty one when its
+# disk is missing, and the server would go on without the files.
+write_data_file() {
+  local list=docker-compose.yml file="${INSTALL_DIR:?}/docker-compose.data.yml"
+  if [ -n "$PROXY_NETWORK" ]; then list+=:docker-compose.proxy.yml; fi
+  if [[ "$(get_env_value BLOBS_PATH)" == /* ]]; then
+    list+=:docker-compose.data.yml
+    cat > "$file" <<'EOF'
+# Made by install.sh --data-dir. The server does not start while this folder is missing.
+services:
+  drive-server:
+    volumes:
+      - type: bind
+        source: ${BLOBS_PATH}
+        target: /data
+        bind:
+          create_host_path: false
+EOF
+  else
+    rm -f "${INSTALL_DIR:?}/docker-compose.data.yml"
+  fi
+  # Also for whoever runs "docker compose" in this folder.
+  if [ "$list" != docker-compose.yml ] || [ -n "$(get_env_value COMPOSE_FILE)" ]; then
+    set_env_value COMPOSE_FILE "$list"
+  fi
+}
+
+# The server runs as user 10001. Only the top folders, as there may be terabytes below them.
+prepare_data_dir() {
   local blobs dir
   blobs="$(get_env_value BLOBS_PATH)"
-  if [[ "$blobs" == */* ]]; then
-    [[ "$blobs" == /* ]] || blobs="${INSTALL_DIR}/${blobs}"
-    mkdir -p "${blobs}/blobs/tmp"
-    for dir in "$blobs" "${blobs}/blobs" "${blobs}/blobs/tmp"; do
-      [ "$(stat -c '%u:%g' "$dir")" = 10001:10001 ] || chown 10001:10001 "$dir"
-    done
+  if [[ "$blobs" != */* ]]; then return 0; fi
+  [[ "$blobs" == /* ]] || blobs="${INSTALL_DIR}/${blobs}"
+  mkdir -p "${blobs}/blobs/tmp" || fail "Cannot make the folder ${blobs}."
+  for dir in "$blobs" "${blobs}/blobs" "${blobs}/blobs/tmp"; do
+    [ "$(stat -c '%u:%g' "$dir")" = 10001:10001 ] || chown 10001:10001 "$dir" ||
+      fail "The server cannot get the folder ${blobs} for itself." \
+        "If another machine shares it, let this one decide there who owns what."
+  done
+}
+
+# Where the files are now, as this machine sees it. Nothing if there are none yet.
+files_folder() {
+  local blobs
+  blobs="$(get_env_value BLOBS_PATH)"
+  case "$blobs" in
+    /*) echo "$blobs" ;;
+    */*) echo "${INSTALL_DIR}/${blobs}" ;;
+    *) docker volume inspect -f '{{.Mountpoint}}' "opsdesk-drive_${blobs:-drive_blobs}" 2> /dev/null || true ;;
+  esac
+}
+
+# Looks at --data-dir before anything is changed.
+check_data_dir() {
+  MOVE_TO=""
+  local problem old
+  if [ -f "$ENV_FILE" ]; then
+    old="$(get_env_value BLOBS_PATH)"
+    DATA_DIR="$(full_path "$DATA_DIR")"
+    if [ -z "$DATA_DIR" ] || [ "$DATA_DIR" = "$old" ]; then
+      if [[ "$old" == /* ]] && [ ! -d "$old" ]; then
+        fail "The folder with your files is not there: ${old}" \
+          "Is its disk connected? Nothing was changed."
+      fi
+      DATA_DIR=""
+      return 0
+    fi
+    MOVE_TO="$DATA_DIR"
+    old="$(files_folder)"
+    if [ -n "$old" ] && [[ "$DATA_DIR/" == "$old"/* ]]; then
+      fail "${DATA_DIR} is inside the folder where your files are now. Choose one outside of ${old}." \
+        "Nothing was changed."
+    fi
+  else
+    if [ -z "$DATA_DIR" ] && [ "${BLOBS_PATH:-drive_blobs}" != drive_blobs ]; then DATA_DIR="$BLOBS_PATH"; fi
+    if [ -z "$DATA_DIR" ]; then return 0; fi
+    DATA_DIR="$(full_path "$DATA_DIR")"
+  fi
+  problem="$(folder_problem "$DATA_DIR")"
+  [ -z "$problem" ] || fail "$problem" "Nothing was changed."
+  if [ -n "$BACKUP" ] && [[ "$BACKUP/" == "$DATA_DIR"/* || "$DATA_DIR/" == "$BACKUP"/* ]]; then
+    fail "The files and their backup need two folders that are not inside each other, best on two disks."
+  fi
+}
+
+# One line that is only the same if all files are there, with the same names and sizes.
+list_files() {
+  (cd "$1" && find . -type f ! -name "$COPY_MARKER" -printf '%s %P\n' | LC_ALL=C sort | sha256sum)
+}
+
+# Copies the files to the folder that was chosen. The old ones stay until somebody deletes them.
+move_files() {
+  MOVED_FROM=""
+  if [ -z "$MOVE_TO" ]; then return 0; fi
+  local from used free old
+  old="$(get_env_value BLOBS_PATH)"
+  from="$(files_folder)"
+  if [ -n "$from" ]; then
+    [ -d "$from" ] || fail "The folder with your files is not there: ${from}" "Is its disk connected?"
+    used="$(du -sk "$from" | cut -f 1)"
+    free="$(free_kb "$MOVE_TO")"
+    if [ "$free" -lt $((used + used / 50 + 102400)) ]; then
+      fail "There is not enough room in ${MOVE_TO}: $(size_text "$free") free, and your files need $(size_text "$used")."
+    fi
+    echo "==> Copying your files to ${MOVE_TO} ($(size_text "$used")). The drive is off until that is done..."
+    MOVING=1
+    compose --progress quiet stop drive-server > /dev/null 2>&1 || fail "The server did not stop."
+    if ! mkdir -p "$MOVE_TO" || ! echo "Not all files are here yet." > "${MOVE_TO}/${COPY_MARKER}"; then
+      fail "Cannot write to ${MOVE_TO}."
+    fi
+    if ! cp -a "$from/." "$MOVE_TO/" || [ "$(list_files "$from")" != "$(list_files "$MOVE_TO")" ]; then
+      fail "Not all files were copied. They stay where they were: ${from}" \
+        "Run the same line again to go on."
+    fi
+    sync -f "$MOVE_TO"
+    MOVED_FROM="$from"
+    if [[ "$old" == */* ]]; then
+      MOVED_DELETE="rm -rf ${from:?}/blobs ${from:?}/photo-model ${from:?}/people"
+    else
+      MOVED_DELETE="docker volume rm opsdesk-drive_${old:-drive_blobs}"
+    fi
+  fi
+  set_env_value BLOBS_PATH "$MOVE_TO"
+  MOVING=""
+  rm -f "${MOVE_TO:?}/${COPY_MARKER:?}"
+  write_data_file
+  prepare_data_dir
+}
+
+data_line() {
+  local dir
+  dir="$(files_folder)"
+  if [ -n "$dir" ]; then echo "Your encrypted files are in ${dir} ($(size_text "$(free_kb "$dir")") free)."; fi
+  if [ -n "$MOVED_FROM" ]; then
+    echo "The copy from before is still in ${MOVED_FROM}. When your files open fine in the app, delete it with:"
+    echo "  ${MOVED_DELETE}"
   fi
 }
 
@@ -835,9 +1092,9 @@ write_backup_settings() {
   fi
   if [ -z "$BACKUP" ]; then return 0; fi
   local blobs
-  blobs="$(get_env_value BLOBS_PATH)"
-  if [[ "$blobs" != /* ]]; then blobs="$(docker info -f '{{.DockerRootDir}}')"; fi
-  if [ "$(stat -c %d "$BACKUP")" = "$(stat -c %d "$blobs" 2> /dev/null)" ]; then
+  blobs="${MOVE_TO:-$(get_env_value BLOBS_PATH)}"
+  if [[ "$blobs" != /* ]]; then blobs="$(docker_folder)"; fi
+  if [ "$(stat -c %d "$BACKUP")" = "$(stat -c %d "$(existing_part "$blobs")")" ]; then
     echo "    WARNING: ${BACKUP} is on the same disk as the files. If that disk breaks, both are gone."
   fi
   # A shared folder may decide by itself who owns what; then writing is what counts.
@@ -864,6 +1121,7 @@ restore_backup() {
 compose() {
   local files=(-f "${INSTALL_DIR}/docker-compose.yml")
   if [ -n "$PROXY_NETWORK" ]; then files+=(-f "${INSTALL_DIR}/docker-compose.proxy.yml"); fi
+  if [ -f "${INSTALL_DIR}/docker-compose.data.yml" ]; then files+=(-f "${INSTALL_DIR}/docker-compose.data.yml"); fi
   docker compose -p opsdesk-drive --project-directory "$INSTALL_DIR" --env-file "$ENV_FILE" "${files[@]}" "$@"
 }
 
@@ -885,6 +1143,7 @@ start() {
       "$(get_env_value POSTGRES_DB)" > "$dump"
     echo "    ${dump}"
   fi
+  move_files
 
   # Docker cannot switch IPv6 on or off under running containers without losing their names. The data
   # is in volumes and stays.
@@ -1126,6 +1385,8 @@ main() {
   PROXY_NETWORK=""
   PRIVATE_DNS=""
   BACKUP=""
+  DATA_DIR=""
+  MOVED_FROM=""
   RESTORE=""
   IPV6=""
   GUIDED=""
@@ -1141,6 +1402,7 @@ main() {
       --behind-proxy) PROXY="${2:-}"; [ -n "$PROXY" ] || fail "Give the address of the proxy."; shift ;;
       --self-signed) TLS=self-signed ;;
       --private-dns) PRIVATE_DNS=1 ;;
+      --data-dir) DATA_DIR="${2:-}"; [ -n "$DATA_DIR" ] || fail "Give a folder for --data-dir."; shift ;;
       --backup-to) BACKUP="${2:-}"; [ -n "$BACKUP" ] || fail "Give a folder for --backup-to."; shift ;;
       --restore-from) RESTORE="${2:-}"; [ -n "$RESTORE" ] || fail "Give a folder for --restore-from."; shift ;;
       --auto-cert) TLS=auto ;;
@@ -1175,6 +1437,7 @@ main() {
   check_domain "$name"
   choose
   check_backup
+  check_data_dir
   accept_docker
   install_basics
   if [ -n "$PRIVATE_DNS" ]; then private_dns; fi
@@ -1245,6 +1508,7 @@ EOF
     echo "OpsDesk Drive is up to date (${VERSION}): https://${ADDRESS}"
     echo ""
     show_admin_login
+    data_line
     backup_line
     exit 0
   fi
@@ -1262,6 +1526,7 @@ What to do now:
      password means that nobody can open your files again.
   4. $(backup_line)
 
+$(data_line)
 The settings of the server are in ${INSTALL_DIR}.
 Run the same line again to update. To take it off this server: sudo bash ${INSTALL_DIR}/uninstall.sh
 EOF

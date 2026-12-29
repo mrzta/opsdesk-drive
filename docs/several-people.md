@@ -1,45 +1,55 @@
-# Plan: several people on one server
+# Several people on one server
 
 **The guiding idea: a service like Filen, but on your own server.** The admin lets people in. Each person
 has a drive of their own, with their own keys. Nobody sees anyone else's files, not even the admin.
 
-Not built yet. A server holds one account today, the admin's.
-
 ## What people see
 
-1. The admin opens the app, chooses **People**, and taps **Add a person**. They type a name, and a limit
-   for the space if they want one.
-2. The app shows a username and a starting password once, also as a QR code to scan. The admin passes
-   them on.
-3. The new person signs in with them in the app, chooses a password of their own, and writes down their
-   recovery key. The starting password then stops working. This is the same first sign-in that the admin
-   has today.
-4. The admin sees who is there, how much space each one uses, and when they were last active. They can
-   remove somebody, or make a new starting password for somebody who lost it before using it.
+1. The admin opens **People and server** in the Windows app, or **People on this server** in the Android
+   app, and invites somebody by name.
+2. The app shows a link once. The admin sends it, or lets the server send it by email.
+3. The link opens a page on the admin's own server. It shows where to get the app, and a button that opens
+   the invitation in it. Without the button, the person types the server, a username they like, and the
+   starting password from the page.
+4. The app asks for a password of the person's own, and shows a recovery key to write down. From then on
+   the invitation is worth nothing.
+5. In the Windows app the admin sees how much each person stores and when they were last active, sets a
+   limit, pauses somebody, or removes them with all their files. The page also shows how the server is
+   doing: its disk, backups, memory, and what went in and out during the last 30 days.
 
-There is no public sign-up. Nobody can create an account without a starting password from the admin, and
-no app can get around that, because the server decides.
+There is no public sign-up. Nobody can create an account without an invitation, and no app can get around
+that, because the server decides.
 
-## What has to hold
+## How it works
 
-- **The admin manages, but cannot read.** Names, files, photos and passwords of others stay sealed. An
-  admin who forgets this is not a danger, and nor is somebody who takes over the admin's phone.
+Each person has what amounts to a server of their own under one roof:
+
+- **Tables of their own:** a PostgreSQL schema `person_<id>` with every table, sign-ins, devices and links
+  included.
+- **A folder of their own** for the encrypted files: `people/<id>` in the data folder.
+- **Request handling of their own,** which knows nothing but these two.
+
+A door in front (`crates/drive-server/src/people.rs`) finds out whose a request is: from the token, from the
+username at sign-in, or from the id in a public link. It then passes the request on. A check that somebody
+forgets behind the door can therefore not show anybody else's things. The admin's drive is the one that was
+there before, in the schema `public`.
+
+- **The admin manages, but cannot read.** Names, files, photos and passwords of others stay sealed. The
+  names and addresses that the admin types are sealed with the admin's own key, so the server does not know
+  them either.
 - **No resets.** If somebody loses both their password and their recovery key, their files are gone. The
-  admin can only delete the account and let them start again.
-- **Separate on the server.** Each request is checked against the person who makes it, in one place, so
-  that a forgotten check cannot show somebody else's file.
-- **Starting passwords run out** after a few days without use.
-- Limits on guessing count per person and per address, so that one person cannot lock out another.
+  admin can only remove them and invite them again.
+- **Invitations** are 78 random bits, work once and for 7 days. The server keeps only a hash. The link has
+  the starting password behind the `#`, which browsers do not send to the server.
+- **Removing somebody** needs the admin's password, not only an unlocked app.
+- **Email** goes through the admin's own mail server, always encrypted. The server keeps its password sealed
+  with a key that is not in the backups, and does not keep the addresses it sent to.
+- **Limits** count everything that is stored, earlier versions and the trash too.
+- **Backups** hold everybody's drive, each in `people/<id>` of the backup folder.
+- **The admin's account** cannot be deleted while others are on the server.
 
-## Steps
+## Not there yet
 
-1. **An owner for everything on the server.** Files, trash, versions, links, file requests, devices,
-   activity, photo search results and settings each belong to an account. The existing account becomes
-   the admin and keeps everything. This is the biggest step, and it needs a test for each request that
-   somebody else's things stay out of reach.
-2. **People:** the admin's list, adding, removing, limits for the space. In the Android and Windows apps.
-3. **Starting passwords for others,** with the QR code and an end date. The first sign-in is built.
-4. **Backups and deletion per person.** Deleting one account must not touch another.
-5. **Shared folders** between people, afterwards. Their keys are passed on sealed for the other person.
-
-An independent review should look at step 1 before anyone lets others onto their server.
+- **Shared folders** between people. Their keys would be passed on sealed for the other person.
+- **More than one admin.**
+- An independent review of the door and the encryption. See `encryption-review-brief.md`.

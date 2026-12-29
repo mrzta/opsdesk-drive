@@ -34,13 +34,16 @@ public static class ErrorText
             DriveException.Unauthorized => "Your username or password is incorrect, or your session has expired. Sign in again.",
             DriveException.KeystoreAlreadyExists => "A vault already exists on this server. Sign in instead of registering again.",
             DriveException.Network => "The server could not be reached. Check your connection and try again.",
+            // The server says these in words for the person.
+            DriveException.Server { status: 403 or 409 or 507, message: { Length: > 0 and < 300 } said }
+                when said.Contains(' ') => Sentence(said),
             DriveException.Server server => ServerText(server.status),
             DriveException.Crypto => "The saved data could not be unlocked. Check the password and try again.",
             DriveException.Integrity => "The saved data could not be verified. Try again or restore a recent backup.",
             DriveException.OlderCopy => "The server is showing an older copy of your drive than this PC has seen.",
             DriveException.NotFound => "This item is no longer available. Refresh and try again.",
             DriveException.Io => "A file could not be read or saved. Check the location and try again.",
-            DriveException.InvalidArgument invalid => invalid.message,
+            DriveException.InvalidArgument invalid => Sentence(invalid.message),
             HttpRequestException => "The server could not be reached. Check your connection and try again.",
             WebException => "The server could not be reached. Check your connection and try again.",
             SocketException => "The server could not be reached. Check your connection and try again.",
@@ -55,6 +58,9 @@ public static class ErrorText
             _ => "The app could not complete the action. Try again."
         };
     }
+
+    private static string Sentence(string text) =>
+        text.Length == 0 ? text : char.ToUpperInvariant(text[0]) + text[1..] + (text[^1] is '.' or '!' or '?' ? "" : ".");
 
     private static string ServerText(ushort status) =>
         status switch

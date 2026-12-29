@@ -39,6 +39,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -166,6 +167,12 @@ fun SignInScreen(model: DriveModel) {
         model.signInError = null
     }
     BackHandler(way != SignInWay.SignIn) { switchTo(SignInWay.SignIn) }
+    LaunchedEffect(model.invitation) {
+        model.invitation?.let {
+            way = SignInWay.SignIn
+            password = it
+        }
+    }
 
     val ready = model.server.isNotBlank() && model.email.isNotBlank() && password.isNotEmpty() &&
         (way != SignInWay.Recover || recoveryKey.isNotBlank())
@@ -174,7 +181,10 @@ fun SignInScreen(model: DriveModel) {
     Page {
         NewVersions(model)
         when (way) {
-            SignInWay.SignIn -> Heading("Welcome back", "Your files are encrypted on this phone before they leave it.")
+            SignInWay.SignIn -> if (model.invitation != null) Heading(
+                "You are invited",
+                "Type a username that you like, then tap Sign in. The starting password is filled in.",
+            ) else Heading("Welcome back", "Your files are encrypted on this phone before they leave it.")
             SignInWay.Recover -> Heading("Recover your account", "Use your recovery key to choose a new password.")
         }
         Field(shownAddress(model.server), { model.server = it }, "Server address", Icons.Outlined.Dns, KeyboardType.Uri)
@@ -203,7 +213,7 @@ fun SignInScreen(model: DriveModel) {
         if (signingIn) {
             TextButton({ switchTo(SignInWay.Recover) }) { Text("Forgot password?") }
             Text(
-                "First time? Use the admin login that the setup of your server showed.",
+                "First time? Use the starting password from your invitation, or from the setup of your server.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,

@@ -41,6 +41,24 @@ expect "containers use them too" "$(docker exec opsdesk-drive-caddy-1 grep -c '1
 expect "update keeps passwords and certificate" "$(secrets) $(sha256sum $INSTALL_DIR/certs/self-192.168.77.5.pem)" "$before"
 expect "update saves the database" "$(ls $INSTALL_DIR/backup | wc -l)" 1
 
+# The files in a folder of their own, on a server that runs already.
+files=/srv/drive-test/files
+server=opsdesk-drive-drive-server-1
+install_it 192.168.77.5 --data-dir $files
+expect "the files move to a folder" "$code $(cat $files/photo-model/pieces.bin)" "0 one"
+expect "the server uses it" "$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Type}} {{.Source}}{{end}}{{end}}' $server)" "bind $files"
+expect "and can write there" "$(docker exec $server sh -c 'touch /data/blobs/tmp/x && rm /data/blobs/tmp/x'; echo $?)" 0
+mv $files $files-away
+docker restart $server > /dev/null 2>&1
+expect "without the folder it does not start" "$(docker inspect -f '{{.State.Running}}' $server) $([ -e $files ] && echo made)" "false "
+install_it 192.168.77.5
+expect "nor does an update go on" "$code $([ -e $files ] && echo made)" "1 "
+mv $files-away $files
+install_it 192.168.77.5
+expect "with the folder it is back" "$code $(docker exec $server cat /data/photo-model/pieces.bin)" "0 one"
+install_it 192.168.77.5 --data-dir $files/inside
+expect "a folder inside the one they are in" "$code $(grep '^BLOBS_PATH=' $INSTALL_DIR/.env)" "1 BLOBS_PATH=$files"
+
 # A backup, and a new server made from it.
 disk=$(mktemp -d)
 query() { docker exec opsdesk-drive-postgres-1 psql -U drive -d opsdesk_drive -Atc "$1"; }
@@ -107,11 +125,12 @@ expect "the front page leads to the apps" "$(page drive.example.com | grep -c 'G
 expect "nothing else reaches it" "$(docker port opsdesk-drive-caddy-1 9443)" "127.0.0.1:9443"
 
 # Only with the login that was just shown can the account be made.
+who=0123456789abcdef
 login() { sed -n 's/.*Starting password:  *//p' "$out"; }
 sign_up() {
   local salt=AAAAAAAAAAAAAAAAAAAAAA==
   curl -s -o /dev/null -w '%{http_code}' --resolve drive.example.com:443:127.0.0.1 -H 'Content-Type: application/json' \
-    -d '{"account_id":"'"$(printf '0123456789abcdef%.0s' 1 2 3 4)"'","salt_b64":"'$salt'","auth_key_b64":"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",'"$1"'"keystore":{"salt_b64":"'$salt'","wrapped_master_key_b64":"AAAA"}}' \
+    -d '{"account_id":"'"${who}${who}${who}${who}"'","salt_b64":"'$salt'","auth_key_b64":"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",'"$1"'"keystore":{"salt_b64":"'$salt'","wrapped_master_key_b64":"AAAA"}}' \
     https://drive.example.com/api/v1/auth/register
 }
 first=$(login)
@@ -125,6 +144,17 @@ expect "without an account there is a new one" "$([ -n "$second" ] && [ "$second
 expect "and the old one is worth nothing" "$(sign_up '"starting_password":"'"$first"'",')" 401
 expect "the owner gets in" "$(sign_up '"starting_password":"'"$second"'",')" 201
 query "INSERT INTO nodes (id, encrypted_meta) VALUES ('11111111-1111-4111-8111-111111111111', 'x')" > /dev/null
+# Somebody else, with a drive of their own.
+invited=$(curl -s --resolve drive.example.com:443:127.0.0.1 -H 'Content-Type: application/json' \
+  -H "Authorization: Bearer $(sed -n 's/^API_TOKEN=//p' $INSTALL_DIR/.env)" \
+  -d '{"id":"22222222-2222-4222-8222-222222222222","encrypted_label_b64":"bmFtZQ==","limit_bytes":null}' \
+  https://drive.example.com/api/v1/people | sed -n 's/.*"starting_password":"\([^"]*\)".*/\1/p')
+who=fedcba9876543210
+expect "somebody invited joins" "$(sign_up '"starting_password":"'"$invited"'",')" 201
+expect "but only once" "$(sign_up '"starting_password":"'"$invited"'",')" 401
+expect "in a folder of their own" "$(docker exec opsdesk-drive-drive-server-1 ls /data/people)" 22222222222242228222222222222222
+people() { query 'SELECT count(*) FROM person_22222222222242228222222222222222.users'; }
+expect "the invitation page" "$(page drive.example.com join | grep -c 'You are invited')" 2
 install_it drive.example.com
 expect "from then on none is shown" "$(login)" ""
 expect "an update keeps the proxy" "$code $(page drive.example.com healthz)" '0 {"status":"ok"}'
@@ -138,10 +168,12 @@ expect "the others still work" "$(page other.example.com)" hello
 printf 'y\n' > answers
 TERMINAL=answers install_it drive.example.com
 expect "everything is back" "$code $(query 'SELECT count(*) FROM nodes') $(page drive.example.com healthz)" '0 1 {"status":"ok"}'
+expect "for everybody" "$(people)" 1
 printf '2\nDELETE\n' > answers
 # The image to test is only on this machine, so it needs another name to survive this.
 docker tag "$DRIVE_IMAGE" drive-server:spare
 TERMINAL=answers take_off
+expect "it says whose files these are" "$(grep -c 'of 2 people' "$out")" 1
 expect "the server's image is gone" "$(docker image ls -q "$DRIVE_IMAGE")" ""
 docker tag drive-server:spare "$DRIVE_IMAGE"
 expect "uninstalled with the files" "$code $(docker volume ls -q | grep -c opsdesk-drive_)" "0 0"

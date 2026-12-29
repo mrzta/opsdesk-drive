@@ -160,6 +160,14 @@ impl RequestLimiter {
         }
     }
 
+    /// Whether the address that this comes from may ask once more.
+    pub(crate) fn allows(&self, req: &Request) -> bool {
+        let client = self.clients.client(req);
+        // Without an address there is no network either, as in tests.
+        let known = client.is_some() || self.clients.trust_proxy;
+        !known || self.take(client, Instant::now())
+    }
+
     fn take(&self, client: Option<IpAddr>, now: Instant) -> bool {
         let refilled = |(left, at): Allowance| {
             (left + (now - at).as_secs_f64() * self.per_second).min(self.burst)
@@ -185,10 +193,7 @@ pub(crate) async fn limit_requests(
     req: Request,
     next: Next,
 ) -> Result<Response, AppError> {
-    let client = limiter.clients.client(&req);
-    // Without an address there is no network either, as in tests.
-    let known = client.is_some() || limiter.clients.trust_proxy;
-    if known && !limiter.take(client, Instant::now()) {
+    if !limiter.allows(&req) {
         return Err(AppError::TooManyRequests(1));
     }
     Ok(next.run(req).await)

@@ -335,13 +335,24 @@ pub fn delete_account(
     email: String,
     password: String,
 ) -> Result<(), DriveError> {
-    let base = validate_server_url(&server_url)?;
-    let email = validate_email(&email)?;
+    post_with_password(&server_url, &session_token, &email, &password, "auth/delete-account")
+}
+
+/// Ask for something that needs the password as well as a session, and nothing else.
+pub(crate) fn post_with_password(
+    server_url: &str,
+    session_token: &str,
+    email: &str,
+    password: &str,
+    path: &str,
+) -> Result<(), DriveError> {
+    let base = validate_server_url(server_url)?;
+    let email = validate_email(email)?;
     let http = client(&base)?;
-    let (split, _) = unlock(&http, &base, &session_token, &email, &password)?;
+    let (split, _) = unlock(&http, &base, session_token, &email, password)?;
     let resp = http
-        .post(format!("{base}/api/v1/auth/delete-account"))
-        .bearer_auth(&session_token)
+        .post(format!("{base}/api/v1/{path}"))
+        .bearer_auth(session_token)
         .json(&DeleteAccountDto { auth_key_b64: encode_b64(split.auth_key.as_bytes()) })
         .send()?;
     if resp.status() == reqwest::StatusCode::NOT_FOUND {

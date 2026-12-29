@@ -1,0 +1,142 @@
+<UserControl
+    x:Class="OpsDeskDrive.Views.PeoplePage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:views="using:OpsDeskDrive.Views">
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+        <ScrollViewer>
+            <StackPanel MaxWidth="980" Margin="32,20,32,32" Spacing="12">
+                <Grid ColumnSpacing="10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="People and server" Style="{StaticResource TitleTextBlockStyle}" />
+                    <Button x:Name="RefreshButton" Grid.Column="1" Content="Refresh" AutomationProperties.Name="Refresh people and server" AccessKey="R" Click="OnRefreshClick" />
+                    <Button x:Name="InviteButton" Grid.Column="2" Content="Invite someone" Style="{StaticResource AccentButtonStyle}" AccessKey="N" Click="OnInviteClick" />
+                </Grid>
+
+                <InfoBar x:Name="WarningBar" Severity="Warning" IsOpen="False" IsClosable="False" AutomationProperties.LiveSetting="Polite" />
+
+                <!-- Two by two in a small window. -->
+                <Grid x:Name="Tiles" ColumnSpacing="12" RowSpacing="12" SizeChanged="OnTilesSizeChanged">
+                    <Border x:Name="StorageTile" Style="{StaticResource CardStyle}">
+                        <StackPanel Spacing="4">
+                            <TextBlock Text="Stored" Style="{StaticResource FaintTextStyle}" />
+                            <TextBlock x:Name="StoredText" Text="-" Style="{StaticResource SubtitleTextBlockStyle}" />
+                            <ProgressBar x:Name="DiskBar" AutomationProperties.Name="How full the server's disk is" />
+                            <TextBlock x:Name="DiskText" Style="{StaticResource FaintTextStyle}" TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Border>
+                    <Border x:Name="PeopleTile" Style="{StaticResource CardStyle}">
+                        <StackPanel Spacing="4">
+                            <TextBlock Text="People" Style="{StaticResource FaintTextStyle}" />
+                            <TextBlock x:Name="PeopleText" Text="-" Style="{StaticResource SubtitleTextBlockStyle}" />
+                            <TextBlock x:Name="InvitedText" Style="{StaticResource FaintTextStyle}" TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Border>
+                    <Border x:Name="BackupTile" Style="{StaticResource CardStyle}">
+                        <StackPanel Spacing="4">
+                            <TextBlock Text="Backup" Style="{StaticResource FaintTextStyle}" />
+                            <TextBlock x:Name="BackupText" Text="-" Style="{StaticResource SubtitleTextBlockStyle}" />
+                            <TextBlock x:Name="BackupDetailText" Style="{StaticResource FaintTextStyle}" TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Border>
+                    <Border x:Name="MachineTile" Style="{StaticResource CardStyle}">
+                        <StackPanel Spacing="4">
+                            <TextBlock Text="Server" Style="{StaticResource FaintTextStyle}" />
+                            <TextBlock x:Name="ServerText" Text="-" Style="{StaticResource SubtitleTextBlockStyle}" />
+                            <TextBlock x:Name="ServerDetailText" Style="{StaticResource FaintTextStyle}" TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Border>
+                </Grid>
+
+                <Border Style="{StaticResource CardStyle}">
+                    <StackPanel Spacing="10">
+                        <Grid ColumnSpacing="10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="The last 30 days" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
+                            <ComboBox x:Name="ChartChoice" Grid.Column="1" SelectedIndex="0" AutomationProperties.Name="What the chart shows" SelectionChanged="OnChartChoiceChanged">
+                                <ComboBoxItem Content="Stored in total" />
+                                <ComboBoxItem Content="Uploaded" />
+                                <ComboBoxItem Content="Downloaded" />
+                                <ComboBoxItem Content="Wrong sign-ins" />
+                            </ComboBox>
+                        </Grid>
+                        <Grid x:Name="Chart" Height="120" ColumnSpacing="3" />
+                        <Grid>
+                            <TextBlock x:Name="ChartFromText" Style="{StaticResource FaintTextStyle}" />
+                            <TextBlock x:Name="ChartToText" HorizontalAlignment="Right" Style="{StaticResource FaintTextStyle}" />
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <TextBlock Text="People" Style="{StaticResource BodyStrongTextBlockStyle}" Margin="0,8,0,0" />
+                <TextBlock Text="Each person has a drive of their own. You see how much they store, never what." Style="{StaticResource FaintTextStyle}" TextWrapping="Wrap" />
+                <Border Style="{StaticResource CardStyle}" Padding="4">
+                    <Grid>
+                        <TextBlock x:Name="NobodyText" Text="Nobody else is here yet. Invite someone, and they get a drive of their own." Margin="16" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        <ListView x:Name="PeopleListView" SelectionMode="None" AutomationProperties.Name="People on this server">
+                            <ListView.ItemContainerStyle>
+                                <Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
+                                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                </Style>
+                            </ListView.ItemContainerStyle>
+                            <ListView.ItemTemplate>
+                                <DataTemplate x:DataType="views:PersonRow">
+                                    <Grid Padding="4,10" ColumnSpacing="14">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <PersonPicture DisplayName="{x:Bind Name}" Width="36" Height="36" AutomationProperties.AccessibilityView="Raw" />
+                                        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                            <TextBlock Text="{x:Bind Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Text="{x:Bind Details}" Style="{StaticResource FaintTextStyle}" TextTrimming="CharacterEllipsis" />
+                                        </StackPanel>
+                                        <TextBlock Grid.Column="2" Text="{x:Bind Status}" VerticalAlignment="Center" Style="{StaticResource FaintTextStyle}" />
+                                        <Button Grid.Column="3" VerticalAlignment="Center" AutomationProperties.Name="{x:Bind MenuName}" Click="OnPersonMenuClick">
+                                            <FontIcon Glyph="&#xE712;" FontSize="16" />
+                                        </Button>
+                                    </Grid>
+                                </DataTemplate>
+                            </ListView.ItemTemplate>
+                        </ListView>
+                    </Grid>
+                </Border>
+
+                <TextBlock Text="Email" Style="{StaticResource BodyStrongTextBlockStyle}" Margin="0,8,0,0" />
+                <Border Style="{StaticResource CardStyle}">
+                    <Grid ColumnSpacing="18">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <FontIcon Glyph="&#xE715;" FontSize="20" />
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                            <TextBlock x:Name="MailText" Text="Send invitations by email" />
+                            <TextBlock x:Name="MailDetailText" Text="Not set up. You can always send the link yourself." Style="{StaticResource FaintTextStyle}" TextWrapping="Wrap" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                            <Button x:Name="MailTestButton" Content="Send a test" Visibility="Collapsed" Click="OnMailTestClick" />
+                            <Button x:Name="MailButton" Content="Set up" AutomationProperties.Name="Set up email" Click="OnMailClick" />
+                        </StackPanel>
+                    </Grid>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+        <InfoBar x:Name="PageStatus" Grid.Row="1" Margin="24,0,24,16" IsOpen="False" AutomationProperties.LiveSetting="Polite" IsClosable="True" />
+    </Grid>
+</UserControl>

@@ -57,6 +57,7 @@ import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.Devices
+import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.DriveFileRenameOutline
@@ -779,7 +780,15 @@ private fun Account(model: DriveModel, onSignOut: () -> Unit) {
                 Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("Storage", style = MaterialTheme.typography.titleMedium)
                     // Not every server can tell how much is free.
-                    if (usage.freeBytes > 0u) {
+                    val limit = usage.limitBytes
+                    if (limit != null) {
+                        val kept = usage.usedBytes + usage.reclaimableBytes
+                        LinearProgressIndicator(
+                            { (kept.toDouble() / limit.toDouble()).toFloat().coerceIn(0f, 1f) },
+                            Modifier.fillMaxWidth(),
+                        )
+                        Text("${size(kept)} of ${size(limit)} used")
+                    } else if (usage.freeBytes > 0u) {
                         val total = usage.usedBytes + usage.freeBytes
                         LinearProgressIndicator(
                             { (usage.usedBytes.toDouble() / total.toDouble()).toFloat() },
@@ -812,6 +821,10 @@ private fun Account(model: DriveModel, onSignOut: () -> Unit) {
             Fact(Icons.Outlined.Dns, "Server", shownAddress(model.server))
             Fact(Icons.Outlined.Lock, "Encryption", "On this phone, before anything is sent")
             Fact(Icons.Outlined.Info, "Version", BuildConfig.VERSION_NAME)
+        }
+        // Only for the one who manages the server. Statistics, limits and email are in the Windows app.
+        if (model.usage?.isAdmin == true) Card(Modifier.fillMaxWidth()) {
+            Action(Icons.Outlined.Group, Page.People.title) { model.page = Page.People }
         }
         listOf(
             listOf(

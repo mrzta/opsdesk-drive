@@ -155,6 +155,10 @@ pub struct UsageResponse {
     pub last_backup_at: Option<i64>,
     /// The release that install.sh installed, if it did.
     pub server_version: Option<String>,
+    /// Whether this is the drive of the one who manages the server.
+    pub is_admin: bool,
+    /// The most that this drive may hold, if the admin set a limit.
+    pub limit_bytes: Option<u64>,
 }
 
 /// Response payload for `GET /api/v1/auth/status`.

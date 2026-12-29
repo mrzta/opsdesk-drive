@@ -8,6 +8,8 @@
 //! <BACKUP_DIR>/databases/<time>/backup.json  written last, so an unfinished copy never counts
 //! ```
 //!
+//! The drive of everybody else has a place for backups of its own, `<BACKUP_DIR>/people/<id>/`.
+//!
 //! Everything people store is encrypted before it reaches the server, and stays so here. Sign-ins
 //! are left out: a device that was signed out must not come back with an old copy.
 
@@ -25,6 +27,8 @@ use sqlx::{Connection, PgConnection, PgPool, Row};
 use thiserror::Error;
 use tokio::{fs, io::AsyncReadExt, io::AsyncWriteExt, sync::watch, task::JoinHandle};
 use uuid::Uuid;
+
+use crate::people;
 
 /// Held during a backup. Unused blobs are not deleted meanwhile, as the copy may still need them.
 pub const BACKUP_LOCK_KEY: i64 = 0x6f70_7364_626b;
@@ -124,6 +128,15 @@ pub struct Checked {
     pub missing: u64,
 }
 
+impl Checked {
+    fn add(&mut self, other: Self) {
+        self.rows += other.rows;
+        self.blobs += other.blobs;
+        self.damaged += other.damaged;
+        self.missing += other.missing;
+    }
+}
+
 /// Makes `dir` a place for backups. Done by a person, once, with the right disk connected.
 pub async fn prepare(dir: &Path) -> Result<(), BackupError> {
     fs::create_dir_all(dir).await?;
@@ -178,7 +191,7 @@ pub fn spawn_backup_worker(
             }
             // Dropping an unfinished backup is safe: it has no `backup.json` yet.
             let result = tokio::select! {
-                result = make(&pool, &data_dir, &backup_dir, keep_days) => result,
+                result = make_all(&pool, &data_dir, &backup_dir, keep_days) => result,
                 _ = shutdown.changed() => break,
             };
             match result {
@@ -195,6 +208,89 @@ pub fn spawn_backup_worker(
             }
         }
     })
+}
+
+/// Makes a backup of every drive now: the admin's, and those of everybody else.
+pub async fn make_all(
+    pool: &PgPool,
+    data_dir: &Path,
+    dir: &Path,
+    keep_days: u32,
+) -> Result<Made, BackupError> {
+    let mut all = make(pool, data_dir, dir, keep_days).await?;
+    for id in people::joined(pool).await? {
+        let (own, place) = (people::pool(pool, id), people::folder(dir, id));
+        prepare(&place).await?;
+        let made = make(&own, &people::folder(data_dir, id), &place, keep_days).await;
+        own.close().await;
+        let made = made?;
+        all.blobs += made.blobs;
+        all.copied += made.copied;
+        all.copied_bytes += made.copied_bytes;
+        all.missing += made.missing;
+        all.removed_copies += made.removed_copies;
+        all.removed_blobs += made.removed_blobs;
+    }
+    remove_old_people(pool, dir, keep_days).await?;
+    Ok(all)
+}
+
+/// Copies of somebody who was removed go when they get too old.
+async fn remove_old_people(pool: &PgPool, dir: &Path, keep_days: u32) -> Result<(), BackupError> {
+    let known: HashSet<Uuid> =
+        sqlx::query_scalar("SELECT id FROM people").fetch_all(pool).await?.into_iter().collect();
+    let mut entries = match fs::read_dir(dir.join("people")).await {
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
+        entries => entries?,
+    };
+    while let Some(entry) = entries.next_entry().await? {
+        let Some(id) = entry.file_name().to_str().and_then(|name| Uuid::try_parse(name).ok()) else {
+            continue;
+        };
+        let newest = last_backup(&entry.path()).await;
+        let old = newest.is_none_or(|at| Utc::now() - at > chrono::Duration::days(keep_days.into()));
+        if old && !known.contains(&id) {
+            remove_dir_if_present(&entry.path()).await?;
+        }
+    }
+    Ok(())
+}
+
+/// Checks the newest backup of every drive.
+pub async fn check_all(pool: &PgPool, dir: &Path) -> Result<Checked, BackupError> {
+    let mut all = check(dir, None).await?;
+    for id in people::joined(pool).await? {
+        all.add(check(&people::folder(dir, id), None).await?);
+    }
+    Ok(all)
+}
+
+/// Puts everybody's drive back. The names of backups are only those of the admin's.
+pub async fn restore_all(
+    pool: &PgPool,
+    data_dir: &Path,
+    dir: &Path,
+    name: Option<&str>,
+) -> Result<Checked, BackupError> {
+    let mut all = restore(pool, data_dir, dir, name).await?;
+    let mut lost = Vec::new();
+    for id in people::joined(pool).await? {
+        people::create_schema(pool, id).await?;
+        let own = people::pool(pool, id);
+        crate::run_migrations(&own).await?;
+        match restore(&own, &people::folder(data_dir, id), &people::folder(dir, id), None).await {
+            Ok(found) => all.add(found),
+            Err(err) => lost.push(format!("{id}: {err}")),
+        }
+        own.close().await;
+    }
+    if !lost.is_empty() {
+        return refused(format!(
+            "The admin's drive is back, but not that of everybody else. {}",
+            lost.join(" ")
+        ));
+    }
+    Ok(all)
 }
 
 /// Makes one backup now, and removes copies older than `keep_days`.
@@ -400,7 +496,10 @@ pub async fn restore(
     // The tables as they were then, their rows, and then the changes that came later.
     let mut tx = conn.begin().await?;
     require_empty(&mut tx).await?;
-    sqlx::raw_sql("DROP SCHEMA public CASCADE; CREATE SCHEMA public")
+    let schema: String =
+        sqlx::query_scalar("SELECT current_schema()::text").fetch_one(&mut *tx).await?;
+    let schema = quote(&schema);
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!("DROP SCHEMA {schema} CASCADE; CREATE SCHEMA {schema}")))
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
@@ -491,7 +590,7 @@ async fn load_table(
 async fn table_names(conn: &mut PgConnection) -> Result<Vec<String>, BackupError> {
     let mut left: Vec<String> = sqlx::query_scalar(
         "SELECT relname::text FROM pg_class
-         WHERE relkind = 'r' AND relnamespace = 'public'::regnamespace
+         WHERE relkind = 'r' AND relnamespace = to_regnamespace(current_schema()::text)
            AND relname <> '_sqlx_migrations' ORDER BY relname",
     )
     .fetch_all(&mut *conn)
@@ -500,7 +599,7 @@ async fn table_names(conn: &mut PgConnection) -> Result<Vec<String>, BackupError
     for row in sqlx::query(
         "SELECT a.relname::text, b.relname::text FROM pg_constraint c
          JOIN pg_class a ON a.oid = c.conrelid JOIN pg_class b ON b.oid = c.confrelid
-         WHERE c.contype = 'f' AND a.oid <> b.oid AND a.relnamespace = 'public'::regnamespace",
+         WHERE c.contype = 'f' AND a.oid <> b.oid AND a.relnamespace = to_regnamespace(current_schema()::text)",
     )
     .fetch_all(conn)
     .await?
@@ -525,7 +624,7 @@ async fn table_names(conn: &mut PgConnection) -> Result<Vec<String>, BackupError
 async fn sequences(conn: &mut PgConnection) -> Result<Vec<Sequence>, BackupError> {
     let names: Vec<String> = sqlx::query_scalar(
         "SELECT relname::text FROM pg_class
-         WHERE relkind = 'S' AND relnamespace = 'public'::regnamespace ORDER BY relname",
+         WHERE relkind = 'S' AND relnamespace = to_regnamespace(current_schema()::text) ORDER BY relname",
     )
     .fetch_all(&mut *conn)
     .await?;

@@ -59,20 +59,35 @@ get_env_value() {
 compose() {
   local files=(-f "${INSTALL_DIR}/docker-compose.yml")
   if [ -f "${INSTALL_DIR}/docker-compose.proxy.yml" ]; then files+=(-f "${INSTALL_DIR}/docker-compose.proxy.yml"); fi
+  if [ -f "${INSTALL_DIR}/docker-compose.data.yml" ]; then files+=(-f "${INSTALL_DIR}/docker-compose.data.yml"); fi
   docker compose -p opsdesk-drive --project-directory "$INSTALL_DIR" --env-file "$ENV_FILE" "${files[@]}" "$@"
+}
+
+# Everybody's files together: people besides the admin have tables of their own.
+everybody() {
+  cat <<'EOF'
+SELECT SUM((xpath('/row/n/text()', query_to_xml(format(
+         'SELECT COUNT(*) AS n FROM %I.nodes WHERE NOT is_dir AND purged_at IS NULL', schemaname), false, true, '')))[1]::text::BIGINT),
+       SUM((xpath('/row/n/text()', query_to_xml(format(
+         'SELECT COALESCE(SUM(size_bytes), 0)::BIGINT AS n FROM %I.file_chunks', schemaname), false, true, '')))[1]::text::BIGINT),
+       COUNT(*)
+FROM pg_tables WHERE tablename = 'nodes' AND (schemaname = 'public' OR schemaname LIKE 'person\_%')
+EOF
 }
 
 # "12 files, 3.4 GB", or nothing if the database does not run.
 contents() {
-  local found files bytes
+  local found files bytes people
   found="$(compose exec -T postgres psql -U "$(get_env_value POSTGRES_USER)" -d "$(get_env_value POSTGRES_DB)" -At -F ' ' -c \
-    "SELECT (SELECT COUNT(*) FROM nodes WHERE NOT is_dir AND purged_at IS NULL), (SELECT COALESCE(SUM(size_bytes), 0)::BIGINT FROM file_chunks)" \
+    "$(everybody)" \
     2> /dev/null || true)"
-  read -r files bytes <<< "$found" || true
+  read -r files bytes people <<< "$found" || true
   if [[ "$files" =~ ^[0-9]+$ && "$bytes" =~ ^[0-9]+$ ]]; then
     local word="files"
     if [ "$files" = 1 ]; then word="file"; fi
-    echo "${files} ${word}, $(numfmt --to=si --suffix=B "$bytes")"
+    local whose=""
+    if [[ "$people" =~ ^[0-9]+$ ]] && [ "$people" -gt 1 ]; then whose=", of ${people} people"; fi
+    echo "${files} ${word}, $(numfmt --to=si --suffix=B "$bytes")${whose}"
   fi
 }
 
@@ -98,8 +113,8 @@ EOF
       q) stop_here ;;
     esac
   done
-  # Without any files there is nothing to lose.
-  if [[ "$found" != "0 files,"* ]]; then
+  # Without any files there is nothing to lose, unless others would lose their accounts.
+  if [[ "$found" != "0 files,"* || "$found" == *" people" ]]; then
     echo ""
     echo "Nobody can bring the files back after this, not even with the recovery key."
     ask "Type DELETE in capital letters to go on:"
@@ -178,7 +193,7 @@ remove_server() {
   compose --progress quiet down --remove-orphans --volumes
   # In a folder of their own only what the server made there.
   if [[ "$blobs" == /* ]] && [ -d "$blobs" ]; then
-    rm -rf "${blobs:?}/blobs" "${blobs:?}/photo-model"
+    rm -rf "${blobs:?}/blobs" "${blobs:?}/photo-model" "${blobs:?}/people"
     rmdir "$blobs" 2> /dev/null || true
   fi
   # Docker keeps those that something else uses.

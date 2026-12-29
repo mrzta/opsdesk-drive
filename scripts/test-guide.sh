@@ -23,6 +23,7 @@ play() {
     # shellcheck source=/dev/null
     source "$work/functions.sh"
     GUIDED="" PROXY="" DOCKER_ACCEPTED="" NO_PHOTO_SEARCH="" UPDATE=0 VERSION=v0.0.0
+    DATA_DIR="" BACKUP="" MOVE_TO="" MOVED_FROM="" PROXY_NETWORK=""
     # The pretend server.
     hostname() { echo "10.0.0.5 "; }
     has_docker() { [ -f "$work/etc/docker" ]; }
@@ -34,6 +35,9 @@ play() {
     # Nothing else runs on it, unless a test says so.
     port_user() { :; }
     public_ip() { echo "${SEEN_AS-203.0.113.7}"; }
+    # 1.5 TB free everywhere, and no second disk.
+    free_kb() { echo "${FREE:-1500000000}"; }
+    bigger_disk() { echo "${BIGGER:-}"; }
     eval "$3"
   ) > "$work/out" 2>&1
   code=$?
@@ -48,15 +52,17 @@ check() {
 says() { if grep -qF -- "$1" "$work/out"; then check yes yes "says '$1'"; else check no yes "says '$1'"; fi; }
 silent() { if grep -qF -- "$1" "$work/out"; then check yes no "says '$1'"; else check no no "does not say '$1'"; fi; }
 
-play "a name that is right" 'drive.example.com\ny\n' 'LOOKUPS=203.0.113.7; guide; echo "DOMAIN=$DOMAIN"'
+play "a name that is right" 'drive.example.com\n\ny\n' 'LOOKUPS=203.0.113.7; guide; echo "DOMAIN=$DOMAIN"'
 check "$code" 0 "goes on"
 says "This server's public address is 203.0.113.7"
 says "Ports 80 and 443 are free"
 says "They match."
 says "https://letsencrypt.org/repository/"
 says "DOMAIN=drive.example.com"
+says "Press Enter for the usual place, in /var/lib/docker (1.6TB free)"
+says "Your files will be in the usual place."
 
-play "a name that has to be set up" 'my drive\nhttps://Drive.Example.com/login\n\n\n\ny\n' \
+play "a name that has to be set up" 'my drive\nhttps://Drive.Example.com/login\n\n\n\n\ny\n' \
   'LOOKUPS=$'"'"'\n198.51.100.4 2001:db8::9\n203.0.113.7 2001:db8::9\n203.0.113.7'"'"'; guide; echo "DOMAIN=$DOMAIN"'
 check "$code" 0 "goes on in the end"
 says "'my drive' is not a full name"
@@ -68,7 +74,7 @@ says "delete the AAAA record with 2001:db8::9"
 says "orange cloud"
 says "DOMAIN=drive.example.com"
 
-play "another name after all" 'wrong.example.com\nn\ndrive.example.org\ny\n' \
+play "another name after all" 'wrong.example.com\nn\ndrive.example.org\n\ny\n' \
   'LOOKUPS=$'"'"'\n203.0.113.7'"'"'; guide; echo "DOMAIN=$DOMAIN"'
 says "DOMAIN=drive.example.org"
 play "stopping at the name" 'drive.example.com\nq\n' 'LOOKUPS=; guide; echo went on'
@@ -76,7 +82,7 @@ check "$code" 1 "stops"
 says "Nothing was changed."
 silent "went on"
 silent "ERROR"
-play "not agreeing" 'drive.example.com\nmaybe\nn\n' 'LOOKUPS=203.0.113.7; guide; echo went on'
+play "not agreeing" 'drive.example.com\n\nmaybe\nn\n' 'LOOKUPS=203.0.113.7; guide; echo went on'
 check "$code" 1 "stops"
 says "Please type y for yes or n for no"
 silent "went on"
@@ -165,7 +171,7 @@ says "ENABLE_IPV6=false"
 
 # Ports that are taken already, from the first question to the lines in Caddy's file.
 taken="$docker; unset -f port_user; source <(sed -n '/^port_user() {/,/^}/p' \$work/functions.sh)"
-play "ports that a container has" 'y\ndrive.example.com\ny\n' \
+play "ports that a container has" 'y\ndrive.example.com\n\ny\n' \
   "$taken; LOOKUPS=203.0.113.7; guide; echo \"PROXY=\$PROXY\"; choose; echo \"\$TLS \$PORT\""
 check "$code" 0 "goes on"
 says "The Docker container 'caddy' already uses port 80 and 443"
@@ -177,7 +183,7 @@ play "ports that are not to be shared" 'n\n' "$taken; guide; echo went on"
 check "$code" 1 "stops"
 says "Nothing was changed."
 silent "went on"
-play "ports that a program has" 'y\ndrive.example.com\ny\n' \
+play "ports that a program has" 'y\ndrive.example.com\n\ny\n' \
   "port_user() { echo nginx; }; LOOKUPS=203.0.113.7; guide; echo \"PROXY=\$PROXY\""
 says "The program 'nginx' already uses port 80 and 443"
 says "PROXY=127.0.0.1"
@@ -204,6 +210,119 @@ play "a name that Caddy has already" 'y\n' "$caddy; echo 'www.example.com, drive
 says "by hand"
 silent "Shall they be added"
 
+# The folder for the files. The pretend server has it in the folder of this test.
+folder='
+  is_system_folder() { return 1; }
+  mkdir -p "$work/etc/disk/full/x"; touch "$work/etc/disk/file"
+  exec 3< "$TERMINAL"'
+there="$work/etc/disk"
+play "a folder for the files" "$there/drive\n" "$folder; ask_data_dir; echo \"DATA_DIR=\$DATA_DIR\""
+check "$code" 0 "is taken"
+says "DATA_DIR=$there/drive"
+says "Your files will be in $there/drive (1.6TB free)."
+check "$([ -e "$there/drive" ] && echo made)" "" "is not made before anybody agrees"
+play "folders that cannot be used" "drive\n/mnt/my files\n$there/full\n$there/file\n$there/full/../new/\n" \
+  "$folder; ask_data_dir; echo \"DATA_DIR=\$DATA_DIR\""
+check "$(grep -c 'Give the full path of a folder, without spaces' "$work/out")" 2 "asks for a full path without spaces"
+says "There is something in $there/full already. Choose a new folder, such as $there/full/opsdesk-drive."
+says "$there/file is a file, not a folder."
+says "DATA_DIR=$there/new"
+play "a larger disk" '\n' "$folder; BIGGER=\$work/etc/disk; ask_data_dir; echo \"DATA_DIR=\$DATA_DIR\""
+says "Your largest disk has the most room: $there/opsdesk-drive (1.6TB free)"
+says "DATA_DIR=$there/opsdesk-drive"
+play "a larger disk with a drive on it" '\n' \
+  "$folder; BIGGER=\$work/etc/disk; mkdir -p \"\$BIGGER/opsdesk-drive/blobs\"; ask_data_dir; echo \"DATA_DIR=\$DATA_DIR\""
+says "Press Enter for the usual place"
+play "a whole disk" "$there/drive\n$there/drive/files\n" \
+  "$folder; is_whole_disk() { [ \"\$1\" = $there/drive ]; }; ask_data_dir; echo \"DATA_DIR=\$DATA_DIR\""
+says "$there/drive is a whole disk. Choose a folder on it"
+says "DATA_DIR=$there/drive/files"
+play "a disk for Windows" '' "$folder; disk_kind() { echo exfat; }; folder_problem $there/drive"
+says "has a format for Windows (exfat)"
+play "folders of the system" '' '
+  for dir in / /mnt /srv /etc/drive /usr/share/x /tmp/x /var/lib /var/lib/docker/x "$INSTALL_DIR/files"; do
+    is_system_folder "$dir" || echo "not $dir"
+  done
+  for dir in /srv/drive /mnt/data/drive /home/me/drive /var/lib/drive /opt/files /media/disk/x; do
+    if is_system_folder "$dir"; then echo "refused $dir"; fi
+  done; echo end'
+check "$(cat "$work/out")" end "are known"
+play "finding the larger disk" '' '
+  source <(sed -n "/^bigger_disk() {/,/^}/p" "$work/functions.sh")
+  free_kb() { echo 1000; }
+  df() { printf "%s\n" "Filesystem Type 1024-blocks Used Available Capacity Mounted on" "/dev/a ext4 9 9 9000 1% /" \
+    "tmpfs tmpfs 9 9 9999 1% /dev/shm" "/dev/b xfs 9 9 5000 1% /mnt/data" "/dev/c ext4 9 9 6000 1% /boot" \
+    "/dev/d ext4 9 9 4000 1% /srv/more" "/dev/e vfat 9 9 8000 1% /mnt/usb" "/dev/f ext4 9 9 7000 1% /mnt/my disk"; }
+  echo "found=$(bigger_disk)"; free_kb() { echo 5000; }; echo "none=$(bigger_disk)."'
+says "found=/mnt/data"
+says "none=."
+
+# What becomes of it in the settings.
+play "a folder in the settings" '' "$docker; $folder; chown() { :; }; DATA_DIR=\$work/etc/disk/drive; check_data_dir; settings"
+check "$code" 0 "works"
+says "BLOBS_PATH=$there/drive"
+says "COMPOSE_FILE=docker-compose.yml:docker-compose.data.yml"
+check "$(grep -c 'create_host_path: false' "$work/etc/docker-compose.data.yml")" 1 "Docker does not make a missing one"
+check "$([ -d "$there/drive/blobs/tmp" ] && echo there)" there "is made"
+play "a folder and a proxy" '' "$docker; $folder; chown() { :; }; PROXY=docker:caddy; DATA_DIR=\$work/etc/disk/drive; check_data_dir; settings"
+says "COMPOSE_FILE=docker-compose.yml:docker-compose.proxy.yml:docker-compose.data.yml"
+play "a folder by its old name" '' "$docker; $folder; chown() { :; }; BLOBS_PATH=\$work/etc/disk/drive; check_data_dir; settings"
+says "BLOBS_PATH=$there/drive"
+play "no folder" '' "$docker; $folder; check_data_dir; settings"
+says "BLOBS_PATH=drive_blobs"
+silent "docker-compose.data.yml"
+play "a folder without its disk" '' "$docker; $folder; echo BLOBS_PATH=\$work/etc/disk/gone > \"\$ENV_FILE\"; check_data_dir; echo went on"
+check "$code" 1 "stops"
+says "Is its disk connected? Nothing was changed."
+silent "went on"
+play "a folder inside the backup" '' "$docker; $folder; DATA_DIR=\$work/etc/disk/b/drive; BACKUP=\$work/etc/disk/b; check_data_dir; echo went on"
+check "$code" 1 "stops"
+says "two folders that are not inside each other"
+silent "went on"
+
+# Moving the files of a server that runs.
+move="$docker; $folder"'
+  chown() { :; }; findmnt() { :; }; sync() { :; }
+  old="$work/etc/disk/old"; new="$work/etc/disk/new"
+  mkdir -p "$old/blobs/ab" "$old/photo-model"; echo one > "$old/blobs/ab/1"; echo two > "$old/photo-model/2"
+  printf "DOMAIN=drive.example.com\nBLOBS_PATH=%s\n" "$old" > "$ENV_FILE"
+  compose() { echo "compose $*" >> "$work/calls"; }
+  trap cleanup EXIT
+  DATA_DIR="$new"'
+play "moving the files" '' "$move; check_data_dir; move_files; data_line; cat \"\$ENV_FILE\""
+check "$code" 0 "works"
+says "BLOBS_PATH=$there/new"
+says "Your encrypted files are in $there/new"
+says "The copy from before is still in $there/old"
+says "rm -rf $there/old/blobs $there/old/photo-model $there/old/people"
+check "$(cat "$there/new/blobs/ab/1" "$there/new/photo-model/2" | tr '\n' ' ')" "one two " "all files are there"
+check "$(cat "$there/old/blobs/ab/1")" one "the old ones stay"
+check "$(find "$there/new" -name 'opsdesk-copy*')" "" "the note is gone"
+check "$(cat "$work/calls")" "compose --progress quiet stop drive-server" "the server was off"
+play "moving that breaks off" '' "$move; cp() { command cp \"\$@\"; rm \"\$new/blobs/ab/1\"; }; check_data_dir; move_files; echo went on"
+check "$code" 1 "stops"
+says "Not all files were copied. They stay where they were: $there/old"
+silent "went on"
+check "$(grep '^BLOBS_PATH=' "$work/etc/.env")" "BLOBS_PATH=$there/old" "the settings are as before"
+check "$(tail -n 1 "$work/calls")" "compose --progress quiet start drive-server" "the server runs again"
+play "moving once more" '' "$move; mkdir -p \"\$new/blobs\"; touch \"\$new/\$COPY_MARKER\"; check_data_dir; move_files; cat \"\$ENV_FILE\""
+check "$code" 0 "goes on after one that broke off"
+says "BLOBS_PATH=$there/new"
+play "moving without enough room" '' "$move; FREE=1000; check_data_dir; move_files; echo went on"
+check "$code" 1 "stops"
+says "There is not enough room in $there/new"
+check "$([ -e "$work/calls" ] && echo asked)" "" "the server was not touched"
+play "moving to where they are" '' "$move; DATA_DIR=\$old/; check_data_dir; move_files; echo went on"
+says "went on"
+check "$([ -e "$work/calls" ] && echo asked)" "" "does nothing"
+play "moving into the same folder" '' "$move; DATA_DIR=\$old/inside; check_data_dir; echo went on"
+check "$code" 1 "stops"
+says "is inside the folder where your files are now"
+silent "went on"
+play "moving into another drive" '' "$move; mkdir -p \"\$new/blobs\"; check_data_dir; echo went on"
+check "$code" 1 "stops"
+says "There is something in $there/new already."
+
 # The admin login, which the server makes and the script shows.
 login='ADDRESS=drive.example.com; UPDATE=0; RESTORE=""; compose() { echo "2026 INFO connecting"; echo "$SAYS"; }; make_admin_login; show_admin_login'
 play "the admin login" '' "SAYS=K7QF-92MD-WX4T-HB3N; $login"
@@ -225,7 +344,7 @@ others='other.example.com {\n\trespond hello\n}\n\nwww.drive.example.com {\n\tre
 remove() {
   printf '%b' "$2" > "$work/answers"
   rm -rf "${work:?}/calls" "${work:?}/etc" "${work:?}/blobs"
-  mkdir -p "$work/etc" "$work/blobs/blobs" "$work/blobs/mine"
+  mkdir -p "$work/etc" "$work/blobs/blobs" "$work/blobs/people/ab" "$work/blobs/mine"
   printf 'DOMAIN=drive.example.com\nBEHIND_PROXY=docker:caddy\nBLOBS_PATH=%s\nBACKUP_PATH=/mnt/copy\n' "$work/blobs" > "$work/etc/.env"
   touch "$work/etc/docker-compose.yml"
   printf '%b' "$others\n$lines" > "$work/Caddyfile"
@@ -271,6 +390,10 @@ remove "uninstalling, stopped" 'x\nq\n' ""
 check "$code" 1 "stops"
 FOUND="0 0" remove "uninstalling an empty server" '2\n' ""
 check "$code" 0 "needs no second yes"
+FOUND="0 0 3" remove "uninstalling with other people" 'x\nq\n' ""
+says "(0 files, 0B, of 3 people)"
+FOUND="0 0 3" remove "uninstalling with other people, who have no files yet" '2\nq\n' ""
+check "$code" 1 "asks once more"
 REFUSED=1 remove "uninstalling when Caddy objects" '' --delete-files
 check "$code" 0 "goes on"
 check "$(cat "$work/Caddyfile")" "$(printf '%b' "$others\n$lines")" "its file is as before"

@@ -1,6 +1,10 @@
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicU64, Ordering::Relaxed},
+        Arc,
+    },
 };
 
 use axum::body::Bytes;
@@ -23,11 +27,54 @@ pub enum StorageError {
     #[error("a different blob is already stored under this id")]
     AlreadyStored,
 
+    #[error("the space for this person is used up")]
+    NoRoom,
+
     #[error("stream read error: {0}")]
     Stream(String),
 
     #[error("filesystem I/O error: {0}")]
     Io(#[from] std::io::Error),
+}
+
+/// How much a drive holds, and how much it may hold.
+#[derive(Debug)]
+pub(crate) struct Room {
+    /// `u64::MAX` for no limit.
+    limit: AtomicU64,
+    used: AtomicU64,
+}
+
+impl Default for Room {
+    fn default() -> Self {
+        Self { limit: AtomicU64::new(u64::MAX), used: AtomicU64::new(0) }
+    }
+}
+
+impl Room {
+    pub(crate) fn set_limit(&self, limit: Option<u64>) {
+        self.limit.store(limit.unwrap_or(u64::MAX), Relaxed);
+    }
+
+    pub(crate) fn limit(&self) -> Option<u64> {
+        Some(self.limit.load(Relaxed)).filter(|limit| *limit != u64::MAX)
+    }
+
+    pub(crate) fn used(&self) -> u64 {
+        self.used.load(Relaxed)
+    }
+
+    fn take(&self, size: u64) -> bool {
+        self.used
+            .try_update(Relaxed, Relaxed, |used| {
+                used.checked_add(size).filter(|total| *total <= self.limit.load(Relaxed))
+            })
+            .is_ok()
+    }
+
+    fn give_back(&self, size: u64) {
+        let _ = self.used.try_update(Relaxed, Relaxed, |used| Some(used.saturating_sub(size)));
+    }
 }
 
 /// Outcome returned by [`BlobStore::put`].
@@ -67,9 +114,44 @@ pub struct BlobStore {
     tmp_dir: PathBuf,
     max_blob_bytes: u64,
     backup_dir: Option<PathBuf>,
+    /// The files with which the apps find photos by what they show, the same for everybody.
+    model_dir: PathBuf,
+    room: Arc<Room>,
+    /// Of somebody whom the admin let in, not of the admin.
+    guest: bool,
 }
 
 impl BlobStore {
+    /// The store of somebody whom the admin let in. `shared` is the data folder of the server.
+    pub(crate) fn for_guest(mut self, shared: &Path) -> Self {
+        self.model_dir = shared.join("photo-model");
+        self.guest = true;
+        self
+    }
+
+    pub(crate) fn is_guest(&self) -> bool {
+        self.guest
+    }
+
+    pub(crate) fn room(&self) -> &Room {
+        &self.room
+    }
+
+    pub(crate) fn model_dir(&self) -> &Path {
+        &self.model_dir
+    }
+
+    /// Look on the disk how much there is, after something was deleted.
+    pub(crate) async fn measure(&self) -> Result<u64, StorageError> {
+        let dir = self.blobs_dir.clone();
+        let before = self.room.used();
+        let found = run_blocking(move || folder_size(&dir)).await?;
+        // What came in meanwhile may count twice until the next time, but is never forgotten.
+        let used = found + self.room.used().saturating_sub(before);
+        self.room.used.store(used, Relaxed);
+        Ok(used)
+    }
+
     /// Where copies of the blobs go, to tell people when the last one was made.
     pub fn with_backups(mut self, dir: Option<PathBuf>) -> Self {
         self.backup_dir = dir;
@@ -87,6 +169,7 @@ impl BlobStore {
 
     /// Create a [`BlobStore`] rooted at `<data_dir>/blobs` with a per-blob size limit.
     pub fn new(data_dir: impl AsRef<Path>, max_blob_bytes: u64) -> Self {
+        let model_dir = data_dir.as_ref().join("photo-model");
         let blobs_dir = data_dir.as_ref().join("blobs");
         let tmp_dir = blobs_dir.join("tmp");
         Self {
@@ -94,6 +177,9 @@ impl BlobStore {
             tmp_dir,
             max_blob_bytes,
             backup_dir: None,
+            model_dir,
+            room: Arc::default(),
+            guest: false,
         }
     }
 
@@ -164,6 +250,9 @@ impl BlobStore {
     pub async fn place(&self, staged: Staged, blob_id: Uuid) -> Result<PutOutcome, StorageError> {
         let (shard_dir, final_path) = self.paths_for(blob_id);
         let size_bytes = staged.size_bytes;
+        if !self.room.take(size_bytes) {
+            return Err(StorageError::NoRoom);
+        }
         let placed = run_blocking(move || {
             std::fs::create_dir_all(&shard_dir)?;
             // Fails if the name is taken, unlike a rename.
@@ -176,7 +265,11 @@ impl BlobStore {
                 Ok(()) => Ok(true),
             }
         })
-        .await?;
+        .await;
+        if !matches!(placed, Ok(true)) {
+            self.room.give_back(size_bytes);
+        }
+        let placed = placed?;
         if !placed && self.touch(blob_id).await? != Some(size_bytes) {
             return Err(StorageError::AlreadyStored);
         }
@@ -315,6 +408,24 @@ where
         .await
         .map_err(std::io::Error::other)?;
     Ok(result?)
+}
+
+fn folder_size(dir: &Path) -> std::io::Result<u64> {
+    let entries = match std::fs::read_dir(dir) {
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        entries => entries?,
+    };
+    let mut sum = 0;
+    for entry in entries {
+        let entry = entry?;
+        match entry.metadata() {
+            Ok(meta) if meta.is_dir() => sum += folder_size(&entry.path())?,
+            Ok(meta) => sum += meta.len(),
+            // Gone in the meantime.
+            Err(_) => {}
+        }
+    }
+    Ok(sum)
 }
 
 #[cfg(test)]

@@ -10,10 +10,11 @@ fun plain(error: Throwable): String = when (error) {
     is DriveException.NotFound -> "That is no longer there. Refresh to see what changed."
     is DriveException.InvalidArgument -> sentence(error.`detail`)
     is DriveException.Server -> when (error.`status`.toInt()) {
-        409 -> "That clashes with something already there. Refresh and try again."
+        409 -> if (' ' in error.`detail`) sentence(error.`detail`)
+        else "That clashes with something already there. Refresh and try again."
         413 -> "The server refused it because it is too large."
         429 -> "Too many attempts. Wait a little and try again."
-        507 -> "The server is out of space."
+        507 -> if (' ' in error.`detail`) sentence(error.`detail`) else "The server is out of space."
         else -> sentence(error.`detail`)
     }
     is DriveException.Integrity -> "This failed a security check, so it was not used."
@@ -25,11 +26,8 @@ fun plain(error: Throwable): String = when (error) {
     else -> "Something went wrong. Try again."
 }
 
-/** The same for signing in, where "not found" is about the account. */
+/** The same for signing in. */
 fun plainSignIn(error: Throwable): String = when (error) {
-    is DriveException.Server -> if (error.`status`.toInt() == 409) {
-        "This server already has its account. Sign in instead, or use another server."
-    } else plain(error)
     // The server does not say which of the two, so that strangers cannot find out who has an account.
     is DriveException.Unauthorized -> "The username or password is not right."
     else -> plain(error)

@@ -54,11 +54,11 @@ pub(crate) const KEYSTORE_LOCK_KEY: i64 = 0x6f70_7364_6b73;
 /// PostgreSQL advisory lock key serializing user registration.
 pub(crate) const AUTH_REGISTER_LOCK_KEY: i64 = 0x6f70_7364_6175;
 
-const SESSION_TOKEN_PREFIX: &str = "opsd_";
+pub(crate) const SESSION_TOKEN_PREFIX: &str = "opsd_";
 const SESSION_TTL_DAYS: i64 = 30;
 const AUTH_VERIFIER_CONTEXT: &str = "opsdesk-drive v1 server-auth-verifier";
 
-const MAX_JSON_BODY_BYTES: usize = 2 * 1024 * 1024; // 2 MiB safety cap for JSON API bodies
+pub(crate) const MAX_JSON_BODY_BYTES: usize = 2 * 1024 * 1024; // 2 MiB safety cap for JSON API bodies
 
 /// Cap for node commits, which list every chunk of a file at up to ~95 bytes per 1 MiB chunk:
 /// enough for a single file of about 2.7 TiB.
@@ -78,11 +78,11 @@ pub fn build_router(state: AppState) -> Router {
 }
 
 /// Requests handled at once. Devices waiting for changes count too.
-const MAX_AT_ONCE: usize = 1024;
+pub(crate) const MAX_AT_ONCE: usize = 1024;
 /// The same for each kind of page that needs no sign-in.
-const MAX_PUBLIC_AT_ONCE: usize = 64;
+pub(crate) const MAX_PUBLIC_AT_ONCE: usize = 64;
 /// How long a body may stop arriving before the request is dropped.
-const BODY_STALL: std::time::Duration = std::time::Duration::from_secs(60);
+pub(crate) const BODY_STALL: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// Who may sign in or sign up, and how fast.
 #[derive(Clone, Default)]
@@ -221,7 +221,7 @@ async fn front_page() -> Response {
 }
 
 /// Give up on a request that is not answered in time. For large bodies there is [`BODY_STALL`].
-fn at_most(seconds: u64) -> TimeoutLayer {
+pub(crate) fn at_most(seconds: u64) -> TimeoutLayer {
     TimeoutLayer::with_status_code(
         StatusCode::REQUEST_TIMEOUT,
         std::time::Duration::from_secs(seconds),
@@ -229,7 +229,7 @@ fn at_most(seconds: u64) -> TimeoutLayer {
 }
 
 /// Nothing here is for browsers to guess about, link from or keep.
-async fn protect_response(mut response: Response) -> Response {
+pub(crate) async fn protect_response(mut response: Response) -> Response {
     for (name, value) in [
         (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
         (header::REFERRER_POLICY, "no-referrer"),
@@ -246,7 +246,7 @@ async fn protect_response(mut response: Response) -> Response {
 /// Bearer token middleware applied to all protected `/api/v1/*` routes.
 /// Accepts either the server's static `API_TOKEN` (for CLI/scripts) or a valid, non-expired,
 /// non-revoked session token issued by `/api/v1/auth/login` or `/api/v1/auth/register`.
-async fn require_api_token(
+pub(crate) async fn require_api_token(
     State(state): State<AppState>,
     req: Request,
     next: Next,
@@ -652,7 +652,8 @@ pub(crate) async fn insert_session(
 ) -> Result<(String, DateTime<Utc>), AppError> {
     let mut raw = [0u8; 32];
     fill_random(&mut raw);
-    let session_token = format!("{SESSION_TOKEN_PREFIX}{}", B64_URL.encode(raw));
+    let place = crate::people::token_part(conn).await?;
+    let session_token = format!("{SESSION_TOKEN_PREFIX}{place}{}", B64_URL.encode(raw));
     let token_hash = hash_session_token(&session_token);
     let expires_at = Utc::now() + Duration::days(SESSION_TTL_DAYS);
 
@@ -666,7 +667,7 @@ pub(crate) async fn insert_session(
     .bind(user_id)
     .bind(token_hash.as_slice())
     .bind(expires_at)
-    .execute(conn)
+    .execute(&mut *conn)
     .await?;
 
     Ok((session_token, expires_at))

@@ -31,10 +31,9 @@ Self-hosted, zero-knowledge, post-quantum end-to-end encrypted cloud drive built
 
 ## Recommended Next Feature
 
-The guiding idea is a service like Filen on your own server: the admin lets people in, and everyone has a separate, encrypted drive. See [the plan for several people](docs/several-people.md). **Live, account-to-account shared folders** follow on from that:
+The guiding idea is a service like Filen on your own server: the admin invites people, and everyone has a separate, encrypted drive. See [how several people share a server](docs/several-people.md). **Live, account-to-account shared folders** follow on from that:
 
-- Let a server hold more than one account. Today it holds exactly one, so this comes first.
-- Invite another OpsDesk account to an encrypted folder.
+- Invite another person on the same server to an encrypted folder.
 - Use owner, editor, and viewer roles with server-enforced membership and revocation.
 - Sync shared-folder changes across devices with conflict-safe kept copies.
 - Show shared folders in a dedicated "Shared with me" view on Windows and Android.
@@ -227,13 +226,14 @@ Options go after the name:
 | `--cert FILE --key FILE` | Your own certificate, from an authority that phones and PCs trust. |
 | `--behind-proxy ADDRESS` | Behind nginx, Traefik or another proxy that has the public certificate. `ADDRESS` is where the proxy connects from, `127.0.0.1` on the same machine. The connection from the proxy is HTTPS too, on port 9443. The installer prints what the proxy needs. |
 | `--behind-proxy docker:NAME` | The same for a proxy in a Docker container on this machine, with the name that `docker ps` shows. No port is opened to the outside, and the installer offers to add the lines that a Caddy needs. It also notices such a proxy by itself. |
+| `--data-dir FOLDER` | Keeps the encrypted files in this folder, such as `/mnt/data/opsdesk-drive`. See below. |
 | `--backup-to FOLDER` | Copies everything to another disk once a day. See [Backups](#backups-of-the-server). |
 | `--restore-from FOLDER` | Fills a new, empty server from such a backup. |
 | `--no-photo-search` | Leaves out the 390 MB with which the apps find photos by what they show. |
 | `--accept-docker-terms` | Installs Docker without asking, if it is missing. |
 | `--private-dns` | Encrypts the DNS lookups of the whole machine (DNS over TLS, to Quad9 and Cloudflare), so that the provider does not see them. Needs outgoing TCP port 853. |
 
-To keep the files on a large disk, put `BLOBS_PATH=/mnt/tank/opsdesk-drive` after `sudo` the first time. `install.sh --help` lists the other settings.
+**Where the files are.** Without options, the installer asks for a folder and suggests the largest disk. Pressing Enter without a larger disk keeps them in Docker's own folder. It says at the end where they are. To move them later, run the line again with the name and `--data-dir FOLDER`: the drive is off while they are copied, and the old copy stays until you delete it. The folder needs a Linux disk format, such as ext4, and must be a folder on the disk instead of the whole disk. If the disk is missing, the server does not start, instead of going on without the files. The database with the encrypted names stays in Docker's folder. `install.sh --help` lists the other settings.
 
 The server is also published ready built, for amd64 and arm64: `ghcr.io/mrzta/opsdesk-drive-server:latest`, or with a version, such as `:v0.1.18`. `docker-compose.yml` in the root of this repository is for development, and only answers on the same computer.
 

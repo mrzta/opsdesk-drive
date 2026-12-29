@@ -1,5 +1,8 @@
 use axum::serve::ListenerExt;
-use drive_server::{admin_login, backup, limits::SignInLimiter, live::Live, Access, build_router_with, run_migrations, spawn_gc_worker, AppState, BlobStore, Config};
+use drive_server::{
+    admin_login, backup, build_server, limits::SignInLimiter, live::Live, run_migrations,
+    spawn_gc_worker, Access, AppState, BlobStore, Config, People,
+};
 use sqlx::postgres::PgPoolOptions;
 use tokio::{net::TcpListener, signal, sync::watch};
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
@@ -50,7 +53,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             dir,
             BACKUP_EVERY,
             cfg.backup_keep_days,
-            shutdown_rx,
+            shutdown_rx.clone(),
         )
     });
 
@@ -60,14 +63,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         api_token: cfg.api_token.clone(),
     };
     let live = Live::default();
-    let app = build_router_with(
-        state,
-        Access {
-            needs_admin_login: true,
-            limiter: SignInLimiter::new(cfg.trust_proxy),
-            live: live.clone(),
-        },
+    let access = Access {
+        needs_admin_login: true,
+        limiter: SignInLimiter::new(cfg.trust_proxy),
+        live: live.clone(),
+    };
+    let people = People::open(state, access, cfg.data_dir.clone(), cfg.max_blob_bytes).await?;
+    let people_handle = people.spawn_workers(
+        cfg.gc_interval_secs,
+        cfg.gc_grace_secs,
+        cfg.unfinished_upload_hours,
+        shutdown_rx,
     );
+    let app = build_server(people.clone());
 
     // Without TCP_NODELAY, the end of each response can wait ~40 ms for the client's delayed ACK,
     // which adds up to a severe slowdown when downloading a file chunk by chunk.
@@ -90,11 +98,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_graceful_shutdown(async move {
             shutdown_signal().await;
             live.stop();
+            people.stop();
         })
         .await?;
 
     let _ = shutdown_tx.send(true);
-    for handle in [gc_handle, backup_handle].into_iter().flatten() {
+    for handle in [gc_handle, backup_handle, Some(people_handle)].into_iter().flatten() {
         let _ = handle.await;
     }
 
@@ -130,14 +139,15 @@ async fn run_command(
             return Ok(());
         }
         "backup" => {
-            let made = backup::make(pool, &cfg.data_dir, dir, cfg.backup_keep_days)
+            let made = backup::make_all(pool, &cfg.data_dir, dir, cfg.backup_keep_days)
                 .await
                 .map_err(|err| err.to_string())?;
             println!("Backup {} made: {} new file pieces.", made.name, made.copied);
-            backup::check(dir, Some(&made.name)).await
+            backup::check_all(pool, dir).await
         }
+        "backup-check" if name.is_none() => backup::check_all(pool, dir).await,
         "backup-check" => backup::check(dir, name.as_deref()).await,
-        "restore" => backup::restore(pool, &cfg.data_dir, dir, name.as_deref()).await,
+        "restore" => backup::restore_all(pool, &cfg.data_dir, dir, name.as_deref()).await,
         _ => return Err(format!("Unknown command {command}.").into()),
     }
     .map_err(|err| err.to_string())?;

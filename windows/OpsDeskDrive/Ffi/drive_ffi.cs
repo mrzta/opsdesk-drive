@@ -1020,6 +1020,30 @@ static class _UniFFILib {
     
     
     
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
 
     static _UniFFILib() {
         _UniFFILib.uniffiCheckContractApiVersion();
@@ -1422,6 +1446,116 @@ static class _UniFFILib {
     public static extern
 #endif
      RustBuffer uniffi_drive_ffi_fn_method_driveclient_vault_name(ulong @ptr,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     void uniffi_drive_ffi_fn_method_driveclient_change_person(ulong @ptr,RustBuffer @personId,RustBuffer @name,RustBuffer @email,RustBuffer @limitBytes,sbyte @paused,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     void uniffi_drive_ffi_fn_method_driveclient_email_invitation(ulong @ptr,RustBuffer @invitation,RustBuffer @email,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     void uniffi_drive_ffi_fn_method_driveclient_forget_mail_settings(ulong @ptr,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     RustBuffer uniffi_drive_ffi_fn_method_driveclient_invite_again(ulong @ptr,RustBuffer @personId,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     RustBuffer uniffi_drive_ffi_fn_method_driveclient_invite_person(ulong @ptr,RustBuffer @name,RustBuffer @email,RustBuffer @limitBytes,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     RustBuffer uniffi_drive_ffi_fn_method_driveclient_list_people(ulong @ptr,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     RustBuffer uniffi_drive_ffi_fn_method_driveclient_mail_settings(ulong @ptr,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     void uniffi_drive_ffi_fn_method_driveclient_save_mail_settings(ulong @ptr,RustBuffer @settings,RustBuffer @password,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     void uniffi_drive_ffi_fn_method_driveclient_send_test_mail(ulong @ptr,RustBuffer @email,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     RustBuffer uniffi_drive_ffi_fn_method_driveclient_server_stats(ulong @ptr,ref UniffiRustCallStatus _uniffi_out_err
     );
 
     #if NET8_0_OR_GREATER
@@ -1983,6 +2117,28 @@ static class _UniFFILib {
     public static extern
 #endif
      RustBuffer uniffi_drive_ffi_fn_func_upgrade_vault(RustBuffer @serverUrl,RustBuffer @apiToken,RustBuffer @vaultPassword,RustBuffer @email,RustBuffer @newPassword,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     sbyte uniffi_drive_ffi_fn_func_looks_like_starting_password(RustBuffer @text,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     void uniffi_drive_ffi_fn_func_remove_person(RustBuffer @serverUrl,RustBuffer @sessionToken,RustBuffer @username,RustBuffer @password,RustBuffer @personId,ref UniffiRustCallStatus _uniffi_out_err
     );
 
     #if NET8_0_OR_GREATER
@@ -2807,6 +2963,28 @@ static class _UniFFILib {
     [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
+     ushort uniffi_drive_ffi_checksum_func_looks_like_starting_password(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_func_remove_person(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
      ushort uniffi_drive_ffi_checksum_func_has_photo_model(
     );
 
@@ -3291,6 +3469,116 @@ static class _UniFFILib {
     [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_change_person(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_email_invitation(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_forget_mail_settings(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_invite_again(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_invite_person(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_list_people(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_mail_settings(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_save_mail_settings(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_send_test_mail(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_server_stats(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
      ushort uniffi_drive_ffi_checksum_method_driveclient_fetch_photo_model(
     );
 
@@ -3738,6 +4026,18 @@ static class _UniFFILib {
             }
         }
         {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_func_looks_like_starting_password();
+            if (checksum != 33041) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_func_looks_like_starting_password` checksum `33041`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_func_remove_person();
+            if (checksum != 13376) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_func_remove_person` checksum `13376`, library returned `{checksum}`");
+            }
+        }
+        {
             var checksum = _UniFFILib.uniffi_drive_ffi_checksum_func_has_photo_model();
             if (checksum != 54835) {
                 throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_func_has_photo_model` checksum `54835`, library returned `{checksum}`");
@@ -3999,6 +4299,66 @@ static class _UniFFILib {
             var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_vault_name();
             if (checksum != 57221) {
                 throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_vault_name` checksum `57221`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_change_person();
+            if (checksum != 7654) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_change_person` checksum `7654`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_email_invitation();
+            if (checksum != 3225) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_email_invitation` checksum `3225`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_forget_mail_settings();
+            if (checksum != 18088) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_forget_mail_settings` checksum `18088`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_invite_again();
+            if (checksum != 49234) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_invite_again` checksum `49234`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_invite_person();
+            if (checksum != 30992) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_invite_person` checksum `30992`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_list_people();
+            if (checksum != 7284) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_list_people` checksum `7284`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_mail_settings();
+            if (checksum != 52042) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_mail_settings` checksum `52042`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_save_mail_settings();
+            if (checksum != 3033) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_save_mail_settings` checksum `3033`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_send_test_mail();
+            if (checksum != 46649) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_send_test_mail` checksum `46649`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_server_stats();
+            if (checksum != 17216) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_server_stats` checksum `17216`, library returned `{checksum}`");
             }
         }
         {
@@ -4345,6 +4705,32 @@ class FfiConverterFloat: FfiConverter<float, float> {
 
 
 
+class FfiConverterDouble: FfiConverter<double, double> {
+    public static FfiConverterDouble INSTANCE = new FfiConverterDouble();
+
+    public override double Lift(double value) {
+        return value;
+    }
+
+    public override double Read(BigEndianStream stream) {
+        return stream.ReadDouble();
+    }
+
+    public override double Lower(double value) {
+        return value;
+    }
+
+    public override int AllocationSize(double value) {
+        return 8;
+    }
+
+    public override void Write(double value, BigEndianStream stream) {
+        stream.WriteDouble(value);
+    }
+}
+
+
+
 class FfiConverterBoolean: FfiConverter<bool, sbyte> {
     public static FfiConverterBoolean INSTANCE = new FfiConverterBoolean();
 
@@ -4633,6 +5019,44 @@ internal interface IDriveClient {
     /// </summary>
     /// <exception cref="DriveException"></exception>
     string VaultName();
+    /// <summary>
+    /// Change what is known about somebody, how much they may store, and whether they may use it.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    void ChangePerson(string @personId, string @name, string? @email, ulong? @limitBytes, bool @paused);
+    /// <summary>
+    /// Let the server send an invitation. It does not keep the address.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    void EmailInvitation(Invitation @invitation, string @email);
+    /// <exception cref="DriveException"></exception>
+    void ForgetMailSettings();
+    /// <summary>
+    /// A new invitation for somebody who has not joined. The one before stops working.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    Invitation InviteAgain(string @personId);
+    /// <summary>
+    /// Let somebody in.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    Invitation InvitePerson(string @name, string? @email, ulong? @limitBytes);
+    /// <summary>
+    /// Everybody besides the admin.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    PersonSummary[] ListPeople();
+    /// <exception cref="DriveException"></exception>
+    MailSettings? MailSettings();
+    /// <summary>
+    /// `password` is left out to keep the one that the server has.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    void SaveMailSettings(MailSettings @settings, string? @password);
+    /// <exception cref="DriveException"></exception>
+    void SendTestMail(string @email);
+    /// <exception cref="DriveException"></exception>
+    ServerStats ServerStats();
     /// <summary>
     /// Get the files of the model from the server, and go on where an earlier attempt stopped.
     /// [`DriveError::NotFound`] if the server does not have them.
@@ -5235,6 +5659,119 @@ internal class DriveClient : IDriveClient, IDisposable {
         return CallWithPointer(thisPtr => FfiConverterString.INSTANCE.Lift(
     _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
     _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_vault_name(thisPtr,  ref _status)
+)));
+    }
+    
+    
+    /// <summary>
+    /// Change what is known about somebody, how much they may store, and whether they may use it.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public void ChangePerson(string @personId, string @name, string? @email, ulong? @limitBytes, bool @paused) {
+        CallWithPointer(thisPtr =>
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_change_person(thisPtr, FfiConverterString.INSTANCE.Lower(@personId), FfiConverterString.INSTANCE.Lower(@name), FfiConverterOptionalString.INSTANCE.Lower(@email), FfiConverterOptionalUInt64.INSTANCE.Lower(@limitBytes), FfiConverterBoolean.INSTANCE.Lower(@paused), ref _status)
+));
+    }
+    
+    
+    
+    /// <summary>
+    /// Let the server send an invitation. It does not keep the address.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public void EmailInvitation(Invitation @invitation, string @email) {
+        CallWithPointer(thisPtr =>
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_email_invitation(thisPtr, FfiConverterTypeInvitation.INSTANCE.Lower(@invitation), FfiConverterString.INSTANCE.Lower(@email), ref _status)
+));
+    }
+    
+    
+    
+    /// <exception cref="DriveException"></exception>
+    public void ForgetMailSettings() {
+        CallWithPointer(thisPtr =>
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_forget_mail_settings(thisPtr,  ref _status)
+));
+    }
+    
+    
+    
+    /// <summary>
+    /// A new invitation for somebody who has not joined. The one before stops working.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public Invitation InviteAgain(string @personId) {
+        return CallWithPointer(thisPtr => FfiConverterTypeInvitation.INSTANCE.Lift(
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_invite_again(thisPtr, FfiConverterString.INSTANCE.Lower(@personId), ref _status)
+)));
+    }
+    
+    
+    /// <summary>
+    /// Let somebody in.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public Invitation InvitePerson(string @name, string? @email, ulong? @limitBytes) {
+        return CallWithPointer(thisPtr => FfiConverterTypeInvitation.INSTANCE.Lift(
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_invite_person(thisPtr, FfiConverterString.INSTANCE.Lower(@name), FfiConverterOptionalString.INSTANCE.Lower(@email), FfiConverterOptionalUInt64.INSTANCE.Lower(@limitBytes), ref _status)
+)));
+    }
+    
+    
+    /// <summary>
+    /// Everybody besides the admin.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public PersonSummary[] ListPeople() {
+        return CallWithPointer(thisPtr => FfiConverterSequenceTypePersonSummary.INSTANCE.Lift(
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_list_people(thisPtr,  ref _status)
+)));
+    }
+    
+    
+    /// <exception cref="DriveException"></exception>
+    public MailSettings? MailSettings() {
+        return CallWithPointer(thisPtr => FfiConverterOptionalTypeMailSettings.INSTANCE.Lift(
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_mail_settings(thisPtr,  ref _status)
+)));
+    }
+    
+    
+    /// <summary>
+    /// `password` is left out to keep the one that the server has.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public void SaveMailSettings(MailSettings @settings, string? @password) {
+        CallWithPointer(thisPtr =>
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_save_mail_settings(thisPtr, FfiConverterTypeMailSettings.INSTANCE.Lower(@settings), FfiConverterOptionalString.INSTANCE.Lower(@password), ref _status)
+));
+    }
+    
+    
+    
+    /// <exception cref="DriveException"></exception>
+    public void SendTestMail(string @email) {
+        CallWithPointer(thisPtr =>
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_send_test_mail(thisPtr, FfiConverterString.INSTANCE.Lower(@email), ref _status)
+));
+    }
+    
+    
+    
+    /// <exception cref="DriveException"></exception>
+    public ServerStats ServerStats() {
+        return CallWithPointer(thisPtr => FfiConverterTypeServerStats.INSTANCE.Lift(
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_server_stats(thisPtr,  ref _status)
 )));
     }
     
@@ -6762,6 +7299,108 @@ class FfiConverterTypeFileVersion: FfiConverterRustBuffer<FileVersion> {
 
 
 /// <summary>
+/// To be passed on to the person. The server keeps none of it, so it is only there now.
+/// </summary>
+/// <param name="Link">
+/// A page that explains how to join. Whoever has it can join.
+/// </param>
+internal record Invitation (
+    string PersonId, 
+    string StartingPassword, 
+    /// <summary>
+    /// A page that explains how to join. Whoever has it can join.
+    /// </summary>
+    string Link, 
+    long ExpiresAt
+) {
+}
+
+class FfiConverterTypeInvitation: FfiConverterRustBuffer<Invitation> {
+    public static FfiConverterTypeInvitation INSTANCE = new FfiConverterTypeInvitation();
+
+    public override Invitation Read(BigEndianStream stream) {
+        return new Invitation(
+            PersonId: FfiConverterString.INSTANCE.Read(stream),
+            StartingPassword: FfiConverterString.INSTANCE.Read(stream),
+            Link: FfiConverterString.INSTANCE.Read(stream),
+            ExpiresAt: FfiConverterInt64.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(Invitation value) {
+        return 0
+            + FfiConverterString.INSTANCE.AllocationSize(value.PersonId)
+            + FfiConverterString.INSTANCE.AllocationSize(value.StartingPassword)
+            + FfiConverterString.INSTANCE.AllocationSize(value.Link)
+            + FfiConverterInt64.INSTANCE.AllocationSize(value.ExpiresAt);
+    }
+
+    public override void Write(Invitation value, BigEndianStream stream) {
+            FfiConverterString.INSTANCE.Write(value.PersonId, stream);
+            FfiConverterString.INSTANCE.Write(value.StartingPassword, stream);
+            FfiConverterString.INSTANCE.Write(value.Link, stream);
+            FfiConverterInt64.INSTANCE.Write(value.ExpiresAt, stream);
+    }
+}
+
+
+
+/// <summary>
+/// How the server sends invitations. Its password never comes back from the server.
+/// </summary>
+/// <param name="Security">
+/// `tls` or `starttls`.
+/// </param>
+internal record MailSettings (
+    string Host, 
+    ushort Port, 
+    /// <summary>
+    /// `tls` or `starttls`.
+    /// </summary>
+    string Security, 
+    string Username, 
+    string Sender, 
+    bool HasPassword
+) {
+}
+
+class FfiConverterTypeMailSettings: FfiConverterRustBuffer<MailSettings> {
+    public static FfiConverterTypeMailSettings INSTANCE = new FfiConverterTypeMailSettings();
+
+    public override MailSettings Read(BigEndianStream stream) {
+        return new MailSettings(
+            Host: FfiConverterString.INSTANCE.Read(stream),
+            Port: FfiConverterUInt16.INSTANCE.Read(stream),
+            Security: FfiConverterString.INSTANCE.Read(stream),
+            Username: FfiConverterString.INSTANCE.Read(stream),
+            Sender: FfiConverterString.INSTANCE.Read(stream),
+            HasPassword: FfiConverterBoolean.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(MailSettings value) {
+        return 0
+            + FfiConverterString.INSTANCE.AllocationSize(value.Host)
+            + FfiConverterUInt16.INSTANCE.AllocationSize(value.Port)
+            + FfiConverterString.INSTANCE.AllocationSize(value.Security)
+            + FfiConverterString.INSTANCE.AllocationSize(value.Username)
+            + FfiConverterString.INSTANCE.AllocationSize(value.Sender)
+            + FfiConverterBoolean.INSTANCE.AllocationSize(value.HasPassword);
+    }
+
+    public override void Write(MailSettings value, BigEndianStream stream) {
+            FfiConverterString.INSTANCE.Write(value.Host, stream);
+            FfiConverterUInt16.INSTANCE.Write(value.Port, stream);
+            FfiConverterString.INSTANCE.Write(value.Security, stream);
+            FfiConverterString.INSTANCE.Write(value.Username, stream);
+            FfiConverterString.INSTANCE.Write(value.Sender, stream);
+            FfiConverterBoolean.INSTANCE.Write(value.HasPassword, stream);
+    }
+}
+
+
+
+/// <summary>
 /// Single delta sync event returned by [`DriveClient::list_changes`].
 /// </summary>
 internal record MobileSyncEvent (
@@ -6870,6 +7509,97 @@ class FfiConverterTypeNodeSummary: FfiConverterRustBuffer<NodeSummary> {
             FfiConverterUInt64.INSTANCE.Write(value.Version, stream);
             FfiConverterInt64.INSTANCE.Write(value.UpdatedAt, stream);
             FfiConverterOptionalInt64.INSTANCE.Write(value.TakenAt, stream);
+    }
+}
+
+
+
+/// <summary>
+/// Somebody who was let in, or invited.
+/// </summary>
+/// <param name="Name">
+/// `None` if it cannot be read with this vault's key.
+/// </param>
+/// <param name="LastActiveAt">
+/// Times are in milliseconds since 1970.
+/// </param>
+/// <param name="JoinedAt">
+/// `None` while the invitation was not used.
+/// </param>
+internal record PersonSummary (
+    string PersonId, 
+    /// <summary>
+    /// `None` if it cannot be read with this vault's key.
+    /// </summary>
+    string? Name, 
+    string? Email, 
+    ulong? LimitBytes, 
+    ulong UsedBytes, 
+    ulong FileCount, 
+    ulong Devices, 
+    /// <summary>
+    /// Times are in milliseconds since 1970.
+    /// </summary>
+    long? LastActiveAt, 
+    long CreatedAt, 
+    /// <summary>
+    /// `None` while the invitation was not used.
+    /// </summary>
+    long? JoinedAt, 
+    long? InviteExpiresAt, 
+    bool Paused
+) {
+}
+
+class FfiConverterTypePersonSummary: FfiConverterRustBuffer<PersonSummary> {
+    public static FfiConverterTypePersonSummary INSTANCE = new FfiConverterTypePersonSummary();
+
+    public override PersonSummary Read(BigEndianStream stream) {
+        return new PersonSummary(
+            PersonId: FfiConverterString.INSTANCE.Read(stream),
+            Name: FfiConverterOptionalString.INSTANCE.Read(stream),
+            Email: FfiConverterOptionalString.INSTANCE.Read(stream),
+            LimitBytes: FfiConverterOptionalUInt64.INSTANCE.Read(stream),
+            UsedBytes: FfiConverterUInt64.INSTANCE.Read(stream),
+            FileCount: FfiConverterUInt64.INSTANCE.Read(stream),
+            Devices: FfiConverterUInt64.INSTANCE.Read(stream),
+            LastActiveAt: FfiConverterOptionalInt64.INSTANCE.Read(stream),
+            CreatedAt: FfiConverterInt64.INSTANCE.Read(stream),
+            JoinedAt: FfiConverterOptionalInt64.INSTANCE.Read(stream),
+            InviteExpiresAt: FfiConverterOptionalInt64.INSTANCE.Read(stream),
+            Paused: FfiConverterBoolean.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(PersonSummary value) {
+        return 0
+            + FfiConverterString.INSTANCE.AllocationSize(value.PersonId)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.Name)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.Email)
+            + FfiConverterOptionalUInt64.INSTANCE.AllocationSize(value.LimitBytes)
+            + FfiConverterUInt64.INSTANCE.AllocationSize(value.UsedBytes)
+            + FfiConverterUInt64.INSTANCE.AllocationSize(value.FileCount)
+            + FfiConverterUInt64.INSTANCE.AllocationSize(value.Devices)
+            + FfiConverterOptionalInt64.INSTANCE.AllocationSize(value.LastActiveAt)
+            + FfiConverterInt64.INSTANCE.AllocationSize(value.CreatedAt)
+            + FfiConverterOptionalInt64.INSTANCE.AllocationSize(value.JoinedAt)
+            + FfiConverterOptionalInt64.INSTANCE.AllocationSize(value.InviteExpiresAt)
+            + FfiConverterBoolean.INSTANCE.AllocationSize(value.Paused);
+    }
+
+    public override void Write(PersonSummary value, BigEndianStream stream) {
+            FfiConverterString.INSTANCE.Write(value.PersonId, stream);
+            FfiConverterOptionalString.INSTANCE.Write(value.Name, stream);
+            FfiConverterOptionalString.INSTANCE.Write(value.Email, stream);
+            FfiConverterOptionalUInt64.INSTANCE.Write(value.LimitBytes, stream);
+            FfiConverterUInt64.INSTANCE.Write(value.UsedBytes, stream);
+            FfiConverterUInt64.INSTANCE.Write(value.FileCount, stream);
+            FfiConverterUInt64.INSTANCE.Write(value.Devices, stream);
+            FfiConverterOptionalInt64.INSTANCE.Write(value.LastActiveAt, stream);
+            FfiConverterInt64.INSTANCE.Write(value.CreatedAt, stream);
+            FfiConverterOptionalInt64.INSTANCE.Write(value.JoinedAt, stream);
+            FfiConverterOptionalInt64.INSTANCE.Write(value.InviteExpiresAt, stream);
+            FfiConverterBoolean.INSTANCE.Write(value.Paused, stream);
     }
 }
 
@@ -7233,6 +7963,178 @@ class FfiConverterTypeServerAuthStatus: FfiConverterRustBuffer<ServerAuthStatus>
             FfiConverterBoolean.INSTANCE.Write(value.HasUsers, stream);
             FfiConverterBoolean.INSTANCE.Write(value.HasKeystore, stream);
             FfiConverterBoolean.INSTANCE.Write(value.NeedsAdminLogin, stream);
+    }
+}
+
+
+
+/// <summary>
+/// One day on the server.
+/// </summary>
+/// <param name="Day">
+/// Such as `2026-12-29`.
+/// </param>
+/// <param name="UsedBytes">
+/// `None` for a day when it was not measured.
+/// </param>
+internal record ServerDay (
+    /// <summary>
+    /// Such as `2026-12-29`.
+    /// </summary>
+    string Day, 
+    long Requests, 
+    long UploadedBytes, 
+    long DownloadedBytes, 
+    long FailedSignIns, 
+    /// <summary>
+    /// `None` for a day when it was not measured.
+    /// </summary>
+    long? UsedBytes
+) {
+}
+
+class FfiConverterTypeServerDay: FfiConverterRustBuffer<ServerDay> {
+    public static FfiConverterTypeServerDay INSTANCE = new FfiConverterTypeServerDay();
+
+    public override ServerDay Read(BigEndianStream stream) {
+        return new ServerDay(
+            Day: FfiConverterString.INSTANCE.Read(stream),
+            Requests: FfiConverterInt64.INSTANCE.Read(stream),
+            UploadedBytes: FfiConverterInt64.INSTANCE.Read(stream),
+            DownloadedBytes: FfiConverterInt64.INSTANCE.Read(stream),
+            FailedSignIns: FfiConverterInt64.INSTANCE.Read(stream),
+            UsedBytes: FfiConverterOptionalInt64.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(ServerDay value) {
+        return 0
+            + FfiConverterString.INSTANCE.AllocationSize(value.Day)
+            + FfiConverterInt64.INSTANCE.AllocationSize(value.Requests)
+            + FfiConverterInt64.INSTANCE.AllocationSize(value.UploadedBytes)
+            + FfiConverterInt64.INSTANCE.AllocationSize(value.DownloadedBytes)
+            + FfiConverterInt64.INSTANCE.AllocationSize(value.FailedSignIns)
+            + FfiConverterOptionalInt64.INSTANCE.AllocationSize(value.UsedBytes);
+    }
+
+    public override void Write(ServerDay value, BigEndianStream stream) {
+            FfiConverterString.INSTANCE.Write(value.Day, stream);
+            FfiConverterInt64.INSTANCE.Write(value.Requests, stream);
+            FfiConverterInt64.INSTANCE.Write(value.UploadedBytes, stream);
+            FfiConverterInt64.INSTANCE.Write(value.DownloadedBytes, stream);
+            FfiConverterInt64.INSTANCE.Write(value.FailedSignIns, stream);
+            FfiConverterOptionalInt64.INSTANCE.Write(value.UsedBytes, stream);
+    }
+}
+
+
+
+/// <summary>
+/// How the server is doing.
+/// </summary>
+/// <param name="People">
+/// Without the admin.
+/// </param>
+/// <param name="Load">
+/// Over the last five minutes. As much as there are processors means that all are busy.
+/// </param>
+/// <param name="Days">
+/// Up to 30, the oldest first.
+/// </param>
+internal record ServerStats (
+    string? ServerVersion, 
+    ulong UptimeSeconds, 
+    /// <summary>
+    /// Without the admin.
+    /// </summary>
+    ulong People, 
+    ulong Invited, 
+    ulong AdminUsedBytes, 
+    ulong UsedBytes, 
+    ulong DatabaseBytes, 
+    ulong DiskFreeBytes, 
+    ulong DiskTotalBytes, 
+    ulong? MemoryFreeBytes, 
+    ulong? MemoryTotalBytes, 
+    /// <summary>
+    /// Over the last five minutes. As much as there are processors means that all are busy.
+    /// </summary>
+    double? Load, 
+    ulong Processors, 
+    bool BackupsOn, 
+    long? LastBackupAt, 
+    bool MailReady, 
+    /// <summary>
+    /// Up to 30, the oldest first.
+    /// </summary>
+    ServerDay[] Days
+) {
+}
+
+class FfiConverterTypeServerStats: FfiConverterRustBuffer<ServerStats> {
+    public static FfiConverterTypeServerStats INSTANCE = new FfiConverterTypeServerStats();
+
+    public override ServerStats Read(BigEndianStream stream) {
+        return new ServerStats(
+            ServerVersion: FfiConverterOptionalString.INSTANCE.Read(stream),
+            UptimeSeconds: FfiConverterUInt64.INSTANCE.Read(stream),
+            People: FfiConverterUInt64.INSTANCE.Read(stream),
+            Invited: FfiConverterUInt64.INSTANCE.Read(stream),
+            AdminUsedBytes: FfiConverterUInt64.INSTANCE.Read(stream),
+            UsedBytes: FfiConverterUInt64.INSTANCE.Read(stream),
+            DatabaseBytes: FfiConverterUInt64.INSTANCE.Read(stream),
+            DiskFreeBytes: FfiConverterUInt64.INSTANCE.Read(stream),
+            DiskTotalBytes: FfiConverterUInt64.INSTANCE.Read(stream),
+            MemoryFreeBytes: FfiConverterOptionalUInt64.INSTANCE.Read(stream),
+            MemoryTotalBytes: FfiConverterOptionalUInt64.INSTANCE.Read(stream),
+            Load: FfiConverterOptionalDouble.INSTANCE.Read(stream),
+            Processors: FfiConverterUInt64.INSTANCE.Read(stream),
+            BackupsOn: FfiConverterBoolean.INSTANCE.Read(stream),
+            LastBackupAt: FfiConverterOptionalInt64.INSTANCE.Read(stream),
+            MailReady: FfiConverterBoolean.INSTANCE.Read(stream),
+            Days: FfiConverterSequenceTypeServerDay.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(ServerStats value) {
+        return 0
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.ServerVersion)
+            + FfiConverterUInt64.INSTANCE.AllocationSize(value.UptimeSeconds)
+            + FfiConverterUInt64.INSTANCE.AllocationSize(value.People)
+            + FfiConverterUInt64.INSTANCE.AllocationSize(value.Invited)
+            + FfiConverterUInt64.INSTANCE.AllocationSize(value.AdminUsedBytes)
+            + FfiConverterUInt64.INSTANCE.AllocationSize(value.UsedBytes)
+            + FfiConverterUInt64.INSTANCE.AllocationSize(value.DatabaseBytes)
+            + FfiConverterUInt64.INSTANCE.AllocationSize(value.DiskFreeBytes)
+            + FfiConverterUInt64.INSTANCE.AllocationSize(value.DiskTotalBytes)
+            + FfiConverterOptionalUInt64.INSTANCE.AllocationSize(value.MemoryFreeBytes)
+            + FfiConverterOptionalUInt64.INSTANCE.AllocationSize(value.MemoryTotalBytes)
+            + FfiConverterOptionalDouble.INSTANCE.AllocationSize(value.Load)
+            + FfiConverterUInt64.INSTANCE.AllocationSize(value.Processors)
+            + FfiConverterBoolean.INSTANCE.AllocationSize(value.BackupsOn)
+            + FfiConverterOptionalInt64.INSTANCE.AllocationSize(value.LastBackupAt)
+            + FfiConverterBoolean.INSTANCE.AllocationSize(value.MailReady)
+            + FfiConverterSequenceTypeServerDay.INSTANCE.AllocationSize(value.Days);
+    }
+
+    public override void Write(ServerStats value, BigEndianStream stream) {
+            FfiConverterOptionalString.INSTANCE.Write(value.ServerVersion, stream);
+            FfiConverterUInt64.INSTANCE.Write(value.UptimeSeconds, stream);
+            FfiConverterUInt64.INSTANCE.Write(value.People, stream);
+            FfiConverterUInt64.INSTANCE.Write(value.Invited, stream);
+            FfiConverterUInt64.INSTANCE.Write(value.AdminUsedBytes, stream);
+            FfiConverterUInt64.INSTANCE.Write(value.UsedBytes, stream);
+            FfiConverterUInt64.INSTANCE.Write(value.DatabaseBytes, stream);
+            FfiConverterUInt64.INSTANCE.Write(value.DiskFreeBytes, stream);
+            FfiConverterUInt64.INSTANCE.Write(value.DiskTotalBytes, stream);
+            FfiConverterOptionalUInt64.INSTANCE.Write(value.MemoryFreeBytes, stream);
+            FfiConverterOptionalUInt64.INSTANCE.Write(value.MemoryTotalBytes, stream);
+            FfiConverterOptionalDouble.INSTANCE.Write(value.Load, stream);
+            FfiConverterUInt64.INSTANCE.Write(value.Processors, stream);
+            FfiConverterBoolean.INSTANCE.Write(value.BackupsOn, stream);
+            FfiConverterOptionalInt64.INSTANCE.Write(value.LastBackupAt, stream);
+            FfiConverterBoolean.INSTANCE.Write(value.MailReady, stream);
+            FfiConverterSequenceTypeServerDay.INSTANCE.Write(value.Days, stream);
     }
 }
 
@@ -7646,6 +8548,12 @@ class FfiConverterTypeUploadResult: FfiConverterRustBuffer<UploadResult> {
 /// <param name="ServerVersion">
 /// The release that the server was installed from, such as `v0.1.26`. None if it does not say.
 /// </param>
+/// <param name="IsAdmin">
+/// Whether this account manages the server. None for a server that does not say.
+/// </param>
+/// <param name="LimitBytes">
+/// The most that this account may store, if the admin set a limit.
+/// </param>
 internal record UsageSummary (
     ulong UsedBytes, 
     ulong ReclaimableBytes, 
@@ -7663,7 +8571,15 @@ internal record UsageSummary (
     /// <summary>
     /// The release that the server was installed from, such as `v0.1.26`. None if it does not say.
     /// </summary>
-    string? ServerVersion
+    string? ServerVersion, 
+    /// <summary>
+    /// Whether this account manages the server. None for a server that does not say.
+    /// </summary>
+    bool? IsAdmin, 
+    /// <summary>
+    /// The most that this account may store, if the admin set a limit.
+    /// </summary>
+    ulong? LimitBytes
 ) {
 }
 
@@ -7679,7 +8595,9 @@ class FfiConverterTypeUsageSummary: FfiConverterRustBuffer<UsageSummary> {
             FreeBytes: FfiConverterUInt64.INSTANCE.Read(stream),
             BackupsOn: FfiConverterOptionalBoolean.INSTANCE.Read(stream),
             LastBackupAt: FfiConverterOptionalInt64.INSTANCE.Read(stream),
-            ServerVersion: FfiConverterOptionalString.INSTANCE.Read(stream)
+            ServerVersion: FfiConverterOptionalString.INSTANCE.Read(stream),
+            IsAdmin: FfiConverterOptionalBoolean.INSTANCE.Read(stream),
+            LimitBytes: FfiConverterOptionalUInt64.INSTANCE.Read(stream)
         );
     }
 
@@ -7692,7 +8610,9 @@ class FfiConverterTypeUsageSummary: FfiConverterRustBuffer<UsageSummary> {
             + FfiConverterUInt64.INSTANCE.AllocationSize(value.FreeBytes)
             + FfiConverterOptionalBoolean.INSTANCE.AllocationSize(value.BackupsOn)
             + FfiConverterOptionalInt64.INSTANCE.AllocationSize(value.LastBackupAt)
-            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.ServerVersion);
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.ServerVersion)
+            + FfiConverterOptionalBoolean.INSTANCE.AllocationSize(value.IsAdmin)
+            + FfiConverterOptionalUInt64.INSTANCE.AllocationSize(value.LimitBytes);
     }
 
     public override void Write(UsageSummary value, BigEndianStream stream) {
@@ -7704,6 +8624,8 @@ class FfiConverterTypeUsageSummary: FfiConverterRustBuffer<UsageSummary> {
             FfiConverterOptionalBoolean.INSTANCE.Write(value.BackupsOn, stream);
             FfiConverterOptionalInt64.INSTANCE.Write(value.LastBackupAt, stream);
             FfiConverterOptionalString.INSTANCE.Write(value.ServerVersion, stream);
+            FfiConverterOptionalBoolean.INSTANCE.Write(value.IsAdmin, stream);
+            FfiConverterOptionalUInt64.INSTANCE.Write(value.LimitBytes, stream);
     }
 }
 
@@ -8065,6 +8987,37 @@ class FfiConverterOptionalUInt32: FfiConverterRustBuffer<uint?> {
 
 
 
+class FfiConverterOptionalUInt64: FfiConverterRustBuffer<ulong?> {
+    public static FfiConverterOptionalUInt64 INSTANCE = new FfiConverterOptionalUInt64();
+
+    public override ulong? Read(BigEndianStream stream) {
+        if (stream.ReadByte() == 0) {
+            return null;
+        }
+        return FfiConverterUInt64.INSTANCE.Read(stream);
+    }
+
+    public override int AllocationSize(ulong? value) {
+        if (value == null) {
+            return 1;
+        } else {
+            return 1 + FfiConverterUInt64.INSTANCE.AllocationSize((ulong)value);
+        }
+    }
+
+    public override void Write(ulong? value, BigEndianStream stream) {
+        if (value == null) {
+            stream.WriteByte(0);
+        } else {
+            stream.WriteByte(1);
+            FfiConverterUInt64.INSTANCE.Write((ulong)value, stream);
+        }
+    }
+}
+
+
+
+
 class FfiConverterOptionalInt64: FfiConverterRustBuffer<long?> {
     public static FfiConverterOptionalInt64 INSTANCE = new FfiConverterOptionalInt64();
 
@@ -8089,6 +9042,37 @@ class FfiConverterOptionalInt64: FfiConverterRustBuffer<long?> {
         } else {
             stream.WriteByte(1);
             FfiConverterInt64.INSTANCE.Write((long)value, stream);
+        }
+    }
+}
+
+
+
+
+class FfiConverterOptionalDouble: FfiConverterRustBuffer<double?> {
+    public static FfiConverterOptionalDouble INSTANCE = new FfiConverterOptionalDouble();
+
+    public override double? Read(BigEndianStream stream) {
+        if (stream.ReadByte() == 0) {
+            return null;
+        }
+        return FfiConverterDouble.INSTANCE.Read(stream);
+    }
+
+    public override int AllocationSize(double? value) {
+        if (value == null) {
+            return 1;
+        } else {
+            return 1 + FfiConverterDouble.INSTANCE.AllocationSize((double)value);
+        }
+    }
+
+    public override void Write(double? value, BigEndianStream stream) {
+        if (value == null) {
+            stream.WriteByte(0);
+        } else {
+            stream.WriteByte(1);
+            FfiConverterDouble.INSTANCE.Write((double)value, stream);
         }
     }
 }
@@ -8213,6 +9197,37 @@ class FfiConverterOptionalTypeAuthSessionInfo: FfiConverterRustBuffer<AuthSessio
         } else {
             stream.WriteByte(1);
             FfiConverterTypeAuthSessionInfo.INSTANCE.Write((AuthSessionInfo)value, stream);
+        }
+    }
+}
+
+
+
+
+class FfiConverterOptionalTypeMailSettings: FfiConverterRustBuffer<MailSettings?> {
+    public static FfiConverterOptionalTypeMailSettings INSTANCE = new FfiConverterOptionalTypeMailSettings();
+
+    public override MailSettings? Read(BigEndianStream stream) {
+        if (stream.ReadByte() == 0) {
+            return null;
+        }
+        return FfiConverterTypeMailSettings.INSTANCE.Read(stream);
+    }
+
+    public override int AllocationSize(MailSettings? value) {
+        if (value == null) {
+            return 1;
+        } else {
+            return 1 + FfiConverterTypeMailSettings.INSTANCE.AllocationSize((MailSettings)value);
+        }
+    }
+
+    public override void Write(MailSettings? value, BigEndianStream stream) {
+        if (value == null) {
+            stream.WriteByte(0);
+        } else {
+            stream.WriteByte(1);
+            FfiConverterTypeMailSettings.INSTANCE.Write((MailSettings)value, stream);
         }
     }
 }
@@ -8696,6 +9711,52 @@ class FfiConverterSequenceTypeNodeSummary: FfiConverterRustBuffer<NodeSummary[]>
 
 
 
+class FfiConverterSequenceTypePersonSummary: FfiConverterRustBuffer<PersonSummary[]> {
+    public static FfiConverterSequenceTypePersonSummary INSTANCE = new FfiConverterSequenceTypePersonSummary();
+
+    public override PersonSummary[]  Read(BigEndianStream stream) {
+        var length = stream.ReadInt();
+        if (length == 0) {
+            return [];
+        }
+
+        var result = new PersonSummary[length];
+        var readFn = FfiConverterTypePersonSummary.INSTANCE.Read;
+        for (int i = 0; i < length; i++) {
+            result[i] = readFn(stream);
+        }
+        return result;
+    }
+
+    public override int AllocationSize(PersonSummary[]  value) {
+        var sizeForLength = 4;
+
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            return sizeForLength;
+        }
+
+        var allocationSizeFn = FfiConverterTypePersonSummary.INSTANCE.AllocationSize;
+        var sizeForItems = value.Sum(item => allocationSizeFn(item));
+        return sizeForLength + sizeForItems;
+    }
+
+    public override void Write(PersonSummary[] value, BigEndianStream stream) {
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            stream.WriteInt(0);
+            return;
+        }
+
+        stream.WriteInt(value.Length);
+        var writerFn = FfiConverterTypePersonSummary.INSTANCE.Write;
+        value.ForEach(item => writerFn(item, stream));
+    }
+}
+
+
+
+
 class FfiConverterSequenceTypePhotoHit: FfiConverterRustBuffer<PhotoHit[]> {
     public static FfiConverterSequenceTypePhotoHit INSTANCE = new FfiConverterSequenceTypePhotoHit();
 
@@ -8827,6 +9888,52 @@ class FfiConverterSequenceTypeReceivedFile: FfiConverterRustBuffer<ReceivedFile[
 
         stream.WriteInt(value.Length);
         var writerFn = FfiConverterTypeReceivedFile.INSTANCE.Write;
+        value.ForEach(item => writerFn(item, stream));
+    }
+}
+
+
+
+
+class FfiConverterSequenceTypeServerDay: FfiConverterRustBuffer<ServerDay[]> {
+    public static FfiConverterSequenceTypeServerDay INSTANCE = new FfiConverterSequenceTypeServerDay();
+
+    public override ServerDay[]  Read(BigEndianStream stream) {
+        var length = stream.ReadInt();
+        if (length == 0) {
+            return [];
+        }
+
+        var result = new ServerDay[length];
+        var readFn = FfiConverterTypeServerDay.INSTANCE.Read;
+        for (int i = 0; i < length; i++) {
+            result[i] = readFn(stream);
+        }
+        return result;
+    }
+
+    public override int AllocationSize(ServerDay[]  value) {
+        var sizeForLength = 4;
+
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            return sizeForLength;
+        }
+
+        var allocationSizeFn = FfiConverterTypeServerDay.INSTANCE.AllocationSize;
+        var sizeForItems = value.Sum(item => allocationSizeFn(item));
+        return sizeForLength + sizeForItems;
+    }
+
+    public override void Write(ServerDay[] value, BigEndianStream stream) {
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            stream.WriteInt(0);
+            return;
+        }
+
+        stream.WriteInt(value.Length);
+        var writerFn = FfiConverterTypeServerDay.INSTANCE.Write;
         value.ForEach(item => writerFn(item, stream));
     }
 }
@@ -9051,6 +10158,30 @@ internal static class DriveFfiMethods {
     _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
     _UniFFILib.uniffi_drive_ffi_fn_func_upgrade_vault(FfiConverterString.INSTANCE.Lower(@serverUrl), FfiConverterString.INSTANCE.Lower(@apiToken), FfiConverterString.INSTANCE.Lower(@vaultPassword), FfiConverterString.INSTANCE.Lower(@email), FfiConverterString.INSTANCE.Lower(@newPassword), ref _status)
 ));
+    }
+
+
+    /// <summary>
+    /// Whether this is written like a starting password, so that an app can ask the server about it before
+    /// taking it for somebody's own.
+    /// </summary>
+    public static bool LooksLikeStartingPassword(string @text) {
+        return FfiConverterBoolean.INSTANCE.Lift(
+    _UniffiHelpers.RustCall( (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_func_looks_like_starting_password(FfiConverterString.INSTANCE.Lower(@text), ref _status)
+));
+    }
+
+
+    /// <summary>
+    /// Take somebody off the server with all their files, for good. Needs the admin's password.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public static void RemovePerson(string @serverUrl, string @sessionToken, string @username, string @password, string @personId) {
+        
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_func_remove_person(FfiConverterString.INSTANCE.Lower(@serverUrl), FfiConverterString.INSTANCE.Lower(@sessionToken), FfiConverterString.INSTANCE.Lower(@username), FfiConverterString.INSTANCE.Lower(@password), FfiConverterString.INSTANCE.Lower(@personId), ref _status)
+);
     }
 
 

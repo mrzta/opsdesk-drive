@@ -5,14 +5,23 @@ public enum ActivationAction
     None,
     OpenItem,
     VersionHistory,
+    Join,
 }
 
 /// <summary>
 /// An item the app was asked to show when started from File Explorer's right-click menu or from
-/// another launch. Node ids are always canonical UUIDs; anything else is refused.
+/// another launch, or the invitation of a server. Node ids are always canonical UUIDs; anything else is refused.
 /// </summary>
-public sealed record ActivationRequest(ActivationAction Action, string? NodeId)
+public sealed partial record ActivationRequest(
+    ActivationAction Action, string? NodeId, string? Server = null, string? Code = null)
 {
+    private const string JoinPrefix = "opsdeskdrive://join";
+
+    [System.Text.RegularExpressions.GeneratedRegex(
+        @"\Aopsdeskdrive://join/?\?server=(?<server>[A-Za-z0-9.-]{1,253}(:|%3A)?[0-9]{0,5})#(?<code>([A-Z2-9]{4}-){3}[A-Z2-9]{4})\z",
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant)]
+    private static partial System.Text.RegularExpressions.Regex Invitation();
+
     private const string OpenPrefix = "--open-item=";
     private const string VersionsPrefix = "--version-history=";
 
@@ -23,6 +32,10 @@ public sealed record ActivationRequest(ActivationAction Action, string? NodeId)
         ActivationRequest? found = null;
         foreach (var arg in args)
         {
+            if (arg.StartsWith(JoinPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                return ParseInvitation(arg);
+            }
             ActivationAction action;
             string prefix;
             if (arg.StartsWith(OpenPrefix, StringComparison.Ordinal))
@@ -50,6 +63,15 @@ public sealed record ActivationRequest(ActivationAction Action, string? NodeId)
         return found ?? None;
     }
 
+    private static ActivationRequest ParseInvitation(string link)
+    {
+        var match = Invitation().Match(link);
+        return match.Success
+            ? new ActivationRequest(
+                ActivationAction.Join, null, match.Groups["server"].Value.Replace("%3A", ":"), match.Groups["code"].Value)
+            : None;
+    }
+
     public static bool TryParseNodeId(string? text, out string? id)
     {
         id = null;
@@ -67,6 +89,7 @@ public sealed record ActivationRequest(ActivationAction Action, string? NodeId)
     {
         ActivationAction.OpenItem when NodeId is not null => $"open {NodeId}",
         ActivationAction.VersionHistory when NodeId is not null => $"versions {NodeId}",
+        ActivationAction.Join when Server is not null => $"{JoinPrefix}?server={Server}#{Code}",
         _ => null,
     };
 
@@ -77,6 +100,10 @@ public sealed record ActivationRequest(ActivationAction Action, string? NodeId)
             return None;
         }
         var text = line.TrimEnd('\r', '\n');
+        if (text.StartsWith(JoinPrefix, StringComparison.Ordinal))
+        {
+            return ParseInvitation(text);
+        }
         if (text.StartsWith("open ", StringComparison.Ordinal) &&
             TryParseNodeId(text["open ".Length..], out var openId))
         {

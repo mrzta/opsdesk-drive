@@ -76,7 +76,7 @@ async fn get_model_file(
     let missing = || AppError::NotFound("this server does not have the photo search files".to_string());
     // Nothing else can be asked for, wherever a name may point.
     let name = MODEL_FILES.iter().find(|known| **known == name).ok_or_else(missing)?;
-    let dir = state.blobs.dir().parent().ok_or_else(missing)?.join("photo-model");
+    let dir = state.blobs.model_dir();
     let mut file = match tokio::fs::File::open(dir.join(name)).await {
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Err(missing()),
         file => file.map_err(crate::storage::StorageError::Io)?,

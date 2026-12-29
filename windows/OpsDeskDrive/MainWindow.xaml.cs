@@ -95,6 +95,8 @@ public sealed partial class MainWindow : Window
         RetentionCardControl.Initialize(_vault, OnSessionEnded);
         PhotoSearchCardControl.Initialize(_photoSearch, _settings);
         ActivityPageControl.Initialize(_vault, OnSessionEnded);
+        PeoplePageControl.Initialize(_vault, () => _settings.ServerUrl);
+        StorageUsageFooter.AdminKnown += admin => PeopleNavItem.Visibility = VisibleIf(admin);
         ImportPageControl.Initialize(_vault, AppWindow.Id, OnSessionEnded);
         CleanUpPageControl.Initialize(_vault, OnSessionEnded);
         BackupPageControl.Initialize(() => PickPathAsync(
@@ -210,6 +212,8 @@ public sealed partial class MainWindow : Window
     private void ShowVaultView(string email)
     {
         AccountText.Text = email;
+        PeopleNavItem.Visibility = Visibility.Collapsed;
+        PeoplePageControl.Clear();
         FolderLocationText.Text = GetFolderLocation();
         ShowView(VaultView);
         MainNavigation.SelectedItem ??= FilesNavItem;
@@ -404,6 +408,7 @@ public sealed partial class MainWindow : Window
         FileRequestsPageControl.Visibility = VisibleIf(page == "FileRequests");
         DevicesPageControl.Visibility = VisibleIf(page == "Devices");
         ActivityPageControl.Visibility = VisibleIf(page == "Activity");
+        PeoplePageControl.Visibility = VisibleIf(page == "People");
         ImportPageControl.Visibility = VisibleIf(page == "Import");
         CleanUpPageControl.Visibility = VisibleIf(page == "CleanUp");
         TrashPage.Visibility = VisibleIf(page == "Trash");
@@ -438,6 +443,9 @@ public sealed partial class MainWindow : Window
                 break;
             case "Activity":
                 _ = ActivityPageControl.LoadAsync();
+                break;
+            case "People":
+                _ = PeoplePageControl.LoadAsync();
                 break;
             case "Trash":
                 _ = TrashPageControl.RefreshAsync();
@@ -567,6 +575,25 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    /// <summary>Whether this is the starting password of an invitation, and not somebody's own.</summary>
+    private static async Task<bool> IsInvitedAsync(string serverUrl, string password)
+    {
+        if (!OpsDesk.Drive.Ffi.DriveFfiMethods.LooksLikeStartingPassword(password))
+        {
+            return false;
+        }
+        try
+        {
+            await DriveVaultService.CheckStartingPasswordAsync(serverUrl, password);
+            return true;
+        }
+        catch (Exception ex) when (DriveVaultService.IsUnauthorized(ex))
+        {
+            throw new InvalidOperationException(
+                "This starting password was used already, or it ran out. Ask the person who invited you for a new one.");
+        }
+    }
+
     private async void OnAuthSubmitClick(object sender, RoutedEventArgs e)
     {
         var serverUrl = ServerAddress.WithTrust(AuthServerUrlBox.Text, _trustedServer);
@@ -605,10 +632,11 @@ public sealed partial class MainWindow : Window
             serverUrl = confirmed;
             SignedInResult? signedIn = null;
             var status = await DriveVaultService.CheckServerAuthStatusAsync(serverUrl);
-            firstTime = !status.HasUsers;
+            // Somebody who was invited joins in the same way as the admin did.
+            firstTime = !status.HasUsers || await IsInvitedAsync(serverUrl, password);
             if (firstTime)
             {
-                if (!status.NeedsAdminLogin)
+                if (!status.HasUsers && !status.NeedsAdminLogin)
                 {
                     SetAuthStatus(
                         InfoBarSeverity.Warning,

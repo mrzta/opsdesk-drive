@@ -62,7 +62,9 @@ import com.opsdesk.drive.Page
 import com.opsdesk.drive.PhotoBackup
 import com.opsdesk.drive.ffi.ActivityEntry
 import com.opsdesk.drive.ffi.DriveClient
+import com.opsdesk.drive.ffi.Invitation
 import com.opsdesk.drive.ffi.NodeSummary
+import com.opsdesk.drive.ffi.PersonSummary
 import com.opsdesk.drive.ffi.RetentionSettings
 import com.opsdesk.drive.ffi.TwoStepSetup
 import com.opsdesk.drive.ffi.changePassword
@@ -99,6 +101,7 @@ fun PageContents(model: DriveModel, page: Page, activity: Activity) {
                 Page.RecoveryKey -> RecoveryKeyPage(model)
                 Page.Devices -> DevicesPage(model)
                 Page.Activity -> ActivityPage(model)
+                Page.People -> PeoplePage(model)
                 Page.Keeping -> KeepingPage(model)
                 is Page.Versions -> VersionsPage(model, page.node)
             }
@@ -706,6 +709,84 @@ private fun DevicesPage(model: DriveModel) {
         }
     }
 }
+
+/** The admin lets people in from here and sees who is there. The rest is in the Windows app. */
+@Composable
+private fun PeoplePage(model: DriveModel) {
+    val context = LocalContext.current
+    val people = asked(model) { it.listPeople() }
+    val doing = doing(model)
+    var name by remember { mutableStateOf("") }
+    var made by remember { mutableStateOf<Pair<String, Invitation>?>(null) }
+
+    made?.let { (who, invitation) ->
+        Title("The invitation for $who")
+        Explain(
+            "Send this link to $who. It explains how to get the app and join. It works once, until " +
+                "${day(context, invitation.expiresAt / 1000)}, so send it privately."
+        )
+        Secret(invitation.link)
+        Button({ model.shareText(invitationText(invitation)) }, Modifier.fillMaxWidth()) { Text("Send it") }
+        OutlinedButton({ made = null }, Modifier.fillMaxWidth()) { Text("Done") }
+        return
+    }
+
+    Explain("Each person has a drive of their own. You see how much they store, never what.")
+    Title("Invite someone")
+    Input("Their name", name, KeyboardType.Text) { name = it }
+    Button(
+        {
+            doing.start({ it.invitePerson(name.trim(), null, null) }) {
+                made = name.trim() to it
+                name = ""
+                people.again()
+            }
+        },
+        Modifier.fillMaxWidth(), enabled = !doing.busy && name.isNotBlank(),
+    ) { Text("Make an invitation") }
+
+    Title("People")
+    people.Show { all ->
+        Rows(all, "Nobody else is here yet.") { person ->
+            val who = person.name ?: "Unnamed"
+            Line(who, about(context, person)) {
+                if (person.joinedAt == null) {
+                    TextButton(
+                        { doing.start({ it.inviteAgain(person.personId) }) { made = who to it } }, enabled = !doing.busy,
+                    ) { Text("Invite again") }
+                } else {
+                    TextButton({
+                        doing.start({
+                            it.changePerson(person.personId, who, person.email, person.limitBytes, !person.paused)
+                        }) {
+                            model.say(if (person.paused) "$who can use their drive again" else "$who is paused. Nothing was deleted.")
+                            people.again()
+                        }
+                    }, enabled = !doing.busy) { Text(if (person.paused) "Let in again" else "Pause") }
+                }
+            }
+        }
+    }
+    Explain("Space limits, email, statistics and removing people are in the Windows app.")
+}
+
+@Composable
+private fun about(context: Context, person: PersonSummary): String {
+    val expires = person.inviteExpiresAt
+    if (person.joinedAt == null) {
+        return if (expires != null && expires > System.currentTimeMillis()) "Invited, until ${day(context, expires / 1000)}"
+        else "The invitation ran out"
+    }
+    val used = person.limitBytes?.let { "${size(person.usedBytes)} of ${size(it)}" } ?: size(person.usedBytes)
+    return when {
+        person.paused -> "Paused, $used"
+        else -> person.lastActiveAt?.let { "$used, active ${moment(context, it / 1000)}" } ?: used
+    }
+}
+
+private fun invitationText(invitation: Invitation) =
+    "You are invited to my private cloud drive. Open this link on your phone or PC, it explains everything:\n\n" +
+        invitation.link
 
 @Composable
 private fun ActivityPage(model: DriveModel) {

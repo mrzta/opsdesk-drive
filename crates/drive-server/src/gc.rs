@@ -163,7 +163,7 @@ pub async fn run_gc_once(
     run_gc(pool, data_dir, grace_period, DEFAULT_UNFINISHED_UPLOAD_HOURS).await
 }
 
-async fn run_gc(
+pub(crate) async fn run_gc(
     pool: &PgPool,
     data_dir: &Path,
     grace_period: Duration,

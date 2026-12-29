@@ -1,8 +1,6 @@
 # Privacy Policy - OpsDesk Drive for Windows
 
-Draft, written from what the code in this repository does. Last updated:
-26 December 2026. It should be reviewed before it is published, and the
-publisher's name and contact details completed.
+Last updated: 29 December 2026.
 
 ## In short
 
@@ -11,8 +9,8 @@ publisher's name and contact details completed.
 - The app has no telemetry, analytics, advertising or tracking.
 - Your files are encrypted on your PC before they are sent. Your password,
   file names, folder names and file contents are never sent in readable form.
-- The only network services the app uses are your own server (and, in the
-  GitHub-installer build only, GitHub to check for updates).
+- The app connects only to your own server. The version installed from GitHub
+  also asks GitHub for updates.
 
 ## Who this is about
 
@@ -29,7 +27,7 @@ The app and its sync program keep data under your Windows user profile:
   disk like any other file, and you can open, move or delete them.
 - **The app data folder** (`%LOCALAPPDATA%\OpsDeskDrive`, or the package's local
   data folder when installed from the Microsoft Store):
-  - `settings.json`: the server address, the account email, your preferences,
+  - `settings.json`: the server address, your username, your preferences,
     and - only if you stay signed in - the session token and key-encryption key.
     These two secrets are encrypted with Windows DPAPI for your Windows account
     and are never written in plain text. An optional GitHub token, used by the
@@ -51,34 +49,49 @@ The app and its sync program keep data under your Windows user profile:
     details. `crash.log` stays on your PC.
 - **Updates folder** (GitHub-installer build only): a downloaded installer.
 
+- **The Windows Application log**, which other users of the same PC can read: that
+  the app started, synced or had a problem, with counts, times and error codes. It
+  never holds names, paths, addresses, passwords or keys.
+
 Uninstalling the Store version removes its program files and its app data folder
-with the sign-in. The version from GitHub removes its program files and its
-sign-in, and leaves the app data folder. In both cases the synced folder and
-anything on your server remain until you delete them yourself.
+with the sign-in. If the version from GitHub was on the same PC before, the app data
+folder stays, so sign out before you uninstall. The version from GitHub removes its
+program files and its sign-in, and leaves the app data folder. In all cases the
+synced folder and anything on your server remain until you delete them yourself.
 
 ## Data sent to your server
 
-When you sign in, register, or sync, the app sends requests over HTTPS to the
-server address you typed. These can contain:
+When you sign in or sync, the app sends requests over HTTPS to the server address
+you typed. These can contain:
 
-- your email address, used as the account name;
+- a fixed code made from your username. The username itself is not sent, but
+  somebody who runs the server and guesses it can check the guess;
+- proof that you know your password, not the password itself;
 - a wrapped copy of your key material (encrypted with a key derived from your
   password; the server cannot open it);
 - encrypted file chunks and encrypted metadata (file and folder names, sizes,
   parent folders and versions are sealed before they leave the PC);
 - the session token, so the server knows the request is yours;
-- device names, share links, file requests, activity and usage requests, when
-  you use those features.
+- share links, file requests, the names of your devices and what you did, with
+  their names and texts encrypted.
 
 Like any server, yours can see your IP address and when you connect. It also
-knows the account email, how much encrypted storage is used, and the sizes and
-timestamps of encrypted objects.
+knows how much encrypted storage is used, and the sizes and times of encrypted
+objects.
 
-The server **cannot** see your password, the keys derived from it, file or folder
-names, or file contents. Keys are derived with Argon2id on your device; the
+The server **cannot** see your username, your password, the keys derived from it,
+file or folder names, or file contents. Keys are derived with Argon2id on your device; the
 encryption is ML-KEM-1024 + X25519 + SHA3-256 + AES-256-GCM by default. There is
 no way for the publisher or the server operator to recover a lost password,
 which is why the app offers a recovery key.
+
+## If somebody invited you to their server
+
+Whoever runs the server sees how much you store, how many files and devices you have
+and when you were last active, and can pause or remove your account. They cannot read
+your files, their names or your password. The name and email address that they typed for
+you are encrypted with their own key. If they let their server send you the invitation,
+their email provider sees your address.
 
 ## Sharing and file requests
 
@@ -125,14 +138,14 @@ the server and all devices in Settings.
   remove all local settings.
 - Delete, trash, restore or permanently delete items in the app; the trash and
   kept versions expire after the retention you choose (30, 90 or 365 days, or
-  always) when the server's garbage collector runs.
+  always).
 - Delete the synced folder's files like any other files.
 - On the server, you (as its administrator) control the database and the
   encrypted blobs, and can delete them.
 
-Versions after 0.1.25 have "Delete account" in Settings, which removes the
-account and everything in it from the server. With older versions, the server
-administrator removes the account's data. See `docs/delete-account.md`.
+"Delete account" in Settings removes your account and everything in it from the
+server. If the server makes backups, encrypted copies stay in them for 30 days,
+unless whoever runs the server chose another number.
 
 ## Children
 
@@ -141,10 +154,9 @@ collects nothing itself.
 
 ## Changes
 
-This is a draft. If it changes, the new version will be published with the app
-listing.
+A new version of this policy is published at this address, with a new date.
 
 ## Contact
 
-Questions can be raised at the project repository:
-`github.com/mrzta/opsdesk-drive`.
+Questions can be asked at the project's page:
+https://github.com/mrzta/opsdesk-drive/issues

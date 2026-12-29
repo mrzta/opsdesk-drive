@@ -36,6 +36,13 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="*/*" />
             </intent-filter>
+            <!-- The button on the page of an invitation. It only fills in the sign-in page. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="opsdeskdrive" android:host="join" />
+            </intent-filter>
         </activity>
         <!-- The name of the screen in earlier versions, so that icons on home screens keep working. -->
         <activity-alias

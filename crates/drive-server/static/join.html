@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>You are invited - OpsDesk Drive</title>
+  <style nonce="__CSP_NONCE__">
+    :root { --bg: #f5f6f8; --panel: #fff; --text: #1c1d21; --muted: #575c69; --line: #d9dce3; --accent: #2257d6; --accent-text: #fff; }
+    @media (prefers-color-scheme: dark) {
+      :root { --bg: #17181b; --panel: #232529; --text: #eee; --muted: #b9bdc8; --line: #3b3f47; --accent: #6d9dff; --accent-text: #10131a; }
+    }
+    * { box-sizing: border-box; }
+    body { font: 16px/1.5 system-ui, sans-serif; margin: 0; background: var(--bg); color: var(--text); }
+    main { width: min(100% - 2rem, 36rem); margin: 6vh auto 2rem; padding: 2rem; background: var(--panel); border-radius: 12px; }
+    h1 { font-size: 1.5rem; margin: 0 0 .5rem; }
+    h2 { font-size: 1.1rem; margin: 1.75rem 0 .5rem; }
+    p { margin: .5rem 0; }
+    .buttons { display: flex; flex-wrap: wrap; gap: .75rem; margin: .75rem 0; }
+    a.button { flex: 1 1 12rem; padding: .75rem 1rem; border-radius: 8px; background: var(--accent); color: var(--accent-text); font-weight: 600; text-align: center; text-decoration: none; }
+    a.quiet { background: none; color: var(--accent); border: 1px solid var(--line); }
+    a { color: var(--accent); }
+    a:focus-visible, button:focus-visible { outline: 3px solid #d97706; outline-offset: 2px; }
+    dl { display: grid; grid-template-columns: auto 1fr auto; gap: .5rem 1rem; align-items: center; margin: .75rem 0; }
+    dt { color: var(--muted); }
+    dd { margin: 0; overflow-wrap: anywhere; }
+    dd.code { font: 600 1.1rem/1.4 ui-monospace, Consolas, monospace; }
+    button { font: inherit; padding: .35rem .8rem; border-radius: 6px; border: 1px solid var(--line); background: none; color: var(--accent); cursor: pointer; }
+    .small { color: var(--muted); font-size: .9rem; }
+    .problem { border-left: 4px solid #d97706; padding-left: 1rem; }
+    [hidden] { display: none; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>You are invited to a private cloud drive</h1>
+    <p>You get a drive of your own on <strong id="host"></strong>. Your files are encrypted on your device before they leave it, so nobody else can read them, not even the admin.</p>
+
+    <div id="invitation">
+      <h2>1. Get the app</h2>
+      <div class="buttons">
+        <a class="button" id="android" href="https://github.com/mrzta/opsdesk-drive/releases/latest/download/OpsDeskDrive-android.apk">Get it for Android</a>
+        <a class="button" id="windows" href="https://apps.microsoft.com/detail/9NJK8L97RDM1">Get it for Windows</a>
+      </div>
+
+      <h2>2. Open your invitation in the app</h2>
+      <div class="buttons"><a class="button quiet" id="open">Open in the app</a></div>
+      <p>If nothing happens, open the app yourself and type this on its sign-in page:</p>
+      <dl>
+        <dt>Server</dt><dd id="server"></dd><button type="button" data-copy="server">Copy</button>
+        <dt>Username</dt><dd>one that you like, such as your first name</dd><span></span>
+        <dt>Password</dt><dd class="code" id="code"></dd><button type="button" data-copy="code">Copy</button>
+      </dl>
+
+      <h2>3. Choose your own password</h2>
+      <p>The app asks for one that only you know. From then on the password above no longer works.</p>
+      <p>It also shows a recovery key. <strong>Write it on paper.</strong> If you forget your password, nobody can open your files without it, and nobody can send you a new one.</p>
+      <p class="small">This invitation works once, and for a few days. Keep it to yourself until you have joined.</p>
+    </div>
+
+    <p id="missing" class="problem" hidden>This link is not complete. Open the whole link from your invitation, or ask the person who invited you for a new one.</p>
+    <noscript><p class="problem">This page needs JavaScript to show your invitation. The starting password is the last part of the link, after the # sign.</p></noscript>
+    <p id="copied" class="small" role="status"></p>
+  </main>
+  <script nonce="__CSP_NONCE__">
+    const show = (id, text) => { document.getElementById(id).textContent = text; };
+    const read = () => {
+      const code = decodeURIComponent(location.hash.slice(1)).trim().toUpperCase();
+      const complete = /^([A-Z2-9]{4}-){3}[A-Z2-9]{4}$/.test(code);
+      document.getElementById('invitation').hidden = !complete;
+      document.getElementById('missing').hidden = complete;
+      show('host', location.host);
+      if (!complete) return;
+      show('server', location.host);
+      show('code', code);
+      document.getElementById('open').href =
+        `opsdeskdrive://join?server=${encodeURIComponent(location.host)}#${code}`;
+    };
+    try { read(); } catch { document.getElementById('invitation').hidden = true; document.getElementById('missing').hidden = false; }
+    addEventListener('hashchange', read);
+    // The one for this device first.
+    const other = /Android/i.test(navigator.userAgent) ? 'windows' : /Windows/i.test(navigator.userAgent) ? 'android' : null;
+    if (other) {
+      const link = document.getElementById(other);
+      link.classList.add('quiet');
+      link.parentElement.append(link);
+    }
+    for (const button of document.querySelectorAll('[data-copy]')) {
+      button.addEventListener('click', async () => {
+        const text = document.getElementById(button.dataset.copy).textContent;
+        try { await navigator.clipboard.writeText(text); show('copied', 'Copied.'); }
+        catch { show('copied', 'Copying did not work. Select the text instead.'); }
+      });
+    }
+  </script>
+</body>
+</html>

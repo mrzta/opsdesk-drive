@@ -60,8 +60,7 @@ services:
       # What install.sh installed, so that the apps can say when there is a newer version.
       DRIVE_VERSION: ${DRIVE_VERSION:-}
     volumes:
-      # Defaults to the managed drive_blobs volume; set BLOBS_PATH to an absolute path
-      # (e.g. /mnt/tank/opsdesk-drive) in .env to store blobs on a dedicated disk.
+      # The managed drive_blobs volume, unless install.sh --data-dir chose a folder.
       - ${BLOBS_PATH:-drive_blobs}:/data
       - ${BACKUP_PATH:-no_backups}:/backup
     networks:

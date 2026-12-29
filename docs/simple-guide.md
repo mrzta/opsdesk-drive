@@ -53,6 +53,7 @@ Now do this:
    - **Which name should your drive have?** Your domain with a word in front, such as `drive.yourname.com`.
    - **Shall it share with your web server?** You only see this if something like Caddy or nginx runs there already. Type `y`, and both work side by side.
    - **Does the name point to your server?** It shows both, one below the other, and says whether they match. If not, it tells you exactly what to type in at your domain company. Leave the window open, do that, and press Enter to look again.
+   - **Where shall your files be kept?** Press Enter for the place it suggests. If you have a large disk in the server, you can type a folder on it instead, such as `/mnt/data/opsdesk-drive`.
    - **Do you accept Docker's terms?** Docker is the free program that runs your drive. Type `y` for yes. You only see this if it is not there yet.
 
 5. Wait a few minutes. It gets the certificate for the lock in the address bar by itself. At the end it shows **your admin login**: the server's address, a username and a starting password. You need it in the next step. Nobody can get into your server without it.
@@ -136,6 +137,14 @@ A share link opens for anyone who has it. Send it only to people you trust, and 
 **The app says that the server went back in time.** The server shows an older copy than your device has seen. If you just restored a backup, go on. If not, choose nothing and find out first what happened to the server.
 
 **I want to update.** The first screen on your phone tells you when there is a new version, for the phone and for the server. Always do the server first: run the line from step 1 again and press Enter. Then tap **Update** on the phone. On the PC, the Microsoft Store does it by itself.
+
+**I want my family or friends to use it too.** In the Windows app, choose **People and server**, then **Invite someone**. On the phone, tap **Account**, then **People on this server**. Send them the link that you get. It explains everything to them, works once, and for 7 days. They choose their own password, and their files are as private from you as yours are from them. You only see how much they store.
+
+**I want my files on another disk of the server.** Run this line, with your own name and a new folder on that disk. The drive is off while it copies them. The old copy stays, and the line tells you how to delete it later:
+
+```
+curl -fsSL https://github.com/mrzta/opsdesk-drive/releases/latest/download/install.sh | sudo bash -s -- drive.yourname.com --data-dir /mnt/data/opsdesk-drive
+```
 
 **I want to take it off my server, or start again from nothing.** Run this line on the server. It asks whether to keep your files:
 

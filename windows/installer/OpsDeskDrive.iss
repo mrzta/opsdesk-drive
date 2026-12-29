@@ -59,6 +59,12 @@ Type: files; Name: "{app}\*.xbf"
 Name: "{autoprograms}\OpsDesk Drive"; Filename: "{app}\OpsDeskDrive.exe"; IconFilename: "{app}\OpsDeskDrive.ico"
 Name: "{autodesktop}\OpsDesk Drive"; Filename: "{app}\OpsDeskDrive.exe"; IconFilename: "{app}\OpsDeskDrive.ico"; Tasks: desktopicon
 
+[Registry]
+; The button on the page of an invitation
+Root: HKCU; Subkey: "Software\Classes\opsdeskdrive"; ValueType: string; ValueData: "URL:OpsDesk Drive invitation"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\opsdeskdrive"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\opsdeskdrive\shell\open\command"; ValueType: string; ValueData: """{app}\OpsDeskDrive.exe"" ""%1"""
+
 [Run]
 Filename: "{app}\OpsDeskDriveSync.exe"; Parameters: "run"; Flags: nowait runasoriginaluser
 Filename: "{app}\OpsDeskDrive.exe"; Description: "{cm:LaunchProgram,OpsDesk Drive}"; Flags: nowait postinstall skipifsilent runasoriginaluser

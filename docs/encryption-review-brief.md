@@ -6,7 +6,9 @@ faults, not for praise.
 ## What this is
 
 OpsDesk Drive is an end-to-end encrypted, self-hosted cloud drive with apps for Android and
-Windows, a File Explorer sync, a command line and a server. One server holds one account.
+Windows, a File Explorer sync, a command line and a server. One server can hold several people, each with tables, a folder
+and keys of their own (see `several-people.md`). Please look hard at the door in front of them,
+`crates/drive-server/src/people.rs`.
 
 ## What has to hold
 

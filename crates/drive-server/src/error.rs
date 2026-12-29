@@ -81,6 +81,11 @@ impl IntoResponse for AppError {
             AppError::Storage(StorageError::NotFound) => {
                 (StatusCode::NOT_FOUND, "blob not found".to_string())
             }
+            AppError::Storage(StorageError::NoRoom) => (
+                StatusCode::INSUFFICIENT_STORAGE,
+                "your space on this server is used up; delete something, or ask the admin for more"
+                    .to_string(),
+            ),
             AppError::Storage(StorageError::PayloadTooLarge { max_bytes }) => (
                 StatusCode::PAYLOAD_TOO_LARGE,
                 format!("blob exceeds maximum size of {max_bytes} bytes"),

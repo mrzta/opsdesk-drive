@@ -51,6 +51,7 @@ pub use retention::RetentionSettings;
 mod move_node;
 mod names;
 mod parallel;
+pub mod people;
 pub mod photo_index;
 mod reader;
 pub use reader::OpenFile;

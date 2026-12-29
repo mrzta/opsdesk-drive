@@ -4,13 +4,14 @@
 <Package
   xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
   xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3"
   xmlns:uap5="http://schemas.microsoft.com/appx/manifest/uap/windows10/5"
   xmlns:com="http://schemas.microsoft.com/appx/manifest/com/windows10"
   xmlns:desktop3="http://schemas.microsoft.com/appx/manifest/desktop/windows10/3"
   xmlns:desktop4="http://schemas.microsoft.com/appx/manifest/desktop/windows10/4"
   xmlns:desktop5="http://schemas.microsoft.com/appx/manifest/desktop/windows10/5"
   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
-  IgnorableNamespaces="uap uap5 com desktop3 desktop4 desktop5 rescap">
+  IgnorableNamespaces="uap uap3 uap5 com desktop3 desktop4 desktop5 rescap">
 
   <Identity
     Name="ZeshanTariq.OpsDeskDrive"
@@ -50,6 +51,12 @@
           EntryPoint="Windows.FullTrustApplication">
           <uap5:StartupTask TaskId="OpsDeskDriveSync" Enabled="true" DisplayName="OpsDesk Drive sync" />
         </uap5:Extension>
+        <!-- The button on the page of an invitation -->
+        <uap3:Extension Category="windows.protocol">
+          <uap3:Protocol Name="opsdeskdrive" Parameters="&quot;%1&quot;">
+            <uap:DisplayName>OpsDesk Drive invitation</uap:DisplayName>
+          </uap3:Protocol>
+        </uap3:Extension>
         <!-- Without this Windows now and then refuses to register the synced folder. -->
         <desktop3:Extension Category="windows.cloudFiles">
           <desktop3:CloudFiles />

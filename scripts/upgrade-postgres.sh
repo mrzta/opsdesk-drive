@@ -32,7 +32,8 @@ fi
 echo "Moving the database from PostgreSQL $old to $new"
 
 # Every row of every table, counted before and after.
-count="select tablename || ' ' || (xpath('/row/c/text()', query_to_xml('select count(*) c from public.' || quote_ident(tablename), false, true, '')))[1]::text from pg_tables where schemaname = 'public' order by 1"
+# Everybody besides the admin has a schema of their own.
+count="select schemaname || '.' || tablename || ' ' || (xpath('/row/c/text()', query_to_xml(format('select count(*) c from %I.%I', schemaname, tablename), false, true, '')))[1]::text from pg_tables where schemaname not in ('pg_catalog', 'information_schema') order by 1"
 temporary="opsdesk-postgres-$old-$$"
 undo() {
   docker rm -f "$temporary" > /dev/null 2>&1 || true

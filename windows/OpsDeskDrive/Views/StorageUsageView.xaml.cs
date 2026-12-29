@@ -20,6 +20,9 @@ public sealed partial class StorageUsageView : UserControl
         set => _vault = value;
     }
 
+    /// <summary>Whether the signed-in account manages the server.</summary>
+    public event Action<bool>? AdminKnown;
+
     public async Task LoadAsync()
     {
         if (_vault is null || _loading)
@@ -31,9 +34,12 @@ public sealed partial class StorageUsageView : UserControl
         try
         {
             var usage = await _vault.GetUsageAsync();
-            UsageText.Text = $"Storage: {FormatBytes(usage.UsedBytes)} used";
+            AdminKnown?.Invoke(usage.IsAdmin);
             var occupied = SaturatingAdd(usage.UsedBytes, usage.ReclaimableBytes);
-            var total = SaturatingAdd(occupied, usage.FreeBytes);
+            var total = usage.LimitBytes ?? SaturatingAdd(occupied, usage.FreeBytes);
+            UsageText.Text = usage.LimitBytes is { } limit
+                ? $"Storage: {FormatBytes(occupied)} of {FormatBytes(limit)} used"
+                : $"Storage: {FormatBytes(usage.UsedBytes)} used";
             UsageBar.Maximum = total == 0 ? 1 : (double)total;
             UsageBar.Value = total == 0 ? 0 : (double)occupied;
             BackupText.Text = PresentationFormat.ServerBackup(usage.BackupsOn, usage.LastBackup, DateTimeOffset.Now);

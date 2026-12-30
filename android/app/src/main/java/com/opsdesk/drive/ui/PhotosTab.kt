@@ -257,8 +257,9 @@ private fun Timeline(
             model.showTiles(to)
         }
     }
+    val selecting = selected.isNotEmpty() || model.selecting
     val open = { node: NodeSummary ->
-        if (selected.isNotEmpty()) select(if (node.nodeId in selected) selected - node.nodeId else selected + node.nodeId)
+        if (selecting) select(if (node.nodeId in selected) selected - node.nodeId else selected + node.nodeId)
         else model.showPhotos(days.flatMap { it.photos }, node)
     }
 
@@ -279,7 +280,7 @@ private fun Timeline(
                         titleOf(cell.month), Modifier.padding(16.dp, 24.dp, 16.dp, 4.dp),
                         style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold,
                     )
-                    is DayCell -> DayLine(cell.day, selected, select)
+                    is DayCell -> DayLine(cell.day, selecting, selected, select)
                     is PhotoCell -> PhotoTile(
                         model, cell.node, cell.node.nodeId in selected, open, { node -> select(selected + node.nodeId) },
                         small = onlyMonths,
@@ -299,11 +300,11 @@ private fun Timeline(
 }
 
 @Composable
-private fun DayLine(day: Day, selected: Set<String>, select: (Set<String>) -> Unit) = Row(
+private fun DayLine(day: Day, selecting: Boolean, selected: Set<String>, select: (Set<String>) -> Unit) = Row(
     Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), Arrangement.SpaceBetween, Alignment.CenterVertically,
 ) {
     Text(titleOf(day.date), Modifier.padding(vertical = 12.dp), style = MaterialTheme.typography.titleSmall)
-    if (selected.isNotEmpty()) {
+    if (selecting) {
         val ids = remember(day) { day.photos.map { it.nodeId }.toSet() }
         val all = selected.containsAll(ids)
         IconButton({ select(if (all) selected - ids else selected + ids) }) {

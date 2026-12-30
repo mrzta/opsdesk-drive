@@ -40,11 +40,16 @@ link are encrypted the same way, in their browser, before they are uploaded.
 On Windows the app syncs a folder in File Explorer in the background, so your
 files are ordinary files on your disk as well. From the app you can:
 
-- Sign in to your server, register an account, or use two-step sign-in.
+- Sign in to your server, join with an invitation, or use two-step sign-in.
 - Upload, download, preview, rename, move, star and delete files and folders.
 - Restore deleted items from the trash, or earlier versions of a file.
 - Share a file or folder with a link, optionally protected by a password.
 - Create file requests so that others can send files to your server.
+- Look through your photos and videos by month and day, with albums and memories,
+  and find them by what they show, worked out on your PC.
+- Invite others to your server and see how it is doing, if you run it. Everybody has
+  a separate drive, and nobody can read anybody else's files.
+- Lock out a device that you lost, and delete your account.
 - See devices, activity, storage usage, and set how long the trash and versions
   are kept.
 - Back up chosen folders continuously, change your password and manage a
@@ -114,12 +119,14 @@ local network (for example `192.168.x.x` with a self-signed certificate).
   server in this repository; the publisher runs no service. A reviewer needs a
   reachable HTTPS server address, or can start the development server from the
   repository (`docker compose up -d postgres`, then `cargo run -p drive-server`;
-  see README). A test account (or registration enabled) is needed to get past
-  sign-in. Server address and test credentials should be put in the submission
+  see README). A test account is needed to get past sign-in, as there is no public
+  sign-up. Server address and test credentials should be put in the submission
   notes by the publisher.
 - First run shows the welcome/onboarding pages; the server address is typed in
-  the app (an `http://` address is accepted only for localhost/private
-  development addresses, otherwise HTTPS is required).
+  the app (an `http://` address is accepted only for a server on the same computer,
+  otherwise HTTPS is required).
+- The package handles `opsdeskdrive:` links, which open the invitation to a server
+  in the app.
 - Two-step sign-in, a recovery key and a password change are optional features;
   they are not needed for the basic review.
 - The File Explorer context menu appears only for items inside a folder that has

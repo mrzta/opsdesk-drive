@@ -3,7 +3,7 @@
 
 use std::{
     cell::{Cell, RefCell},
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     io::{Cursor, Read},
     path::{Path, PathBuf},
     sync::Arc,
@@ -34,6 +34,8 @@ pub struct Device {
     pub items: RefCell<BTreeMap<PathBuf, Entry>>,
     clock: Cell<u64>,
     pub deleted: RefCell<HashSet<Uuid>>,
+    /// The version of the contents that each deleted file had.
+    pub deleted_contents: RefCell<HashMap<Uuid, u64>>,
     /// Edit this file the first time it is opened, as if the user saved during the upload.
     pub edit_on_open: RefCell<Option<PathBuf>>,
     /// Delete this file just before it is tagged, as if the user did so right after the upload.
@@ -55,6 +57,7 @@ impl Device {
             items: RefCell::default(),
             clock: Cell::new(0),
             deleted: RefCell::default(),
+            deleted_contents: RefCell::default(),
             edit_on_open: RefCell::default(),
             delete_on_mark: RefCell::default(),
             delete_on_scan: RefCell::default(),
@@ -136,6 +139,7 @@ impl Device {
             if hit
                 && let Some(tag) = &entry.tag
             {
+                self.deleted_contents.borrow_mut().insert(tag.id, tag.content_version);
                 match self.deleted.try_borrow_mut() {
                     Ok(mut deleted) => deleted.insert(tag.id),
                     Err(_) => self.deleted_meanwhile.borrow_mut().insert(tag.id),
@@ -305,6 +309,10 @@ impl LocalFolder for Device {
 
     fn is_here(&self, path: &Path) -> bool {
         self.items.borrow().get(path).is_some_and(|entry| entry.data.is_some())
+    }
+
+    fn deleted_contents(&self, id: Uuid) -> Option<u64> {
+        self.deleted_contents.borrow().get(&id).copied()
     }
 
     fn removed_by_user(&self, id: Uuid) -> bool {

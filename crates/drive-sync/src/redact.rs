@@ -15,7 +15,7 @@ const TOKEN: &str = "[token]";
 const REMOVED: &str = "[removed]";
 const PLACEHOLDERS: [&str; 7] = [EMAIL, SERVER, PATH, NAME, ID, TOKEN, REMOVED];
 
-const ACTIVITY_VERBS: [&str; 6] = ["Hidden ", "Updated ", "Moved ", "Added ", "Deleted ", "Removed "];
+const ACTIVITY_VERBS: [&str; 7] = ["Hidden ", "Kept ", "Updated ", "Moved ", "Added ", "Deleted ", "Removed "];
 const PROBLEM_STEPS: [&str; 12] = [
     "keep both versions of",
     "copy a share link",

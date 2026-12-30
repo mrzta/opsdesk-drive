@@ -23,5 +23,8 @@ update.
 
 ## Test
 
+`bash android/gradlew -p android :app:testGithubDebugUnitTest` runs on the PC, without a phone: the rules for
+what counts as backed up, what "Free up space" may offer, and which names are free. GitHub does not run it yet.
+
 `android/try-on-emulator.sh APP.apk` signs in on a running emulator and makes a folder. GitHub runs it
 for each push. It needs a server on port 18080 with the account that the script names.

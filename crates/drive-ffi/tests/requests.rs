@@ -28,6 +28,11 @@ fn run_page(link: &str, file: Option<&Path>, name: &str, mime: &str) -> Value {
     serde_json::from_slice(&out.stdout).unwrap()
 }
 
+fn files_in(dir: &Path) -> Vec<PathBuf> {
+    let entries = std::fs::read_dir(dir).unwrap().map(|entry| entry.unwrap().path());
+    entries.flat_map(|path| if path.is_dir() { files_in(&path) } else { vec![path] }).collect()
+}
+
 #[sqlx::test(migrations = "../drive-server/migrations")]
 #[ignore = "needs PostgreSQL (set DATABASE_URL) and Node"]
 async fn an_upload_link_encrypts_then_the_app_files_it(pool: PgPool) {
@@ -103,7 +108,8 @@ async fn an_upload_link_encrypts_then_the_app_files_it(pool: PgPool) {
 
         let received = client
             .fetch_file_request_uploads(request.request_id.clone())
-            .unwrap();
+            .unwrap()
+            .files;
         assert_eq!(received.len(), 1);
         assert_eq!(received[0].name, "secret.bin");
         assert_eq!(received[0].size_bytes, contents.len() as u64);
@@ -128,6 +134,7 @@ async fn an_upload_link_encrypts_then_the_app_files_it(pool: PgPool) {
         assert!(client
             .fetch_file_request_uploads(request.request_id.clone())
             .unwrap()
+            .files
             .is_empty());
     })
     .await;
@@ -166,7 +173,7 @@ async fn a_file_whose_acknowledgement_failed_is_not_stored_twice(pool: PgPool) {
         let page = run_page(&request.url, Some(source.as_path()), "sent.txt", "text/plain");
         assert_eq!(page["error"], "", "{page}");
 
-        let fetch = || client.fetch_file_request_uploads(request.request_id.clone());
+        let fetch = || client.fetch_file_request_uploads(request.request_id.clone()).map(|done| done.files);
         let files = || {
             let mut nodes = client.list_nodes().unwrap();
             nodes.retain(|node| node.node_id != FOLDER_ID);
@@ -227,7 +234,7 @@ async fn a_link_from_before_requests_were_post_quantum_still_works(pool: PgPool)
         assert!(page["failure"].is_null(), "{page}");
         assert_eq!(page["error"], "", "{page}");
 
-        let received = client.fetch_file_request_uploads(request.request_id).unwrap();
+        let received = client.fetch_file_request_uploads(request.request_id).unwrap().files;
         assert_eq!(received.len(), 1);
         assert_eq!(received[0].name, "old.txt");
     })
@@ -316,23 +323,38 @@ async fn damaged_files_do_not_keep_the_good_ones_from_arriving(pool: PgPool) {
         let request = client.create_file_request(FOLDER_ID.into(), 1000, 5, None).unwrap();
         let source = dir.join("source.txt");
         std::fs::write(&source, b"some text").unwrap();
+        let mut pieces = Vec::new();
         for name in ["one.txt", "two.txt", "three.txt", "four.txt"] {
             let page = run_page(&request.url, Some(source.as_path()), name, "text/plain");
             assert_eq!(page["error"], "", "{page}");
+            let new = files_in(&dir.join("data/blobs")).into_iter().find(|path| !pieces.contains(path));
+            pieces.push(new.unwrap());
         }
 
-        let fetch = || client.fetch_file_request_uploads(request.request_id.clone());
-        let mut names: Vec<String> = fetch().unwrap().into_iter().map(|file| file.name).collect();
-        names.sort();
-        assert_eq!(names, ["four.txt", "three.txt"]);
+        let fetch = || client.fetch_file_request_uploads(request.request_id.clone()).unwrap();
+        // The server's disk lost the third one.
+        std::fs::remove_file(&pieces[2]).unwrap();
+        let first = fetch();
+        let names: Vec<&str> = first.files.iter().map(|file| file.name.as_str()).collect();
+        assert_eq!(names, ["four.txt"]);
+        assert_eq!(first.unreadable.len(), 3);
 
         // Only the damaged ones are left, which is told rather than hidden.
         let left = fetch();
-        assert!(
-            matches!(left, Err(DriveError::Integrity { .. } | DriveError::Crypto { .. })),
-            "{left:?}"
-        );
-        assert_eq!(client.list_file_requests().unwrap()[0].uploads_pending, 2);
+        assert!(left.files.is_empty());
+        assert_eq!(left.unreadable, first.unreadable);
+        client.disable_file_request(request.request_id.clone()).unwrap();
+        assert_eq!(client.list_file_requests().unwrap()[0].uploads_pending, 3);
+
+        // Until they are removed, and with them the request that has ended.
+        let (one, others) = left.unreadable.split_first().unwrap();
+        let remove = |ids: &[String]| client.remove_unreadable_uploads(request.request_id.clone(), ids.to_vec());
+        remove(std::slice::from_ref(one)).unwrap();
+        assert_eq!(fetch().unreadable, others);
+        remove(others).unwrap();
+        // Said twice, as after a lost answer.
+        remove(others).unwrap();
+        assert!(fetch().unreadable.is_empty() && client.list_file_requests().unwrap().is_empty());
     })
     .await;
 }

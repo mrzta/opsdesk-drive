@@ -28,7 +28,10 @@ use thiserror::Error;
 use tokio::{fs, io::AsyncReadExt, io::AsyncWriteExt, sync::watch, task::JoinHandle};
 use uuid::Uuid;
 
-use crate::{data_folder, people};
+use crate::{
+    data_folder, people,
+    warnings::{self, Problem},
+};
 
 /// Held during a backup. Unused blobs are not deleted meanwhile, as the copy may still need them.
 pub const BACKUP_LOCK_KEY: i64 = 0x6f70_7364_626b;
@@ -233,9 +236,18 @@ pub fn spawn_backup_worker(
                 result = make_due(&pool, &data_dir, &backup_dir, keep_days, Some(every)) => result,
                 _ = shutdown.changed() => break,
             };
-            match result {
+            // The owner hears of it too, in the apps and by mail.
+            let failed = match &result {
                 // Nobody needed one.
-                Ok(made) if made.name.is_empty() => {}
+                Ok(made) if made.name.is_empty() => continue,
+                Ok(made) if made.missing > 0 => {
+                    Some(format!("The server itself is missing {} file pieces.", made.missing))
+                }
+                Ok(_) => None,
+                Err(err) => Some(format!("The server says: {err}")),
+            };
+            warnings::note_or_log(&pool, Problem::BackupFailed, failed.as_deref()).await;
+            match result {
                 Ok(made) if made.missing > 0 => tracing::error!(
                     missing = made.missing, name = made.name,
                     "backup made, but the server itself is missing file pieces"

@@ -153,6 +153,8 @@ async fn only_changed_pieces_are_sent_again(pool: PgPool) {
         assert_eq!((stored(&blobs) - before, vault.node(id).unwrap().version), (6, 11));
         let url = link.split_once("/s/").unwrap().0.to_string();
         let app = DriveClient::new(url, Some("token".into()), "pw".into()).unwrap();
+        // The app can show the link again.
+        assert_eq!(app.list_shares().unwrap()[0].url.as_deref(), Some(link.as_str()));
         let out = state.path().join("out");
         app.download_file(id.to_string(), out.to_str().unwrap().into()).unwrap();
         assert!(std::fs::read(&out).unwrap() == contents);

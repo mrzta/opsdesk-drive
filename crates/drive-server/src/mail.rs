@@ -1,4 +1,5 @@
-//! Sending invitations through the admin's mail server, always encrypted on the way there.
+//! Sending invitations, and warnings about the server, through the admin's mail server, always encrypted on
+//! the way there.
 
 use std::time::Duration;
 
@@ -34,6 +35,8 @@ pub(crate) struct Settings {
     username: String,
     sender: String,
     has_password: bool,
+    /// Where warnings about the server go. Without it, to the sender's own address.
+    warn_to: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -46,6 +49,8 @@ pub(crate) struct NewSettings {
     /// Left out to keep the one that is there.
     password: Option<String>,
     sender: String,
+    #[serde(default)]
+    warn_to: Option<String>,
 }
 
 fn bad(what: &str) -> AppError {
@@ -73,7 +78,7 @@ fn open(state: &AppState, sealed: &[u8]) -> Option<String> {
 pub(crate) async fn load(pool: &PgPool) -> Result<Option<(Settings, Option<Vec<u8>>)>, sqlx::Error> {
     let settings: Option<Settings> = sqlx::query_as(
         r#"
-        SELECT host, port, security, username, sender, sealed_password IS NOT NULL AS has_password
+        SELECT host, port, security, username, sender, sealed_password IS NOT NULL AS has_password, warn_to
         FROM mail_settings
         "#,
     )
@@ -82,6 +87,11 @@ pub(crate) async fn load(pool: &PgPool) -> Result<Option<(Settings, Option<Vec<u
     let Some(settings) = settings else { return Ok(None) };
     let sealed = sqlx::query_scalar("SELECT sealed_password FROM mail_settings").fetch_one(pool).await?;
     Ok(Some((settings, sealed)))
+}
+
+/// The address for warnings about the server. None without email set up.
+pub(crate) async fn warnings_go_to(pool: &PgPool) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar("SELECT COALESCE(warn_to, sender) FROM mail_settings").fetch_optional(pool).await
 }
 
 pub(crate) async fn save(state: &AppState, new: NewSettings) -> Result<(), AppError> {
@@ -98,6 +108,10 @@ pub(crate) async fn save(state: &AppState, new: NewSettings) -> Result<(), AppEr
     new.sender
         .parse::<Mailbox>()
         .map_err(|_| bad("the sender needs an address such as drive@example.com"))?;
+    let warn_to = new.warn_to.as_deref().map(str::trim).filter(|address| !address.is_empty());
+    if warn_to.is_some_and(|address| address.parse::<Mailbox>().is_err()) {
+        return Err(bad("warnings need an address such as you@example.com"));
+    }
     let password = new.password.as_deref().filter(|password| !password.is_empty());
     let mut tx = state.pool.begin().await?;
     // The password only stays for the server it was meant for.
@@ -113,8 +127,8 @@ pub(crate) async fn save(state: &AppState, new: NewSettings) -> Result<(), AppEr
     sqlx::query("DELETE FROM mail_settings").execute(&mut *tx).await?;
     sqlx::query(
         r#"
-        INSERT INTO mail_settings (host, port, security, username, sealed_password, sender)
-        VALUES ($1, $2, $3, $4, $5, $6)
+        INSERT INTO mail_settings (host, port, security, username, sealed_password, sender, warn_to)
+        VALUES ($1, $2, $3, $4, $5, $6, $7)
         "#,
     )
     .bind(&host)
@@ -123,6 +137,7 @@ pub(crate) async fn save(state: &AppState, new: NewSettings) -> Result<(), AppEr
     .bind(new.username.trim())
     .bind(sealed)
     .bind(new.sender.trim())
+    .bind(warn_to)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;

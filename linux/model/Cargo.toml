@@ -1,0 +1,19 @@
+[package]
+name = "drive-desktop"
+description = "Everything about the Linux app that is not a window, so that it can be tested anywhere"
+edition.workspace = true
+version.workspace = true
+license-file.workspace = true
+
+[dependencies]
+drive-ffi.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+oo7 = { version = "0.7", default-features = false, features = ["async-std", "native_crypto"] }
+
+[dev-dependencies]
+# Only for the codes of an authenticator app.
+drive-server = { path = "../../crates/drive-server" }
+tempfile = "3"

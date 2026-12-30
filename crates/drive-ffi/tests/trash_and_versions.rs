@@ -9,6 +9,12 @@ use drive_core::{
     generate_key, node_metadata_aad, unwrap_master_key, EncryptedMasterKey, FileMetadata,
     NodeBinding, NodeKind, PqPublicKey, CHUNK_SIZE,
 };
+use axum::{
+    extract::Request,
+    http::{Method, StatusCode},
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
+};
 use drive_ffi::{DriveClient, DriveError};
 use drive_server::{build_router, AppState, BlobStore};
 use reqwest::blocking::Client;
@@ -30,14 +36,34 @@ impl Drop for TempDir {
 #[sqlx::test(migrations = "../drive-server/migrations")]
 #[ignore = "needs PostgreSQL (set DATABASE_URL)"]
 async fn trash_and_versions_restore_the_original_contents(pool: PgPool) {
+    serve(pool, false, scenario).await;
+}
+
+#[sqlx::test(migrations = "../drive-server/migrations")]
+#[ignore = "needs PostgreSQL (set DATABASE_URL)"]
+async fn the_trash_is_emptied_in_one_go(pool: PgPool) {
+    serve(pool, false, emptying).await;
+}
+
+#[sqlx::test(migrations = "../drive-server/migrations")]
+#[ignore = "needs PostgreSQL (set DATABASE_URL)"]
+async fn the_trash_is_emptied_on_an_older_server_too(pool: PgPool) {
+    serve(pool, true, emptying).await;
+}
+
+/// `older` is a server that cannot empty the trash by itself yet.
+async fn serve(pool: PgPool, older: bool, scenario: fn(&str, &Path)) {
     let dir = TempDir(std::env::temp_dir().join(format!("opsdesk-ffi-{}", Uuid::new_v4())));
     let blobs = BlobStore::new(dir.0.join("data"), 2 * CHUNK_SIZE as u64);
     blobs.init().await.unwrap();
-    let app = build_router(AppState {
+    let mut app = build_router(AppState {
         pool,
         blobs,
         api_token: TOKEN.to_string(),
     });
+    if older {
+        app = app.layer(middleware::from_fn(without_emptying));
+    }
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let server = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, app).await });
@@ -46,6 +72,60 @@ async fn trash_and_versions_restore_the_original_contents(pool: PgPool) {
     tokio::task::spawn_blocking(move || scenario(&server, &path))
         .await
         .unwrap();
+}
+
+async fn without_emptying(request: Request, next: Next) -> Response {
+    if request.method() == Method::DELETE && request.uri().path() == "/api/v1/trash" {
+        return StatusCode::METHOD_NOT_ALLOWED.into_response();
+    }
+    next.run(request).await
+}
+
+fn emptying(server: &str, dir: &Path) {
+    let client = DriveClient::new(server.into(), Some(TOKEN.into()), PASSWORD.into()).unwrap();
+    client.init_keystore(false).unwrap();
+    let upload = |name: &str, folder: Option<String>| {
+        let source = dir.join(name);
+        std::fs::write(&source, name).unwrap();
+        let path = source.to_str().unwrap().to_string();
+        client.upload_file(path, name.into(), "text/plain".into(), folder, false).unwrap().node_id
+    };
+    let trashed = || -> Vec<String> { client.list_trash().unwrap().into_iter().map(|item| item.node_id).collect() };
+
+    let kept = upload("kept.txt", None);
+    let folder = client.create_folder("Old".into(), None).unwrap();
+    upload("inside.txt", Some(folder.clone()));
+    let alone = upload("alone.txt", None);
+    // Where each was: below a folder that is still in the drive, below one that is in the trash too, or alone.
+    let paths = || -> Vec<String> {
+        let mut paths: Vec<String> = client.list_trash().unwrap().into_iter().map(|item| item.path).collect();
+        paths.sort();
+        paths
+    };
+    let deep = client.create_folder("Deep".into(), Some(folder.clone())).unwrap();
+    let below = upload("below.txt", Some(deep));
+    client.delete_node(below.clone()).unwrap();
+    assert_eq!(paths(), ["/Old/Deep/below.txt"]);
+    client.rename_node(folder.clone(), "Older".into(), None).unwrap();
+    assert_eq!(paths(), ["/Older/Deep/below.txt"], "a folder's new name is seen");
+    client.restore_from_trash(below, false).unwrap();
+    client.trash_with_contents(folder).unwrap();
+    client.delete_node(alone).unwrap();
+    assert_eq!(paths(), ["/Older", "/Older/Deep", "/Older/Deep/below.txt", "/Older/inside.txt", "/alone.txt"]);
+    assert_eq!(trashed().len(), 5);
+
+    assert_eq!(client.empty_trash().unwrap(), 5);
+    assert!(trashed().is_empty());
+    let left: Vec<String> = client.list_nodes().unwrap().into_iter().map(|node| node.node_id).collect();
+    assert_eq!(left, [kept]);
+    assert_eq!(client.empty_trash().unwrap(), 0);
+
+    // A folder in the trash that still holds a file stays, as the file would have no place.
+    let holding = client.create_folder("Holding".into(), None).unwrap();
+    upload("live.txt", Some(holding.clone()));
+    client.delete_node(holding.clone()).unwrap();
+    assert_eq!(client.empty_trash().unwrap(), 0);
+    assert_eq!(trashed(), [holding]);
 }
 
 fn scenario(server: &str, dir: &Path) {

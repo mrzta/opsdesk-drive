@@ -241,6 +241,10 @@ impl<F: LocalFolder, R: Fn(usize)> LocalFolder for Progress<'_, F, R> {
         self.folder.deleted_contents(id)
     }
 
+    fn never_shows(&self, folder: &Node) -> bool {
+        self.folder.never_shows(folder)
+    }
+
     fn removed_by_user(&self, id: uuid::Uuid) -> bool {
         self.folder.removed_by_user(id)
     }

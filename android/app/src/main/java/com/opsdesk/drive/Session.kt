@@ -6,6 +6,7 @@ import android.security.keystore.KeyProperties
 import com.opsdesk.drive.ffi.DriveClient
 import java.io.File
 import java.io.IOException
+import java.lang.ref.WeakReference
 import java.nio.ByteBuffer
 import java.security.KeyStore
 import java.util.Base64
@@ -22,11 +23,17 @@ class Session(val server: String, val token: String, val kek: String) {
     /**
      * Remembers how new the server has been, to notice when it shows an older copy. That stays after
      * signing out, which a server can bring about. It is sealed with a key from the vault.
+     *
+     * The app and its background work get the same one while it is in use: each new one fetches the whole
+     * list and opens every name in it again. So nobody closes it; it goes when the last one lets go of it.
      */
-    fun connect(context: Context): DriveClient =
+    fun connect(context: Context): DriveClient = synchronized(Session) {
+        open?.takeIf { it.first == listOf(server, token, kek) }?.second?.get()?.let { return it }
         DriveClient.fromSession(server, token, kek).also {
             it.rememberHistoryIn(File(context.filesDir, "history").path)
+            open = listOf(server, token, kek) to WeakReference(it)
         }
+    }
 
     /** In the clear, so only to be sealed as a whole. */
     fun json() = JSONObject().put("server", server).put("token", token).put("kek", kek).toString()
@@ -38,6 +45,9 @@ class Session(val server: String, val token: String, val kek: String) {
         .put("android_encrypted", true)
 
     companion object {
+        /** Held loosely, so that a locked app keeps nothing of the vault in memory because of this. */
+        private var open: Pair<List<String>, WeakReference<DriveClient>>? = null
+
         fun from(json: JSONObject) = Session(json.getString("server"), json.getString("token"), json.getString("kek"))
 
         fun fromSealed(json: JSONObject) =

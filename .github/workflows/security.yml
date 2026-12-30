@@ -30,4 +30,4 @@ jobs:
           dotnet-version: "11.0.x"
       - run: dotnet restore windows/OpsDeskDrive -r win-x64
       - run: dotnet restore windows/OpsDeskDrive.Tests
-      - run: python scripts/check-libraries.py rust windows android
+      - run: python scripts/check-libraries.py rust windows android linux

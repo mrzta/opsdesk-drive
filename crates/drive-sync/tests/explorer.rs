@@ -176,6 +176,24 @@ fn works_like_a_normal_folder() {
     thread::sleep(Duration::from_secs(1));
     sync();
     assert!(find(&vault, "moved.txt").is_none() && find(&vault, "Papers").is_none());
+    println!("-- a folder takes along only what was in it here");
+    cmd(&root, "mkdir Trip");
+    cmd(&root, r"echo seen> Trip\seen.txt");
+    sync();
+    let trip = find(&vault, "Trip").unwrap().id;
+    vault.put_file(Uuid::new_v4(), Some(trip), 1, "new.txt", &b"new"[..], || true).unwrap();
+    // Out of the folder in one step, as into the Recycle Bin.
+    cmd(&root, r"move Trip ..\drive-test-trip");
+    thread::sleep(Duration::from_secs(1));
+    sync();
+    assert!(find(&vault, "seen.txt").is_none());
+    assert!(root.join("Trip").join("new.txt").exists() && !root.join("Trip").join("seen.txt").exists());
+    fs::remove_dir_all(home.join("drive-test-trip")).unwrap();
+    cmd(&root, "rmdir /s /q Trip");
+    thread::sleep(Duration::from_secs(1));
+    sync();
+    assert!(find(&vault, "Trip").is_none() && find(&vault, "new.txt").is_none());
+
     vault.delete(big_id).unwrap();
     sync();
     assert_eq!(fs::read_dir(&root).unwrap().count(), 0);

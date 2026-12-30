@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="cloud" x1="50" y1="24" x2="74" y2="104" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#38bdf8"/>
+      <stop offset="1" stop-color="#4338ca"/>
+    </linearGradient>
+  </defs>
+  <g transform="translate(5.5 13.5) scale(1.18)">
+    <path fill="#312e81" d="M23 74 A21 21 0 0 1 2 52 L2 49 L97 46.5 A23.5 23.5 0 0 1 76 74 Z"/>
+    <path fill="url(#cloud)" d="M23 70 A21 21 0 0 1 21 28 A29 29 0 0 1 76 23 A23.5 23.5 0 0 1 76 70 Z"/>
+    <path fill="#fff" d="M46 27 A7 7 0 0 1 49.5 40 L52 55 L40 55 L42.5 40 A7 7 0 0 1 46 27 Z"/>
+  </g>
+</svg>

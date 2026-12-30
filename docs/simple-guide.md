@@ -5,7 +5,7 @@ Your own private cloud for files and photos, like Google Drive and Google Photos
 ## What it is, in one minute
 
 - **The server** is a computer that keeps your files and is always on. It only ever holds scrambled data.
-- **The apps** are on your Windows PC and your Android phone. They scramble everything before it leaves the device, and unscramble it when you open it.
+- **The apps** are on your Windows PC, your Ubuntu computer and your Android phone. They scramble everything before it leaves the device, and unscramble it when you open it.
 - **Your password** is the key. Only you have it.
 
 ### What "end-to-end encrypted" means for you
@@ -77,6 +77,21 @@ Use the same username and your own password on all your devices.
 
 You now have a folder called **OpsDesk Drive** in File Explorer. Whatever you put there is on all your devices.
 
+### If your computer runs Ubuntu
+
+This needs Ubuntu 24.04 or newer. The app is new in version 1.1.
+
+1. Open **Terminal**, copy this line into it and press Enter:
+
+   ```
+   wget -O /tmp/opsdesk-drive.deb "https://github.com/mrzta/opsdesk-drive/releases/latest/download/OpsDeskDrive-ubuntu-$(dpkg --print-architecture).deb" && sudo apt install /tmp/opsdesk-drive.deb
+   ```
+
+2. Type the password of your computer, and press Enter when it asks whether to go on.
+3. Open **OpsDesk Drive** and sign in, as in steps 3 to 6 above.
+
+If you want a folder that is always the same as your drive, turn it on in the app's **Preferences**, under **Folder**. Unlike on Windows, all files are on your disk then, so it needs as much space as your drive has. You can leave folders out.
+
 ## Step 3: Save your recovery key. Do not skip this
 
 The recovery key is the only way back in if you forget your password.
@@ -125,6 +140,7 @@ From then on it copies everything once a day. The copies are scrambled too.
 | See when and where a photo was taken | Open it, then press **I** | Open it, then swipe up |
 | Find a photo by what it shows | Type it in the search box, such as "dog on a beach" | **Photos**, then the magnifying glass |
 | Share something | Right-click the file, **Copy share link** | Tap the dots next to it |
+| Send a link again, or change it | **Shared links**, then **Copy link** or **More** | **Account**, then **Links and requests** |
 | Let someone send me files | **File requests** | The dots next to a folder |
 | Get back something I deleted | **Trash** | **Trash** |
 | Get back an older version | Right-click the file, **Version history** | The dots, then **Earlier versions** |
@@ -146,9 +162,9 @@ A share link opens for anyone who has it. Send it only to people you trust, and 
 
 **The phone says "Not in your drive yet".** You saved a file from another app while the server could not be reached. The phone keeps it encrypted and sends it by itself.
 
-**I want to update.** The first screen on your phone tells you when there is a new version, for the phone and for the server. Always do the server first: run the line from step 1 again and press Enter. Then tap **Update** on the phone. On the PC, the Microsoft Store does it by itself.
+**I want to update.** The first screen on your phone tells you when there is a new version, for the phone and for the server. Always do the server first: run the line from step 1 again and press Enter. Then tap **Update** on the phone. On the PC, the Microsoft Store does it by itself. On Ubuntu, run the same line as the first time.
 
-**I want my family or friends to use it too.** In the Windows app, choose **People and server**, then **Invite someone**. On the phone, tap **Account**, then **People on this server**. Send them the link that you get. It explains everything to them, works once, and for 7 days. They choose their own password, and their files are as private from you as yours are from them. You only see how much they store.
+**I want my family or friends to use it too.** In the Windows app, choose **People and server**, then **Invite someone**. On the phone, tap **Account**, then **People on this server**. Send them the link that you get, or let them scan the QR code next to it with their phone's camera. It opens the app with everything filled in, or shows them where to get it. It works once, and for 7 days. They choose their own password, and their files are as private from you as yours are from them. You only see how much they store.
 
 **I want my files on another disk of the server.** Run this line, with your own name and a new folder on that disk. The drive is off while it copies them. The old copy stays, and the line tells you how to delete it later:
 
@@ -174,6 +190,6 @@ curl -fsSL https://github.com/mrzta/opsdesk-drive/releases/latest/download/unins
 
 ---
 
-*Some of this comes with the version after v0.1.25: "I lost a device", "Delete my account", the warning about an older copy, daily backups, the setup that asks you everything, the **Photos** page sorted by date, and finding photos by what they show. Albums, memories, the **Photos** page on the PC and **Free up space** come with version 1.0.*
+*Some of this comes with the version after v0.1.25: "I lost a device", "Delete my account", the warning about an older copy, daily backups, the setup that asks you everything, the **Photos** page sorted by date, and finding photos by what they show. Albums, memories, the **Photos** page on the PC and **Free up space** come with version 1.0. The Ubuntu app, sending a link again and QR codes come with version 1.1.*
 
 *Want the technical details? They are in the [README](../README.md).*

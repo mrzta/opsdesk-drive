@@ -24,6 +24,9 @@ use crate::{
     routes::AppState,
 };
 
+/// More than the apps seal for a link, and little enough to list many of them.
+const MAX_OWNER_SECRET_BYTES: usize = 4096;
+
 const CSP_TEMPLATE: &str = "default-src 'none'; script-src 'nonce-{}'; style-src 'nonce-{}'; img-src blob:; media-src blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
 
 #[derive(Serialize)]
@@ -74,6 +77,11 @@ pub struct ActiveShareResponse {
     pub node_id: Uuid,
     pub created: i64,
     pub expires: Option<i64>,
+    /// What the owner's app sealed to hand the link out again. Links from before have none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub owner_secret_b64: Option<String>,
+    /// This server can change when a link ends. The ones before could not, and say nothing here.
+    pub can_change: bool,
 }
 
 #[derive(FromRow)]
@@ -82,11 +90,24 @@ struct ActiveShareListRow {
     node_id: Uuid,
     created_at: DateTime<Utc>,
     expires_at: Option<DateTime<Utc>>,
+    owner_secret: Option<Vec<u8>>,
 }
 
 #[derive(Deserialize)]
 struct UploadSharePageRequest {
     encrypted_page_b64: String,
+}
+
+#[derive(Deserialize)]
+struct OwnerSecretRequest {
+    owner_secret_b64: String,
+}
+
+#[derive(Deserialize)]
+struct ExpiryRequest {
+    /// Left out for a link that does not end by itself.
+    #[serde(default)]
+    expires_at: Option<i64>,
 }
 
 pub fn public_routes() -> Router<AppState> {
@@ -106,6 +127,8 @@ pub fn protected_routes() -> Router<AppState> {
         .route("/api/v1/shares", get(list_shares).post(create_share))
         .route("/api/v1/shares/{share_id}", axum::routing::delete(revoke_share))
         .route("/api/v1/shares/{share_id}/pages/{page_index}", put(upload_share_page))
+        .route("/api/v1/shares/{share_id}/secret", put(set_owner_secret))
+        .route("/api/v1/shares/{share_id}/expiry", put(set_expiry))
 }
 
 async fn list_shares(
@@ -113,7 +136,7 @@ async fn list_shares(
 ) -> Result<Json<Vec<ActiveShareResponse>>, AppError> {
     let rows: Vec<ActiveShareListRow> = sqlx::query_as(
         r#"
-        SELECT id, node_id, created_at, expires_at
+        SELECT id, node_id, created_at, expires_at, owner_secret
         FROM active_shares
         ORDER BY created_at DESC
         "#,
@@ -128,9 +151,22 @@ async fn list_shares(
                 node_id: row.node_id,
                 created: row.created_at.timestamp(),
                 expires: row.expires_at.map(|dt| dt.timestamp()),
+                owner_secret_b64: row.owner_secret.map(|secret| B64_STANDARD.encode(secret)),
+                can_change: true,
             })
             .collect(),
     ))
+}
+
+/// A time for a link to end, which has to be still to come.
+fn end_time(seconds: Option<i64>) -> Result<Option<DateTime<Utc>>, AppError> {
+    let Some(seconds) = seconds else { return Ok(None) };
+    let time = DateTime::from_timestamp(seconds, 0)
+        .ok_or_else(|| AppError::BadRequest("invalid expires_at".to_string()))?;
+    if time <= Utc::now() {
+        return Err(AppError::BadRequest("expires_at must be in the future".to_string()));
+    }
+    Ok(Some(time))
 }
 
 async fn share_page(Path(share_id): Path<Uuid>) -> Response {
@@ -176,19 +212,7 @@ async fn create_share(
         ));
     }
 
-    let expires_at = match req.expires_at {
-        Some(seconds) => {
-            let dt = DateTime::from_timestamp(seconds, 0)
-                .ok_or_else(|| AppError::BadRequest("invalid expires_at".to_string()))?;
-            if dt <= Utc::now() {
-                return Err(AppError::BadRequest(
-                    "expires_at must be in the future".to_string(),
-                ));
-            }
-            Some(dt)
-        }
-        None => None,
-    };
+    let expires_at = end_time(req.expires_at)?;
 
     let mut tx = state.pool.begin().await?;
     sqlx::query("SELECT pg_advisory_xact_lock_shared($1)")
@@ -329,6 +353,53 @@ async fn upload_share_page(
     .bind(share_id).bind(page_index).bind(&encrypted_page)
     .execute(&state.pool).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// `PUT /api/v1/shares/{share_id}/secret` — keep what the owner's app sealed of a link that works.
+async fn set_owner_secret(
+    State(state): State<AppState>,
+    Path(share_id): Path<Uuid>,
+    Json(req): Json<OwnerSecretRequest>,
+) -> Result<StatusCode, AppError> {
+    let secret = B64_STANDARD
+        .decode(req.owner_secret_b64.as_bytes())
+        .map_err(|_| AppError::BadRequest("invalid owner_secret_b64".to_string()))?;
+    if secret.is_empty() || secret.len() > MAX_OWNER_SECRET_BYTES {
+        return Err(AppError::BadRequest(format!(
+            "owner_secret_b64 must hold between 1 and {MAX_OWNER_SECRET_BYTES} bytes"
+        )));
+    }
+    let result = sqlx::query(
+        "UPDATE shares SET owner_secret = $2 WHERE id = $1 AND id IN (SELECT id FROM active_shares)",
+    )
+    .bind(share_id)
+    .bind(&secret)
+    .execute(&state.pool)
+    .await?;
+    if result.rows_affected() == 0 {
+        return Err(AppError::NotFound(format!("share {share_id} not found")));
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// `PUT /api/v1/shares/{share_id}/expiry` — change when a link that works ends, or let it never end.
+async fn set_expiry(
+    State(state): State<AppState>,
+    Path(share_id): Path<Uuid>,
+    Json(req): Json<ExpiryRequest>,
+) -> Result<Json<ShareResponse>, AppError> {
+    let expires_at = end_time(req.expires_at)?;
+    let result = sqlx::query(
+        "UPDATE shares SET expires_at = $2 WHERE id = $1 AND id IN (SELECT id FROM active_shares)",
+    )
+    .bind(share_id)
+    .bind(expires_at)
+    .execute(&state.pool)
+    .await?;
+    if result.rows_affected() == 0 {
+        return Err(AppError::NotFound(format!("share {share_id} not found")));
+    }
+    Ok(Json(ShareResponse { id: share_id, expires_at: expires_at.map(|time| time.timestamp()) }))
 }
 
 async fn revoke_share(

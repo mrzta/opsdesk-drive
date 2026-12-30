@@ -63,6 +63,7 @@ import com.opsdesk.drive.DriveModel
 import com.opsdesk.drive.Gate
 import com.opsdesk.drive.R
 import com.opsdesk.drive.SignInWay
+import com.opsdesk.drive.ffi.looksLikeStartingPassword
 import com.opsdesk.drive.ffi.shownAddress
 
 /** One centred column, for everything before the drive itself. */
@@ -174,7 +175,9 @@ fun SignInScreen(model: DriveModel) {
         }
     }
 
-    val ready = model.server.isNotBlank() && model.email.isNotBlank() && password.isNotEmpty() &&
+    // Whoever only has a starting password chooses the username together with the password.
+    val named = model.email.isNotBlank() || way == SignInWay.SignIn && looksLikeStartingPassword(password)
+    val ready = model.server.isNotBlank() && named && password.isNotEmpty() &&
         (way != SignInWay.Recover || recoveryKey.isNotBlank())
     val go = { if (ready) model.signIn(way, password, recoveryKey) }
 
@@ -182,8 +185,7 @@ fun SignInScreen(model: DriveModel) {
         NewVersions(model)
         when (way) {
             SignInWay.SignIn -> if (model.invitation != null) Heading(
-                "You are invited",
-                "Type a username that you like, then tap Sign in. The starting password is filled in.",
+                "You are invited", if (model.busy) "Opening your invitation…" else "Tap Sign in to open your invitation.",
             ) else Heading("Welcome back", "Your files are encrypted on this phone before they leave it.")
             SignInWay.Recover -> Heading("Recover your account", "Use your recovery key to choose a new password.")
         }
@@ -213,7 +215,8 @@ fun SignInScreen(model: DriveModel) {
         if (signingIn) {
             TextButton({ switchTo(SignInWay.Recover) }) { Text("Forgot password?") }
             Text(
-                "First time? Use the starting password from your invitation, or from the setup of your server.",
+                "Were you invited? Tap the link of your invitation again. For a new server of your own, use the " +
+                    "starting password that its setup showed.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
@@ -239,7 +242,7 @@ fun SignInScreen(model: DriveModel) {
             confirmButton = {
                 TextButton({
                     model.trustCertificate()
-                    model.signIn(way, password, recoveryKey)
+                    if (model.invitation == password) model.join() else model.signIn(way, password, recoveryKey)
                 }) { Text("It is the same") }
             },
             dismissButton = { TextButton({ model.certificate = null }) { Text("Cancel") } },
@@ -266,6 +269,7 @@ fun CodeScreen(model: DriveModel) {
 /** The first sign-in: from here on the person's own password counts, and nobody else knows it. */
 @Composable
 fun OwnPasswordScreen(model: DriveModel, step: Gate.OwnPassword) {
+    var username by remember { mutableStateOf(step.email) }
     var password by remember { mutableStateOf("") }
     var again by remember { mutableStateOf("") }
     val problem = when {
@@ -273,16 +277,27 @@ fun OwnPasswordScreen(model: DriveModel, step: Gate.OwnPassword) {
         again.isNotEmpty() && again != password -> "The two are not the same"
         else -> null
     }
-    val ready = problem == null && password.isNotEmpty() && again.isNotEmpty()
-    val go = { if (ready) model.chooseOwnPassword(password) }
+    val ready = problem == null && username.isNotBlank() && password.isNotEmpty() && again.isNotEmpty()
+    val go = { if (ready) model.chooseOwnPassword(username.trim(), password) }
     BackHandler { model.leaveCode() }
     Page {
-        Heading(
-            "Choose your own password",
-            "Only this password opens your files. Nobody else ever learns it, not even the server. " +
-                "The starting password stops working.",
-        )
-        Text("You sign in as ${step.email.lowercase()}", style = MaterialTheme.typography.bodyLarge)
+        if (step.invited) {
+            Heading(
+                "You are invited",
+                "You get a drive of your own on ${shownAddress(step.server).removePrefix("https://")}. Choose a password that only you know. " +
+                    "Nobody else ever learns it, not even the server.",
+            )
+            Field(
+                username, { username = it }, "Username", Icons.Outlined.Person, KeyboardType.Email, ContentType.NewUsername,
+            )
+        } else {
+            Heading(
+                "Choose your own password",
+                "Only this password opens your files. Nobody else ever learns it, not even the server. " +
+                    "The starting password stops working.",
+            )
+            Text("You sign in as ${step.email.lowercase()}", style = MaterialTheme.typography.bodyLarge)
+        }
         Field(
             password, { password = it }, "Your own password", Icons.Outlined.Lock, KeyboardType.Password,
             ContentType.NewPassword,
@@ -292,7 +307,7 @@ fun OwnPasswordScreen(model: DriveModel, step: Gate.OwnPassword) {
             ContentType.NewPassword, note = problem, onDone = go,
         )
         Problem(model.signInError)
-        MainButton("Use this password", model.busy, ready, go)
+        MainButton(if (step.invited) "Join" else "Use this password", model.busy, ready, go)
         TextButton(model::leaveCode) { Text("Back to sign in") }
     }
 }

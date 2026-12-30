@@ -109,5 +109,5 @@ public static class PeopleFormat
 
     /// <summary>The text to send to somebody by hand.</summary>
     internal static string Message(Invitation invitation, DateTimeOffset expires) =>
-        $"You are invited to my private cloud drive. Open this link on your phone or PC, it explains everything:\n\n{invitation.Link}\n\nIt works once, until {expires.ToLocalTime():d MMMM}.";
+        $"You are invited to my private cloud drive. Open this link on your phone or PC, it opens the app or shows you where to get it:\n\n{invitation.Link}\n\nIt works once, until {expires.ToLocalTime():d MMMM}.";
 }

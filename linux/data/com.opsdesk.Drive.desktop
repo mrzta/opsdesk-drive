@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=OpsDesk Drive
+GenericName=Private Cloud Drive
+Comment=Your own encrypted cloud for files and photos
+Keywords=cloud;drive;files;encrypted;backup;sync;
+Exec=opsdesk-drive %u
+Icon=com.opsdesk.Drive
+Terminal=false
+StartupNotify=true
+MimeType=x-scheme-handler/opsdeskdrive;
+Categories=GNOME;GTK;Network;FileTransfer;

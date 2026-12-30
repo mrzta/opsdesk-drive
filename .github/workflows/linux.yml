@@ -1,0 +1,160 @@
+name: Ubuntu app
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: Build and test the app (${{ matrix.arch }})
+    strategy:
+      matrix:
+        # The oldest Ubuntu that it works on: a package from a newer one asks for newer libraries.
+        include:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    env:
+      PACKAGE: dist/OpsDeskDrive-ubuntu-${{ matrix.arch }}.deb
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install Rust and the libraries
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy
+          rustup default stable
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq build-essential pkg-config cmake libgtk-4-dev libadwaita-1-dev \
+            desktop-file-utils appstream xvfb dbus-x11 imagemagick postgresql
+
+      # release-windows.yml tags each commit on main within about a minute.
+      - name: Find the version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=0.0.0~dev
+          if [ "$GITHUB_REF_TYPE" = tag ]; then version="$GITHUB_REF_NAME"; fi
+          if [ "$GITHUB_REF" = refs/heads/main ]; then
+            for _ in $(seq 20); do
+              tag=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v" --paginate \
+                --jq ".[] | select(.object.sha == \"$GITHUB_SHA\") | .ref | ltrimstr(\"refs/tags/\")" | head -n 1)
+              if [ -n "$tag" ]; then version=$tag; break; fi
+              sleep 10
+            done
+            if [ "$version" = 0.0.0~dev ]; then echo "::error::This commit has no version."; exit 1; fi
+          fi
+          echo "APP_VERSION=$version" >> "$GITHUB_ENV"
+
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+        working-directory: linux
+      - run: cargo test --workspace --locked
+        working-directory: linux
+      - name: Try the logic with a real server
+        run: linux/scripts/test-live.sh
+
+      - name: Build the package
+        run: |
+          linux/scripts/build-deb.sh "$APP_VERSION"
+          mkdir -p dist pictures
+          cp linux/target/deb/*.deb "$PACKAGE"
+          dpkg-deb --info "$PACKAGE"
+      - name: Install it and open its window
+        run: |
+          sudo apt-get install -y "./$PACKAGE"
+          xvfb-run -a -s "-screen 0 1280x800x24" dbus-run-session -- bash -c '
+            opsdesk-drive > app.log 2>&1 &
+            app=$!
+            sleep 10
+            import -window root pictures/ubuntu.png
+            if ! kill -0 $app; then cat app.log; echo "::error::The app closed by itself."; exit 1; fi
+            kill $app'
+          cat app.log
+      - name: Take it off again
+        run: |
+          sudo apt-get remove -y opsdesk-drive
+          if command -v opsdesk-drive opsdesk-drive-sync; then exit 1; fi
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: opsdesk-drive-ubuntu-${{ matrix.arch }}
+          path: dist/*.deb
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: ubuntu-pictures-${{ matrix.arch }}
+          path: pictures
+
+  sign:
+    name: Sign as built here
+    needs: build
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: opsdesk-drive-ubuntu-*
+          merge-multiple: true
+          path: dist
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-path: dist/*.deb
+
+  # As for the Android app: release-windows.yml alone creates releases, and this only adds a file.
+  attach:
+    name: Attach the packages to the release
+    needs: [build, sign]
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: opsdesk-drive-ubuntu-*
+          merge-multiple: true
+          path: dist
+
+      - name: Wait for the release and upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          deadline=$((SECONDS + 340 * 60))
+          while [ "$SECONDS" -lt "$deadline" ]; do
+            if [ "$GITHUB_REF_TYPE" = tag ]; then
+              tag="$GITHUB_REF_NAME"
+            else
+              tag=$(gh api --paginate "repos/$GH_REPO/git/matching-refs/tags/v" \
+                --jq ".[] | select(.object.sha == \"$GITHUB_SHA\") | .ref | ltrimstr(\"refs/tags/\")" | head -n 1) || tag=""
+            fi
+            # A draft is still being filled by the other workflow.
+            if [ -n "$tag" ] && [ "$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null)" = false ]; then
+              there=$(gh release view "$tag" --json assets --jq '.assets[].name')
+              for package in dist/*.deb; do
+                # A re-run leaves a package that people may already have downloaded as it is.
+                if grep -qxF "$(basename "$package")" <<< "$there"; then
+                  echo "$tag already has $package."
+                else
+                  gh release upload "$tag" "$package"
+                fi
+              done
+              exit 0
+            fi
+            sleep 60
+          done
+          echo "::error::No release for $GITHUB_SHA appeared. Check the Release Windows App run, then re-run this job."
+          exit 1

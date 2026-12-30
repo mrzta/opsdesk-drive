@@ -41,6 +41,8 @@ async fn every_api_route_requires_the_exact_token() {
     let file_request = format!("/api/v1/file-requests/{id}");
     let request_uploads = format!("{file_request}/uploads");
     let request_upload = format!("{request_uploads}/{id}");
+    let share = format!("/api/v1/shares/{id}");
+    let (share_secret, share_expiry) = (format!("{share}/secret"), format!("{share}/expiry"));
     let routes = [
         (Method::GET, "/api/v1/keystore/default"),
         (Method::PUT, "/api/v1/keystore/default"),
@@ -51,6 +53,7 @@ async fn every_api_route_requires_the_exact_token() {
         (Method::GET, versions.as_str()),
         (Method::GET, version.as_str()),
         (Method::GET, "/api/v1/trash"),
+        (Method::DELETE, "/api/v1/trash"),
         (Method::DELETE, trashed.as_str()),
         (Method::POST, restore.as_str()),
         (Method::GET, "/api/v1/sync/changes"),
@@ -65,6 +68,11 @@ async fn every_api_route_requires_the_exact_token() {
         (Method::DELETE, file_request.as_str()),
         (Method::GET, request_uploads.as_str()),
         (Method::DELETE, request_upload.as_str()),
+        (Method::GET, "/api/v1/shares"),
+        (Method::POST, "/api/v1/shares"),
+        (Method::DELETE, share.as_str()),
+        (Method::PUT, share_secret.as_str()),
+        (Method::PUT, share_expiry.as_str()),
     ];
     for (method, uri) in routes {
         let no_token = send(method.clone(), uri, &[]).await;

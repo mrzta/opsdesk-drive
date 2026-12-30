@@ -26,7 +26,7 @@ use super::{
 use crate::{
     backup::State as FolderState,
     delete_guard::DeleteGuard,
-    engine::{Engine, Report},
+    engine::{Engine, LocalFolder, Report},
     event_log::{
         self, ConflictResolution, FileSkipReason, OfflineOperation, PauseReason, ResumeReason,
         RetryOperation, RetryReason, SyncAction, SyncCycleCounts, SyncCycleOutcome, SyncTrigger,
@@ -447,11 +447,9 @@ fn session<'s>(
     };
     let pending = PendingDeletes::new(&fingerprint)?;
     let choice_path = selection_path(&fingerprint)?;
-    let mut deleted = pending.load();
+    let deleted_before = pending.load();
+    let mut deleted: HashSet<Uuid> = deleted_before.keys().copied().collect();
     let mut guard = DeleteGuard::load(data.join(format!("delete-guard-{fingerprint}.json")));
-    if let Err(err) = apply_put_back(&mut guard, &mut deleted, &pending) {
-        log(&format!("could not put deleted items back: {err:#}"));
-    }
     freshness::check_older_keys(&data, vault.current_key(), vault.older_keys() > 0)?;
     let mut freshness = Freshness::open(
         data.join(format!("freshness-{fingerprint}.bin")),
@@ -459,7 +457,11 @@ fn session<'s>(
     )?;
     let (folder, _connection) =
         ExplorerFolder::connect(&root, &icon, vault.clone(), sender.clone())?;
+    folder.know_deleted(&deleted_before);
     let folder = Arc::new(folder);
+    if let Err(err) = apply_put_back(&mut guard, &mut deleted, &pending, &folder) {
+        log(&format!("could not put deleted items back: {err:#}"));
+    }
     // Not on drives that cannot keep it, where the folder works all the same.
     if let Err(err) = mark_folder(&root, &fingerprint) {
         log(&format!("could not mark the folder: {err:#}"));
@@ -492,6 +494,8 @@ fn session<'s>(
         None
     };
     let mut accept_older = false;
+    // The last run could not leave out a folder yet, which another one was to do.
+    let mut waited = false;
     // There until everything that only this PC has is stored again, also after a restart.
     let went_back = data.join(format!("went-back-{fingerprint}"));
     loop {
@@ -549,7 +553,7 @@ fn session<'s>(
             shared.set(State::Syncing, "Updating files");
             let cycle_started = Instant::now();
             event_log::global().log_sync_cycle_started(trigger);
-            if let Err(err) = apply_put_back(&mut guard, &mut deleted, &pending) {
+            if let Err(err) = apply_put_back(&mut guard, &mut deleted, &pending, &folder) {
                 log(&format!("could not put deleted items back: {err:#}"));
             }
             // Read first, so that a change made during the run is picked up by the next one.
@@ -585,7 +589,7 @@ fn session<'s>(
                 shared.set_unchecked(false);
                 let taken = folder.take_deleted();
                 deleted.extend(taken.iter().copied());
-                if let Err(err) = pending.save(&deleted) {
+                if let Err(err) = pending.save(&deleted, |id| folder.deleted_contents(id)) {
                     folder.restore_deleted(taken);
                     return Err(err).context("could not save pending deletions");
                 }
@@ -600,7 +604,7 @@ fn session<'s>(
                 let after = went_back.exists();
                 let report =
                     engine.sync_restored(listed, &mut deleted, &guard, choice.hidden(), &rules, after);
-                pending.save(&deleted)?;
+                pending.save(&deleted, |id| folder.deleted_contents(id))?;
                 let report = report?;
                 if !report.again {
                     if after {
@@ -621,7 +625,10 @@ fn session<'s>(
             match result {
                 Ok((change, report)) => {
                     last_change = Some(change);
-                    due = report.again;
+                    // Once more. After that it takes news, or an answer.
+                    let leaves_out = report.leave_out_later && !report.again;
+                    due = report.again || leaves_out && !waited;
+                    waited = leaves_out;
                     if due {
                         trigger = SyncTrigger::Retry;
                     }
@@ -847,7 +854,7 @@ fn session<'s>(
                     let count = u32::try_from(held.ids.len()).unwrap_or(u32::MAX);
                     let result = guard
                         .put_back(held.ids.iter().copied())
-                        .and_then(|()| apply_put_back(&mut guard, &mut deleted, &pending));
+                        .and_then(|()| apply_put_back(&mut guard, &mut deleted, &pending, &folder));
                     match result {
                         Ok(()) => {
                             event_log::global().log_item_restored(count);
@@ -920,6 +927,7 @@ fn apply_put_back(
     guard: &mut DeleteGuard,
     deleted: &mut HashSet<Uuid>,
     pending: &PendingDeletes,
+    folder: &ExplorerFolder,
 ) -> Result<()> {
     if guard.put_back_ids().is_empty() {
         return Ok(());
@@ -927,7 +935,7 @@ fn apply_put_back(
     for id in guard.put_back_ids() {
         deleted.remove(id);
     }
-    pending.save(deleted)?;
+    pending.save(deleted, |id| folder.deleted_contents(id))?;
     guard.clear_put_back()
 }
 

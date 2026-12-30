@@ -20,5 +20,12 @@
             TextWrapping="Wrap"
             Visibility="Collapsed"
             Style="{StaticResource FaintTextStyle}" />
+        <!-- What the server tells the one who manages it, such as a backup that did not work. -->
+        <TextBlock
+            x:Name="WarningText"
+            TextWrapping="Wrap"
+            Visibility="Collapsed"
+            AutomationProperties.LiveSetting="Polite"
+            Foreground="{ThemeResource SystemFillColorCautionBrush}" />
     </StackPanel>
 </UserControl>

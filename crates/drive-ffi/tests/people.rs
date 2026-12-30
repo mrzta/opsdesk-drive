@@ -6,12 +6,12 @@ mod common;
 
 use std::sync::Arc;
 
-use common::with_whole_server;
+use common::{with_server, with_whole_server};
 use drive_ffi::{
     account::delete_account,
     check_starting_password,
-    people::{looks_like_starting_password, remove_person},
-    set_up_account, sign_in_account, AuthSessionInfo, DriveClient, DriveError,
+    people::{looks_like_starting_password, remove_person, MailSettings},
+    register_account, set_up_account, sign_in_account, AuthSessionInfo, DriveClient, DriveError,
 };
 use sqlx::PgPool;
 
@@ -21,6 +21,22 @@ const ANNA: &str = "green tea every morning";
 fn client(server: &str, session: &AuthSessionInfo) -> Arc<DriveClient> {
     DriveClient::from_session(server.into(), session.session_token.clone(), session.kek_b64.clone())
         .unwrap()
+}
+
+#[sqlx::test(migrations = "../drive-server/migrations")]
+#[ignore = "needs PostgreSQL (set DATABASE_URL)"]
+async fn the_owner_sees_what_the_server_has_to_say(pool: PgPool) {
+    let rows = pool.clone();
+    with_server(pool, move |server, _| {
+        let session = register_account(server.into(), "owner@example.com".into(), ADMIN.into()).unwrap();
+        let drive = client(server, &session);
+        assert!(drive.get_usage().unwrap().warnings.is_empty());
+        // As the server writes it down, and something that only a newer server knows.
+        let noted = "INSERT INTO server_warnings (kind) VALUES ('backup_failed'), ('from_a_newer_server')";
+        tokio::runtime::Handle::current().block_on(sqlx::query(noted).execute(&rows)).unwrap();
+        assert_eq!(drive.get_usage().unwrap().warnings, ["The last backup of the server did not work."]);
+    })
+    .await;
 }
 
 #[sqlx::test(migrations = "../drive-server/migrations")]
@@ -35,7 +51,7 @@ async fn somebody_is_invited_joins_and_is_removed(pool: PgPool) {
 
         let invitation =
             admin.invite_person("Anna".into(), Some("anna@example.com".into()), Some(50_000_000)).unwrap();
-        assert_eq!(invitation.link, format!("{server}/join#{}", invitation.starting_password));
+        assert_eq!(invitation.link, format!("{server}/join#{}&name=anna", invitation.starting_password));
         assert!(looks_like_starting_password(invitation.starting_password.clone()));
         let people = admin.list_people().unwrap();
         assert_eq!((people.len(), people[0].name.as_deref()), (1, Some("Anna")));
@@ -84,6 +100,20 @@ async fn somebody_is_invited_joins_and_is_removed(pool: PgPool) {
         assert_eq!(stats.used_bytes, stats.admin_used_bytes + person.used_bytes);
         assert_eq!(stats.days.len(), 1);
         assert_eq!(admin.mail_settings().unwrap(), None);
+        // Where warnings about the server go is kept with its email. Nothing is wrong so far.
+        assert!(stats.warns && admin.get_usage().unwrap().warnings.is_empty());
+        let mail = MailSettings {
+            host: "127.0.0.1".into(),
+            port: 465,
+            security: "tls".into(),
+            username: "drive".into(),
+            sender: "Our drive <drive@example.com>".into(),
+            has_password: false,
+            warn_to: Some("me@example.com".into()),
+        };
+        admin.save_mail_settings(mail.clone(), None).unwrap();
+        assert_eq!(admin.mail_settings().unwrap(), Some(mail));
+        admin.forget_mail_settings().unwrap();
 
         // A pause, and back.
         let id = person.person_id.clone();

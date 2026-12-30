@@ -290,7 +290,7 @@ public sealed partial class PeoplePage : UserControl
 
     private async void OnMailClick(object sender, RoutedEventArgs e)
     {
-        var dialog = new MailSettingsDialog(_mail);
+        var dialog = new MailSettingsDialog(_mail, _stats?.Warns == true);
         var saved = await dialog.AskAsync(XamlRoot, () => _vault!.SaveMailSettingsAsync(dialog.Settings, dialog.Password));
         if (dialog.TurnedOff)
         {
@@ -351,7 +351,7 @@ public sealed partial class PeoplePage : UserControl
                 new("4", "Mia", "mia@example.com", 50 * gb, 0, 0, 0, null, At(1), null, At(-6), false),
             ],
             new ServerStats("v0.1.28", 1_900_000, 3, 1, 116 * gb, 267 * gb, 90_000_000, 1500 * gb, 2000 * gb,
-                1_200_000_000, 2_000_000_000, 0.12, 1, true, At(0.2), true, days),
-            new MailSettings("smtp.example.com", 465, "tls", "drive", "Our drive <drive@example.com>", true));
+                1_200_000_000, 2_000_000_000, 0.12, 1, true, At(0.2), true, true, days),
+            new MailSettings("smtp.example.com", 465, "tls", "drive", "Our drive <drive@example.com>", true, null));
     }
 }

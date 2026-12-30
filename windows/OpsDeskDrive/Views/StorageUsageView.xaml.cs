@@ -44,6 +44,8 @@ public sealed partial class StorageUsageView : UserControl
             UsageBar.Value = total == 0 ? 0 : (double)occupied;
             BackupText.Text = PresentationFormat.ServerBackup(usage.BackupsOn, usage.LastBackup, DateTimeOffset.Now);
             BackupText.Visibility = BackupText.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+            WarningText.Text = string.Join(" ", usage.Warnings);
+            WarningText.Visibility = usage.Warnings.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
         }
         catch (Exception ex)
         {

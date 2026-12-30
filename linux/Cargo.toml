@@ -1,0 +1,27 @@
+# On its own, so that building the server, the Windows app and the Android app needs no GTK.
+[workspace]
+resolver = "2"
+members = ["app", "model", "sync"]
+
+[workspace.package]
+edition = "2024"
+version = "0.1.0"
+license-file = "../LICENSE"
+
+[workspace.dependencies]
+drive-ffi = { path = "../crates/drive-ffi" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake3]
+opt-level = 3
+
+[profile.dev.package.ml-kem]
+opt-level = 3
+
+[profile.release]
+lto = "thin"
+strip = "debuginfo"

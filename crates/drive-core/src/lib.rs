@@ -83,7 +83,8 @@ pub use request::{
 };
 pub use server_url::{validate_server_url, ServerUrlError, ServerUrlKind, ValidatedServerUrl};
 pub use share::{
-    seal_folder_share, seal_folder_share_with_password, seal_share, seal_share_with_password,
+    open_link_secret, seal_folder_share, seal_folder_share_with_password, seal_link_secret, seal_share,
+    seal_share_with_password, LinkSecret,
     FolderShareEntry, SealedFolderShare, SealedShare, FOLDER_SHARE_PAGE_SIZE,
 };
 pub use storage::{BlobStore, InMemoryBlobStore};

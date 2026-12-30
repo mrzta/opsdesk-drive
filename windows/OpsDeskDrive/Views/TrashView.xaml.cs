@@ -82,6 +82,7 @@ public sealed partial class TrashView : UserControl
                 item.ExpiresAt));
         }
         EmptyStateText.Visibility = _items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        UpdateButtons();
     }
 
     private void OnTrashSelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -195,6 +196,42 @@ public sealed partial class TrashView : UserControl
         });
     }
 
+    private async void OnEmptyTrashClick(object sender, RoutedEventArgs e)
+    {
+        if (_vault is null || _items.Count == 0)
+        {
+            return;
+        }
+
+        var confirm = new ContentDialog
+        {
+            Title = "Empty the trash?",
+            Content = "Everything in the trash will be deleted for good. This cannot be undone.",
+            PrimaryButtonText = "Empty trash",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Close,
+            XamlRoot = XamlRoot,
+        };
+        if (await DialogForm.ShowAsync(confirm) != ContentDialogResult.Primary)
+        {
+            return;
+        }
+
+        await RunBusyAsync("Emptying the trash...", async () =>
+        {
+            var count = await _vault.EmptyTrashAsync();
+            AppEventLog.Current.LogItemDeleted(DeleteKind.Permanent, (int)Math.Min(count, int.MaxValue));
+            await LoadItemsAsync();
+            // A folder stays while something in it is not in the trash.
+            SetStatus(
+                _items.Count == 0 ? InfoBarSeverity.Success : InfoBarSeverity.Warning,
+                "Deleted forever",
+                _items.Count == 0
+                    ? $"Permanently deleted {count} item(s)."
+                    : $"Permanently deleted {count} item(s). What is left still holds files that are not in the trash.");
+        });
+    }
+
     private async Task RunBusyAsync(string message, Func<Task> action)
     {
         if (_isBusy)
@@ -236,6 +273,7 @@ public sealed partial class TrashView : UserControl
         var ready = !_isBusy && _vault is not null;
         RestoreButton.IsEnabled = ready && TrashListView.SelectedItem is not null;
         DeleteForeverButton.IsEnabled = ready && TrashListView.SelectedItem is not null;
+        EmptyTrashButton.IsEnabled = ready && _items.Count > 0;
     }
 
     private void SetStatus(InfoBarSeverity severity, string title, string message)

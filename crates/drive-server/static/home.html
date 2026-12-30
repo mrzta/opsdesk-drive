@@ -19,6 +19,7 @@
     a { color: var(--accent); }
     a:focus-visible { outline: 3px solid #d97706; outline-offset: 2px; }
     .small { color: var(--muted); font-size: .9rem; }
+    code { overflow-wrap: anywhere; }
   </style>
 </head>
 <body>
@@ -28,8 +29,10 @@
     <div class="apps">
       <a href="https://github.com/mrzta/opsdesk-drive/releases/latest/download/OpsDeskDrive-android.apk">Get it for Android</a>
       <a href="https://apps.microsoft.com/detail/9NJK8L97RDM1">Get it for Windows</a>
+      <a href="https://github.com/mrzta/opsdesk-drive/blob/main/docs/simple-guide.md#if-your-computer-runs-ubuntu">Get it for Ubuntu</a>
     </div>
-    <p class="small">Always the newest version: Android from GitHub, Windows from the Microsoft Store.</p>
+    <p class="small">Always the newest version: Android and Ubuntu from GitHub, Windows from the Microsoft Store.</p>
+    <p class="small">On Ubuntu 24.04 or newer, paste this line into the Terminal, the first time and for each update: <code>wget -O /tmp/opsdesk-drive.deb &quot;https://github.com/mrzta/opsdesk-drive/releases/latest/download/OpsDeskDrive-ubuntu-$(dpkg --print-architecture).deb&quot; &amp;&amp; sudo apt install /tmp/opsdesk-drive.deb</code></p>
     <p>In the app, type the address of this page as the server.</p>
     <p class="small"><a href="https://github.com/mrzta/opsdesk-drive/blob/main/docs/simple-guide.md">Step-by-step guide</a></p>
   </main>

@@ -1,0 +1,20 @@
+[Unit]
+Description=Keeps the folder of OpsDesk Drive in sync
+Documentation=https://github.com/mrzta/opsdesk-drive
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/opsdesk-drive-sync run
+# It ends by itself when syncing is off, and starts again if it ever stops for another reason.
+Restart=on-failure
+RestartSec=10
+# Being stopped at any moment does no harm, and logging out should not take long.
+TimeoutStopSec=10
+# Everything that the person works with goes first.
+Nice=10
+IOSchedulingPriority=6
+# Files that it makes are only for the person, unless they are in the folder, where the usual rules hold.
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

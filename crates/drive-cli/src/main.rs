@@ -582,6 +582,16 @@ fn cmd_upload(
         chunks,
     };
     let stored = api.commit_node(&req)?;
+    // Sent from somewhere else at the same moment, the server takes the same contents for this very file.
+    if stored.encrypted_meta_b64 != req.encrypted_meta_b64 {
+        let (_, _, stored_name, _) = decrypt_node_summary(&vault, &stored)?;
+        if stored_name != metadata.name {
+            bail!(
+                "identical content was just stored as '{stored_name}' (node {node_id}); \
+                 upload without --resume to store a separate copy"
+            );
+        }
+    }
 
     let elapsed_secs = start.elapsed().as_secs_f64().max(1e-6);
     let throughput_mb_s = (total_plaintext_bytes as f64 / (1024.0 * 1024.0)) / elapsed_secs;

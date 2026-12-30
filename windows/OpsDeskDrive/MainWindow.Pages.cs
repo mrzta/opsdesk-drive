@@ -113,9 +113,18 @@ public sealed partial class MainWindow
             FontSize = 12,
         };
         var setupPanel = new StackPanel { Spacing = 12, MinWidth = 420 };
+        if (QrCodeView.For(setup.OtpauthUri, 200, "QR code for your authenticator app") is { } qr)
+        {
+            setupPanel.Children.Add(new TextBlock
+            {
+                Text = "Scan this with the authenticator app on your phone:",
+                TextWrapping = TextWrapping.Wrap,
+            });
+            setupPanel.Children.Add(qr);
+        }
         setupPanel.Children.Add(new TextBlock
         {
-            Text = "Add this setup key or URI to your authenticator app:",
+            Text = "Or add this setup key or URI to your authenticator app:",
             TextWrapping = TextWrapping.Wrap,
         });
         setupPanel.Children.Add(new TextBox

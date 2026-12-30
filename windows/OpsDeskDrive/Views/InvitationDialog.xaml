@@ -12,6 +12,11 @@
             <Button x:Name="CopyLinkButton" Content="Copy the link" AccessKey="C" Click="OnCopyLinkClick" />
             <Button x:Name="CopyMessageButton" Content="Copy a message with it" AccessKey="M" Click="OnCopyMessageClick" />
         </StackPanel>
+        <!-- The same link, for somebody who is in the room. Only drawn here, and gone with the dialog. -->
+        <StackPanel x:Name="QrRow" Orientation="Horizontal" Spacing="16" Visibility="Collapsed">
+            <ContentPresenter x:Name="QrHolder" />
+            <TextBlock Text="Or let them scan this with their phone's camera." Width="260" TextWrapping="Wrap" VerticalAlignment="Center" />
+        </StackPanel>
         <TextBlock x:Name="CodeText" Style="{StaticResource FaintTextStyle}" IsTextSelectionEnabled="True" TextWrapping="Wrap" />
         <Border x:Name="MailCard" Style="{StaticResource CardStyle}" Visibility="Collapsed">
             <Grid ColumnSpacing="8">

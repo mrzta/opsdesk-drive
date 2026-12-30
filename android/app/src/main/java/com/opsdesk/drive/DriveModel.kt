@@ -98,8 +98,13 @@ sealed interface Gate {
     data class Code(val server: String, val email: String, val password: String, val challenge: String) : Gate {
         override fun toString() = "Code"
     }
-    /** The first sign-in to a new server, after the starting password that its setup showed. */
-    data class OwnPassword(val server: String, val email: String, val startingPassword: String) : Gate {
+    /**
+     * The first sign-in, after the starting password of a new server or of an invitation. Whoever is [invited]
+     * chooses the username here too, and [email] is only a suggestion.
+     */
+    data class OwnPassword(
+        val server: String, val email: String, val startingPassword: String, val invited: Boolean = false,
+    ) : Gate {
         override fun toString() = "OwnPassword"
     }
     data class RecoveryKey(val key: String) : Gate {
@@ -108,8 +113,8 @@ sealed interface Gate {
     data object Open : Gate
 }
 
-/** An upload or download. The progress is null until the size is known. */
-class Transfer(val name: String, val upload: Boolean) {
+/** An upload, a download or a copy inside the drive. The progress is null until the size is known. */
+class Transfer(val name: String, val doing: String) {
     var progress by mutableStateOf<Float?>(null)
     val percent: Int? get() = progress?.let { (it * 100).toInt() }
     @Volatile var cancelled = false
@@ -158,6 +163,7 @@ enum class PhotoView(val title: String) { All("All"), Videos("Videos"), Starred(
 data class OpenAlbum(val name: String, val own: Boolean)
 
 private val PLACE = Regex("[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?")
+private val NAME = Regex("[a-z0-9._-]{1,40}")
 private val CODE = Regex("([A-Z2-9]{4}-){3}[A-Z2-9]{4}")
 
 /** All of the app apart from what is drawn. There is one, and only the main thread touches it. */
@@ -193,7 +199,8 @@ class DriveModel(private val app: Application) {
     /** All photos and videos by day. */
     var days by mutableStateOf<List<Day>>(emptyList())
         private set
-    var trash by mutableStateOf<List<TrashItem>>(emptyList())
+    /** Null until it was read, which is when the trash is first looked at. */
+    var trash by mutableStateOf<List<TrashItem>?>(null)
         private set
     var usage by mutableStateOf<UsageSummary?>(null)
         private set
@@ -239,6 +246,8 @@ class DriveModel(private val app: Application) {
     /** Without a connection, [days] are those that were listed last. */
     var offlineDays by mutableStateOf(false)
         private set
+    /** In Photos, after "Select" and before the first photo is chosen: a tap chooses. */
+    var selecting by mutableStateOf(false)
     /** What is typed to search. Only in memory, as Android would write what a screen saves to disk. */
     var searching by mutableStateOf(false)
     var query by mutableStateOf("")
@@ -264,7 +273,13 @@ class DriveModel(private val app: Application) {
     /** Where each of the photo lists is scrolled to. */
     val places = HashMap<String, LazyGridState>()
 
-    var tab by mutableStateOf(Tab.Files)
+    private var shownTab by mutableStateOf(Tab.Files)
+    var tab: Tab
+        get() = shownTab
+        set(value) {
+            shownTab = value
+            if (value == Tab.Trash) loadTrash()
+        }
     var page by mutableStateOf<Page?>(null)
     var sort by mutableStateOf(Sort.entries.getOrElse(settings.getInt("sort", 0)) { Sort.Name })
         private set
@@ -395,9 +410,10 @@ class DriveModel(private val app: Application) {
 
     // --- Signing in ---
 
-    /** Fills in the sign-in page. Nothing is sent before the person signs in. */
+    /** From the link of an invitation straight to the choice of a password. */
     fun openInvitation(link: Uri) {
         val place = link.getQueryParameter("server").orEmpty()
+        val name = link.getQueryParameter("name").orEmpty().takeIf(NAME::matches).orEmpty()
         val code = link.fragment.orEmpty()
         if (link.scheme != "opsdeskdrive" || link.host != "join" || !PLACE.matches(place) || !CODE.matches(code)) {
             return say("This invitation is not complete. Open the whole link again.")
@@ -411,23 +427,50 @@ class DriveModel(private val app: Application) {
             }
             signInError = null
             server = place
-            email = ""
+            email = name
             invitation = code
             gate = Gate.SignIn
+            join()
         }
+    }
+
+    /** Before a password is chosen, the server only hears the starting password. */
+    fun join() {
+        val code = invitation ?: return
+        val address = address()
+        attempt {
+            if (canAsk(address)) askForOwnPassword(address, email.trim(), code, invited = true)
+        }
+    }
+
+    private suspend fun askForOwnPassword(address: String, email: String, code: String, invited: Boolean) {
+        try {
+            ask { checkStartingPassword(address, code) }
+        } catch (_: DriveException.Unauthorized) {
+            signInError = "This invitation was used already, or it ran out. Ask the person who invited you for a new one."
+            return
+        }
+        gate = Gate.OwnPassword(address, email, code, invited)
+    }
+
+    private fun address() = server.trim().let { if (it.isEmpty() || "://" in it) it else "https://$it" }
+
+    /** Whether the server may be asked anything. If not, the screen says why. */
+    private suspend fun canAsk(address: String): Boolean {
+        if (!allowLocalNetwork(address)) {
+            signInError = "Android keeps this app away from your own network. In Android's settings, allow " +
+                "\"Nearby devices\" for OpsDesk Drive. Then try again."
+            return false
+        }
+        certificate = findUnknownCertificateOf(address)
+        return certificate == null
     }
 
     fun signIn(way: SignInWay, password: String, recoveryKey: String) {
         val email = email.trim()
-        val address = server.trim().let { if (it.isEmpty() || "://" in it) it else "https://$it" }
+        val address = address()
         attempt {
-            if (!allowLocalNetwork(address)) {
-                signInError = "Android keeps this app away from your own network. In Android's settings, allow " +
-                    "\"Nearby devices\" for OpsDesk Drive. Then try again."
-                return@attempt
-            }
-            certificate = findUnknownCertificateOf(address)
-            if (certificate != null) return@attempt
+            if (!canAsk(address)) return@attempt
             when (way) {
                 SignInWay.SignIn -> {
                     val status = ask { checkServerAuthStatus(address) }
@@ -438,19 +481,12 @@ class DriveModel(private val app: Application) {
                             return@attempt
                         }
                         ask { checkStartingPassword(address, password) }
-                        gate = Gate.OwnPassword(address, email, password)
+                        gate = Gate.OwnPassword(address, email, password, invited = email.isEmpty())
                         return@attempt
                     }
                     // Somebody who was invited joins in the same way as the admin did.
                     if (looksLikeStartingPassword(password)) {
-                        try {
-                            ask { checkStartingPassword(address, password) }
-                        } catch (e: DriveException.Unauthorized) {
-                            signInError = "This starting password was used already, or it ran out. Ask the person " +
-                                "who invited you for a new one."
-                            return@attempt
-                        }
-                        gate = Gate.OwnPassword(address, email, password)
+                        askForOwnPassword(address, email, password, invited = email.isEmpty())
                         return@attempt
                     }
                     val step = ask { beginTwoStepSignIn(address, email, password) }
@@ -481,13 +517,14 @@ class DriveModel(private val app: Application) {
     }
 
     /** From here on only this password opens the files, and the starting password is worth nothing. */
-    fun chooseOwnPassword(password: String) {
+    fun chooseOwnPassword(username: String, password: String) {
         val step = gate as? Gate.OwnPassword ?: return
         attempt {
-            val made = ask { setUpAccount(step.server, step.email, step.startingPassword, password) }
+            val made = ask { setUpAccount(step.server, username, step.startingPassword, password) }
             invitation = null
-            val key = io { createRecoveryKey(step.server, made.sessionToken, step.email, password) }
-            start(step.server, step.email, made)
+            email = username
+            val key = io { createRecoveryKey(step.server, made.sessionToken, username, password) }
+            start(step.server, username, made)
             key.onSuccess { gate = Gate.RecoveryKey(it) }
                 .onFailure { say("You are signed in, but have no recovery key yet. ${plain(it)}") }
         }
@@ -772,7 +809,7 @@ class DriveModel(private val app: Application) {
         photoView = PhotoView.All
         places.clear()
         lastSeen = null
-        trash = emptyList()
+        trash = null
         usage = null
         loaded = false
         olderCopy = false
@@ -1037,7 +1074,7 @@ class DriveModel(private val app: Application) {
                 }
             }
             if (client === drive && !olderCopy) {
-                io { drive.listTrash() }.onSuccess { trash = it }
+                if (tab == Tab.Trash) loadTrash()
                 io { drive.getUsage() }.onSuccess { usage = it }
             }
             refreshing = false
@@ -1108,9 +1145,43 @@ class DriveModel(private val app: Application) {
         }
     }
 
+    /** Read when the trash is looked at, and not with every refresh: each time, every name in it is opened. */
+    private fun loadTrash() {
+        val drive = client ?: return
+        scope.launch {
+            val read = io { drive.listTrash() }.getOrNull()
+            // Without a connection it shows what it had, and "empty" rather than waiting for ever.
+            if (client === drive) trash = read ?: trash ?: emptyList()
+        }
+    }
+
     fun restore(item: TrashItem) = change("Restored") { it.restoreFromTrash(item.nodeId, true) }
 
     fun deleteForever(item: TrashItem) = change("Deleted for good") { it.deleteForever(item.nodeId) }
+
+    fun emptyTrash() {
+        val drive = client ?: return
+        scope.launch {
+            io {
+                drive.emptyTrash()
+                drive.listTrash().isEmpty()
+            }.onSuccess {
+                // A folder stays while something in it is not in the trash.
+                say(if (it) "Trash emptied" else "What is left still holds files that are not in the trash")
+            }.onFailure { say(plain(it)) }
+            refresh()
+        }
+    }
+
+    /** A second one next to the first, sealed anew on this phone. */
+    fun makeCopy(node: NodeSummary) {
+        val drive = client ?: return
+        scope.launch {
+            transfer(node.name, "Copying") { progress -> drive.copyFile(node.nodeId, progress) } ?: return@launch
+            say("A copy of ${node.name} is in the same folder")
+            refresh()
+        }
+    }
 
     fun star(node: NodeSummary) {
         val on = node.nodeId !in starred
@@ -1355,7 +1426,7 @@ class DriveModel(private val app: Application) {
         received = emptyList()
         distinctNames(files.map { it.name }, namesIn(into)).zip(files).forEach { (name, file) ->
             scope.launch {
-                transfer(name, true) {
+                transfer(name, "Uploading") {
                     try {
                         drive.upload(file.copy, name, file.mime, into, it)
                     } finally {
@@ -1399,7 +1470,7 @@ class DriveModel(private val app: Application) {
     }
 
     private suspend fun uploadOne(drive: DriveClient, uri: Uri, name: String, into: String?, resolver: ContentResolver) {
-        transfer(name, true) { progress ->
+        transfer(name, "Uploading") { progress ->
             val copy = File(cache("picked"), UUID.randomUUID().toString())
             try {
                 val input = resolver.openInputStream(uri) ?: throw IOException("no such file")
@@ -1529,15 +1600,15 @@ class DriveModel(private val app: Application) {
 
     private suspend fun fetch(node: NodeSummary): File? {
         val drive = client ?: return null
-        return transfer(node.name, false) { progress ->
+        return transfer(node.name, "Downloading") { progress ->
             val file = File(cache("open/${node.nodeId}"), safeName(node.name))
             drive.downloadFileWithProgress(node.nodeId, file.path, progress)
             file
         }
     }
 
-    private suspend fun <T> transfer(name: String, upload: Boolean, work: (TransferProgress) -> T): T? {
-        val shown = Transfer(name, upload)
+    private suspend fun <T> transfer(name: String, doing: String, work: (TransferProgress) -> T): T? {
+        val shown = Transfer(name, doing)
         transfers += shown
         tellBackground()
         val progress = object : TransferProgress {
@@ -1573,8 +1644,7 @@ class DriveModel(private val app: Application) {
         }
         val more = if (transfers.size > 1) " and ${transfers.size - 1} more" else ""
         // Without names, as this also shows on the lock screen.
-        val what = if (now?.upload == true) "Uploading" else "Downloading"
-        Background.show(app, if (now == null) "" else "$what a file$more" + (now.percent?.let { " · $it%" } ?: ""))
+        Background.show(app, if (now == null) "" else "${now.doing} a file$more" + (now.percent?.let { " · $it%" } ?: ""))
     }
 
     private fun safeName(name: String): String {

@@ -624,7 +624,9 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private async void OnAuthSubmitClick(object sender, RoutedEventArgs e)
+    private async void OnAuthSubmitClick(object sender, RoutedEventArgs e) => await SignInAsync();
+
+    private async Task SignInAsync()
     {
         var serverUrl = ServerAddress.WithTrust(AuthServerUrlBox.Text, _trustedServer);
         var email = (AuthEmailBox.Text ?? string.Empty).Trim();
@@ -639,7 +641,10 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        if (string.IsNullOrWhiteSpace(email))
+        // Whoever only has a starting password chooses the username together with the password.
+        var chooses = string.IsNullOrWhiteSpace(email) &&
+            OpsDesk.Drive.Ffi.DriveFfiMethods.LooksLikeStartingPassword(password);
+        if (string.IsNullOrWhiteSpace(email) && !chooses)
         {
             SetAuthStatus(InfoBarSeverity.Warning, "Username missing", "Enter your username or email address.");
             return;
@@ -675,9 +680,15 @@ public sealed partial class MainWindow : Window
                     return;
                 }
                 await DriveVaultService.CheckStartingPasswordAsync(serverUrl, password);
-                var dialog = new OwnPasswordDialog(email.ToLowerInvariant());
+                var dialog = chooses
+                    ? new OwnPasswordDialog(new Uri(serverUrl).Authority, _suggestedName)
+                    : new OwnPasswordDialog(email.ToLowerInvariant());
                 if (!await dialog.AskAsync(Content.XamlRoot, async () =>
                 {
+                    if (chooses)
+                    {
+                        email = dialog.Username;
+                    }
                     signedIn = await _vault.SetUpAccountAsync(serverUrl, email, password, dialog.Password);
                 }))
                 {
@@ -685,6 +696,8 @@ public sealed partial class MainWindow : Window
                     return;
                 }
                 password = dialog.Password;
+                AuthPasswordBox.Password = string.Empty;
+                _suggestedName = null;
             }
             else
             {

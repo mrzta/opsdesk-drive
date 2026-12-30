@@ -338,6 +338,17 @@ pub fn replace_vault_keys(
     let http = client(&base)?;
     let (current, vault) = unlock(&http, &base, &session_token, &email, &current_password)?;
     let UnlockedVault { mut keys, mut older } = vault;
+    // What the owner kept of their links is sealed with the key that goes. Without it the links work all the
+    // same, so this is not worth failing for.
+    let links = http
+        .get(format!("{base}/api/v1/shares"))
+        .bearer_auth(&session_token)
+        .send()
+        .map_err(DriveError::from)
+        .and_then(check_response)
+        .and_then(|listed| Ok(listed.json()?))
+        .map(|listed| crate::shares::kept(listed, &keys.master_key))
+        .unwrap_or_default();
 
     let master_key = generate_key();
     let pq = generate_pq_keypair();
@@ -377,7 +388,14 @@ pub fn replace_vault_keys(
     if resp.status() == reqwest::StatusCode::NOT_FOUND {
         return Err(too_old());
     }
-    signed_in(check_response(resp)?.json()?, &split)
+    let session = signed_in(check_response(resp)?.json()?, &split)?;
+    for (share, node, secret) in links {
+        if let Ok(sealed) = crate::shares::sealed_for_owner(&master_key, share, node, &secret) {
+            let url = format!("{base}/api/v1/shares/{share}/secret");
+            let _ = http.put(url).bearer_auth(&session.session_token).json(&sealed).send();
+        }
+    }
+    Ok(session)
 }
 
 #[derive(Serialize)]

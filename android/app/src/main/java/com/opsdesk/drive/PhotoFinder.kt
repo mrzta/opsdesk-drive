@@ -143,7 +143,8 @@ class PhotoFinder(private val context: Context) {
         try {
             val memory = context.getSystemService(ActivityManager::class.java)
             if (memory.isLowRamDevice) return report("This phone has too little memory for this. A PC can do it.")
-            Session.fromSealed(settings).connect(context).use { drive ->
+            // Not closed here: the app may be using the same one.
+            Session.fromSealed(settings).connect(context).let { drive ->
                 if (!hasPhotoModel(modelFolder.path)) drive.fetchPhotoModel(modelFolder.path, download(stop))
                 open(drive).use { search ->
                     search.refresh()

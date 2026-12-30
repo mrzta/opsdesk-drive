@@ -10,6 +10,8 @@
 //! - A local item is deleted only when the server confirms its deletion and it has no edits.
 //! - If both sides edited a file, both versions are kept.
 //! - Many deletions at once, on this device or elsewhere, wait for the user's answer.
+//! - A folder deleted here takes only that along which was in it here. With anything else in it, such as
+//!   something new from another device, the folder comes back.
 //! - After the server was put back from a backup, what only this device still has is stored again.
 
 use std::{
@@ -27,7 +29,7 @@ use zeroize::Zeroizing;
 use crate::{
     delete_guard::{self, DeleteGuard, Held},
     ignore::Rules,
-    names::{fold, free_name, is_ignored, renamed_to, safe_name},
+    names::{fold, free_name, is_ignored, is_shown_as, renamed_to},
     selective,
     settings::Settings,
     transfer::files_window,
@@ -115,6 +117,11 @@ pub trait LocalFolder {
     fn deleted_contents(&self, _id: Uuid) -> Option<u64> {
         None
     }
+    /// Whether this stored folder is one that is never shown here, whatever people choose. It goes along with a
+    /// deleted folder that it is in.
+    fn never_shows(&self, _folder: &Node) -> bool {
+        false
+    }
     /// Whether the user took this item out of the folder without that being part of this run yet.
     /// Asked before adding an item, which would otherwise undo a deletion made during the run.
     fn removed_by_user(&self, id: Uuid) -> bool;
@@ -146,6 +153,9 @@ pub struct Report {
     pub problems: Vec<String>,
     /// Something was left for the next run.
     pub again: bool,
+    /// A folder that is to be left out is still here, because this run could not tell whether the server
+    /// has all of it. The next one may.
+    pub leave_out_later: bool,
     /// Deletions held back because too many were made at once, here or elsewhere.
     pub held_deletions: Option<Held>,
     /// Safe numeric counters for Event Viewer reporting.
@@ -186,8 +196,8 @@ struct Run<'a, F> {
 }
 
 impl<F: LocalFolder> Engine<'_, F> {
-    /// Bring both sides up to date. `deleted` holds items the user deleted locally; each is
-    /// removed from it once deleted from the vault.
+    /// Bring both sides up to date. `deleted` holds items the user deleted locally, also those in a
+    /// deleted folder. Each is removed from it once deleted from the vault, or if it is to stay there.
     ///
     /// Fails only if either side could not be read. Trouble with single items is in the report.
     pub fn sync(&self, deleted: &mut HashSet<Uuid>) -> Result<Report> {
@@ -287,9 +297,11 @@ impl<F: LocalFolder> Engine<'_, F> {
         let tree = selective::Tree::from_remote(&run.remote);
         let mut scanned: Vec<LocalItem> = run.local.values().cloned().collect();
         scanned.extend(untagged.iter().cloned());
+        let later = selective::not_yet(&tree, hidden, &run.local, went_back);
+        run.report.leave_out_later = !later.is_empty();
         let choice = selective::plan_with_rules(
             &tree,
-            hidden,
+            &hidden.difference(&later).copied().collect(),
             &run.local,
             &run.folder_ids,
             &scanned,
@@ -409,6 +421,8 @@ impl<F: LocalFolder> Run<'_, F> {
             }
             !changed
         });
+        self.keep_half_deleted(deleted);
+        candidates.retain(|id| deleted.contains(id));
 
         let (approved, unapproved): (Vec<Uuid>, Vec<Uuid>) = candidates
             .into_iter()
@@ -420,7 +434,6 @@ impl<F: LocalFolder> Run<'_, F> {
             .partition(|id| approved_affected.contains(id));
         let mut allowed: Vec<Uuid> = approved;
         allowed.extend(already_approved);
-        allowed.sort();
 
         if !unapproved.is_empty() {
             let unapproved_affected = self.affected(&unapproved);
@@ -451,12 +464,45 @@ impl<F: LocalFolder> Run<'_, F> {
             }
         }
 
+        // Folders before what is in them, which then goes along as one.
+        let all: HashSet<Uuid> = allowed.iter().copied().collect();
+        let is_inside = |node: &Node| node.parent.is_some_and(|parent| all.contains(&parent));
+        allowed.sort_by_key(|id| (self.remote.get(id).is_some_and(is_inside), *id));
+        let mut failed = HashSet::new();
         for id in allowed {
             // May already be gone, along with a folder deleted before it.
-            if !self.remote.contains_key(&id) || self.delete_stored(id) {
+            if !self.remote.contains_key(&id) {
                 deleted.remove(&id);
+            } else if failed.contains(&id) {
+                // The next run tries the folder again.
+            } else if self.delete_stored(id) {
+                deleted.remove(&id);
+            } else {
+                failed.extend(self.affected(&[id]));
             }
         }
+    }
+
+    /// Take folders out of `deleted` that hold something which was not deleted with them: it had not
+    /// arrived here yet, is left out here, or was changed elsewhere since. Deleting such a folder would
+    /// take that along, so it comes back with what is left in it.
+    fn keep_half_deleted(&mut self, deleted: &mut HashSet<Uuid>) {
+        let mut kept = HashSet::new();
+        for node in self.remote.values() {
+            let is_settled = deleted.contains(&node.id) || self.local.contains_key(&node.id);
+            if is_settled || node.is_dir() && self.folder.never_shows(node) {
+                continue;
+            }
+            let mut above = node.parent;
+            while let Some(id) = above.filter(|id| deleted.remove(id)) {
+                kept.insert(id);
+                above = self.remote.get(&id).and_then(|folder| folder.parent);
+            }
+        }
+        let tops = kept.iter().filter_map(|id| self.remote.get(id));
+        let tops = tops.filter(|node| node.parent.is_none_or(|parent| !kept.contains(&parent)));
+        let lines = tops.map(|node| format!("Kept {}: not all of it was on this device", node.name));
+        self.report.activity.extend(lines);
     }
 
     /// Stored items by the folder they are in, without those that are still present locally.
@@ -785,7 +831,7 @@ impl<F: LocalFolder> Run<'_, F> {
             return;
         };
         // The backup is older than the last name and place that this device knows.
-        let same_name = safe_name(&node.name) == name;
+        let same_name = is_shown_as(&node.name, &name);
         let moved = gone_there && (parent != node.parent || !same_name);
         let stored_name = if same_name { node.name.clone() } else { name.clone() };
         if item.is_dir || self.has_contents_of(&item.path, node) {
@@ -846,9 +892,10 @@ impl<F: LocalFolder> Run<'_, F> {
         let moved = name != tag.name || parent != tag.parent;
         // Only the built-in names: the user's patterns must not hold up something already stored.
         if moved && is_ignored(&name) {
-            // Programs briefly rename the original while saving a new version.
+            // Programs briefly rename the original while saving a new version. On Linux the next change in the
+            // folder leads to another run by itself, also if the file is to keep this name.
             self.flush_uploads();
-            self.report.again = true;
+            self.report.again |= cfg!(not(target_os = "linux"));
             return;
         }
         // Keep the stored name if only its Windows form, or that form's case, is what we see.
@@ -956,7 +1003,7 @@ impl<F: LocalFolder> Run<'_, F> {
         deleted
             .iter()
             .filter_map(|id| self.remote.get(id))
-            .filter(|n| !n.is_dir() && n.parent == parent && safe_name(&n.name) == name)
+            .filter(|n| !n.is_dir() && n.parent == parent && is_shown_as(&n.name, &name))
             .min_by_key(|n| n.name != name)
             .map(|n| n.id)
     }
@@ -1048,7 +1095,7 @@ impl<F: LocalFolder> Run<'_, F> {
             .values()
             .filter(|node| {
                 node.parent == parent
-                    && safe_name(&node.name) == name
+                    && is_shown_as(&node.name, name)
                     && node.is_dir() == item.is_dir
                     && !self.local.contains_key(&node.id)
                     && !self.hidden_nodes.contains(&node.id)
@@ -1297,7 +1344,9 @@ impl<F: LocalFolder> Run<'_, F> {
         if in_place {
             names.remove(&fold(&current));
         }
-        let name = free_name(&node.name, names);
+        // Where every name is possible, one that Windows cannot have stays as it is.
+        let keeps_name = cfg!(not(windows)) && current == node.name && !names.contains(&fold(&current));
+        let name = if keeps_name { current } else { free_name(&node.name, names) };
         names.insert(fold(&name));
         let path = dir.join(&name);
         let new_tag = Tag::new(node, &name);

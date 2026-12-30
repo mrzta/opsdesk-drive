@@ -726,6 +726,45 @@ async fn deleting_for_good_spares_live_items_and_is_remembered(pool: PgPool) {
 
 #[sqlx::test]
 #[ignore = "needs PostgreSQL (set DATABASE_URL)"]
+async fn emptying_the_trash_deletes_all_of_it_and_nothing_else(pool: PgPool) {
+    let s = Server::new(pool);
+    let blobs = [s.put_blob().await, s.put_blob().await, s.put_blob().await, s.put_blob().await];
+    let kept = s.commit_in(None, false, &[blobs[0]]).await;
+    // A folder with a folder and a file in it, all in the trash, and a file of its own.
+    let folder = s.commit_in(None, true, &[]).await;
+    let inner = s.commit_in(Some(folder), true, &[]).await;
+    let deep = s.commit_in(Some(inner), false, &[blobs[1]]).await;
+    let alone = s.commit_in(None, false, &[blobs[2]]).await;
+    // A folder in the trash with a file that is not.
+    let holding = s.commit_in(None, true, &[]).await;
+    let live = s.commit_in(Some(holding), false, &[blobs[3]]).await;
+    for node in [deep, inner, folder, alone, holding] {
+        s.delete(node).await;
+    }
+    blobs.iter().for_each(|blob| s.age(*blob));
+
+    let empty = || s.send(Method::DELETE, "/api/v1/trash".into(), Body::empty());
+    assert_eq!(empty().await, (StatusCode::OK, json!({ "purged": 4 })));
+    assert_eq!(s.trash_ids().await, [json!(holding)]);
+    for node in [kept, live] {
+        assert!(s.get(node).await.1["deleted_at"].is_null());
+    }
+    // What is gone stays known as deleted, and is not counted twice.
+    assert_eq!(s.get(deep).await.1["encrypted_meta_b64"], json!(""));
+    assert_eq!(s.restore(alone, false).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(empty().await, (StatusCode::OK, json!({ "purged": 0 })));
+
+    // Once its file is in the trash too, both go.
+    s.delete(live).await;
+    assert_eq!(empty().await.1, json!({ "purged": 2 }));
+    assert!(s.trash_ids().await.is_empty());
+    let stats = run_gc_once(&s.pool, &s.data_dir, HOUR).await.unwrap();
+    assert_eq!(stats.blobs_deleted, 3);
+    assert!(s.get(kept).await.1["deleted_at"].is_null());
+}
+
+#[sqlx::test]
+#[ignore = "needs PostgreSQL (set DATABASE_URL)"]
 async fn replaced_versions_are_kept_and_can_be_committed_again(pool: PgPool) {
     let s = Server::new(pool);
     let node = Uuid::new_v4();
@@ -990,4 +1029,56 @@ async fn a_second_rename_is_refused_also_without_the_history(pool: PgPool) {
     // Nobody can put megabytes into the database as the details of a folder.
     let huge = "A".repeat(2 * 1024 * 1024);
     assert_eq!(s.commit(Uuid::new_v4(), 1, &huge, &[]).await, StatusCode::BAD_REQUEST);
+}
+
+#[sqlx::test]
+#[ignore = "needs PostgreSQL (set DATABASE_URL)"]
+async fn a_new_name_leaves_the_rows_of_the_pieces_alone(pool: PgPool) {
+    let s = Server::new(pool);
+    let node = Uuid::new_v4();
+    let pieces = [s.put_blob().await, s.put_blob().await, s.put_blob().await];
+    assert_eq!(s.commit(node, 1, "AAAA", &pieces).await, StatusCode::OK);
+    // Which transaction wrote each row: it changes when a row is written again.
+    let written = || async {
+        let rows = "SELECT chunk_index, blob_id, xmin::text FROM file_chunks WHERE node_id = $1 ORDER BY chunk_index";
+        sqlx::query_as::<_, (i32, Uuid, String)>(rows).bind(node).fetch_all(&s.pool).await.unwrap()
+    };
+    let listed = |answer: &Value| -> Vec<(i64, String)> {
+        let pieces = answer["chunks"].as_array().unwrap().iter();
+        pieces.map(|c| (c["chunk_index"].as_i64().unwrap(), c["blob_id"].as_str().unwrap().to_string())).collect()
+    };
+    let expected = |blobs: &[Uuid]| -> Vec<(i64, String)> {
+        blobs.iter().enumerate().map(|(at, blob)| (at as i64, blob.to_string())).collect()
+    };
+    let first = written().await;
+    assert_eq!(first.len(), 3);
+
+    // A new name or a star: the answer has the pieces, in order, and no row was touched.
+    let (status, renamed) = s.commit_raw(commit_body(node, 2, "BBBB", &pieces)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!((renamed["version"].as_i64(), renamed["encrypted_meta_b64"].as_str()), (Some(2), Some("BBBB")));
+    assert_eq!(listed(&renamed), expected(&pieces));
+    assert_eq!(written().await, first);
+    let (status, read) = s.get(node).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!((read["version"].as_i64(), listed(&read)), (Some(2), expected(&pieces)));
+    assert!(read["chunks"].as_array().unwrap().iter().all(|c| c["size_bytes"] == json!(BLOB.len())));
+
+    // New contents, also when only the order or the number of the pieces differs, are written.
+    let turned = [pieces[2], pieces[1], pieces[0]];
+    for (version, contents) in [(3, &turned[..]), (4, &pieces[..2]), (5, &[][..])] {
+        let (status, changed) = s.commit_raw(commit_body(node, version, "CCCC", contents)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(listed(&changed), expected(contents));
+        let now = written().await;
+        assert_eq!(now.iter().map(|row| row.1).collect::<Vec<_>>(), contents);
+        assert!(now.iter().all(|row| !first.contains(row)), "written again");
+        assert_eq!(listed(&s.get(node).await.1), expected(contents));
+    }
+    // A folder has none, and one that is not there is not found.
+    let folder = Uuid::new_v4();
+    let body = json!({ "id": folder, "version": 1, "is_dir": true, "encrypted_meta_b64": "AAAA", "chunks": [] });
+    assert_eq!(s.commit_raw(body).await.0, StatusCode::OK);
+    assert_eq!(s.get(folder).await.1["chunks"], json!([]));
+    assert_eq!(s.get(Uuid::new_v4()).await.0, StatusCode::NOT_FOUND);
 }

@@ -44,11 +44,22 @@ impl Setup {
 
     /// One run of `device`, with the answers in `guard`.
     fn run(&self, device: &Device, guard: &DeleteGuard, went_back: bool) -> Report {
+        self.run_without(&HashSet::new(), device, guard, went_back)
+    }
+
+    /// Like [`Self::run`], with these folders left out on `device`.
+    fn run_without(&self, hidden: &HashSet<Uuid>, device: &Device, guard: &DeleteGuard, went_back: bool) -> Report {
         device.take_deleted_meanwhile();
         let engine = Engine { vault: &self.vault, folder: device };
         let mut deleted = device.deleted.borrow_mut();
         let listed = self.vault.list().unwrap();
-        engine.sync_restored(listed, &mut deleted, guard, &HashSet::new(), &Rules::default(), went_back).unwrap()
+        engine.sync_restored(listed, &mut deleted, guard, hidden, &Rules::default(), went_back).unwrap()
+    }
+
+    /// The folder called `name` on the server.
+    fn stored_folder(&self, name: &str) -> Uuid {
+        let nodes = self.vault.list().unwrap().0;
+        nodes.into_values().find(|node| node.is_dir() && node.name == name).unwrap().id
     }
 }
 
@@ -840,6 +851,100 @@ async fn a_change_wins_over_a_deletion_that_did_not_see_it(pool: PgPool) {
             }
         }
         panic!("nobody was asked");
+    })
+    .await;
+}
+
+#[sqlx::test(migrations = "../drive-server/migrations")]
+#[ignore = "needs PostgreSQL (set DATABASE_URL)"]
+async fn deleting_a_folder_takes_only_what_was_in_it_here(pool: PgPool) {
+    with_server(pool, |s| {
+        let (a, b) = (&s.a, &s.b);
+        for folder in ["Photos", "Photos/2020", "Photos/2021", "Whole", "Whole/Inner"] {
+            a.mkdir(folder);
+        }
+        for file in ["Photos/seen.jpg", "Photos/2020/old.jpg", "Photos/2021/also seen.jpg", "Whole/Inner/x.txt"] {
+            a.write(file, file.as_bytes());
+        }
+        a.write("Photos/plan.txt", b"one");
+        a.settle();
+        let guard = DeleteGuard::memory();
+        let left_out = HashSet::from([s.stored_folder("2020")]);
+        while s.run_without(&left_out, a, &guard, false).again {}
+        assert!(!a.paths().contains(&"Photos/2020".to_string()));
+
+        // Another device is at work in the same folder, which this one has not heard of yet.
+        b.settle();
+        b.write("Photos/plan.txt", b"two");
+        b.write("Photos/new.jpg", b"new");
+        b.settle();
+
+        a.delete("Photos");
+        for _ in 0..3 {
+            let report = s.run_without(&left_out, a, &guard, false);
+            assert!(report.problems.is_empty() && report.held_deletions.is_none(), "{report:?}");
+        }
+        assert_eq!(a.paths(), ["Photos", "Photos/new.jpg", "Photos/plan.txt", "Whole", "Whole/Inner", "Whole/Inner/x.txt"]);
+        assert_eq!(a.read("Photos/plan.txt"), b"two");
+        b.settle();
+        assert_eq!(b.read("Photos/2020/old.jpg"), b"Photos/2020/old.jpg");
+        assert!(!b.paths().iter().any(|path| path.contains("seen.jpg") || path.contains("2021")));
+
+        // With nothing else in it, it goes as one.
+        a.delete("Whole");
+        let report = s.run_without(&left_out, a, &guard, false);
+        assert_eq!(report.activity, ["Deleted Whole"]);
+        assert_eq!(report.stats.deleted, 1);
+        b.settle();
+        assert!(!b.paths().iter().any(|path| path.contains("Whole")));
+    })
+    .await;
+}
+
+#[sqlx::test(migrations = "../drive-server/migrations")]
+#[ignore = "needs PostgreSQL (set DATABASE_URL)"]
+async fn a_folder_is_left_out_only_once_the_restored_server_has_all_of_it(pool: PgPool) {
+    with_server(pool, |s| {
+        let (a, guard) = (&s.a, DeleteGuard::memory());
+        a.mkdir("Work");
+        a.write("Work/report.docx", b"old");
+        a.settle();
+        s.sql(REMEMBER);
+        a.write("Work/report.docx", b"new work");
+        a.write("Work/yesterday.txt", b"only here");
+        a.settle();
+        s.sql(PUT_BACK);
+
+        // Left out in the same moment in which the older server is accepted.
+        let left_out = HashSet::from([s.stored_folder("Work")]);
+        let mut runs = 0;
+        let last = loop {
+            runs += 1;
+            assert!(runs < 6, "still not settled");
+            let report = s.run_without(&left_out, a, &guard, true);
+            assert!(report.problems.is_empty(), "{report:?}");
+            if !report.again {
+                break report;
+            }
+        };
+        assert_eq!(a.paths(), ["Work", "Work/report.docx", "Work/yesterday.txt"]);
+        assert!(last.leave_out_later);
+        let report = s.run_without(&left_out, a, &guard, false);
+        assert!(!report.leave_out_later && report.problems.is_empty(), "{report:?}");
+        assert_eq!(a.paths(), Vec::<String>::new());
+
+        let fresh = Device::new(&s.vault);
+        fresh.settle();
+        assert_eq!(fresh.read("Work/report.docx"), b"new work");
+        assert_eq!(fresh.read("Work/yesterday.txt"), b"only here");
+
+        // Without a restore, what another device deleted is not in the way.
+        a.settle();
+        s.sql("UPDATE nodes SET deleted_at = NOW() WHERE NOT is_dir");
+        for _ in 0..2 {
+            assert!(s.run_without(&left_out, a, &guard, false).problems.is_empty());
+        }
+        assert_eq!(a.paths(), Vec::<String>::new());
     })
     .await;
 }

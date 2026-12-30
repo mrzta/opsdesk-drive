@@ -7,12 +7,14 @@ use uuid::Uuid;
 
 use crate::{
     crypto::{derive_kek, generate_salt},
-    encode_b64, encrypt_bytes_with_aad, error::CoreError, generate_key, FileMetadata, SALT_LEN,
+    decrypt_bytes_with_aad, encode_b64, encrypt_bytes_with_aad, error::CoreError, generate_key, pad_metadata,
+    unpad_metadata, FileMetadata, SecretKey, SALT_LEN,
 };
 
 const PAYLOAD_AAD: &[u8] = b"opsdesk-share-payload-v1";
 const PAGE_AAD: &[u8] = b"opsdesk-share-page-v1";
 const KEY_WRAP_AAD: &[u8] = b"opsdesk-share-key-v2";
+const OWNER_SECRET_AAD: &str = "opsdesk-share-owner-secret-v1";
 /// Links from before the salt was authenticated have "OSDSPW01". `static/share.html` opens both.
 const PASSWORD_PAYLOAD_MAGIC: &[u8; 8] = b"OSDSPW02";
 pub const FOLDER_SHARE_PAGE_SIZE: usize = 100;
@@ -53,6 +55,39 @@ fn shared_pieces(metadata: &FileMetadata) -> Vec<SharedPieces> {
 pub struct SealedShare {
     pub encrypted_payload_b64: String,
     pub link_key: String,
+}
+
+/// What the owner keeps of a link, to hand it out again later. The server stores it sealed with the vault's
+/// key and learns nothing from it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkSecret {
+    /// What goes into the link after the `#`.
+    pub fragment: String,
+    /// Whether the link opens only with a password.
+    #[serde(default)]
+    pub password: bool,
+}
+
+/// Bound to the link and to what it is for, so that the server cannot pass off one link as another.
+fn owner_secret_aad(share_id: Uuid, node_id: Uuid) -> Vec<u8> {
+    format!("{OWNER_SECRET_AAD}:{share_id}:{node_id}").into_bytes()
+}
+
+pub fn seal_link_secret(
+    key: &SecretKey,
+    share_id: Uuid,
+    node_id: Uuid,
+    secret: &LinkSecret,
+) -> Result<Vec<u8>, CoreError> {
+    // Padded, so that its length does not say more than the server sees anyway.
+    let padded = pad_metadata(&serde_json::to_vec(secret)?)?;
+    encrypt_bytes_with_aad(key, &padded, &owner_secret_aad(share_id, node_id))
+}
+
+/// None for what this key did not seal for this link.
+pub fn open_link_secret(key: &SecretKey, share_id: Uuid, node_id: Uuid, sealed: &[u8]) -> Option<LinkSecret> {
+    let padded = decrypt_bytes_with_aad(key, sealed, &owner_secret_aad(share_id, node_id)).ok()?;
+    serde_json::from_slice(unpad_metadata(&padded).ok()?).ok()
 }
 
 pub fn seal_share(metadata: &FileMetadata, node_version: u64) -> Result<SealedShare, CoreError> {
@@ -214,4 +249,30 @@ fn make_folder_pages(
         encrypted_pages.push(encode_b64(&encrypt_bytes_with_aad(key, &plaintext, &aad)?));
     }
     Ok(encrypted_pages)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_the_owner_keeps_of_a_link_opens_only_for_that_link() {
+        let key = generate_key();
+        let (share, node) = (Uuid::new_v4(), Uuid::new_v4());
+        let secret = LinkSecret { fragment: "k3J9aQ2mZp0Vx7Lw".to_string(), password: true };
+        let sealed = seal_link_secret(&key, share, node, &secret).unwrap();
+        assert_eq!(open_link_secret(&key, share, node, &sealed), Some(secret.clone()));
+
+        assert_eq!(open_link_secret(&generate_key(), share, node, &sealed), None);
+        assert_eq!(open_link_secret(&key, Uuid::new_v4(), node, &sealed), None);
+        assert_eq!(open_link_secret(&key, share, Uuid::new_v4(), &sealed), None);
+        let mut changed = sealed.clone();
+        *changed.last_mut().unwrap() ^= 1;
+        assert_eq!(open_link_secret(&key, share, node, &changed), None);
+
+        // With and without a password it is as long, and the fragment is not in it as it is.
+        let open = LinkSecret { fragment: "short".to_string(), password: false };
+        assert_eq!(seal_link_secret(&key, share, node, &open).unwrap().len(), sealed.len());
+        assert!(!sealed.windows(secret.fragment.len()).any(|part| part == secret.fragment.as_bytes()));
+    }
 }

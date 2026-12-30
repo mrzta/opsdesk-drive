@@ -33,6 +33,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
@@ -77,6 +79,7 @@ import com.opsdesk.drive.ffi.Invitation
 import com.opsdesk.drive.ffi.NodeSummary
 import com.opsdesk.drive.ffi.PersonSummary
 import com.opsdesk.drive.ffi.RetentionSettings
+import com.opsdesk.drive.ffi.ShareSummary
 import com.opsdesk.drive.ffi.TwoStepSetup
 import com.opsdesk.drive.ffi.changePassword
 import com.opsdesk.drive.ffi.confirmTwoStepSetup
@@ -271,19 +274,66 @@ private fun LinksPage(model: DriveModel) {
     val doing = doing(model)
     val now = System.currentTimeMillis() / 1000
 
+    var changing by remember { mutableStateOf<Pair<LinkChange, ShareSummary>?>(null) }
+    /** A request, and what was sent through it that cannot be opened. */
+    var damaged by remember { mutableStateOf<Pair<String, List<String>>?>(null) }
+
     Title("Shared links")
     shares.Show { all ->
         Rows(all, "Nothing is shared. To share, tap the dots next to a file or folder.") { share ->
-            Line(
-                nameOf(model, share.nodeId),
-                share.expires?.let { "Works until ${day(context, it)}" } ?: "Works until you turn it off",
-            ) {
-                TextButton({
-                    doing.start({ it.revokeShare(share.shareId) }) {
-                        model.say("Link turned off")
-                        shares.again()
+            Column {
+                val url = share.url
+                Line(
+                    nameOf(model, share.nodeId),
+                    (share.expires?.let { "Works until ${day(context, it)}" } ?: "Works until you turn it off") + when {
+                        url == null -> ". Made before the app kept links, so it cannot be shown again"
+                        share.hasPassword -> ", with a password"
+                        else -> ""
+                    },
+                )
+                Row(Modifier.padding(start = 4.dp, bottom = 4.dp)) {
+                    if (url != null) TextButton({ model.shareText(url) }) { Text("Share link") }
+                    Box {
+                        var open by remember { mutableStateOf(false) }
+                        val choose = { what: LinkChange ->
+                            open = false
+                            changing = what to share
+                        }
+                        TextButton({ open = true }) { Text("More") }
+                        DropdownMenu(open, { open = false }) {
+                            if (url != null) DropdownMenuItem({ Text("Show QR code") }, { choose(LinkChange.Qr) })
+                            if (share.canChangeEnd) {
+                                DropdownMenuItem({ Text("Change end date") }, { choose(LinkChange.End) })
+                            }
+                            DropdownMenuItem({ Text("Change password") }, { choose(LinkChange.Password) })
+                            DropdownMenuItem({ Text("Turn off") }, {
+                                open = false
+                                doing.start({ it.revokeShare(share.shareId) }) {
+                                    model.say("Link turned off")
+                                    shares.again()
+                                }
+                            })
+                        }
                     }
-                }) { Text("Turn off") }
+                }
+            }
+        }
+    }
+    changing?.let { (what, share) ->
+        LinkDialog(what, share, nameOf(model, share.nodeId), { changing = null }) { work ->
+            doing.start(work) { changed ->
+                shares.again()
+                // A new password makes a new link, which has to go to whoever had the old one.
+                if (changed != null) model.shareText(changed) else model.say("End date changed")
+            }
+        }
+    }
+    damaged?.let { (request, uploads) ->
+        DamagedDialog(uploads.size, { damaged = null }) {
+            damaged = null
+            doing.start({ it.removeUnreadableUploads(request, uploads) }) {
+                model.say(if (uploads.size == 1) "Damaged file removed" else "Damaged files removed")
+                requests.again()
             }
         }
     }
@@ -303,11 +353,12 @@ private fun LinksPage(model: DriveModel) {
                 )
                 Row(Modifier.padding(start = 4.dp, bottom = 4.dp)) {
                     TextButton({
-                        doing.start({ it.fetchFileRequestUploads(request.requestId) }) { files ->
+                        doing.start({ it.fetchFileRequestUploads(request.requestId) }) { (files, unreadable) ->
+                            if (unreadable.isNotEmpty()) damaged = request.requestId to unreadable
                             val into = files.firstOrNull()?.folderId?.ifEmpty { null }
                                 ?.let { id -> model.nodes.find { it.nodeId == id }?.name ?: "their folder" }
                                 ?: "the top of your files, as their folder is gone"
-                            model.say(
+                            if (files.isNotEmpty() || unreadable.isEmpty()) model.say(
                                 when (files.size) {
                                     0 -> "No new files yet"
                                     1 -> "Collected 1 file into $into"
@@ -331,6 +382,101 @@ private fun LinksPage(model: DriveModel) {
             }
         }
     }
+}
+
+/** Damaged files would wait in the list for ever, and the request with them. */
+@Composable
+private fun DamagedDialog(count: Int, close: () -> Unit, remove: () -> Unit) = AlertDialog(
+    close,
+    title = { Text(if (count == 1) "1 file cannot be opened" else "$count files cannot be opened") },
+    text = {
+        Text(
+            if (count == 1) {
+                "It is damaged, so nothing in it can be read. Ask whoever sent it to send it again. " +
+                    "Until you remove it, it waits in this list."
+            } else {
+                "They are damaged, so nothing in them can be read. Ask whoever sent them to send them again. " +
+                    "Until you remove them, they wait in this list."
+            }
+        )
+    },
+    confirmButton = { TextButton(remove) { Text("Remove") } },
+    dismissButton = { TextButton(close) { Text("Keep") } },
+)
+
+private enum class LinkChange { Qr, End, Password }
+
+/** `change` gets what to ask the server for, which gives the new link if there is one. */
+@Composable
+private fun LinkDialog(
+    what: LinkChange, share: ShareSummary, name: String, close: () -> Unit, change: ((DriveClient) -> String?) -> Unit,
+) {
+    var days by remember { mutableStateOf<Int?>(7) }
+    var password by remember { mutableStateOf("") }
+    AlertDialog(
+        close,
+        title = {
+            Text(
+                when (what) {
+                    LinkChange.Qr -> "QR code for the link"
+                    LinkChange.End -> "Change end date"
+                    LinkChange.Password -> "Change password"
+                }
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                when (what) {
+                    LinkChange.Qr -> {
+                        QrCodeView(share.url.orEmpty(), "QR code for the link to $name")
+                        Text(
+                            "Whoever scans it can open \"$name\"" +
+                                if (share.hasPassword) ", with the password." else ", without an account."
+                        )
+                    }
+                    LinkChange.End -> {
+                        Text("How long should the link to \"$name\" work from now on?")
+                        DayChips(days) { days = it }
+                    }
+                    LinkChange.Password -> {
+                        Text(
+                            "The link changes with its password. The old link stops working, so send the new " +
+                                "one. It shows \"$name\" as it is now."
+                        )
+                        OutlinedTextField(
+                            password, { password = it }, label = { Text("New password (empty for none)") },
+                            singleLine = true, visualTransformation = PasswordVisualTransformation(),
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton({
+                close()
+                val id = share.shareId
+                val until = days?.let { System.currentTimeMillis() / 1000 + it * 86_400L }
+                val locked = password.ifEmpty { null }
+                when (what) {
+                    LinkChange.Qr -> {}
+                    LinkChange.End -> change {
+                        it.changeShareEnd(id, until)
+                        null
+                    }
+                    LinkChange.Password -> change { it.changeSharePassword(id, locked).url }
+                }
+            }) {
+                Text(
+                    when (what) {
+                        LinkChange.Qr -> "Done"
+                        LinkChange.End -> "Save"
+                        LinkChange.Password -> "Change"
+                    }
+                )
+            }
+        },
+        dismissButton = if (what == LinkChange.Qr) null else ({ TextButton(close) { Text("Cancel") } }),
+    )
 }
 
 @Composable
@@ -687,6 +833,8 @@ private fun TwoStepPage(model: DriveModel) {
                 Title("Add this key to your authenticator app")
                 Secret(step.secretBase32)
                 OutlinedButton({ model.browse(step.otpauthUri) }) { Text("Open my authenticator app") }
+                Explain("If the authenticator app is on another phone, scan this with it:")
+                QrCodeView(step.otpauthUri, "QR code for your authenticator app")
                 Input("Code the app shows", code, KeyboardType.Number) { code = it }
                 Button(
                     {
@@ -866,6 +1014,10 @@ private fun PeoplePage(model: DriveModel) {
         )
         Secret(invitation.link)
         Button({ model.shareText(invitationText(invitation)) }, Modifier.fillMaxWidth()) { Text("Send it") }
+        // The same link, for somebody who is in the room. Drawn only while this is shown, and like the rest of
+        // the app it stays out of screenshots and the list of recent apps.
+        Explain("Or let them scan this with their phone's camera.")
+        QrCodeView(invitation.link, "QR code of the invitation link")
         OutlinedButton({ made = null }, Modifier.fillMaxWidth()) { Text("Done") }
         return
     }

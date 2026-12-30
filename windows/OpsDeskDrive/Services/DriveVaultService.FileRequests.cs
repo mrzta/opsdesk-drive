@@ -64,18 +64,30 @@ public sealed partial class DriveVaultService
         return Task.Run(() => client.DisableFileRequest(requestId));
     }
 
-    public Task<IReadOnlyList<ReceivedFileViewModel>> FetchFileRequestUploadsAsync(string requestId)
+    /// <summary>What was sent, and the ids of uploads that cannot be opened. Those stay on the server.</summary>
+    public Task<(IReadOnlyList<ReceivedFileViewModel> Files, IReadOnlyList<string> Unreadable)>
+        FetchFileRequestUploadsAsync(string requestId)
     {
         var client = RequireClient();
-        return Task.Run<IReadOnlyList<ReceivedFileViewModel>>(() =>
-            client.FetchFileRequestUploads(requestId)
+        return Task.Run<(IReadOnlyList<ReceivedFileViewModel>, IReadOnlyList<string>)>(() =>
+        {
+            var collected = client.FetchFileRequestUploads(requestId);
+            var files = collected.Files
                 .Select(file => new ReceivedFileViewModel(
                     file.UploadId,
                     file.NodeId,
                     file.Name,
                     file.SizeBytes,
                     file.FolderId))
-                .ToList());
+                .ToList();
+            return (files, collected.Unreadable);
+        });
+    }
+
+    public Task RemoveUnreadableUploadsAsync(string requestId, IReadOnlyList<string> uploadIds)
+    {
+        var client = RequireClient();
+        return Task.Run(() => client.RemoveUnreadableUploads(requestId, uploadIds.ToArray()));
     }
 
     /// <summary>

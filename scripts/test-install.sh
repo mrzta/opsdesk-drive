@@ -121,7 +121,7 @@ TERMINAL=answers install_it drive.example.com
 expect "sharing the ports of a container" $code 0
 expect "it passes the drive on" "$(page drive.example.com healthz)" '{"status":"ok"}'
 expect "what it did before still works" "$(page other.example.com)" hello
-expect "the front page leads to the apps" "$(page drive.example.com | grep -c 'Get it for')" 2
+expect "the front page leads to the apps" "$(page drive.example.com | grep -c 'Get it for')" 3
 expect "nothing else reaches it" "$(docker port opsdesk-drive-caddy-1 9443)" "127.0.0.1:9443"
 
 # Only with the login that was just shown can the account be made.

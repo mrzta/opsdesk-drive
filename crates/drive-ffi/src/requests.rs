@@ -46,7 +46,10 @@ impl<C: Iterator<Item = (usize, UploadChunkDto)>> UploadContents<'_, C> {
         if index as usize != position {
             return Err(integrity("non-contiguous upload chunks"));
         }
-        let encrypted = self.client.get_blob(chunk.blob_id)?;
+        let encrypted = self.client.get_blob(chunk.blob_id).map_err(|error| match error {
+            DriveError::NotFound { .. } => integrity("the server lost a piece of this upload"),
+            other => other,
+        })?;
         if i64::try_from(encrypted.len()).ok() != Some(chunk.size_bytes) {
             return Err(integrity("upload chunk size mismatch"));
         }
@@ -173,6 +176,15 @@ pub struct ReceivedFile {
     pub folder_id: String,
 }
 
+/// What there was to collect.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct CollectedFiles {
+    pub files: Vec<ReceivedFile>,
+    /// The uploads that do not open. They stay on the server until somebody removes them with
+    /// [`DriveClient::remove_unreadable_uploads`].
+    pub unreadable: Vec<String>,
+}
+
 #[uniffi::export]
 impl DriveClient {
     /// Create a link that lets someone without an account send files into `folder_id`.
@@ -280,7 +292,7 @@ impl DriveClient {
     pub fn fetch_file_request_uploads(
         &self,
         request_id: String,
-    ) -> Result<Vec<ReceivedFile>, DriveError> {
+    ) -> Result<CollectedFiles, DriveError> {
         let parsed_request = parse_uuid(&request_id, "request_id")?;
         let vault = self.fetch_and_unlock_vault()?;
         if vault.pq_keypair.is_none() {
@@ -300,9 +312,10 @@ impl DriveClient {
         let listing: FileRequestUploadsDto = check_response(resp)?.json()?;
         // In the trash, nobody would find them.
         let folder = self.find_node(listing.folder_id)?.filter(|node| node.deleted_at.is_none()).map(|node| node.id);
-        let mut received = Vec::new();
-        let mut unreadable = None;
+        let mut files = Vec::new();
+        let mut unreadable = Vec::new();
         for upload in listing.uploads {
+            let id = upload.id;
             match self.receive_upload(
                 &vault,
                 parsed_request,
@@ -310,22 +323,32 @@ impl DriveClient {
                 listing.max_file_bytes,
                 upload,
             ) {
-                Ok(file) => received.push(file),
+                Ok(file) => files.push(file),
                 // Anyone with the link can send something that does not open. It must not keep the
                 // files after it from arriving.
                 Err(
-                    error @ (DriveError::Integrity { .. }
+                    DriveError::Integrity { .. }
                     | DriveError::Crypto { .. }
-                    | DriveError::InvalidArgument { .. }),
-                ) => unreadable = Some(error),
+                    | DriveError::InvalidArgument { .. },
+                ) => unreadable.push(id.to_string()),
                 Err(error) => return Err(error),
             }
         }
-        // It stays on the server, so once it is all that is left, say so.
-        match unreadable {
-            Some(error) if received.is_empty() => Err(error),
-            _ => Ok(received),
+        Ok(CollectedFiles { files, unreadable })
+    }
+
+    /// Remove uploads that did not open from the server, for good. `upload_ids` are those that
+    /// [`DriveClient::fetch_file_request_uploads`] just named.
+    pub fn remove_unreadable_uploads(
+        &self,
+        request_id: String,
+        upload_ids: Vec<String>,
+    ) -> Result<(), DriveError> {
+        let request = parse_uuid(&request_id, "request_id")?;
+        for id in upload_ids {
+            self.let_go_of_upload(request, parse_uuid(&id, "upload_id")?)?;
         }
+        Ok(())
     }
 }
 
@@ -405,15 +428,10 @@ impl DriveClient {
             .find_map(|id| self.node_exists(id).map(|exists| exists.then_some(id)).transpose())
             .transpose()?;
         let node_id = stored.unwrap_or(new_id);
-        let ack_url = format!(
-            "{}/api/v1/file-requests/{}/uploads/{}",
-            self.base_url, parsed_request, upload_id
-        );
         // Stored by an earlier try that could not be acknowledged. It may have been renamed,
         // moved, edited or deleted since, all of which must be left alone.
         if stored.is_some() {
-            let resp = self.with_auth(self.http.delete(&ack_url)).send()?;
-            check_response(resp)?;
+            self.let_go_of_upload(parsed_request, upload_id)?;
             return Ok(ReceivedFile {
                 upload_id: upload_id.to_string(),
                 node_id: node_id.to_string(),
@@ -458,8 +476,7 @@ impl DriveClient {
         let problem = problem.into_inner().unwrap_or_default();
         let uploaded = stored.map_err(|error| problem.unwrap_or(error))?;
 
-        let resp = self.with_auth(self.http.delete(&ack_url)).send()?;
-        check_response(resp)?;
+        self.let_go_of_upload(parsed_request, upload_id)?;
 
         Ok(ReceivedFile {
             upload_id: upload_id.to_string(),
@@ -468,6 +485,13 @@ impl DriveClient {
             size_bytes: meta.size_bytes,
             folder_id,
         })
+    }
+
+    /// The server no longer has to keep it.
+    fn let_go_of_upload(&self, request: Uuid, upload: Uuid) -> Result<(), DriveError> {
+        let url = format!("{}/api/v1/file-requests/{request}/uploads/{upload}", self.base_url);
+        check_response(self.with_auth(self.http.delete(&url)).send()?)?;
+        Ok(())
     }
 
     /// The link of a request, once the server is known to offer senders this very key.

@@ -1074,6 +1074,18 @@ static class _UniFFILib {
     
     
     
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
 
     static _UniFFILib() {
         _UniFFILib.uniffiCheckContractApiVersion();
@@ -1211,6 +1223,17 @@ static class _UniFFILib {
     [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
+     ulong uniffi_drive_ffi_fn_method_driveclient_empty_trash(ulong @ptr,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
      void uniffi_drive_ffi_fn_method_driveclient_init_keystore(ulong @ptr,sbyte @force,ref UniffiRustCallStatus _uniffi_out_err
     );
 
@@ -1234,17 +1257,6 @@ static class _UniFFILib {
     public static extern
 #endif
      RustBuffer uniffi_drive_ffi_fn_method_driveclient_list_nodes(ulong @ptr,ref UniffiRustCallStatus _uniffi_out_err
-    );
-
-    #if NET8_0_OR_GREATER
-    [LibraryImport("drive_ffi")]
-    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
-    public static partial
-#else
-    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
-    public static extern
-#endif
-     RustBuffer uniffi_drive_ffi_fn_method_driveclient_list_shares(ulong @ptr,ref UniffiRustCallStatus _uniffi_out_err
     );
 
     #if NET8_0_OR_GREATER
@@ -1399,6 +1411,17 @@ static class _UniFFILib {
     public static extern
 #endif
      RustBuffer uniffi_drive_ffi_fn_method_driveclient_list_activity(ulong @ptr,uint @limit,RustBuffer @beforeSeq,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     RustBuffer uniffi_drive_ffi_fn_method_driveclient_copy_file(ulong @ptr,RustBuffer @nodeId,RustBuffer @progress,ref UniffiRustCallStatus _uniffi_out_err
     );
 
     #if NET8_0_OR_GREATER
@@ -1805,6 +1828,17 @@ static class _UniFFILib {
     [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
+     void uniffi_drive_ffi_fn_method_driveclient_remove_unreadable_uploads(ulong @ptr,RustBuffer @requestId,RustBuffer @uploadIds,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
      RustBuffer uniffi_drive_ffi_fn_method_driveclient_get_retention(ulong @ptr,ref UniffiRustCallStatus _uniffi_out_err
     );
 
@@ -1839,6 +1873,39 @@ static class _UniFFILib {
     public static extern
 #endif
      RustBuffer uniffi_drive_ffi_fn_method_driveclient_share_folder_with_password(ulong @ptr,RustBuffer @nodeId,RustBuffer @expiresAt,RustBuffer @password,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     RustBuffer uniffi_drive_ffi_fn_method_driveclient_change_share_end(ulong @ptr,RustBuffer @shareId,RustBuffer @expiresAt,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     RustBuffer uniffi_drive_ffi_fn_method_driveclient_change_share_password(ulong @ptr,RustBuffer @shareId,RustBuffer @password,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     RustBuffer uniffi_drive_ffi_fn_method_driveclient_list_shares(ulong @ptr,ref UniffiRustCallStatus _uniffi_out_err
     );
 
     #if NET8_0_OR_GREATER
@@ -2378,6 +2445,17 @@ static class _UniFFILib {
     public static extern
 #endif
      RustBuffer uniffi_drive_ffi_fn_func_photo_numbers(RustBuffer @rgba,uint @width,uint @height,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     RustBuffer uniffi_drive_ffi_fn_func_qr_code_for(RustBuffer @text,ref UniffiRustCallStatus _uniffi_out_err
     );
 
     #if NET8_0_OR_GREATER
@@ -3235,6 +3313,17 @@ static class _UniFFILib {
     [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
+     ushort uniffi_drive_ffi_checksum_func_qr_code_for(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
      ushort uniffi_drive_ffi_checksum_func_find_unknown_certificate(
     );
 
@@ -3411,6 +3500,17 @@ static class _UniFFILib {
     [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_empty_trash(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
      ushort uniffi_drive_ffi_checksum_method_driveclient_init_keystore(
     );
 
@@ -3434,17 +3534,6 @@ static class _UniFFILib {
     public static extern
 #endif
      ushort uniffi_drive_ffi_checksum_method_driveclient_list_nodes(
-    );
-
-    #if NET8_0_OR_GREATER
-    [LibraryImport("drive_ffi")]
-    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
-    public static partial
-#else
-    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
-    public static extern
-#endif
-     ushort uniffi_drive_ffi_checksum_method_driveclient_list_shares(
     );
 
     #if NET8_0_OR_GREATER
@@ -3599,6 +3688,17 @@ static class _UniFFILib {
     public static extern
 #endif
      ushort uniffi_drive_ffi_checksum_method_driveclient_list_activity(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_copy_file(
     );
 
     #if NET8_0_OR_GREATER
@@ -4005,6 +4105,17 @@ static class _UniFFILib {
     [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_remove_unreadable_uploads(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
      ushort uniffi_drive_ffi_checksum_method_driveclient_get_retention(
     );
 
@@ -4039,6 +4150,39 @@ static class _UniFFILib {
     public static extern
 #endif
      ushort uniffi_drive_ffi_checksum_method_driveclient_share_folder_with_password(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_change_share_end(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_change_share_password(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_list_shares(
     );
 
     #if NET8_0_OR_GREATER
@@ -4422,6 +4566,12 @@ static class _UniFFILib {
             }
         }
         {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_func_qr_code_for();
+            if (checksum != 64788) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_func_qr_code_for` checksum `64788`, library returned `{checksum}`");
+            }
+        }
+        {
             var checksum = _UniFFILib.uniffi_drive_ffi_checksum_func_find_unknown_certificate();
             if (checksum != 64366) {
                 throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_func_find_unknown_certificate` checksum `64366`, library returned `{checksum}`");
@@ -4518,6 +4668,12 @@ static class _UniFFILib {
             }
         }
         {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_empty_trash();
+            if (checksum != 58093) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_empty_trash` checksum `58093`, library returned `{checksum}`");
+            }
+        }
+        {
             var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_init_keystore();
             if (checksum != 44587) {
                 throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_init_keystore` checksum `44587`, library returned `{checksum}`");
@@ -4533,12 +4689,6 @@ static class _UniFFILib {
             var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_list_nodes();
             if (checksum != 11963) {
                 throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_list_nodes` checksum `11963`, library returned `{checksum}`");
-            }
-        }
-        {
-            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_list_shares();
-            if (checksum != 32300) {
-                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_list_shares` checksum `32300`, library returned `{checksum}`");
             }
         }
         {
@@ -4623,6 +4773,12 @@ static class _UniFFILib {
             var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_list_activity();
             if (checksum != 30027) {
                 throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_list_activity` checksum `30027`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_copy_file();
+            if (checksum != 35788) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_copy_file` checksum `35788`, library returned `{checksum}`");
             }
         }
         {
@@ -4825,8 +4981,8 @@ static class _UniFFILib {
         }
         {
             var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_fetch_file_request_uploads();
-            if (checksum != 23971) {
-                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_fetch_file_request_uploads` checksum `23971`, library returned `{checksum}`");
+            if (checksum != 41208) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_fetch_file_request_uploads` checksum `41208`, library returned `{checksum}`");
             }
         }
         {
@@ -4839,6 +4995,12 @@ static class _UniFFILib {
             var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_list_file_requests();
             if (checksum != 663) {
                 throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_list_file_requests` checksum `663`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_remove_unreadable_uploads();
+            if (checksum != 58689) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_remove_unreadable_uploads` checksum `58689`, library returned `{checksum}`");
             }
         }
         {
@@ -4863,6 +5025,24 @@ static class _UniFFILib {
             var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_share_folder_with_password();
             if (checksum != 31517) {
                 throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_share_folder_with_password` checksum `31517`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_change_share_end();
+            if (checksum != 16878) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_change_share_end` checksum `16878`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_change_share_password();
+            if (checksum != 26706) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_change_share_password` checksum `26706`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_list_shares();
+            if (checksum != 36337) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_list_shares` checksum `36337`, library returned `{checksum}`");
             }
         }
         {
@@ -5474,6 +5654,12 @@ internal interface IDriveClient {
     /// <exception cref="DriveException"></exception>
     void DownloadFileWithProgress(string @nodeId, string @destPath, TransferProgress? @progress);
     /// <summary>
+    /// Permanently delete everything in the trash. Returns how many items were deleted. A folder that still
+    /// contains items that are not in the trash stays there.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    ulong EmptyTrash();
+    /// <summary>
     /// Generate a random 256-bit `master_key` + hybrid PQ keypair (`ML-KEM-1024 + X25519`), wrap
     /// with an Argon2id-derived KEK, and upload to `PUT /api/v1/keystore/default`.
     ///
@@ -5492,11 +5678,6 @@ internal interface IDriveClient {
     /// </summary>
     /// <exception cref="DriveException"></exception>
     NodeSummary[] ListNodes();
-    /// <summary>
-    /// List active public shares.
-    /// </summary>
-    /// <exception cref="DriveException"></exception>
-    ShareSummary[] ListShares();
     /// <summary>
     /// List deleted items that can still be restored, most recently deleted first.
     /// </summary>
@@ -5577,6 +5758,12 @@ internal interface IDriveClient {
     /// </summary>
     /// <exception cref="DriveException"></exception>
     ActivityList ListActivity(uint @limit, long? @beforeSeq);
+    /// <summary>
+    /// Store a file a second time, next to the first one, as "name copy". Stars and albums stay with the
+    /// first one. Cancelling stores nothing.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    UploadResult CopyFile(string @nodeId, TransferProgress? @progress);
     /// <summary>
     /// Every device signed in to the account. Needs a session, not the server's API token.
     /// </summary>
@@ -5747,7 +5934,7 @@ internal interface IDriveClient {
     /// been committed to the vault.
     /// </summary>
     /// <exception cref="DriveException"></exception>
-    ReceivedFile[] FetchFileRequestUploads(string @requestId);
+    CollectedFiles FetchFileRequestUploads(string @requestId);
     /// <summary>
     /// The link of a file request that still accepts files.
     /// </summary>
@@ -5758,6 +5945,12 @@ internal interface IDriveClient {
     /// </summary>
     /// <exception cref="DriveException"></exception>
     FileRequestSummary[] ListFileRequests();
+    /// <summary>
+    /// Remove uploads that did not open from the server, for good. `upload_ids` are those that
+    /// [`DriveClient::fetch_file_request_uploads`] just named.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    void RemoveUnreadableUploads(string @requestId, string[] @uploadIds);
     /// <summary>
     /// How long the signed-in account keeps old versions and trash.
     /// </summary>
@@ -5773,6 +5966,23 @@ internal interface IDriveClient {
     ShareResult ShareFileWithPassword(string @nodeId, long? @expiresAt, string? @password);
     /// <exception cref="DriveException"></exception>
     ShareResult ShareFolderWithPassword(string @nodeId, long? @expiresAt, string? @password);
+    /// <summary>
+    /// Change when a link ends, or let it never end. Returns the new end.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    long? ChangeShareEnd(string @shareId, long? @expiresAt);
+    /// <summary>
+    /// Give a link another password, or none. The password is part of how a link is sealed, so this makes a
+    /// new link to the same item as it is now, with the same end, and turns the old one off: who had the
+    /// old link needs the new one.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    ShareResult ChangeSharePassword(string @shareId, string? @password);
+    /// <summary>
+    /// List active public shares.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    ShareSummary[] ListShares();
     /// <summary>
     /// Whether this item is starred.
     /// </summary>
@@ -5989,6 +6199,19 @@ internal class DriveClient : IDriveClient, IDisposable {
     
     
     /// <summary>
+    /// Permanently delete everything in the trash. Returns how many items were deleted. A folder that still
+    /// contains items that are not in the trash stays there.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public ulong EmptyTrash() {
+        return CallWithPointer(thisPtr => FfiConverterUInt64.INSTANCE.Lift(
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_empty_trash(thisPtr,  ref _status)
+)));
+    }
+    
+    
+    /// <summary>
     /// Generate a random 256-bit `master_key` + hybrid PQ keypair (`ML-KEM-1024 + X25519`), wrap
     /// with an Argon2id-derived KEK, and upload to `PUT /api/v1/keystore/default`.
     ///
@@ -6025,18 +6248,6 @@ internal class DriveClient : IDriveClient, IDisposable {
         return CallWithPointer(thisPtr => FfiConverterSequenceTypeNodeSummary.INSTANCE.Lift(
     _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
     _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_list_nodes(thisPtr,  ref _status)
-)));
-    }
-    
-    
-    /// <summary>
-    /// List active public shares.
-    /// </summary>
-    /// <exception cref="DriveException"></exception>
-    public ShareSummary[] ListShares() {
-        return CallWithPointer(thisPtr => FfiConverterSequenceTypeShareSummary.INSTANCE.Lift(
-    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
-    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_list_shares(thisPtr,  ref _status)
 )));
     }
     
@@ -6219,6 +6430,19 @@ internal class DriveClient : IDriveClient, IDisposable {
         return CallWithPointer(thisPtr => FfiConverterTypeActivityList.INSTANCE.Lift(
     _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
     _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_list_activity(thisPtr, FfiConverterUInt32.INSTANCE.Lower(@limit), FfiConverterOptionalInt64.INSTANCE.Lower(@beforeSeq), ref _status)
+)));
+    }
+    
+    
+    /// <summary>
+    /// Store a file a second time, next to the first one, as "name copy". Stars and albums stay with the
+    /// first one. Cancelling stores nothing.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public UploadResult CopyFile(string @nodeId, TransferProgress? @progress) {
+        return CallWithPointer(thisPtr => FfiConverterTypeUploadResult.INSTANCE.Lift(
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_copy_file(thisPtr, FfiConverterString.INSTANCE.Lower(@nodeId), FfiConverterOptionalTypeTransferProgress.INSTANCE.Lower(@progress), ref _status)
 )));
     }
     
@@ -6638,8 +6862,8 @@ internal class DriveClient : IDriveClient, IDisposable {
     /// been committed to the vault.
     /// </summary>
     /// <exception cref="DriveException"></exception>
-    public ReceivedFile[] FetchFileRequestUploads(string @requestId) {
-        return CallWithPointer(thisPtr => FfiConverterSequenceTypeReceivedFile.INSTANCE.Lift(
+    public CollectedFiles FetchFileRequestUploads(string @requestId) {
+        return CallWithPointer(thisPtr => FfiConverterTypeCollectedFiles.INSTANCE.Lift(
     _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
     _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_fetch_file_request_uploads(thisPtr, FfiConverterString.INSTANCE.Lower(@requestId), ref _status)
 )));
@@ -6668,6 +6892,20 @@ internal class DriveClient : IDriveClient, IDisposable {
     _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_list_file_requests(thisPtr,  ref _status)
 )));
     }
+    
+    
+    /// <summary>
+    /// Remove uploads that did not open from the server, for good. `upload_ids` are those that
+    /// [`DriveClient::fetch_file_request_uploads`] just named.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public void RemoveUnreadableUploads(string @requestId, string[] @uploadIds) {
+        CallWithPointer(thisPtr =>
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_remove_unreadable_uploads(thisPtr, FfiConverterString.INSTANCE.Lower(@requestId), FfiConverterSequenceString.INSTANCE.Lower(@uploadIds), ref _status)
+));
+    }
+    
     
     
     /// <summary>
@@ -6709,6 +6947,44 @@ internal class DriveClient : IDriveClient, IDisposable {
         return CallWithPointer(thisPtr => FfiConverterTypeShareResult.INSTANCE.Lift(
     _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
     _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_share_folder_with_password(thisPtr, FfiConverterString.INSTANCE.Lower(@nodeId), FfiConverterOptionalInt64.INSTANCE.Lower(@expiresAt), FfiConverterOptionalString.INSTANCE.Lower(@password), ref _status)
+)));
+    }
+    
+    
+    /// <summary>
+    /// Change when a link ends, or let it never end. Returns the new end.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public long? ChangeShareEnd(string @shareId, long? @expiresAt) {
+        return CallWithPointer(thisPtr => FfiConverterOptionalInt64.INSTANCE.Lift(
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_change_share_end(thisPtr, FfiConverterString.INSTANCE.Lower(@shareId), FfiConverterOptionalInt64.INSTANCE.Lower(@expiresAt), ref _status)
+)));
+    }
+    
+    
+    /// <summary>
+    /// Give a link another password, or none. The password is part of how a link is sealed, so this makes a
+    /// new link to the same item as it is now, with the same end, and turns the old one off: who had the
+    /// old link needs the new one.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public ShareResult ChangeSharePassword(string @shareId, string? @password) {
+        return CallWithPointer(thisPtr => FfiConverterTypeShareResult.INSTANCE.Lift(
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_change_share_password(thisPtr, FfiConverterString.INSTANCE.Lower(@shareId), FfiConverterOptionalString.INSTANCE.Lower(@password), ref _status)
+)));
+    }
+    
+    
+    /// <summary>
+    /// List active public shares.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public ShareSummary[] ListShares() {
+        return CallWithPointer(thisPtr => FfiConverterSequenceTypeShareSummary.INSTANCE.Lift(
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_list_shares(thisPtr,  ref _status)
 )));
     }
     
@@ -7835,6 +8111,47 @@ class FfiConverterTypeAuthSessionInfo: FfiConverterRustBuffer<AuthSessionInfo> {
 
 
 /// <summary>
+/// What there was to collect.
+/// </summary>
+/// <param name="Unreadable">
+/// The uploads that do not open. They stay on the server until somebody removes them with
+/// [`DriveClient::remove_unreadable_uploads`].
+/// </param>
+internal record CollectedFiles (
+    ReceivedFile[] Files, 
+    /// <summary>
+    /// The uploads that do not open. They stay on the server until somebody removes them with
+    /// [`DriveClient::remove_unreadable_uploads`].
+    /// </summary>
+    string[] Unreadable
+) {
+}
+
+class FfiConverterTypeCollectedFiles: FfiConverterRustBuffer<CollectedFiles> {
+    public static FfiConverterTypeCollectedFiles INSTANCE = new FfiConverterTypeCollectedFiles();
+
+    public override CollectedFiles Read(BigEndianStream stream) {
+        return new CollectedFiles(
+            Files: FfiConverterSequenceTypeReceivedFile.INSTANCE.Read(stream),
+            Unreadable: FfiConverterSequenceString.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(CollectedFiles value) {
+        return 0
+            + FfiConverterSequenceTypeReceivedFile.INSTANCE.AllocationSize(value.Files)
+            + FfiConverterSequenceString.INSTANCE.AllocationSize(value.Unreadable);
+    }
+
+    public override void Write(CollectedFiles value, BigEndianStream stream) {
+            FfiConverterSequenceTypeReceivedFile.INSTANCE.Write(value.Files, stream);
+            FfiConverterSequenceString.INSTANCE.Write(value.Unreadable, stream);
+    }
+}
+
+
+
+/// <summary>
 /// A device that is signed in to the account.
 /// </summary>
 /// <param name="Name">
@@ -8095,13 +8412,13 @@ class FfiConverterTypeFileVersion: FfiConverterRustBuffer<FileVersion> {
 /// To be passed on to the person. The server keeps none of it, so it is only there now.
 /// </summary>
 /// <param name="Link">
-/// A page that explains how to join. Whoever has it can join.
+/// Opens the app on the device of whoever has it, who can then join.
 /// </param>
 internal record Invitation (
     string PersonId, 
     string StartingPassword, 
     /// <summary>
-    /// A page that explains how to join. Whoever has it can join.
+    /// Opens the app on the device of whoever has it, who can then join.
     /// </summary>
     string Link, 
     long ExpiresAt
@@ -8139,10 +8456,13 @@ class FfiConverterTypeInvitation: FfiConverterRustBuffer<Invitation> {
 
 
 /// <summary>
-/// How the server sends invitations. Its password never comes back from the server.
+/// How the server sends invitations and warnings. Its password never comes back from the server.
 /// </summary>
 /// <param name="Security">
 /// `tls` or `starttls`.
+/// </param>
+/// <param name="WarnTo">
+/// Where warnings about the server go. Without it, to the sender's own address.
 /// </param>
 internal record MailSettings (
     string Host, 
@@ -8153,7 +8473,11 @@ internal record MailSettings (
     string Security, 
     string Username, 
     string Sender, 
-    bool HasPassword
+    bool HasPassword, 
+    /// <summary>
+    /// Where warnings about the server go. Without it, to the sender's own address.
+    /// </summary>
+    string? WarnTo
 ) {
 }
 
@@ -8167,7 +8491,8 @@ class FfiConverterTypeMailSettings: FfiConverterRustBuffer<MailSettings> {
             Security: FfiConverterString.INSTANCE.Read(stream),
             Username: FfiConverterString.INSTANCE.Read(stream),
             Sender: FfiConverterString.INSTANCE.Read(stream),
-            HasPassword: FfiConverterBoolean.INSTANCE.Read(stream)
+            HasPassword: FfiConverterBoolean.INSTANCE.Read(stream),
+            WarnTo: FfiConverterOptionalString.INSTANCE.Read(stream)
         );
     }
 
@@ -8178,7 +8503,8 @@ class FfiConverterTypeMailSettings: FfiConverterRustBuffer<MailSettings> {
             + FfiConverterString.INSTANCE.AllocationSize(value.Security)
             + FfiConverterString.INSTANCE.AllocationSize(value.Username)
             + FfiConverterString.INSTANCE.AllocationSize(value.Sender)
-            + FfiConverterBoolean.INSTANCE.AllocationSize(value.HasPassword);
+            + FfiConverterBoolean.INSTANCE.AllocationSize(value.HasPassword)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.WarnTo);
     }
 
     public override void Write(MailSettings value, BigEndianStream stream) {
@@ -8188,6 +8514,7 @@ class FfiConverterTypeMailSettings: FfiConverterRustBuffer<MailSettings> {
             FfiConverterString.INSTANCE.Write(value.Username, stream);
             FfiConverterString.INSTANCE.Write(value.Sender, stream);
             FfiConverterBoolean.INSTANCE.Write(value.HasPassword, stream);
+            FfiConverterOptionalString.INSTANCE.Write(value.WarnTo, stream);
     }
 }
 
@@ -8883,6 +9210,51 @@ class FfiConverterTypePhotoWithoutPreview: FfiConverterRustBuffer<PhotoWithoutPr
 
 
 
+/// <summary>
+/// A QR code without the empty margin around it, which has to be four modules wide.
+/// </summary>
+/// <param name="Side">
+/// Modules each way.
+/// </param>
+/// <param name="Modules">
+/// Row by row from the top left: 1 for dark, 0 for light.
+/// </param>
+internal record QrCode (
+    /// <summary>
+    /// Modules each way.
+    /// </summary>
+    uint Side, 
+    /// <summary>
+    /// Row by row from the top left: 1 for dark, 0 for light.
+    /// </summary>
+    byte[] Modules
+) {
+}
+
+class FfiConverterTypeQrCode: FfiConverterRustBuffer<QrCode> {
+    public static FfiConverterTypeQrCode INSTANCE = new FfiConverterTypeQrCode();
+
+    public override QrCode Read(BigEndianStream stream) {
+        return new QrCode(
+            Side: FfiConverterUInt32.INSTANCE.Read(stream),
+            Modules: FfiConverterByteArray.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(QrCode value) {
+        return 0
+            + FfiConverterUInt32.INSTANCE.AllocationSize(value.Side)
+            + FfiConverterByteArray.INSTANCE.AllocationSize(value.Modules);
+    }
+
+    public override void Write(QrCode value, BigEndianStream stream) {
+            FfiConverterUInt32.INSTANCE.Write(value.Side, stream);
+            FfiConverterByteArray.INSTANCE.Write(value.Modules, stream);
+    }
+}
+
+
+
 internal record ReceivedFile (
     string UploadId, 
     string NodeId, 
@@ -9110,6 +9482,9 @@ class FfiConverterTypeServerDay: FfiConverterRustBuffer<ServerDay> {
 /// <param name="Load">
 /// Over the last five minutes. As much as there are processors means that all are busy.
 /// </param>
+/// <param name="Warns">
+/// Whether the server tells its owner of problems, by mail too. A server from before does not.
+/// </param>
 /// <param name="Days">
 /// Up to 30, the oldest first.
 /// </param>
@@ -9136,6 +9511,10 @@ internal record ServerStats (
     bool BackupsOn, 
     long? LastBackupAt, 
     bool MailReady, 
+    /// <summary>
+    /// Whether the server tells its owner of problems, by mail too. A server from before does not.
+    /// </summary>
+    bool Warns, 
     /// <summary>
     /// Up to 30, the oldest first.
     /// </summary>
@@ -9164,6 +9543,7 @@ class FfiConverterTypeServerStats: FfiConverterRustBuffer<ServerStats> {
             BackupsOn: FfiConverterBoolean.INSTANCE.Read(stream),
             LastBackupAt: FfiConverterOptionalInt64.INSTANCE.Read(stream),
             MailReady: FfiConverterBoolean.INSTANCE.Read(stream),
+            Warns: FfiConverterBoolean.INSTANCE.Read(stream),
             Days: FfiConverterSequenceTypeServerDay.INSTANCE.Read(stream)
         );
     }
@@ -9186,6 +9566,7 @@ class FfiConverterTypeServerStats: FfiConverterRustBuffer<ServerStats> {
             + FfiConverterBoolean.INSTANCE.AllocationSize(value.BackupsOn)
             + FfiConverterOptionalInt64.INSTANCE.AllocationSize(value.LastBackupAt)
             + FfiConverterBoolean.INSTANCE.AllocationSize(value.MailReady)
+            + FfiConverterBoolean.INSTANCE.AllocationSize(value.Warns)
             + FfiConverterSequenceTypeServerDay.INSTANCE.AllocationSize(value.Days);
     }
 
@@ -9206,6 +9587,7 @@ class FfiConverterTypeServerStats: FfiConverterRustBuffer<ServerStats> {
             FfiConverterBoolean.INSTANCE.Write(value.BackupsOn, stream);
             FfiConverterOptionalInt64.INSTANCE.Write(value.LastBackupAt, stream);
             FfiConverterBoolean.INSTANCE.Write(value.MailReady, stream);
+            FfiConverterBoolean.INSTANCE.Write(value.Warns, stream);
             FfiConverterSequenceTypeServerDay.INSTANCE.Write(value.Days, stream);
     }
 }
@@ -9246,11 +9628,34 @@ class FfiConverterTypeShareResult: FfiConverterRustBuffer<ShareResult> {
 
 
 
+/// <param name="Url">
+/// The whole link, to hand it out again. None for a link whose owner kept nothing of it: one from an app
+/// or a server before 1.1.
+/// </param>
+/// <param name="HasPassword">
+/// Whether it opens only with a password. Not known without `url`.
+/// </param>
+/// <param name="CanChangeEnd">
+/// Whether the server can change when the link ends.
+/// </param>
 internal record ShareSummary (
     string ShareId, 
     string NodeId, 
     long Created, 
-    long? Expires
+    long? Expires, 
+    /// <summary>
+    /// The whole link, to hand it out again. None for a link whose owner kept nothing of it: one from an app
+    /// or a server before 1.1.
+    /// </summary>
+    string? Url, 
+    /// <summary>
+    /// Whether it opens only with a password. Not known without `url`.
+    /// </summary>
+    bool HasPassword, 
+    /// <summary>
+    /// Whether the server can change when the link ends.
+    /// </summary>
+    bool CanChangeEnd
 ) {
 }
 
@@ -9262,7 +9667,10 @@ class FfiConverterTypeShareSummary: FfiConverterRustBuffer<ShareSummary> {
             ShareId: FfiConverterString.INSTANCE.Read(stream),
             NodeId: FfiConverterString.INSTANCE.Read(stream),
             Created: FfiConverterInt64.INSTANCE.Read(stream),
-            Expires: FfiConverterOptionalInt64.INSTANCE.Read(stream)
+            Expires: FfiConverterOptionalInt64.INSTANCE.Read(stream),
+            Url: FfiConverterOptionalString.INSTANCE.Read(stream),
+            HasPassword: FfiConverterBoolean.INSTANCE.Read(stream),
+            CanChangeEnd: FfiConverterBoolean.INSTANCE.Read(stream)
         );
     }
 
@@ -9271,7 +9679,10 @@ class FfiConverterTypeShareSummary: FfiConverterRustBuffer<ShareSummary> {
             + FfiConverterString.INSTANCE.AllocationSize(value.ShareId)
             + FfiConverterString.INSTANCE.AllocationSize(value.NodeId)
             + FfiConverterInt64.INSTANCE.AllocationSize(value.Created)
-            + FfiConverterOptionalInt64.INSTANCE.AllocationSize(value.Expires);
+            + FfiConverterOptionalInt64.INSTANCE.AllocationSize(value.Expires)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.Url)
+            + FfiConverterBoolean.INSTANCE.AllocationSize(value.HasPassword)
+            + FfiConverterBoolean.INSTANCE.AllocationSize(value.CanChangeEnd);
     }
 
     public override void Write(ShareSummary value, BigEndianStream stream) {
@@ -9279,6 +9690,9 @@ class FfiConverterTypeShareSummary: FfiConverterRustBuffer<ShareSummary> {
             FfiConverterString.INSTANCE.Write(value.NodeId, stream);
             FfiConverterInt64.INSTANCE.Write(value.Created, stream);
             FfiConverterOptionalInt64.INSTANCE.Write(value.Expires, stream);
+            FfiConverterOptionalString.INSTANCE.Write(value.Url, stream);
+            FfiConverterBoolean.INSTANCE.Write(value.HasPassword, stream);
+            FfiConverterBoolean.INSTANCE.Write(value.CanChangeEnd, stream);
     }
 }
 
@@ -9636,6 +10050,10 @@ class FfiConverterTypeUploadResult: FfiConverterRustBuffer<UploadResult> {
 /// <param name="LimitBytes">
 /// The most that this account may store, if the admin set a limit.
 /// </param>
+/// <param name="Warnings">
+/// What the server tells the one who manages it, one plain line each: a backup that did not work, a disk
+/// that is nearly full. Empty for everybody else, and from a server that does not say.
+/// </param>
 internal record UsageSummary (
     ulong UsedBytes, 
     ulong ReclaimableBytes, 
@@ -9661,7 +10079,12 @@ internal record UsageSummary (
     /// <summary>
     /// The most that this account may store, if the admin set a limit.
     /// </summary>
-    ulong? LimitBytes
+    ulong? LimitBytes, 
+    /// <summary>
+    /// What the server tells the one who manages it, one plain line each: a backup that did not work, a disk
+    /// that is nearly full. Empty for everybody else, and from a server that does not say.
+    /// </summary>
+    string[] Warnings
 ) {
 }
 
@@ -9679,7 +10102,8 @@ class FfiConverterTypeUsageSummary: FfiConverterRustBuffer<UsageSummary> {
             LastBackupAt: FfiConverterOptionalInt64.INSTANCE.Read(stream),
             ServerVersion: FfiConverterOptionalString.INSTANCE.Read(stream),
             IsAdmin: FfiConverterOptionalBoolean.INSTANCE.Read(stream),
-            LimitBytes: FfiConverterOptionalUInt64.INSTANCE.Read(stream)
+            LimitBytes: FfiConverterOptionalUInt64.INSTANCE.Read(stream),
+            Warnings: FfiConverterSequenceString.INSTANCE.Read(stream)
         );
     }
 
@@ -9694,7 +10118,8 @@ class FfiConverterTypeUsageSummary: FfiConverterRustBuffer<UsageSummary> {
             + FfiConverterOptionalInt64.INSTANCE.AllocationSize(value.LastBackupAt)
             + FfiConverterOptionalString.INSTANCE.AllocationSize(value.ServerVersion)
             + FfiConverterOptionalBoolean.INSTANCE.AllocationSize(value.IsAdmin)
-            + FfiConverterOptionalUInt64.INSTANCE.AllocationSize(value.LimitBytes);
+            + FfiConverterOptionalUInt64.INSTANCE.AllocationSize(value.LimitBytes)
+            + FfiConverterSequenceString.INSTANCE.AllocationSize(value.Warnings);
     }
 
     public override void Write(UsageSummary value, BigEndianStream stream) {
@@ -9708,6 +10133,7 @@ class FfiConverterTypeUsageSummary: FfiConverterRustBuffer<UsageSummary> {
             FfiConverterOptionalString.INSTANCE.Write(value.ServerVersion, stream);
             FfiConverterOptionalBoolean.INSTANCE.Write(value.IsAdmin, stream);
             FfiConverterOptionalUInt64.INSTANCE.Write(value.LimitBytes, stream);
+            FfiConverterSequenceString.INSTANCE.Write(value.Warnings, stream);
     }
 }
 
@@ -11479,6 +11905,18 @@ internal static class DriveFfiMethods {
         return FfiConverterSequenceFloat.INSTANCE.Lift(
     _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
     _UniFFILib.uniffi_drive_ffi_fn_func_photo_numbers(FfiConverterByteArray.INSTANCE.Lower(@rgba), FfiConverterUInt32.INSTANCE.Lower(@width), FfiConverterUInt32.INSTANCE.Lower(@height), ref _status)
+));
+    }
+
+
+    /// <summary>
+    /// The QR code for `text`. Draw it dark on light, whatever the colours of the app are.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public static QrCode QrCodeFor(string @text) {
+        return FfiConverterTypeQrCode.INSTANCE.Lift(
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_func_qr_code_for(FfiConverterString.INSTANCE.Lower(@text), ref _status)
 ));
     }
 

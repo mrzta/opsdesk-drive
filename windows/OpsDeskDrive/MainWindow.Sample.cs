@@ -82,6 +82,10 @@ public sealed partial class MainWindow
                 MainNavigation.SelectedItem = SettingsNavItem;
                 _ = new Views.NewRecoveryKeyDialog().AskAsync(Content.XamlRoot, () => Task.CompletedTask);
             }
+            if (name == "invited")
+            {
+                _ = new Views.OwnPasswordDialog("drive.example.com", "anna").AskAsync(Content.XamlRoot, () => Task.CompletedTask);
+            }
             if (name == "own-password")
             {
                 _ = new Views.OwnPasswordDialog("admin").AskAsync(Content.XamlRoot, () => Task.CompletedTask);
@@ -100,7 +104,7 @@ public sealed partial class MainWindow
                     "invite" => new Views.PersonDialog().AskAsync(Content.XamlRoot, nothing),
                     "invitation" => Views.DialogForm.ShowAsync(new Views.InvitationDialog(
                         invitation, "Mia", "mia@example.com", true, _ => Task.CompletedTask) { XamlRoot = Content.XamlRoot }),
-                    "mail" => new Views.MailSettingsDialog(null).AskAsync(Content.XamlRoot, nothing),
+                    "mail" => new Views.MailSettingsDialog(null, true).AskAsync(Content.XamlRoot, nothing),
                     "remove-person" => new Views.RemovePersonDialog(new OpsDesk.Drive.Ffi.PersonSummary(
                         "1", "Ben", null, null, 91UL << 30, 1, 1, null, 0, 1, null, false)).AskAsync(Content.XamlRoot, nothing),
                     _ => Task.CompletedTask,

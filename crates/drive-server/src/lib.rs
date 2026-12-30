@@ -23,6 +23,7 @@ pub mod storage;
 pub mod two_step;
 pub mod upgrade;
 pub mod usage;
+pub mod warnings;
 
 use sqlx::PgPool;
 

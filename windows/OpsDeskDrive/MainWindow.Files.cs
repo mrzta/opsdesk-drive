@@ -400,7 +400,7 @@ public sealed partial class MainWindow
         ApplyPendingActivation();
     }
 
-    /// <summary>Fills in the sign-in page from the link of an invitation. Nothing is sent before the person signs in.</summary>
+    /// <summary>From the link of an invitation straight to the choice of a password.</summary>
     private void ShowInvitation(ActivationRequest request)
     {
         if (_vault.IsConnected || RestoringView.Visibility == Visibility.Visible)
@@ -412,12 +412,11 @@ public sealed partial class MainWindow
         AuthServerUrlBox.Text = $"https://{request.Server}";
         AuthPasswordBox.Password = request.Code ?? string.Empty;
         AuthEmailBox.Text = string.Empty;
-        AuthEmailBox.Focus(FocusState.Programmatic);
-        SetAuthStatus(
-            InfoBarSeverity.Informational,
-            $"You are invited to {request.Server}",
-            "Type a username that you like, then choose Sign in. The starting password is filled in.");
+        _suggestedName = request.Name;
+        _ = SignInAsync();
     }
+
+    private string? _suggestedName;
 
     private void ApplyPendingActivation()
     {
@@ -559,6 +558,9 @@ public sealed partial class MainWindow
             if (Selected.Count > 0) Add("Download", "\uE896", OnDownloadClick);
             if (one) Add("Rename", "\uE8AC", OnRenameClick);
             Add("Move to", "\uE8DE", OnMoveClick);
+            if (files) Add("Make a copy", "\uE8C8", OnMakeCopyClick);
+            var starred = Selected.All(i => i.Starred);
+            Add(starred ? "Remove from Starred" : "Add to Starred", starred ? "\uE735" : "\uE734", (_, _) => _ = StarAsync(!starred));
             if (one && files) Add("Version history", "\uE81C", OnVersionHistoryClick);
             menu.Items.Add(new MenuFlyoutSeparator());
             Add("Move to trash", "\uE74D", OnDeleteClick);

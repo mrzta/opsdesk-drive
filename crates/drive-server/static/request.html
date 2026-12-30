@@ -191,10 +191,21 @@ __REQUEST_CRYPTO__
       document.getElementById("error").textContent = message;
     }
 
+    // In the units of the apps, where the person who asks gives the limit in MB.
+    function sizeText(bytes) {
+      const units = ["bytes", "KB", "MB", "GB", "TB"];
+      let unit = 0;
+      while (bytes >= 1024 && unit < units.length - 1) {
+        bytes /= 1024;
+        unit++;
+      }
+      return Number(bytes.toFixed(1)) + " " + units[unit];
+    }
+
     async function uploadOne(file, manifest) {
       if (!file.name || file.size > manifest.max_file_bytes) {
         throw new Error("File is too large for this request (limit " +
-          manifest.max_file_bytes + " bytes).");
+          sizeText(manifest.max_file_bytes) + ").");
       }
       const uploadId = randomUuid();
       const fileKeyBytes = randomBytes(32);
@@ -314,7 +325,7 @@ __REQUEST_CRYPTO__
         document.title = "Send files to OpsDesk Drive";
         document.getElementById("title").textContent = "Send files";
         document.getElementById("limits").textContent =
-          "Up to " + manifest.max_file_bytes + " bytes per file. " +
+          "Up to " + sizeText(manifest.max_file_bytes) + " per file. " +
           manifest.remaining_files + " of " + manifest.max_files + " file(s) remaining." +
           (manifest.expires_at
             ? " Link expires " + new Date(manifest.expires_at * 1000).toLocaleString() + "."

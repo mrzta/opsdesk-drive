@@ -19,6 +19,14 @@ pub struct UsageSummary {
     pub is_admin: Option<bool>,
     /// The most that this account may store, if the admin set a limit.
     pub limit_bytes: Option<u64>,
+    /// What the server tells the one who manages it, one plain line each: a backup that did not work, a disk
+    /// that is nearly full. Empty for everybody else, and from a server that does not say.
+    pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct WarningDto {
+    text: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -38,6 +46,8 @@ struct UsageDto {
     is_admin: Option<bool>,
     #[serde(default)]
     limit_bytes: Option<u64>,
+    #[serde(default)]
+    warnings: Vec<WarningDto>,
 }
 
 #[uniffi::export]
@@ -58,6 +68,7 @@ impl DriveClient {
             server_version: dto.server_version,
             is_admin: dto.is_admin,
             limit_bytes: dto.limit_bytes,
+            warnings: dto.warnings.into_iter().map(|warning| warning.text).collect(),
         })
     }
 }

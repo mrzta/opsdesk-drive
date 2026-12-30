@@ -20,6 +20,7 @@ const SALT: &str = "AAAAAAAAAAAAAAAAAAAAAA==";
 
 struct Server {
     app: Router,
+    people: People,
     pool: PgPool,
     dir: PathBuf,
 }
@@ -36,7 +37,7 @@ async fn open(pool: &PgPool, dir: PathBuf) -> Server {
     let state = AppState { pool: pool.clone(), blobs, api_token: "test-token".to_string() };
     let access = Access { needs_admin_login: true, ..Access::default() };
     let people = People::open(state, access, &dir, 1 << 20).await.unwrap();
-    Server { app: build_server(people), pool: pool.clone(), dir }
+    Server { app: build_server(people.clone()), people, pool: pool.clone(), dir }
 }
 
 async fn new_server(pool: &PgPool) -> Server {
@@ -210,6 +211,12 @@ async fn nobody_reaches_anybody_elses_drive(pool: PgPool) {
             ] {
                 let (status, _) = server.raw(method.clone(), &path, stranger, Vec::new()).await;
                 assert_eq!(status, StatusCode::NOT_FOUND, "{said}: {method} {path}");
+            }
+            for part in ["secret", "expiry"] {
+                let path = format!("/api/v1/shares/{share}/{part}");
+                let body = br#"{"owner_secret_b64":"c2VhbGVk"}"#.to_vec();
+                let (status, _) = server.raw(Method::PUT, &path, stranger, body).await;
+                assert_eq!(status, StatusCode::NOT_FOUND, "{said}: PUT {path}");
             }
             // A new file may not use somebody else's piece.
             let stolen = json!({
@@ -453,6 +460,62 @@ async fn limits_pauses_and_goodbyes(pool: PgPool) {
     let (_, usage) = server.get("/api/v1/usage", &admin).await;
     assert_eq!(usage["file_count"], json!(1));
     assert_eq!(server.post(gone, &admin, leave("admin")).await.0, StatusCode::NO_CONTENT);
+}
+
+#[sqlx::test]
+#[ignore = "needs PostgreSQL"]
+async fn the_owner_hears_of_problems_and_nobody_else_does(pool: PgPool) {
+    let server = new_server(&pool).await;
+    let admin = server.admin().await;
+    let (anna_id, anna) = server.join(&admin, "anna", Some(1000)).await;
+    // Without the disk of the machine that runs this test, which may well be full.
+    let told = |token: String| {
+        let server = &server;
+        async move {
+            let (status, usage) = server.get("/api/v1/usage", &token).await;
+            assert_eq!(status, StatusCode::OK);
+            usage["warnings"].as_array().map(|all| {
+                all.iter().filter(|warning| warning["kind"] != "disk_full").cloned().collect::<Vec<Value>>()
+            })
+        }
+    };
+    server.people.look_for_problems().await;
+    assert_eq!(told(admin.clone()).await, Some(Vec::new()));
+    assert_eq!(told(anna.clone()).await, None);
+    assert_eq!(server.get("/api/v1/server", &admin).await.1["warns"], json!(true));
+
+    // Anna fills what she may store.
+    server.file(&anna, &[1; 995]).await;
+    server.people.look_for_problems().await;
+    let reached = json!({ "kind": "limit_reached", "text": "Somebody has reached their storage limit." });
+    assert_eq!(told(admin.clone()).await, Some(vec![reached]));
+    assert_eq!(told(anna.clone()).await, None, "her own app shows how full her drive is");
+    let detail: String =
+        sqlx::query_scalar("SELECT detail FROM server_warnings WHERE kind = 'limit_reached'").fetch_one(&pool).await.unwrap();
+    assert!(detail.starts_with("One person."), "{detail}");
+
+    // With more room it is gone.
+    let more = json!({ "encrypted_label_b64": "bmFtZQ==", "limit_bytes": 5000, "paused": false });
+    let path = format!("/api/v1/people/{anna_id}");
+    assert_eq!(server.send(Method::PUT, &path, &admin, more).await.0, StatusCode::NO_CONTENT);
+    server.people.look_for_problems().await;
+    assert_eq!(told(admin.clone()).await, Some(Vec::new()));
+
+    // Where the mail about it goes: to the sender, or to an address of its own.
+    let mail = |warn_to: Value| {
+        json!({
+            "host": "127.0.0.1", "port": 465, "security": "tls", "username": "drive",
+            "sender": "Our drive <drive@example.com>", "warn_to": warn_to
+        })
+    };
+    for bad in ["not an address", "two@example.com, addresses@example.com"] {
+        assert_eq!(server.send(Method::PUT, "/api/v1/mail", &admin, mail(json!(bad))).await.0, StatusCode::BAD_REQUEST);
+    }
+    for (given, kept) in [(json!("me@example.com"), json!("me@example.com")), (json!("  "), Value::Null), (Value::Null, Value::Null)] {
+        assert_eq!(server.send(Method::PUT, "/api/v1/mail", &admin, mail(given)).await.0, StatusCode::NO_CONTENT);
+        assert_eq!(server.get("/api/v1/mail", &admin).await.1["warn_to"], kept);
+    }
+    assert_eq!(server.get("/api/v1/mail", &anna).await.0, StatusCode::FORBIDDEN);
 }
 
 #[sqlx::test]

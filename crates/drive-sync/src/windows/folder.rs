@@ -2,14 +2,14 @@
 //! listed without being stored, download when opened, and show their state as an icon.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     fs::{self, File, OpenOptions},
     io::{self, Read},
     os::windows::{
         fs::{MetadataExt, OpenOptionsExt},
         io::AsRawHandle,
     },
-    path::{Path, PathBuf},
+    path::{Path, PathBuf, MAIN_SEPARATOR},
     sync::{mpsc::Sender, Arc, Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
 };
@@ -58,18 +58,39 @@ const DELETE_WAIT: Duration = Duration::from_secs(60);
 /// What the callbacks saw that the next run has to know.
 #[derive(Default)]
 pub struct Seen {
-    /// Items the user deleted or moved out of the folder.
+    /// Items the user deleted or moved out of the folder, also those in such a folder.
     pub deleted: HashSet<Uuid>,
     /// Deletions that were approved but not yet reported as done, by full path. Windows leaves the
     /// report out if this program was the last to have the item open.
     deleting: HashMap<PathBuf, (Uuid, Instant)>,
     /// Where each synced item was last seen, by [`known_key`]. Windows says nothing about a
     /// deletion made while this program has the item open, so then its disappearance has to do.
-    known: HashMap<String, Tag>,
+    known: BTreeMap<String, Tag>,
     /// The version of the contents that a deleted file had. Another device may have stored a newer one.
     deleted_contents: HashMap<Uuid, u64>,
     /// Items moved into the folder, such as from the Recycle Bin. Their tags are out of date.
     restored: HashSet<PathBuf>,
+}
+
+impl Seen {
+    /// Forget what was last seen at `path` and inside it, and return it with the rest of its key.
+    fn take_known(&mut self, path: &Path) -> Vec<(String, Tag)> {
+        let key = known_key(path);
+        let inside = format!("{key}{MAIN_SEPARATOR}");
+        let below = self.known.range(inside.clone()..).map(|(key, _)| key);
+        let mut keys: Vec<String> = below.take_while(|key| key.starts_with(&inside)).cloned().collect();
+        keys.push(key.clone());
+        let take = |at: String| Some((at[key.len()..].to_string(), self.known.remove(&at)?));
+        keys.into_iter().filter_map(take).collect()
+    }
+
+    /// The user deleted what was at `path`. Windows says nothing about what was in a folder.
+    fn note_deleted(&mut self, path: &Path) {
+        for (_, tag) in self.take_known(path) {
+            self.deleted_contents.insert(tag.id, tag.content_version);
+            self.deleted.insert(tag.id);
+        }
+    }
 }
 
 pub struct ExplorerFolder {
@@ -182,8 +203,12 @@ impl ExplorerFolder {
         let connection = Session::new()
             .connect(root, callbacks)
             .context("could not connect to the folder")?;
-        let root = root.to_path_buf();
-        Ok((Self { root, seen }, connection))
+        let folder = Self { root: root.to_path_buf(), seen };
+        // The first run may have to wait for a connection. What is deleted until then counts as well.
+        if let Err(err) = folder.scan() {
+            super::account::log(&format!("could not look at the folder: {err:#}"));
+        }
+        Ok((folder, connection))
     }
 
     /// Read the folder without connecting a sync session, for checking a choice first.
@@ -237,12 +262,21 @@ impl ExplorerFolder {
             // Unless it was reported meanwhile.
             if seen.deleting.remove(&path).is_some() && gone {
                 seen.deleted.insert(id);
+                if let Some(relative) = relative_to(&self.root, &path) {
+                    seen.note_deleted(&relative);
+                }
             }
         }
     }
 
     pub fn restore_deleted(&self, ids: HashSet<Uuid>) {
         lock(&self.seen).deleted.extend(ids);
+    }
+
+    /// Items deleted before this program was started, with the contents that each had if that is known.
+    pub fn know_deleted(&self, saved: &HashMap<Uuid, Option<u64>>) {
+        let known = saved.iter().filter_map(|(id, contents)| Some((*id, (*contents)?)));
+        lock(&self.seen).deleted_contents.extend(known);
     }
 
     /// Carry out "Always keep on this device" and "Free up space".
@@ -459,13 +493,15 @@ impl LocalFolder for ExplorerFolder {
     }
 
     fn rename(&self, from: &Path, to: &Path) -> Result<()> {
-        // Not a deletion by the user. The next scan finds it in its new place.
-        lock(&self.seen).known.remove(&known_key(from));
+        // Not a deletion by the user.
+        let known = lock(&self.seen).take_known(from);
         let before = synced_state(&self.full(from))?;
         let stamp = self.stamp(from)?;
         // Unlike `fs::rename`, this never replaces an existing file.
         let (old, new) = (wide(self.full(from)), wide(self.full(to)));
         unsafe { MoveFileW(PCWSTR(old.as_ptr()), PCWSTR(new.as_ptr())) }?;
+        let known = known.into_iter().map(|(rest, tag)| (known_key(to) + &rest, tag));
+        lock(&self.seen).known.extend(known);
         // Windows takes the rename for a change by the user, and the file would no longer accept
         // new contents from the vault.
         if let Some((tag, unchanged)) = before {
@@ -534,17 +570,17 @@ impl LocalFolder for ExplorerFolder {
             return true;
         }
         let paths = seen.known.iter().filter(|(_, other)| other.id == id);
-        let paths: Vec<PathBuf> = paths.map(|(path, _)| self.full(Path::new(path))).collect();
+        let paths: Vec<PathBuf> = paths.map(|(path, _)| PathBuf::from(path)).collect();
         // Never here, or everything is gone, which says nothing about this item.
         if paths.is_empty() || !self.root.is_dir() {
             return false;
         }
         let missing = |path: &PathBuf| {
-            fs::symlink_metadata(path).is_err_and(|err| err.kind() == io::ErrorKind::NotFound)
+            fs::symlink_metadata(self.full(path)).is_err_and(|err| err.kind() == io::ErrorKind::NotFound)
         };
         // If it is still there after all, the next run finds it.
         if paths.iter().all(missing) {
-            seen.deleted.insert(id);
+            paths.iter().for_each(|path| seen.note_deleted(path));
         }
         true
     }
@@ -590,11 +626,7 @@ impl Callbacks {
             let Some(relative) = relative_to(&self.root, path) else {
                 continue;
             };
-            let mut seen = lock(&self.seen);
-            if let Some(tag) = seen.known.remove(&known_key(&relative)) {
-                seen.deleted_contents.insert(tag.id, tag.content_version);
-                seen.deleted.insert(tag.id);
-            }
+            lock(&self.seen).note_deleted(&relative);
         }
     }
 
@@ -710,6 +742,9 @@ impl SyncFilter for Callbacks {
         let mut seen = lock(&self.seen);
         if let Some((id, _)) = seen.deleting.remove(&request.path()) {
             seen.deleted.insert(id);
+            if let Some(relative) = relative_to(&self.root, &request.path()) {
+                seen.note_deleted(&relative);
+            }
         }
         drop(seen);
         self.wake();
@@ -729,9 +764,10 @@ impl SyncFilter for Callbacks {
         let from = relative_to(&self.root, &info.source_path());
         let to = relative_to(&self.root, &request.path());
         match (from, to) {
-            (Some(_), None) => {
+            (Some(from), None) => {
                 if let Some(tag) = parse_tag(request.file_blob()) {
                     let mut seen = lock(&self.seen);
+                    seen.note_deleted(&from);
                     seen.deleted_contents.insert(tag.id, tag.content_version);
                     seen.deleted.insert(tag.id);
                 }
@@ -761,6 +797,31 @@ impl SyncFilter for Callbacks {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_deleted_folder_takes_what_was_last_seen_in_it() {
+        let mut seen = Seen::default();
+        let ids: HashMap<&str, Uuid> = [r"Photos", r"Photos\2020\Old.jpg", r"Photos\new.jpg", r"Photos 2", r"Photos 2\x.jpg", r"photo"]
+            .map(|path| (path, Uuid::new_v4()))
+            .into();
+        for (path, id) in &ids {
+            let tag = Tag { id: *id, version: 5, content_version: 3, parent: None, name: String::new() };
+            seen.known.insert(known_key(Path::new(path)), tag);
+        }
+        seen.note_deleted(Path::new("PHOTOS"));
+        let gone = HashSet::from([ids["Photos"], ids[r"Photos\2020\Old.jpg"], ids[r"Photos\new.jpg"]]);
+        assert_eq!(seen.deleted, gone);
+        assert!(gone.iter().all(|id| seen.deleted_contents[id] == 3));
+        assert_eq!(seen.known.len(), 3);
+        // Said twice, as Windows may do.
+        seen.note_deleted(Path::new("Photos"));
+        assert_eq!(seen.deleted, gone);
+
+        let moved = seen.take_known(Path::new("Photos 2"));
+        let mut rest: Vec<&str> = moved.iter().map(|(rest, _)| rest.as_str()).collect();
+        rest.sort();
+        assert_eq!(rest, ["", r"\x.jpg"]);
+    }
 
     fn scratch(name: &str) -> PathBuf {
         let path = std::env::temp_dir().join(format!("opsdesk-{}-{name}", Uuid::new_v4()));

@@ -22,11 +22,15 @@ public sealed record FileVersionViewModel(ulong Version, ulong SizeBytes, long R
 
 public sealed record ShareResultViewModel(string ShareId, string Url, long? ExpiresAt);
 
+/// <summary>A link without <c>Url</c> was made before the apps kept links: it works, but cannot be shown again.</summary>
 public sealed record SharedLinkViewModel(
     string ShareId,
     string NodeId,
     long Created,
-    long? Expires);
+    long? Expires,
+    string? Url = null,
+    bool HasPassword = false,
+    bool CanChangeEnd = false);
 
 /// <summary>
 /// Thin async wrapper around the UniFFI-generated <see cref="DriveClient"/> and zero-knowledge
@@ -428,7 +432,7 @@ public sealed partial class DriveVaultService : IDisposable
                     n.SizeBytes,
                     n.MimeType,
                     n.Version,
-                    n.UpdatedAt))
+                    n.UpdatedAt) { Starred = n.Starred })
                 .ToList();
         });
     }
@@ -491,8 +495,29 @@ public sealed partial class DriveVaultService : IDisposable
                     s.ShareId,
                     s.NodeId,
                     s.Created,
-                    s.Expires))
+                    s.Expires,
+                    s.Url,
+                    s.HasPassword,
+                    s.CanChangeEnd))
                 .ToList();
+        });
+    }
+
+    /// <summary>Changes when a link ends, or lets it never end.</summary>
+    public Task ChangeShareEndAsync(string shareId, long? expiresAt)
+    {
+        var client = RequireClient();
+        return Task.Run(() => client.ChangeShareEnd(shareId, expiresAt));
+    }
+
+    /// <summary>Another password, or none, makes another link and ends the old one.</summary>
+    public Task<ShareResultViewModel> ChangeSharePasswordAsync(string shareId, string? password)
+    {
+        var client = RequireClient();
+        return Task.Run(() =>
+        {
+            var result = client.ChangeSharePassword(shareId, password);
+            return new ShareResultViewModel(result.ShareId, result.Url, result.ExpiresAt);
         });
     }
 
@@ -525,6 +550,19 @@ public sealed partial class DriveVaultService : IDisposable
     {
         var client = RequireClient();
         return Task.Run(() => client.DeleteForever(nodeId));
+    }
+
+    public Task<ulong> EmptyTrashAsync()
+    {
+        var client = RequireClient();
+        return Task.Run(() => client.EmptyTrash());
+    }
+
+    /// <summary>Store a file a second time, next to the first one.</summary>
+    public Task CopyFileAsync(string nodeId)
+    {
+        var client = RequireClient();
+        return Task.Run(() => client.CopyFile(nodeId, null));
     }
 
     public Task<string> CreateFolderAsync(string name, string? parentId)

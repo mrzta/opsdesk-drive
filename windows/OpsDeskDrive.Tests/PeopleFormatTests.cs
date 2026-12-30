@@ -50,7 +50,7 @@ public class PeopleFormatTests
     public void WarnsAboutTheWorstFirst()
     {
         ServerStats Stats(ulong free, bool backups, long? last, long failed = 0) => new(
-            "v1", 1, 0, 0, 0, 0, 0, free, 1000, null, null, null, 1, backups, last, false,
+            "v1", 1, 0, 0, 0, 0, 0, free, 1000, null, null, null, 1, backups, last, false, true,
             [new ServerDay("2026-12-29", 1, 0, 0, failed, 0)]);
         Assert.Contains("almost full", PeopleFormat.Warning(Stats(10, false, null), Now));
         Assert.Contains("no backups", PeopleFormat.Warning(Stats(500, false, null), Now));

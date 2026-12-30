@@ -7,6 +7,7 @@
 | For | Where |
 |---|---|
 | **Android** | [Download the app](https://github.com/mrzta/opsdesk-drive/releases/latest/download/OpsDeskDrive-android.apk) from GitHub. It tells you on its first screen when there is a newer one. |
+| **Ubuntu** | For Ubuntu 24.04 and newer, on Intel, AMD and ARM64. Paste this line into the Terminal, the first time and for each update: `wget -O /tmp/opsdesk-drive.deb "https://github.com/mrzta/opsdesk-drive/releases/latest/download/OpsDeskDrive-ubuntu-$(dpkg --print-architecture).deb" && sudo apt install /tmp/opsdesk-drive.deb` |
 | **Windows** | [Microsoft Store](https://apps.microsoft.com/detail/9NJK8L97RDM1), which also keeps it up to date. |
 | **Your server** | Run this line on it, the first time and for each update: `curl -fsSL https://github.com/mrzta/opsdesk-drive/releases/latest/download/install.sh \| sudo bash` |
 
@@ -26,6 +27,7 @@ Self-hosted, zero-knowledge, post-quantum end-to-end encrypted cloud drive built
 - **`crates/drive-ffi`** — UniFFI (`v0.32.2`, proc-macro mode) `cdylib` + `lib` bridge exposing `DriveClient` to Windows (C# / WinUI 3 via `uniffi-bindgen-cs v0.12.1+v0.32.2`) and Android (Kotlin) — keeping all crypto, 1 MiB chunking, `v2` resume, and HTTP inside Rust.
 - **`windows/OpsDeskDrive`** — Native Windows 10/11 **WinUI 3** (.NET 11 / Windows App SDK 2.7.2) desktop client backed by `drive_ffi.dll` (`OpsDesk.Drive.Ffi`).
 - **`android`** — Native Android 8 to 17 app in Kotlin and Jetpack Compose over the same core. See [its guide](android/README.md).
+- **`linux`** — Native Ubuntu app in Rust with GTK 4 and libadwaita over the same core, with a folder that syncs by itself. See [its guide](linux/README.md) and [what the folder does in which case](docs/linux-sync-folder.md).
 
 ---
 
@@ -305,6 +307,8 @@ The server then makes a backup every day: one consistent copy of all tables, and
 
 If the disk is not connected, the server refuses to make a backup instead of filling its own disk. Restart the server after connecting it again.
 
+The server tells the one who manages it when a backup did not work, when the newest one is more than two days old, when its disk or the backup disk is nearly full (less than a twentieth or less than 1 GiB free), and when somebody has reached their limit. Their apps show a line for as long as it lasts. If the server's email is set up, it also sends a mail, for each of these once a day at most: to the sender's own address, or to another one that you give under **Email** in the Windows app. Without email there is only the line.
+
 ```bash
 sudo docker exec opsdesk-drive-drive-server-1 drive-server backup         # one more, now
 sudo docker exec opsdesk-drive-drive-server-1 drive-server backup-check   # read the newest one in full
@@ -344,6 +348,7 @@ A list of what existed at that moment is sealed with them: every item with its v
 
 - The recovery key and any file made with `drive-cli backup-key` hold the replaced keys, so make both again.
 - Links of file requests carry a fingerprint of the old key and have to be shared again. What was already sent through them still opens.
+- Share links keep working, and the apps can still show them. Whoever has the lost device may have copied them, so turn off the ones that matter and share anew.
 - Apps and command lines from before this feature are told to update instead of showing older files as damaged.
 - The server's own `API_TOKEN` keeps working. If a lost machine had it, for example in a script, change it in the server's settings too.
 - After restoring the server from a backup that was made before the lock-out, lock the device out again.
@@ -353,7 +358,11 @@ A list of what existed at that moment is sealed with them: every item with its v
 
 A link opens in any browser, so its page has to come from your server. The key is in the part of the link after `#`, which browsers do not send, and the page opens the file itself. So the server sees neither the key nor the contents, as long as it hands out the page as it is. Somebody who has taken over the server could hand out another page to whoever opens a link then. This concerns only what is opened or sent through links and file requests, not the apps.
 
-A request that was turned off or has run out stays in the list while files that were sent through it wait to be collected.
+The apps can show a link again, as text or as a QR code. For that, the part after `#` is kept with the link on the server, sealed on the device with the vault's key and bound to that link and what it is for, so the server cannot open it or pass it off as another link's. When **I lost a device** gives the vault new keys, these records are sealed again with the new one, and what the replaced key sealed no longer counts. Links from earlier versions of the apps, or made while the server was older, work as before but cannot be shown again.
+
+When a link ends can be changed. Its password cannot: the password is part of how the link is sealed, so **Change password** makes a new link to the same thing as it is now and ends the old one.
+
+A request that was turned off or has run out stays in the list while files that were sent through it wait to be collected. Files that turn out to be damaged can be removed after **Collect files**.
 
 ### Deleting the Account
 

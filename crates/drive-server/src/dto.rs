@@ -174,6 +174,9 @@ pub struct UsageResponse {
     pub is_admin: bool,
     /// The most that this drive may hold, if the admin set a limit.
     pub limit_bytes: Option<u64>,
+    /// What the owner of the server should hear of, one plain line each. Not for anybody else.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warnings: Option<Vec<crate::warnings::Warning>>,
 }
 
 /// Response payload for `GET /api/v1/auth/status`.

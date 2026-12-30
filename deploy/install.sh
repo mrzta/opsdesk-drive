@@ -1523,7 +1523,7 @@ $(show_admin_login)
 
 What to do now:
 
-  1. Get the app. For Android: https://github.com/${REPO}/releases/latest
+  1. Get the app. For Android and Ubuntu: https://github.com/${REPO}/releases/latest
      For Windows: https://apps.microsoft.com/detail/9NJK8L97RDM1
   2. Sign in with the admin login above, and choose your own password.
   3. Write down the recovery key that the app gives you, on paper. Without it, a forgotten

@@ -462,6 +462,15 @@ impl DriveClient {
         Ok(contents)
     }
 
+    /// Where each folder of the drive is and what it is called, for the path of something that is elsewhere.
+    /// Asks the server what changed since the last time, and opens no name twice.
+    pub(crate) fn folders(&self) -> Result<HashMap<Uuid, (Option<Uuid>, String)>, DriveError> {
+        self.list_known()?;
+        let index = lock(&self.names.index);
+        let folders = index.iter().flat_map(|index| &index.by_id).filter(|(_, item)| item.is_dir);
+        Ok(folders.map(|(id, item)| (*id, (item.parent, item.details.name.clone()))).collect())
+    }
+
     pub(crate) fn list_known(&self) -> Result<Vec<NodeSummary>, DriveError> {
         let asked_at = Instant::now();
         let mut index = lock(&self.names.index);

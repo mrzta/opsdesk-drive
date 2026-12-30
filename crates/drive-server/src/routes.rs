@@ -158,7 +158,7 @@ pub fn build_router_with(state: AppState, access: Access) -> Router {
             "/api/v1/nodes/{node_id}/versions/{version}",
             get(history::get_version),
         )
-        .route("/api/v1/trash", get(history::list_trash))
+        .route("/api/v1/trash", get(history::list_trash).delete(history::empty_trash))
         .route("/api/v1/trash/{node_id}", delete(history::purge_node))
         .route(
             "/api/v1/trash/{node_id}/restore",
@@ -1167,8 +1167,9 @@ async fn commit_node(
     .fetch_optional(&mut *tx)
     .await?;
 
-    let node = match inserted {
-        Some(node) => node,
+    // With the pieces it has, if they stay as they are.
+    let (node, same_pieces) = match inserted {
+        Some(node) => (node, None),
         None => {
             let current = sqlx::query_as::<_, NodeRow>(
                 r#"
@@ -1229,7 +1230,7 @@ async fn commit_node(
                     .await?;
             }
 
-            sqlx::query_as::<_, NodeRow>(
+            let updated = sqlx::query_as::<_, NodeRow>(
                 r#"
                 UPDATE nodes
                 SET parent_id = $2, is_dir = $3, encrypted_meta = $4, version = $5, updated_at = NOW(),
@@ -1245,32 +1246,37 @@ async fn commit_node(
             .bind(req.version)
             .bind(new_contents)
             .fetch_one(&mut *tx)
-            .await?
+            .await?;
+            (updated, (!new_contents).then_some(current_chunks))
         }
     };
 
-    sqlx::query("DELETE FROM file_chunks WHERE node_id = $1")
-        .bind(req.id)
-        .execute(&mut *tx)
-        .await?;
+    // A star or a new name leaves the rows of the pieces alone: a large video has thousands of them.
+    // Their sizes are the same too, as each was just compared with what is stored.
+    if same_pieces.is_none() {
+        sqlx::query("DELETE FROM file_chunks WHERE node_id = $1")
+            .bind(req.id)
+            .execute(&mut *tx)
+            .await?;
 
-    // One statement per batch: a large file has millions of chunks.
-    for batch in req.chunks.chunks(CHUNK_INSERT_BATCH) {
-        let indices: Vec<i32> = batch.iter().map(|c| c.chunk_index).collect();
-        let blob_ids: Vec<Uuid> = batch.iter().map(|c| c.blob_id).collect();
-        let sizes: Vec<i64> = batch.iter().map(|c| c.size_bytes).collect();
-        sqlx::query(
-            r#"
-            INSERT INTO file_chunks (node_id, chunk_index, blob_id, size_bytes)
-            SELECT $1, * FROM UNNEST($2::int4[], $3::uuid[], $4::int8[])
-            "#,
-        )
-        .bind(req.id)
-        .bind(&indices)
-        .bind(&blob_ids)
-        .bind(&sizes)
-        .execute(&mut *tx)
-        .await?;
+        // One statement per batch: a large file has millions of chunks.
+        for batch in req.chunks.chunks(CHUNK_INSERT_BATCH) {
+            let indices: Vec<i32> = batch.iter().map(|c| c.chunk_index).collect();
+            let blob_ids: Vec<Uuid> = batch.iter().map(|c| c.blob_id).collect();
+            let sizes: Vec<i64> = batch.iter().map(|c| c.size_bytes).collect();
+            sqlx::query(
+                r#"
+                INSERT INTO file_chunks (node_id, chunk_index, blob_id, size_bytes)
+                SELECT $1, * FROM UNNEST($2::int4[], $3::uuid[], $4::int8[])
+                "#,
+            )
+            .bind(req.id)
+            .bind(&indices)
+            .bind(&blob_ids)
+            .bind(&sizes)
+            .execute(&mut *tx)
+            .await?;
+        }
     }
 
     history::lock_events(&mut tx).await?;
@@ -1279,7 +1285,10 @@ async fn commit_node(
         .execute(&mut *tx)
         .await?;
 
-    let stored_chunks = fetch_chunks(&mut tx, req.id).await?;
+    let stored_chunks = match same_pieces {
+        Some(same) => same,
+        None => fetch_chunks(&mut tx, req.id).await?,
+    };
 
     tx.commit().await?;
 
@@ -1370,12 +1379,29 @@ async fn get_node(
     State(state): State<AppState>,
     Path(node_id): Path<Uuid>,
 ) -> Result<Json<NodeResponse>, AppError> {
-    let node = sqlx::query_as::<_, NodeRow>(
+    #[derive(FromRow)]
+    struct Row {
+        #[sqlx(flatten)]
+        node: NodeRow,
+        indices: Option<Vec<i32>>,
+        blobs: Option<Vec<Uuid>>,
+        sizes: Option<Vec<i64>>,
+    }
+    // In one statement, which sees one moment: with two, a commit in between gave the details of one
+    // version with the pieces of the next, and the app then took the file for damaged.
+    let found: Row = sqlx::query_as(
         r#"
-        SELECT id, parent_id, is_dir, encrypted_meta, version, created_at, contents_at, updated_at,
-               deleted_at
-        FROM nodes
-        WHERE id = $1
+        SELECT n.id, n.parent_id, n.is_dir, n.encrypted_meta, n.version, n.created_at, n.contents_at,
+               n.updated_at, n.deleted_at, c.indices, c.blobs, c.sizes
+        FROM nodes n
+        LEFT JOIN LATERAL (
+            SELECT array_agg(chunk_index ORDER BY chunk_index) AS indices,
+                   array_agg(blob_id ORDER BY chunk_index) AS blobs,
+                   array_agg(size_bytes ORDER BY chunk_index) AS sizes
+            FROM file_chunks
+            WHERE node_id = n.id
+        ) c ON TRUE
+        WHERE n.id = $1
         "#,
     )
     .bind(node_id)
@@ -1383,19 +1409,13 @@ async fn get_node(
     .await?
     .ok_or_else(|| AppError::NotFound(format!("node {node_id} not found")))?;
 
-    let chunks = sqlx::query_as::<_, ChunkRow>(
-        r#"
-        SELECT chunk_index, blob_id, size_bytes
-        FROM file_chunks
-        WHERE node_id = $1
-        ORDER BY chunk_index ASC
-        "#,
-    )
-    .bind(node_id)
-    .fetch_all(&state.pool)
-    .await?;
+    let pieces = found.indices.into_iter().flatten().zip(found.blobs.into_iter().flatten());
+    let chunks = pieces
+        .zip(found.sizes.into_iter().flatten())
+        .map(|((chunk_index, blob_id), size_bytes)| ChunkRow { chunk_index, blob_id, size_bytes })
+        .collect();
 
-    Ok(Json(build_node_response(node, chunks)))
+    Ok(Json(build_node_response(found.node, chunks)))
 }
 
 /// `DELETE /api/v1/nodes/{node_id}` — move to the trash (`deleted_at = NOW()`) and append

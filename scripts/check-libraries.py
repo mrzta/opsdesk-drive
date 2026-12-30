@@ -2,7 +2,7 @@
 """Looks up every library that the server and the apps are built from in the public list of known
 security holes (https://osv.dev). Sends only the names and versions of public libraries.
 
-usage: python scripts/check-libraries.py [rust] [windows] [android]     (default: rust)
+usage: python scripts/check-libraries.py [rust] [windows] [android] [linux]     (default: rust)
 
 "windows" needs `dotnet restore` first. "android" asks Gradle, so it needs the Android SDK.
 Ends with an error if there is a hole that ACCEPTED does not explain.
@@ -21,9 +21,13 @@ ROOT = Path(__file__).resolve().parent.parent
 ACCEPTED: dict[str, str] = {}
 
 
-def rust():
-    lock = tomllib.loads((ROOT / "Cargo.lock").read_text(encoding="utf-8"))
+def rust(folder=ROOT):
+    lock = tomllib.loads((folder / "Cargo.lock").read_text(encoding="utf-8"))
     return {("crates.io", p["name"], p["version"]) for p in lock["package"] if "source" in p}
+
+
+def linux():
+    return rust(ROOT / "linux")
 
 
 def windows():
@@ -61,7 +65,7 @@ def ask(path, body=None):
 
 
 def main():
-    kinds = {"rust": rust, "windows": windows, "android": android}
+    kinds = {"rust": rust, "windows": windows, "android": android, "linux": linux}
     chosen = sys.argv[1:] or ["rust"]
     if any(kind not in kinds for kind in chosen):
         sys.exit(__doc__)

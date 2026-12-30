@@ -56,7 +56,7 @@ use crate::{
     storage::run_blocking,
     two_step::CHALLENGE_PREFIX,
     usage::{disk, VERSION},
-    BlobStore,
+    warnings, BlobStore,
 };
 
 const SCHEMA: &str = "person_";
@@ -436,9 +436,23 @@ impl People {
                     people.clean_up(gc::grace_period(grace_secs), unfinished_upload_hours).await;
                 }
                 people.save_counts().await;
+                people.look_for_problems().await;
             }
             people.save_counts().await;
         })
+    }
+
+    /// Finds what the owner should hear of, for the apps and the mail. Every few minutes is enough.
+    pub async fn look_for_problems(&self) {
+        let at_limit = |(_, home): &(Uuid, Home)| {
+            let room = home.state.blobs.room();
+            warnings::at_limit(room.used(), room.limit())
+        };
+        let seen = warnings::Seen {
+            running_for: self.0.started.elapsed(),
+            at_limit: self.homes().iter().filter(|home| at_limit(home)).count(),
+        };
+        warnings::look(&self.0.main, seen).await;
     }
 
     async fn clean_up(&self, grace: Duration, unfinished_upload_hours: u32) {
@@ -868,6 +882,8 @@ struct Invitation {
     /// Shown once. The server only keeps a hash of it.
     starting_password: String,
     expires_at: i64,
+    /// The page of the link knows what to do with a username behind the starting password.
+    takes_name: bool,
 }
 
 fn label(encoded: &str) -> Result<Vec<u8>, AppError> {
@@ -923,7 +939,7 @@ async fn new_invite(main: &PgPool, id: Uuid) -> Result<Invitation, AppError> {
     .ok_or_else(|| {
         AppError::Conflict("they have joined already, and only they know their password".to_string())
     })?;
-    Ok(Invitation { starting_password, expires_at: expires_at.timestamp_millis() })
+    Ok(Invitation { starting_password, expires_at: expires_at.timestamp_millis(), takes_name: true })
 }
 
 /// `POST /api/v1/people/{id}/invite` — another starting password. The one before stops working.
@@ -1031,7 +1047,7 @@ async fn send_invite(
          device, so nobody else can read them, not even the admin of the server.\n\n\
          Open this link on the phone or PC where you want to use it:\n\n\
          https://{host}/join#{code}\n\n\
-         It shows you where to get the app and how to sign in. The link works once, for {INVITE_DAYS} days.\n\n\
+         It opens the app, or shows you where to get it. The link works once, for {INVITE_DAYS} days.\n\n\
          If you did not expect this, you can ignore it.\n"
     );
     mail::send(main, &req.email, "You are invited to a private cloud drive", text).await?;
@@ -1069,6 +1085,8 @@ struct ServerStats {
     backups_on: bool,
     last_backup_at: Option<i64>,
     mail_ready: bool,
+    /// This server tells its owner of problems, by mail too. The ones before did not, and say nothing here.
+    warns: bool,
     days: Vec<Day>,
 }
 
@@ -1120,6 +1138,7 @@ async fn server_stats(State(people): State<People>) -> Result<Json<ServerStats>,
             None => None,
         },
         mail_ready,
+        warns: true,
         days,
     }))
 }

@@ -452,6 +452,97 @@ async fn gc_keeps_blobs_used_by_a_share_link_while_it_is_active(pool: PgPool) {
 
 #[sqlx::test]
 #[ignore = "needs PostgreSQL (set DATABASE_URL)"]
+async fn a_link_keeps_what_its_owner_sealed_and_can_end_later_or_never(pool: PgPool) {
+    let s = Server::new(pool);
+    let node = Uuid::new_v4();
+    let blob = s.put_blob().await;
+    assert_eq!(s.commit(node, 1, "AAAA", &[blob]).await, StatusCode::OK);
+    let body = json!({ "node_id": node, "encrypted_payload_b64": B64.encode(b"sealed-share") });
+    let (status, created) = s.send_json(Method::POST, "/api/v1/shares", body, Some(TOKEN)).await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let id = created["id"].as_str().unwrap().to_string();
+    let (secret, expiry) = (format!("/api/v1/shares/{id}/secret"), format!("/api/v1/shares/{id}/expiry"));
+    let public = format!("/api/v1/share/{id}");
+    let listed = || async {
+        let (status, list) = s.send(Method::GET, "/api/v1/shares".into(), Body::empty(), Some(TOKEN)).await;
+        assert_eq!(status, StatusCode::OK);
+        list.as_array().unwrap().first().cloned().unwrap_or(Value::Null)
+    };
+    let put = |uri: &str, body: Value| {
+        let uri = uri.to_string();
+        let s = &s;
+        async move { s.send_json(Method::PUT, &uri, body, Some(TOKEN)).await }
+    };
+
+    // A link from an app that seals nothing has nothing, and says that this server can change it.
+    let link = listed().await;
+    assert_eq!((link.get("owner_secret_b64"), &link["can_change"]), (None, &json!(true)));
+
+    let sealed = B64.encode([7u8; 300]);
+    assert_eq!(put(&secret, json!({ "owner_secret_b64": sealed })).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(listed().await["owner_secret_b64"], sealed);
+    for (bad, why) in [
+        (json!({ "owner_secret_b64": "not base64!" }), "not base64"),
+        (json!({ "owner_secret_b64": "" }), "empty"),
+        (json!({ "owner_secret_b64": B64.encode(vec![7u8; 4097]) }), "too long"),
+    ] {
+        assert_eq!(put(&secret, bad).await.0, StatusCode::BAD_REQUEST, "{why}");
+    }
+    assert_eq!(listed().await["owner_secret_b64"], sealed);
+    // Nobody reads it without signing in, and the page of the link does not hand it out.
+    assert_eq!(s.send_json(Method::PUT, &secret, json!({ "owner_secret_b64": sealed }), None).await.0, StatusCode::UNAUTHORIZED);
+    let (status, shown) = s.send(Method::GET, public.clone(), Body::empty(), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!shown.to_string().contains(&sealed), "{shown}");
+
+    let later = chrono::Utc::now().timestamp() + 3600;
+    let (status, changed) = put(&expiry, json!({ "expires_at": later })).await;
+    assert_eq!((status, &changed["expires_at"]), (StatusCode::OK, &json!(later)));
+    assert_eq!(listed().await["expires"], later);
+    for past in [0, chrono::Utc::now().timestamp() - 1] {
+        assert_eq!(put(&expiry, json!({ "expires_at": past })).await.0, StatusCode::BAD_REQUEST);
+    }
+    assert_eq!(listed().await["expires"], later);
+    let (status, changed) = put(&expiry, json!({})).await;
+    assert_eq!((status, &changed["expires_at"]), (StatusCode::OK, &Value::Null));
+    assert_eq!(listed().await["expires"], Value::Null);
+    assert_eq!(s.send(Method::GET, public.clone(), Body::empty(), None).await.0, StatusCode::OK);
+
+    // Neither for a link that is not there, nor for one that has ended, was turned off or is in the trash.
+    let other = Uuid::new_v4();
+    let refused = || async {
+        for (uri, body) in [
+            (secret.clone(), json!({ "owner_secret_b64": sealed })),
+            (expiry.clone(), json!({ "expires_at": later })),
+        ] {
+            assert_eq!(put(&uri, body).await.0, StatusCode::NOT_FOUND, "{uri}");
+        }
+    };
+    assert_eq!(
+        put(&format!("/api/v1/shares/{other}/secret"), json!({ "owner_secret_b64": sealed })).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(put(&format!("/api/v1/shares/{other}/expiry"), json!({})).await.0, StatusCode::NOT_FOUND);
+    s.delete(node).await;
+    refused().await;
+    assert_eq!(s.restore(node).await.0, StatusCode::OK);
+    assert_eq!(put(&expiry, json!({ "expires_at": later })).await.0, StatusCode::OK);
+    sqlx::query("UPDATE shares SET expires_at = NOW() - INTERVAL '1 second' WHERE id = $1::UUID")
+        .bind(&id)
+        .execute(&s.pool)
+        .await
+        .unwrap();
+    // One that has ended stays ended.
+    refused().await;
+    assert_eq!(s.send(Method::GET, public.clone(), Body::empty(), None).await.0, StatusCode::NOT_FOUND);
+    sqlx::query("UPDATE shares SET expires_at = NULL WHERE id = $1::UUID").bind(&id).execute(&s.pool).await.unwrap();
+    let (status, _) = s.send(Method::DELETE, format!("/api/v1/shares/{id}"), Body::empty(), Some(TOKEN)).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    refused().await;
+}
+
+#[sqlx::test]
+#[ignore = "needs PostgreSQL (set DATABASE_URL)"]
 async fn expired_or_inaccessible_folder_share_rejects_page_changes(pool: PgPool) {
     let s = Server::new(pool);
     let folder = Uuid::new_v4();

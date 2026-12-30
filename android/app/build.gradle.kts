@@ -74,4 +74,6 @@ dependencies {
     implementation("net.java.dev.jna:jna:5.19.1@aar")
     // Runs the recognition model for photo search on the phone.
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.32.0")
+    // Only for the tests, which run on the PC: ./gradlew :app:testGithubDebugUnitTest
+    testImplementation("junit:junit:4.13.2")
 }

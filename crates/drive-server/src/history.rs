@@ -363,6 +363,21 @@ pub(crate) async fn purge_node(
     }))
 }
 
+/// `DELETE /api/v1/trash` — delete everything in the trash for good. A folder that still holds something
+/// outside the trash stays, with the folders above it.
+pub(crate) async fn empty_trash(State(state): State<AppState>) -> Result<Json<PurgeResponse>, AppError> {
+    let mut tx = state.pool.begin().await?;
+    // As in `purge_node`.
+    sqlx::query("SELECT pg_advisory_xact_lock_shared($1)")
+        .bind(GC_LOCK_KEY)
+        .execute(&mut *tx)
+        .await?;
+    lock_trash(&mut tx).await?;
+    let purged = purge_trashed(&mut tx, None).await?;
+    tx.commit().await?;
+    Ok(Json(PurgeResponse { purged }))
+}
+
 #[derive(FromRow)]
 struct SubtreeNode {
     id: Uuid,
@@ -424,21 +439,10 @@ pub(crate) async fn expire(
     lock_trash(&mut tx).await?;
     let retention = load_retention(&mut tx).await?;
 
-    let mut purged = 0;
-    if let Some(days) = retention.trash_days {
-        loop {
-            let mut old: Vec<Uuid> = expired(&mut tx, days, None).await?;
-            lock_nodes(&mut tx, &old).await?;
-            // Without those that just got something new in them.
-            old = expired(&mut tx, days, Some(&old)).await?;
-            let ids = old;
-            if ids.is_empty() {
-                break;
-            }
-            purge(&mut tx, &ids).await?;
-            purged += ids.len() as u64;
-        }
-    }
+    let purged = match retention.trash_days {
+        Some(days) => purge_trashed(&mut tx, Some(days)).await?,
+        None => 0,
+    };
 
     let versions = match retention.versions_days {
         Some(days) => sqlx::query(
@@ -470,12 +474,35 @@ pub(crate) async fn expire(
     Ok((purged, versions))
 }
 
-/// Empty items that have been in the trash for longer than `days`, or which of `among` still are.
-async fn expired(conn: &mut PgConnection, days: i32, among: Option<&[Uuid]>) -> Result<Vec<Uuid>, sqlx::Error> {
+/// Delete for good what has been in the trash for longer than `days`, or all of it, and say how many items
+/// that were. What is in a folder goes before the folder.
+async fn purge_trashed(conn: &mut PgConnection, days: Option<i32>) -> Result<u64, sqlx::Error> {
+    let mut purged = 0;
+    loop {
+        let old = expired(conn, days, None).await?;
+        lock_nodes(conn, &old).await?;
+        // Without those that just got something new in them.
+        let ids = expired(conn, days, Some(&old)).await?;
+        if ids.is_empty() {
+            return Ok(purged);
+        }
+        purge(conn, &ids).await?;
+        purged += ids.len() as u64;
+    }
+}
+
+/// Empty items that have been in the trash for longer than `days`, or for any time, or which of `among`
+/// still are.
+async fn expired(
+    conn: &mut PgConnection,
+    days: Option<i32>,
+    among: Option<&[Uuid]>,
+) -> Result<Vec<Uuid>, sqlx::Error> {
     sqlx::query_scalar(
         r#"
         SELECT id FROM nodes n
-        WHERE deleted_at < NOW() - make_interval(days => $1) AND purged_at IS NULL
+        WHERE deleted_at IS NOT NULL AND purged_at IS NULL
+          AND ($1::INT IS NULL OR deleted_at < NOW() - make_interval(days => $1))
           AND ($2::UUID[] IS NULL OR id = ANY($2))
           AND NOT EXISTS (
               SELECT 1 FROM nodes c WHERE c.parent_id = n.id AND c.purged_at IS NULL

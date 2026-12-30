@@ -132,6 +132,30 @@ pub fn plan_with_rules(
     }
 }
 
+/// Which of the selected folders have to stay visible for now. Hiding one removes its files here, so the
+/// server must have everything in it. After that `went_back`, only comparing both sides can tell.
+pub fn not_yet(
+    tree: &Tree,
+    selected: &HashSet<Uuid>,
+    local: &HashMap<Uuid, LocalItem>,
+    went_back: bool,
+) -> HashSet<Uuid> {
+    let children = children_of(tree);
+    let is_needed_here = |id: &Uuid| {
+        let root = local.get(id).map(|item| &item.path);
+        // An older server can show something in this folder that has a newer version here elsewhere.
+        let stored = match went_back {
+            true => collect_hidden(&HashSet::from([*id]), &tree.folders, &children),
+            false => HashSet::new(),
+        };
+        local.iter().any(|(id, item)| {
+            let inside = root.is_some_and(|root| item.path.starts_with(root));
+            stored.contains(id) || inside && (went_back || !tree.parents.contains_key(id))
+        })
+    };
+    selected.iter().copied().filter(|id| tree.folders.contains(id) && is_needed_here(id)).collect()
+}
+
 /// Local items that belong to a hidden folder and have to be removed from this PC.
 pub fn hidden_local(plan: &Plan, local: &HashMap<Uuid, LocalItem>) -> HashSet<Uuid> {
     let root_paths: Vec<PathBuf> = plan

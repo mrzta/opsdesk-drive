@@ -11,7 +11,8 @@ public sealed record StorageUsageViewModel(
     bool? BackupsOn,
     DateTimeOffset? LastBackup,
     bool IsAdmin,
-    ulong? LimitBytes);
+    ulong? LimitBytes,
+    IReadOnlyList<string> Warnings);
 
 public sealed partial class DriveVaultService
 {
@@ -30,7 +31,8 @@ public sealed partial class DriveVaultService
                 usage.BackupsOn,
                 usage.LastBackupAt is { } at ? DateTimeOffset.FromUnixTimeMilliseconds(at) : null,
                 usage.IsAdmin == true,
-                usage.LimitBytes);
+                usage.LimitBytes,
+                usage.Warnings);
         });
     }
 }

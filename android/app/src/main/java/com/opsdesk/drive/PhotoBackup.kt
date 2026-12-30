@@ -335,7 +335,7 @@ class PhotoBackup(private val context: Context) {
         }
         val older = if (settings.optBoolean("everything")) 0 else {
             val skipped = leftOut
-            find(0).count { it.folderId !in skipped && finished.hashOf(it) == null && it.key !in failed }
+            all(0).count { it.folderId !in skipped && finished.hashOf(it) == null && it.key !in failed }
         }
         report(
             when {
@@ -364,12 +364,7 @@ class PhotoBackup(private val context: Context) {
     }
 
     /** What was noted about it, or null if it was not backed up as it is now. */
-    private fun JSONObject.hashOf(item: Item): String? = when {
-        has(item.key) -> optString(item.key)
-        // Versions before 1.0.1 did not note when it was changed.
-        item.modified <= item.addedAt + 60 && has(item.olderKey) -> optString(item.olderKey)
-        else -> null
-    }
+    private fun JSONObject.hashOf(item: Item): String? = backedUpAs(item.keys) { if (has(it)) optString(it) else null }
 
     private fun waiting(settings: JSONObject, finished: JSONObject): List<Item> {
         val skipped = leftOut
@@ -423,14 +418,14 @@ class PhotoBackup(private val context: Context) {
         // Without it, Android leaves the place out of what is read, and the photo here would be the only one with it.
         if (!mayReadPlaces(context)) return Freeable(emptyList())
         val known = readRecords()?.optJSONObject("done") ?: JSONObject()
-        val old = find(0).filter { it.addedAt < until && known.hashOf(it) != null }
+        val old = find(0).filter { mayBeOffered(it.addedAt, until, known.hashOf(it)) }
         val byHash = HashMap<String, MutableList<Item>>()
         for ((at, item) in old.withIndex()) {
             if (!progress(at, old.size)) return Freeable(emptyList())
             val hash = runCatching { hashOf(item.uri) }.getOrNull() ?: continue
             byHash.getOrPut(hash) { mutableListOf() } += item
         }
-        val safe = drive.storedContents(byHash.keys.toList()).flatMap { byHash.getValue(it) }
+        val safe = inDrive(byHash, drive.storedContents(byHash.keys.toList()))
         val hashes = byHash.flatMap { (hash, items) -> items.map { it.uri to hash } }.toMap()
         return Freeable(safe.map { FreeItem(it.uri, it.size, it.changedAt, hashes.getValue(it.uri)) })
     }
@@ -440,8 +435,10 @@ class PhotoBackup(private val context: Context) {
      * no longer in the drive.
      */
     fun stillSafe(drive: DriveClient, items: List<FreeItem>): List<FreeItem> {
-        val here = find(0).associateBy { it.uri }
-        val same = items.filter { item -> here[item.uri]?.let { it.size == item.size && it.changedAt == item.changedAt } == true }
+        val here = all(0).associateBy { it.uri }
+        val same = items.filter { item ->
+            here[item.uri].let { now -> sameAsRead(item.size, item.changedAt, now?.size, now?.changedAt) }
+        }
         val there = drive.storedContents(same.map { it.hash }.distinct()).toHashSet()
         return same.filter { it.hash in there }
     }
@@ -486,9 +483,10 @@ class PhotoBackup(private val context: Context) {
         val uri: Uri, val id: String, val name: String, val mime: String, val takenAt: Long?, val changedAt: Long?,
         val addedAt: Long, val modified: Long, val size: Long, val folderId: String, val folder: String,
     ) {
-        val olderKey = "$id:$addedAt:$size"
-        /** With when it was changed, as an edit can leave the size as it was. */
-        val key = "$olderKey:$modified"
+        /** Worked out once: a sort asks for it at every comparison, and the name is read in the library. */
+        val shownAt: Long by lazy { takenAt ?: photoDateInName(name) ?: changedAt ?: addedAt }
+        val keys = PhotoKeys(id, addedAt, size, modified)
+        val key get() = keys.now
 
         /** Those of the camera are the photos themselves, and those the apps know by name need no album. */
         val album get() = folder.takeIf {
@@ -497,10 +495,10 @@ class PhotoBackup(private val context: Context) {
     }
 
     /** Photos and videos together, the newest first, so that what matters most today is safe first. */
-    private fun find(since: Long): List<Item> =
-        COLLECTIONS.flatMap { find(it, since) }.sortedByDescending {
-            it.takenAt ?: photoDateInName(it.name) ?: it.changedAt ?: it.addedAt
-        }
+    private fun find(since: Long): List<Item> = all(since).sortedByDescending { it.shownAt }
+
+    /** In no order, for counting and looking up. */
+    private fun all(since: Long): List<Item> = COLLECTIONS.flatMap { find(it, since) }
 
     private fun find(collection: Uri, since: Long): List<Item> {
         val columns = arrayOf(

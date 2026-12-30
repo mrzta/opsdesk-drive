@@ -3,6 +3,8 @@
 use std::collections::HashSet;
 
 const MAX_LEN: usize = 200;
+/// Other systems count bytes, of which they allow 255. This leaves room for a number.
+const MAX_BYTES: usize = 240;
 
 /// A valid Windows file name as close to `name` as possible. The result never contains a path
 /// separator and is never `.` or `..`, so it cannot point outside its folder.
@@ -15,7 +17,10 @@ pub fn safe_name(name: &str) -> String {
             c => c,
         })
         .collect();
-    out = shorten(&out, MAX_LEN);
+    out = shorten(&out, MAX_LEN, char::len_utf16);
+    if cfg!(not(windows)) {
+        out = shorten(&out, MAX_BYTES, char::len_utf8);
+    }
     out.truncate(out.trim_end_matches(['.', ' ']).len());
     if out.is_empty() || is_reserved(&out) {
         out.insert(0, '_');
@@ -23,21 +28,28 @@ pub fn safe_name(name: &str) -> String {
     out
 }
 
-/// `name` cut to `max` UTF-16 units, keeping its extension unless that is unreasonably long.
-fn shorten(name: &str, max: usize) -> String {
-    if name.encode_utf16().count() <= max {
+/// Whether the item stored as `stored` can be the one that is called `local` here. Only Windows has
+/// to show some names differently.
+pub fn is_shown_as(stored: &str, local: &str) -> bool {
+    safe_name(stored) == local || cfg!(not(windows)) && stored == local
+}
+
+/// `name` cut to `max` units, keeping its extension unless that is unreasonably long.
+fn shorten(name: &str, max: usize, units: fn(char) -> usize) -> String {
+    let len = |text: &str| text.chars().map(units).sum::<usize>();
+    if len(name) <= max {
         return name.to_string();
     }
     let (stem, ext) = match split(name) {
         (stem, ext) if ext.encode_utf16().count() < 20 => (stem, ext),
         _ => (name, ""),
     };
-    let mut budget = max - ext.encode_utf16().count();
+    let mut budget = max - len(ext);
     let stem: String = stem
         .chars()
         .take_while(|c| {
-            let fits = budget >= c.len_utf16();
-            budget -= c.len_utf16().min(budget);
+            let fits = budget >= units(*c);
+            budget -= units(*c).min(budget);
             fits
         })
         .collect();
@@ -208,6 +220,22 @@ mod tests {
     fn long_names_keep_what_tells_them_apart() {
         let odd = safe_name(&format!("{}.{}", "a".repeat(190), "b".repeat(30)));
         assert_eq!(odd, format!("{}.{}", "a".repeat(190), "b".repeat(9)));
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn long_names_fit_where_bytes_are_counted() {
+        for part in ["é", "語", "😀", "a"] {
+            let name = safe_name(&format!("{}.docx", part.repeat(300)));
+            assert!(name.len() <= MAX_BYTES && name.ends_with(".docx"), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_stored_name_matches_what_is_shown_for_it() {
+        assert!(is_shown_as("a:b.txt", "a_b.txt") && is_shown_as("a.txt", "a.txt"));
+        assert!(!is_shown_as("a.txt", "A.txt"));
+        assert_eq!(is_shown_as("a:b.txt", "a:b.txt"), cfg!(not(windows)));
     }
 
     #[test]

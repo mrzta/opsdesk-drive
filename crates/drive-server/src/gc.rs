@@ -279,26 +279,23 @@ async fn reclaim_batch(
     Ok(true)
 }
 
+/// Everything that keeps a file piece, each with a column `blob_id`. A new kind of piece that is missing here
+/// is deleted by the clean-up, so a test compares this with the tables of the database. Of the links only those
+/// that have not ended keep something, which is what the view `kept_share_blobs` shows of `share_blobs`.
+const KEEPS_PIECES: [&str; 6] = [
+    "file_chunks",
+    "node_version_chunks",
+    "kept_share_blobs",
+    "file_request_upload_chunks",
+    "photo_search_packs",
+    "photo_previews",
+];
+
 /// Which of `ids` something still needs. Items in the trash still have their file_chunks.
 async fn referenced(conn: &mut PgConnection, ids: &[Uuid]) -> Result<HashSet<Uuid>, sqlx::Error> {
-    let ids: Vec<Uuid> = sqlx::query_scalar(
-        r#"
-        SELECT blob_id FROM file_chunks WHERE blob_id = ANY($1)
-        UNION
-        SELECT blob_id FROM node_version_chunks WHERE blob_id = ANY($1)
-        UNION
-        SELECT blob_id FROM kept_share_blobs WHERE blob_id = ANY($1)
-        UNION
-        SELECT blob_id FROM file_request_upload_chunks WHERE blob_id = ANY($1)
-        UNION
-        SELECT blob_id FROM photo_search_packs WHERE blob_id = ANY($1)
-        UNION
-        SELECT blob_id FROM photo_previews WHERE blob_id = ANY($1)
-        "#,
-    )
-    .bind(ids)
-    .fetch_all(conn)
-    .await?;
+    let kept_by = |table: &&str| format!("SELECT blob_id FROM {table} WHERE blob_id = ANY($1)");
+    let anywhere = KEEPS_PIECES.iter().map(kept_by).collect::<Vec<_>>().join(" UNION ");
+    let ids: Vec<Uuid> = sqlx::query_scalar(sqlx::AssertSqlSafe(anywhere)).bind(ids).fetch_all(conn).await?;
     Ok(ids.into_iter().collect())
 }
 
@@ -481,5 +478,44 @@ mod tests {
         assert!(!stale_tmp.exists());
 
         let _ = fs::remove_dir_all(&tmp_root).await;
+    }
+
+    #[sqlx::test]
+    #[ignore = "needs PostgreSQL (set DATABASE_URL)"]
+    async fn every_table_with_file_pieces_is_known_to_the_clean_up(pool: PgPool) {
+        // What the clean-up asks, and the tables that its views read.
+        let mut known: HashSet<String> = KEEPS_PIECES.iter().map(|name| name.to_string()).collect();
+        let behind_views: Vec<String> = sqlx::query_scalar(
+            "SELECT table_name::text FROM information_schema.view_table_usage
+             WHERE view_schema = current_schema() AND view_name = ANY($1)",
+        )
+        .bind(&KEEPS_PIECES[..])
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        known.extend(behind_views);
+        let tables: Vec<String> = sqlx::query_scalar(
+            "SELECT c.table_name::text FROM information_schema.columns c
+             JOIN information_schema.tables t USING (table_schema, table_name)
+             WHERE c.table_schema = current_schema() AND c.column_name = 'blob_id' AND t.table_type = 'BASE TABLE'
+             ORDER BY 1",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert!(tables.len() >= 6 && tables.contains(&"share_blobs".to_string()), "{tables:?}");
+        for table in tables {
+            assert!(known.contains(&table), "the clean-up would delete the file pieces of `{table}`: add it to KEEPS_PIECES");
+        }
+        // Each one is there and can be asked, with nothing in it and with something.
+        let mut conn = pool.acquire().await.unwrap();
+        assert!(referenced(&mut conn, &[Uuid::new_v4()]).await.unwrap().is_empty());
+        let piece = Uuid::new_v4();
+        sqlx::query("INSERT INTO photo_search_packs (blob_id, size_bytes) VALUES ($1, 1)")
+            .bind(piece)
+            .execute(&mut *conn)
+            .await
+            .unwrap();
+        assert_eq!(referenced(&mut conn, &[piece, Uuid::new_v4()]).await.unwrap(), HashSet::from([piece]));
     }
 }

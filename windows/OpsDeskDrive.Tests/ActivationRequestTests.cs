@@ -47,8 +47,18 @@ public class ActivationRequestTests
         Assert.Equal(request, ActivationRequest.ParseMessage(request.ToMessage()));
     }
 
+    [Fact]
+    public void AnInvitationCanSuggestAUsername()
+    {
+        var request = ActivationRequest.Parse(["opsdeskdrive://join?server=drive.example.com&name=anna#K7QF-92MD-WX4T-HB3N"]);
+        Assert.Equal(("drive.example.com", "anna"), (request.Server, request.Name));
+        Assert.Equal(request, ActivationRequest.ParseMessage(request.ToMessage()));
+    }
+
     [Theory]
     [InlineData("opsdeskdrive://join")]
+    [InlineData("opsdeskdrive://join?server=drive.example.com&name=an%20na#K7QF-92MD-WX4T-HB3N")]
+    [InlineData("opsdeskdrive://join?server=drive.example.com&name=#K7QF-92MD-WX4T-HB3N")]
     [InlineData("opsdeskdrive://join?server=drive.example.com")]
     [InlineData("opsdeskdrive://join?server=drive.example.com#short")]
     [InlineData("opsdeskdrive://join?server=drive.example.com/evil#K7QF-92MD-WX4T-HB3N")]

@@ -16,8 +16,17 @@
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
             <TextBlock Text="Trash" Style="{StaticResource TitleTextBlockStyle}" />
+            <Button
+                x:Name="EmptyTrashButton"
+                Grid.Column="4"
+                Content="Empty trash"
+                AutomationProperties.Name="Empty trash"
+                AccessKey="E"
+                IsEnabled="False"
+                Click="OnEmptyTrashClick" />
             <Button
                 x:Name="RestoreButton"
                 Grid.Column="2"

@@ -4,7 +4,14 @@ use std::sync::LazyLock;
 
 use axum::{extract::State, Json};
 
-use crate::{backup::{last_backup, last_backup_of_everybody}, dto::UsageResponse, error::AppError, routes::AppState, storage::run_blocking};
+use crate::{
+    backup::{last_backup, last_backup_of_everybody},
+    dto::UsageResponse,
+    error::AppError,
+    routes::AppState,
+    storage::run_blocking,
+    warnings,
+};
 
 /// The release this server was installed from, such as `v0.1.26`, so that the apps can say when there is
 /// a newer one. install.sh fills it in.
@@ -69,6 +76,8 @@ pub(crate) async fn get_usage(
         server_version: VERSION.clone().filter(|_| !guest),
         is_admin: !guest,
         limit_bytes: room.limit(),
+        // What is wrong with the server is for the one who can do something about it.
+        warnings: if guest { None } else { Some(warnings::present(&state.pool).await?) },
     }))
 }
 

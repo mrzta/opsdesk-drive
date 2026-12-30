@@ -12,7 +12,7 @@ mod share_links;
 mod shares;
 pub use shares::{ShareResult, ShareSummary};
 mod requests;
-pub use requests::{FileRequestResult, FileRequestSummary, ReceivedFile};
+pub use requests::{CollectedFiles, FileRequestResult, FileRequestSummary, ReceivedFile};
 mod preview;
 pub use preview::FilePreview;
 
@@ -25,7 +25,7 @@ use drive_core::{
     read_chunk_into,
     unwrap_master_key_with_kek, PieceHasher,
     verify_metadata, wrap_master_key_with_kek, EncryptedMasterKey, FileMetadata,
-    DirectoryMetadata, Marks, PreviewKey, FolderShareEntry, NodeBinding, NodeKind, NodeMetadata, PqKeyPair, PqPublicKey,
+    DirectoryMetadata, LinkSecret, Marks, PreviewKey, FolderShareEntry, NodeBinding, NodeKind, NodeMetadata, PqKeyPair, PqPublicKey,
     SealedMetadata, SecretKey, ValidatedServerUrl, OlderKeys, VaultKeys, UNKNOWN_MIME_TYPE, CHUNK_SIZE, KEY_LEN, PQ_CIPHER_SUITE, PQ_ENVELOPE_MAGIC, SALT_LEN,
 };
 use reqwest::{
@@ -49,6 +49,7 @@ mod usage;
 pub use usage::UsageSummary;
 mod retention;
 pub use retention::RetentionSettings;
+mod copy;
 mod move_node;
 mod names;
 mod parallel;
@@ -56,6 +57,7 @@ pub mod people;
 pub mod photo_index;
 mod photo_previews;
 pub use photo_previews::{PhotoPreview, PhotoWithoutPreview};
+pub mod qr;
 mod reader;
 pub use reader::OpenFile;
 mod stars;
@@ -995,7 +997,7 @@ impl DriveClient {
             .unwrap_or(origin.taken_at.or(origin.changed_at));
 
         let vault = self.fetch_and_unlock_vault()?;
-        let digest = match resume {
+        let mut digest = match resume {
             true => Some(hash_file_bounded(path)?.0),
             false => None,
         };
@@ -1075,6 +1077,13 @@ impl DriveClient {
                 // Another device stored a version at the same time: go on top of that one.
                 Err(DriveError::Server { status: 409, .. })
                     if (replaces || !same_name_is_same_file) && attempts < 4 => {}
+                // Or it sent the same contents, for another place or name. Its file has the id that comes
+                // from them, so this one gets an id of its own.
+                Err(DriveError::Server { status: 409, .. })
+                    if !replaces && same_name_is_same_file && digest.is_some() =>
+                {
+                    digest = None;
+                }
                 Err(error) => return Err(error),
                 Ok(stored) => {
                     if let (Some(picture), Some(key)) = (&origin.preview, sealed_with)
@@ -1318,6 +1327,16 @@ impl DriveClient {
         let url = format!("{}/api/v1/nodes", self.base_url);
         let resp = self.with_auth(self.http.post(&url)).json(&req).timeout(NODE_REQUEST_TIMEOUT).send()?;
         let stored: NodeResponse = check_response(resp)?.json()?;
+        // Another device can have sent the same contents at the same moment, which the server takes for this
+        // very file. That is so only if it also has the same name.
+        if stored.encrypted_meta_b64 != req.encrypted_meta_b64
+            && open_verified_file_metadata(vault, &stored)?.name != metadata.name
+        {
+            return Err(DriveError::Server {
+                status: 409,
+                message: "another device stored the same contents under another name".to_string(),
+            });
+        }
         self.note_stored(vault, node_id, version);
 
         Ok(UploadResult {
@@ -1510,25 +1529,26 @@ impl DriveClient {
     pub fn list_trash(&self) -> Result<Vec<TrashItem>, DriveError> {
         let vault = self.fetch_and_unlock_vault()?;
         let trash: Vec<TrashItemDto> = self.get_json("trash")?;
-        let live: Vec<NodeResponse> = self.get_json("nodes")?;
-
-        let mut decoded: HashMap<Uuid, (Option<Uuid>, Details)> =
-            HashMap::with_capacity(trash.len() + live.len());
-        for node in live.into_iter().chain(trash.iter().map(TrashItemDto::to_node)) {
-            decoded.insert(node.id, (node.parent_id, list_entry(&vault, &node)));
-        }
+        // For the paths, from the list that is kept: to read the whole drive and open every name in it for
+        // each look at the trash took long with many files.
+        let folders = self.folders()?;
+        let opened: HashMap<Uuid, (Option<Uuid>, Details)> = trash
+            .iter()
+            .map(|item| (item.id, (item.parent_id, list_entry(&vault, &item.to_node()))))
+            .collect();
 
         Ok(trash
             .into_iter()
             .map(|item| {
-                let (_, Details { name, size_bytes, mime_type, .. }) = &decoded[&item.id];
+                let (_, Details { name, size_bytes, mime_type, .. }) = &opened[&item.id];
                 TrashItem {
                     node_id: item.id.to_string(),
                     parent_id: item.parent_id.map(|id| id.to_string()),
                     is_dir: item.is_dir,
                     name: name.clone(),
                     path: resolve_display_path(item.id, |id| {
-                        decoded.get(&id).map(|(parent, details)| (*parent, details.name.as_str()))
+                        let in_trash = opened.get(&id).map(|(parent, details)| (*parent, details.name.as_str()));
+                        in_trash.or_else(|| folders.get(&id).map(|(parent, name)| (*parent, name.as_str())))
                     }),
                     size_bytes: *size_bytes,
                     mime_type: mime_type.clone(),
@@ -1576,6 +1596,30 @@ impl DriveClient {
             .send()?;
         let result: PurgeResponseDto = check_response(resp)?.json()?;
         Ok(result.purged)
+    }
+
+    /// Permanently delete everything in the trash. Returns how many items were deleted. A folder that still
+    /// contains items that are not in the trash stays there.
+    pub fn empty_trash(&self) -> Result<u64, DriveError> {
+        self.refuse_older_copy(None)?;
+        let url = format!("{}/api/v1/trash", self.base_url);
+        let resp = self.with_auth(self.http.delete(&url)).timeout(NODE_REQUEST_TIMEOUT).send()?;
+        if resp.status() != StatusCode::METHOD_NOT_ALLOWED {
+            return Ok(check_response(resp)?.json::<PurgeResponseDto>()?.purged);
+        }
+        // An older server, which deletes one item with what is below it at a time.
+        let trash: Vec<TrashItemDto> = self.get_json("trash")?;
+        let ids: HashSet<Uuid> = trash.iter().map(|item| item.id).collect();
+        let mut purged = 0;
+        for item in trash.iter().filter(|item| item.parent_id.is_none_or(|parent| !ids.contains(&parent))) {
+            match self.delete_forever(item.id.to_string()) {
+                Ok(count) => purged += count,
+                // Something in it is not in the trash, or another device was faster.
+                Err(DriveError::Server { status: 409, .. } | DriveError::NotFound { .. }) => {}
+                Err(other) => return Err(other),
+            }
+        }
+        Ok(purged)
     }
 
     /// List the versions of a file that newer ones replaced and that can still be restored,
@@ -1936,22 +1980,6 @@ impl DriveClient {
         Ok(())
     }
 
-    /// List active public shares.
-    pub fn list_shares(&self) -> Result<Vec<ShareSummary>, DriveError> {
-        let url = format!("{}/api/v1/shares", self.base_url);
-        let resp = self.with_auth(self.http.get(&url)).send()?;
-        let entries: Vec<crate::shares::ShareListEntryDto> =
-            check_response(resp)?.json()?;
-        Ok(entries
-            .into_iter()
-            .map(|entry| ShareSummary {
-                share_id: entry.id.to_string(),
-                node_id: entry.node_id.to_string(),
-                created: entry.created,
-                expires: entry.expires,
-            })
-            .collect())
-    }
 }
 
 impl DriveClient {
@@ -2046,11 +2074,7 @@ impl DriveClient {
                     return Err(err);
                 }
             }
-            return Ok(ShareResult {
-                share_id: created.id.to_string(),
-                url: format!("{}/s/{}#{}", self.base_url, created.id, sealed.link_key),
-                expires_at: created.expires_at,
-            });
+            return Ok(self.made_link(&vault, parsed_id, created, sealed.link_key, password));
         }
         let version = u64::try_from(node.version).map_err(|_| DriveError::Integrity {
             message: "negative node version from server".to_string(),
@@ -2059,11 +2083,23 @@ impl DriveClient {
         let (metadata, version) = self.with_one_key(&vault, &node, metadata, version)?;
         let sealed = drive_core::seal_share_with_password(&metadata, version, password)?;
         let created = self.create_share_record(parsed_id, sealed.encrypted_payload_b64, expires_at)?;
-        Ok(ShareResult {
-            share_id: created.id.to_string(),
-            url: format!("{}/s/{}#{}", self.base_url, created.id, sealed.link_key),
-            expires_at: created.expires_at,
-        })
+        Ok(self.made_link(&vault, parsed_id, created, sealed.link_key, password))
+    }
+
+    /// The link to hand out, after keeping it for its owner too.
+    fn made_link(
+        &self,
+        vault: &UnlockedVault,
+        node_id: Uuid,
+        created: crate::shares::ShareCreateResponseDto,
+        fragment: String,
+        password: Option<&str>,
+    ) -> ShareResult {
+        let url = self.link(created.id, &fragment);
+        // As `seal_share_with_password` sees it: an empty password is none.
+        let secret = LinkSecret { fragment, password: password.is_some_and(|password| !password.is_empty()) };
+        self.keep_link(&vault.master_key, created.id, node_id, &secret);
+        ShareResult { share_id: created.id.to_string(), url, expires_at: created.expires_at }
     }
 
     /// For a link. A file that was changed in part still has the keys of its earlier contents, for the pieces

@@ -12,7 +12,7 @@ use std::{
 
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use drive_core::{
-    seal_share,
+    seal_link_secret, seal_share, LinkSecret,
     authenticate_metadata, decode_b64, decrypt_bytes_with_aad, decrypt_chunk, decrypt_metadata, decrypt_metadata_pq,
     decrypt_node_metadata, decrypt_node_metadata_pq, decrypt_pq_secret_key, derive_kek, encode_b64,
     encrypt_bytes_with_aad, encrypt_chunk, encrypt_metadata, encrypt_metadata_pq, encrypt_node_metadata,
@@ -432,6 +432,13 @@ impl Vault {
             "encrypted_payload_b64": sealed.encrypted_payload_b64,
         }));
         let created: ShareCreated = check(req.send()?)?.json()?;
+        // Kept sealed with the link, so that the app can show it again, see `DriveClient::keep_link`. The link
+        // works without it, and a server from before has no place for it.
+        let secret = LinkSecret { fragment: sealed.link_key.clone(), password: false };
+        if let Ok(kept) = seal_link_secret(&self.master_key, created.id, node.id, &secret) {
+            let kept = serde_json::json!({ "owner_secret_b64": encode_b64(&kept) });
+            let _ = self.request(self.http.put(self.url(&format!("shares/{}/secret", created.id)))).json(&kept).send();
+        }
         Ok(format!("{}/s/{}#{}", self.base_url, created.id, sealed.link_key))
     }
 

@@ -40,7 +40,7 @@ pub struct PersonSummary {
 pub struct Invitation {
     pub person_id: String,
     pub starting_password: String,
-    /// A page that explains how to join. Whoever has it can join.
+    /// Opens the app on the device of whoever has it, who can then join.
     pub link: String,
     pub expires_at: i64,
 }
@@ -85,11 +85,14 @@ pub struct ServerStats {
     pub backups_on: bool,
     pub last_backup_at: Option<i64>,
     pub mail_ready: bool,
+    /// Whether the server tells its owner of problems, by mail too. A server from before does not.
+    #[serde(default)]
+    pub warns: bool,
     /// Up to 30, the oldest first.
     pub days: Vec<ServerDay>,
 }
 
-/// How the server sends invitations. Its password never comes back from the server.
+/// How the server sends invitations and warnings. Its password never comes back from the server.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
 pub struct MailSettings {
     pub host: String,
@@ -100,6 +103,9 @@ pub struct MailSettings {
     pub sender: String,
     #[serde(default, skip_serializing)]
     pub has_password: bool,
+    /// Where warnings about the server go. Without it, to the sender's own address.
+    #[serde(default)]
+    pub warn_to: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -135,6 +141,8 @@ struct PersonDto {
 struct InvitationDto {
     starting_password: String,
     expires_at: i64,
+    #[serde(default)]
+    takes_name: bool,
 }
 
 /// So that the server cannot show one person as another.
@@ -197,6 +205,14 @@ pub fn remove_person(
     )
 }
 
+/// A username to start with, for somebody whom the admin calls `name`. Nothing if it has other letters than
+/// those that every keyboard and system writes in the same way.
+fn username_for(name: &str) -> Option<String> {
+    let first = name.split_whitespace().next()?.to_lowercase();
+    let plain = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || "._-".contains(c);
+    (first.len() <= 40 && first.chars().all(plain)).then_some(first)
+}
+
 impl DriveClient {
     fn ask<T: DeserializeOwned>(
         &self,
@@ -213,10 +229,13 @@ impl DriveClient {
         format!("{}/api/v1/{path}", self.base_url)
     }
 
-    fn invitation(&self, id: Uuid, dto: InvitationDto) -> Invitation {
+    fn invitation(&self, id: Uuid, name: Option<&str>, dto: InvitationDto) -> Invitation {
+        // Behind the #, so that the server does not learn it.
+        let name = name.filter(|_| dto.takes_name).and_then(username_for);
+        let name = name.map(|name| format!("&name={name}")).unwrap_or_default();
         Invitation {
             person_id: id.to_string(),
-            link: format!("{}/join#{}", self.base_url, dto.starting_password),
+            link: format!("{}/join#{}{name}", self.base_url, dto.starting_password),
             starting_password: dto.starting_password,
             expires_at: dto.expires_at,
         }
@@ -265,14 +284,17 @@ impl DriveClient {
         let request = self.http.post(self.admin_url("people")).json(&serde_json::json!({
             "id": id, "encrypted_label_b64": label, "limit_bytes": limit_bytes
         }));
-        Ok(self.invitation(id, self.ask(request)?))
+        Ok(self.invitation(id, Some(&name), self.ask(request)?))
     }
 
     /// A new invitation for somebody who has not joined. The one before stops working.
     pub fn invite_again(&self, person_id: String) -> Result<Invitation, DriveError> {
         let id = parse_uuid(&person_id, "person_id")?;
         let dto = self.ask(self.http.post(self.admin_url(&format!("people/{id}/invite"))))?;
-        Ok(self.invitation(id, dto))
+        // Without it, the person types a username.
+        let people = self.list_people().unwrap_or_default();
+        let name = people.into_iter().find(|person| person.person_id == id.to_string()).and_then(|person| person.name);
+        Ok(self.invitation(id, name.as_deref(), dto))
     }
 
     /// Let the server send an invitation. It does not keep the address.

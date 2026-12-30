@@ -4,7 +4,7 @@
 
 mod common;
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Barrier, Mutex, Once};
 
 use common::with_server;
 use drive_ffi::{register_account, DriveClient, DriveError, TransferProgress};
@@ -110,6 +110,68 @@ async fn cancelled_transfer_stores_nothing(pool: PgPool) {
 
         download(watch(u64::MAX)).unwrap();
         assert_eq!(std::fs::read(&out).unwrap(), contents);
+    })
+    .await;
+}
+
+/// Waits for the other device when everything but the file's details has been sent.
+struct Meet {
+    at: Arc<Barrier>,
+    once: Once,
+}
+
+impl TransferProgress for Meet {
+    fn on_progress(&self, done: u64, total: u64) -> bool {
+        if done == total {
+            self.once.call_once(|| {
+                self.at.wait();
+            });
+        }
+        true
+    }
+}
+
+#[sqlx::test(migrations = "../drive-server/migrations")]
+#[ignore = "needs PostgreSQL (set DATABASE_URL)"]
+async fn the_same_contents_from_two_devices_at_once_are_two_files(pool: PgPool) {
+    with_server(pool, |server, dir| {
+        let session =
+            register_account(server.into(), "owner@example.com".into(), "a password".into()).unwrap();
+        let device = || {
+            DriveClient::from_session(server.into(), session.session_token.clone(), session.kek_b64.clone()).unwrap()
+        };
+        let (one, two) = (device(), device());
+        let folder = one.create_folder("Work".into(), None).unwrap();
+        let source = dir.join("source");
+        // Two that differ in name, in place, and in nothing.
+        let cases = [("a.txt", None, "b.txt", None, 2), ("c.txt", None, "c.txt", Some(folder), 2), ("d.txt", None, "d.txt", None, 1)];
+        for (round, (name, into, other_name, other_into, files)) in cases.into_iter().enumerate() {
+            let contents = vec![round as u8 + 1; 1024 * 1024 + 5];
+            std::fs::write(&source, &contents).unwrap();
+            let before = one.list_nodes().unwrap().len();
+            let at = Arc::new(Barrier::new(2));
+            let send = |client: &DriveClient, name: &str, into: Option<String>| {
+                let progress = Meet { at: at.clone(), once: Once::new() };
+                let path = source.to_string_lossy().into_owned();
+                client
+                    .upload_file_with_progress(path, name.into(), String::new(), into, true, Some(Arc::new(progress)))
+                    .unwrap()
+            };
+            let (first, second) = std::thread::scope(|scope| {
+                let first = scope.spawn(|| send(&one, name, into));
+                let second = send(&two, other_name, other_into.clone());
+                (first.join().unwrap(), second)
+            });
+            let nodes = one.list_nodes().unwrap();
+            assert_eq!(nodes.len(), before + files, "{name} and {other_name}");
+            for (stored, name, into) in [(first, name, None), (second, other_name, other_into)] {
+                let node = nodes.iter().find(|node| node.node_id == stored.node_id).unwrap();
+                assert_eq!((node.name.as_str(), &node.parent_id), (name, &into));
+                let out = dir.join("out");
+                one.download_file(stored.node_id, out.to_string_lossy().into_owned()).unwrap();
+                assert!(std::fs::read(out).unwrap() == contents);
+            }
+        }
     })
     .await;
 }

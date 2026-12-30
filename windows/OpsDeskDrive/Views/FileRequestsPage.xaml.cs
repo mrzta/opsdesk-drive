@@ -321,14 +321,22 @@ public sealed partial class FileRequestsPage : UserControl
             return;
         }
 
+        IReadOnlyList<string> unreadable = [];
         await RunBusyAsync(
             "Collecting files",
             "Checking and saving the files sent with this link.",
             "Could not collect files",
             async () =>
             {
-                var received = await vault.FetchFileRequestUploadsAsync(row.RequestId);
-                if (received.Count == 0)
+                (var received, unreadable) = await vault.FetchFileRequestUploadsAsync(row.RequestId);
+                if (received.Count == 0 && unreadable.Count > 0)
+                {
+                    SetStatus(
+                        InfoBarSeverity.Warning,
+                        "Nothing could be collected",
+                        "What was sent with this link is damaged and cannot be opened.");
+                }
+                else if (received.Count == 0)
                 {
                     SetStatus(
                         InfoBarSeverity.Informational,
@@ -379,6 +387,57 @@ public sealed partial class FileRequestsPage : UserControl
                         received.Count > 0 ? "Files collected" : "Could not refresh",
                         "The list could not be updated. Choose Refresh to try again.");
                 }
+            });
+        if (unreadable.Count > 0)
+        {
+            await OfferRemovalAsync(vault, row.RequestId, unreadable);
+        }
+    }
+
+    /// <summary>Damaged files would stay in the list for ever, and the request with them.</summary>
+    private async Task OfferRemovalAsync(DriveVaultService vault, string requestId, IReadOnlyList<string> unreadable)
+    {
+        if (!IsLoaded || !ReferenceEquals(vault, _vault))
+        {
+            return;
+        }
+
+        var one = unreadable.Count == 1;
+        var confirm = new ContentDialog
+        {
+            XamlRoot = XamlRoot,
+            Title = one ? "1 file cannot be opened" : $"{unreadable.Count:N0} files cannot be opened",
+            Content = new TextBlock
+            {
+                Text = one
+                    ? "It is damaged, so nothing in it can be read. Ask whoever sent it to send it again. " +
+                      "Until you remove it, it waits in this list."
+                    : "They are damaged, so nothing in them can be read. Ask whoever sent them to send them again. " +
+                      "Until you remove them, they wait in this list.",
+                TextWrapping = TextWrapping.Wrap,
+            },
+            PrimaryButtonText = "Remove",
+            CloseButtonText = "Keep",
+            DefaultButton = ContentDialogButton.Close,
+        };
+        if (await DialogForm.ShowAsync(confirm) != ContentDialogResult.Primary)
+        {
+            return;
+        }
+
+        await RunBusyAsync(
+            one ? "Removing the damaged file" : "Removing the damaged files",
+            "The server no longer has to keep what cannot be opened.",
+            "Could not remove them",
+            async () =>
+            {
+                await vault.RemoveUnreadableUploadsAsync(requestId, unreadable);
+                _turnedOff.Remove(requestId);
+                await LoadRequestsInternalAsync();
+                SetStatus(
+                    InfoBarSeverity.Success,
+                    one ? "Damaged file removed" : "Damaged files removed",
+                    one ? "Ask for it to be sent again if you still need it." : "Ask for them to be sent again if you still need them.");
             });
     }
 

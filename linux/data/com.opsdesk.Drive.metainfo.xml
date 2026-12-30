@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.opsdesk.Drive</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>LicenseRef-proprietary=https://github.com/mrzta/opsdesk-drive/blob/main/LICENSE</project_license>
+  <name>OpsDesk Drive</name>
+  <summary>Your own encrypted cloud for files and photos</summary>
+  <developer id="com.opsdesk">
+    <name>OpsDesk</name>
+  </developer>
+  <description>
+    <p>
+      The files and photos of your own OpsDesk Drive server on your Linux desktop, and links to share them. Everything is encrypted on your
+      computer before it is sent, also against the quantum computers of the future. Whoever runs the
+      server cannot see your files, their names or what you search for.
+    </p>
+    <p>If you like, a folder on this computer is always the same as your drive, also while the app is closed.</p>
+    <p>You need the address of a server, and an account that its admin made for you.</p>
+  </description>
+  <launchable type="desktop-id">com.opsdesk.Drive.desktop</launchable>
+  <url type="homepage">https://github.com/mrzta/opsdesk-drive</url>
+  <url type="bugtracker">https://github.com/mrzta/opsdesk-drive/issues</url>
+  <provides>
+    <binary>opsdesk-drive</binary>
+  </provides>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+    <control>touch</control>
+  </supports>
+  <requires>
+    <display_length compare="ge">360</display_length>
+  </requires>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="1.1.0" date="2026-12-30"/>
+  </releases>
+</component>

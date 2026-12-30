@@ -23,6 +23,8 @@ public sealed record DriveItemViewModel(
 
     public string Title => Shown ?? Name;
 
+    public bool Starred { get; init; }
+
     public string KindLabel => IsDir
         ? "Folder"
         : Kind switch

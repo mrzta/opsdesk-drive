@@ -1,0 +1,16 @@
+[package]
+name = "opsdesk-drive-sync"
+description = "Keeps the folder OpsDesk Drive on a Linux computer in sync, without a window"
+edition.workspace = true
+version.workspace = true
+license-file.workspace = true
+
+# There is nothing to sync elsewhere: the Windows app has a program of its own.
+[target.'cfg(target_os = "linux")'.dependencies]
+anyhow = "1"
+drive-desktop = { path = "../model" }
+drive-sync = { path = "../../crates/drive-sync" }
+libc = "0.2"
+serde_json.workspace = true
+uuid = { version = "1", features = ["v5"] }
+zbus = { version = "6", default-features = false, features = ["default-rt", "proxy"] }

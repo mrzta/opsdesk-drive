@@ -27,7 +27,10 @@
     dd.code { font: 600 1.1rem/1.4 ui-monospace, Consolas, monospace; }
     button { font: inherit; padding: .35rem .8rem; border-radius: 6px; border: 1px solid var(--line); background: none; color: var(--accent); cursor: pointer; }
     .small { color: var(--muted); font-size: .9rem; }
+    details { margin: 1.5rem 0 .5rem; border-top: 1px solid var(--line); padding-top: 1rem; }
+    summary { cursor: pointer; color: var(--accent); }
     .problem { border-left: 4px solid #d97706; padding-left: 1rem; }
+    code { font: .9rem/1.5 ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
     [hidden] { display: none; }
   </style>
 </head>
@@ -37,24 +40,32 @@
     <p>You get a drive of your own on <strong id="host"></strong>. Your files are encrypted on your device before they leave it, so nobody else can read them, not even the admin.</p>
 
     <div id="invitation">
-      <h2>1. Get the app</h2>
+      <div class="buttons"><a class="button" id="open">Open OpsDesk Drive</a></div>
+      <p class="small">If the app is on this device, it opens with everything filled in. You only choose a password.</p>
+
+      <h2>You don't have the app yet?</h2>
+      <div id="ubuntu" hidden>
+        <p>On Ubuntu 24.04 or newer, paste this line into the Terminal:</p>
+        <p><code id="line">wget -O /tmp/opsdesk-drive.deb &quot;https://github.com/mrzta/opsdesk-drive/releases/latest/download/OpsDeskDrive-ubuntu-$(dpkg --print-architecture).deb&quot; &amp;&amp; sudo apt install /tmp/opsdesk-drive.deb</code></p>
+        <button type="button" data-copy="line">Copy</button>
+      </div>
       <div class="buttons">
-        <a class="button" id="android" href="https://github.com/mrzta/opsdesk-drive/releases/latest/download/OpsDeskDrive-android.apk">Get it for Android</a>
-        <a class="button" id="windows" href="https://apps.microsoft.com/detail/9NJK8L97RDM1">Get it for Windows</a>
+        <a class="button quiet" id="android" href="https://github.com/mrzta/opsdesk-drive/releases/latest/download/OpsDeskDrive-android.apk">Get it for Android</a>
+        <a class="button quiet" id="windows" href="https://apps.microsoft.com/detail/9NJK8L97RDM1">Get it for Windows</a>
       </div>
 
-      <h2>2. Open your invitation in the app</h2>
-      <div class="buttons"><a class="button quiet" id="open">Open in the app</a></div>
-      <p>If nothing happens, open the app yourself and type this on its sign-in page:</p>
-      <dl>
-        <dt>Server</dt><dd id="server"></dd><button type="button" data-copy="server">Copy</button>
-        <dt>Username</dt><dd>one that you like, such as your first name</dd><span></span>
-        <dt>Password</dt><dd class="code" id="code"></dd><button type="button" data-copy="code">Copy</button>
-      </dl>
+      <p id="after">Install it, then come back to this page and open it with the button above.</p>
+      <p id="apple" class="problem" hidden>There is no app for iPhone and iPad yet. Open this link on an Android phone, a Windows PC or an Ubuntu computer.</p>
 
-      <h2>3. Choose your own password</h2>
-      <p>The app asks for one that only you know. From then on the password above no longer works.</p>
-      <p>It also shows a recovery key. <strong>Write it on paper.</strong> If you forget your password, nobody can open your files without it, and nobody can send you a new one.</p>
+      <details>
+        <summary>The app does not open?</summary>
+        <p>Open it yourself, and type this on its sign-in page:</p>
+        <dl>
+          <dt>Server</dt><dd id="server"></dd><button type="button" data-copy="server">Copy</button>
+          <dt>Username</dt><dd id="name">one that you like, such as your first name</dd><span></span>
+          <dt>Password</dt><dd class="code" id="code"></dd><button type="button" data-copy="code">Copy</button>
+        </dl>
+      </details>
       <p class="small">This invitation works once, and for a few days. Keep it to yourself until you have joined.</p>
     </div>
 
@@ -65,7 +76,10 @@
   <script nonce="__CSP_NONCE__">
     const show = (id, text) => { document.getElementById(id).textContent = text; };
     const read = () => {
-      const code = decodeURIComponent(location.hash.slice(1)).trim().toUpperCase();
+      // Behind the starting password there can be a username, which the person who invites suggests.
+      const [start, ...more] = decodeURIComponent(location.hash.slice(1)).trim().split('&');
+      const code = start.toUpperCase();
+      const name = more.map(part => /^name=([a-z0-9._-]{1,40})$/.exec(part)?.[1]).find(Boolean);
       const complete = /^([A-Z2-9]{4}-){3}[A-Z2-9]{4}$/.test(code);
       document.getElementById('invitation').hidden = !complete;
       document.getElementById('missing').hidden = complete;
@@ -73,18 +87,27 @@
       if (!complete) return;
       show('server', location.host);
       show('code', code);
-      document.getElementById('open').href =
-        `opsdeskdrive://join?server=${encodeURIComponent(location.host)}#${code}`;
+      if (name) show('name', name);
+      const link = `opsdeskdrive://join?server=${encodeURIComponent(location.host)}${name ? `&name=${name}` : ''}#${code}`;
+      document.getElementById('open').href = link;
+      return link;
     };
-    try { read(); } catch { document.getElementById('invitation').hidden = true; document.getElementById('missing').hidden = false; }
+    let link;
+    try { link = read(); } catch { document.getElementById('invitation').hidden = true; document.getElementById('missing').hidden = false; }
     addEventListener('hashchange', read);
     // The one for this device first.
-    const other = /Android/i.test(navigator.userAgent) ? 'windows' : /Windows/i.test(navigator.userAgent) ? 'android' : null;
-    if (other) {
-      const link = document.getElementById(other);
-      link.classList.add('quiet');
-      link.parentElement.append(link);
+    const mine = ['android', 'windows'].find(name => new RegExp(name, 'i').test(navigator.userAgent));
+    if (mine) {
+      const link = document.getElementById(mine);
+      link.parentElement.prepend(link);
     }
+    document.getElementById('ubuntu').hidden = mine !== undefined || !/Linux/i.test(navigator.userAgent);
+    const apple = /iPhone|iPad/i.test(navigator.userAgent) || /Mac/.test(navigator.platform) && navigator.maxTouchPoints > 1;
+    document.getElementById('apple').hidden = !apple;
+    // At once, without another tap. Browsers that want one, and devices without the app, stay on this page.
+    // Going back to it, or loading it again, must not open the app a second time.
+    const fresh = performance.getEntriesByType('navigation')[0]?.type === 'navigate';
+    if (link && fresh && !apple) setTimeout(() => { location.href = link; }, 300);
     for (const button of document.querySelectorAll('[data-copy]')) {
       button.addEventListener('click', async () => {
         const text = document.getElementById(button.dataset.copy).textContent;

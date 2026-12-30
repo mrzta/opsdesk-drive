@@ -20,8 +20,13 @@ public sealed partial class InvitationDialog : ContentDialog
         _expires = DateTimeOffset.FromUnixTimeMilliseconds(invitation.ExpiresAt);
         _send = send;
         Title = $"The invitation for {name}";
-        IntroText.Text = $"Send this link to {name}. It explains how to get the app and join. It works once, until {_expires.ToLocalTime():d MMMM}, and only for whoever opens it first, so send it privately.";
+        IntroText.Text = $"Send this link to {name}. It opens the app, or shows where to get it. It works once, until {_expires.ToLocalTime():d MMMM}, and only for whoever opens it first, so send it privately.";
         LinkBox.Text = invitation.Link;
+        if (QrCodeView.For(invitation.Link, 160, "QR code of the invitation link") is { } qr)
+        {
+            QrHolder.Content = qr;
+            QrRow.Visibility = Visibility.Visible;
+        }
         CodeText.Text = $"Starting password, if they type it themselves: {invitation.StartingPassword}";
         EmailBox.Text = email ?? string.Empty;
         MailCard.Visibility = mailReady ? Visibility.Visible : Visibility.Collapsed;

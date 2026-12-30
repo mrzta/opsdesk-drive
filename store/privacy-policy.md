@@ -1,6 +1,6 @@
 # Privacy Policy - OpsDesk Drive for Windows
 
-Last updated: 29 December 2026.
+Last updated: 30 December 2026.
 
 ## In short
 
@@ -24,7 +24,8 @@ controller of the data stored on it; the publisher never receives it.
 The app and its sync program keep data under your Windows user profile:
 
 - **The synced folder** (`%USERPROFILE%\OpsDesk Drive`): ordinary, readable copies of the files you sync. They are on your
-  disk like any other file, and you can open, move or delete them.
+  disk like any other file, and you can open, move or delete them. What you delete on
+  another device goes to the Recycle Bin of this PC.
 - **The app data folder** (`%LOCALAPPDATA%\OpsDeskDrive`, or the package's local
   data folder when installed from the Microsoft Store):
   - `settings.json`: the server address, your username, your preferences,
@@ -36,8 +37,10 @@ The app and its sync program keep data under your Windows user profile:
     `account.bin` for the Store version, otherwise in Windows Credential Manager.
   - `sync.log`: a log of the sync program, kept to about 1 MiB (older lines are
     dropped).
-  - `folders.json`, `selection-*.json` and `deleted-*.json`: which local folders
-    belong to which vault, your sync selection, and deletions not yet sent.
+  - `folders.json`, `selection-*.json`, `deleted-*.json`, `delete-guard-*.json` and
+    `went-back-*`: which local folders belong to which vault, your sync selection,
+    deletions not yet sent, your answers about many deletions at once, and whether the
+    server was put back from a backup.
   - `history` and `freshness-*.bin`: how new the server's copy of your drive has
     been, encrypted, to notice when it shows an older one. Kept after signing out.
   - `pieces-*.bin`: fingerprints of the parts of large files you changed,

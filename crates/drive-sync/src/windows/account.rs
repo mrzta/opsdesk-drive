@@ -1,7 +1,7 @@
 //! The saved sign-in, which folder belongs to which vault, and starting with Windows.
 
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     fs,
     io::Write,
     path::{Path, PathBuf},
@@ -258,15 +258,20 @@ impl PendingDeletes {
         ))
     }
 
-    pub fn load(&self) -> HashSet<Uuid> {
-        fs::read(&self.0)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default()
+    /// With the version of the contents that each file had, if that is known.
+    pub fn load(&self) -> HashMap<Uuid, Option<u64>> {
+        let bytes = fs::read(&self.0).unwrap_or_default();
+        // Version 1.0.1 only kept the ids.
+        let without_contents = |_| {
+            let ids: HashSet<Uuid> = serde_json::from_slice(&bytes).unwrap_or_default();
+            ids.into_iter().map(|id| (id, None)).collect()
+        };
+        serde_json::from_slice(&bytes).unwrap_or_else(without_contents)
     }
 
-    pub fn save(&self, ids: &HashSet<Uuid>) -> Result<()> {
-        write_atomically(&self.0, &serde_json::to_vec(ids)?)
+    pub fn save(&self, ids: &HashSet<Uuid>, contents: impl Fn(Uuid) -> Option<u64>) -> Result<()> {
+        let ids: HashMap<Uuid, Option<u64>> = ids.iter().map(|id| (*id, contents(*id))).collect();
+        write_atomically(&self.0, &serde_json::to_vec(&ids)?)
     }
 }
 
@@ -321,6 +326,19 @@ mod tests {
         stored[middle] ^= 1;
         fs::write(&path, stored).unwrap();
         assert!(Account::load_file(&path).is_none());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn pending_deletions_are_kept_with_the_contents_they_had() {
+        let dir = temp_dir();
+        let pending = PendingDeletes(dir.join("deleted.json"));
+        assert!(pending.load().is_empty());
+        let (file, folder) = (Uuid::new_v4(), Uuid::new_v4());
+        pending.save(&HashSet::from([file, folder]), |id| (id == file).then_some(7)).unwrap();
+        assert_eq!(pending.load(), HashMap::from([(file, Some(7)), (folder, None)]));
+        fs::write(&pending.0, serde_json::to_vec(&[file]).unwrap()).unwrap();
+        assert_eq!(pending.load(), HashMap::from([(file, None)]));
         fs::remove_dir_all(dir).unwrap();
     }
 

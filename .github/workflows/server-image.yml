@@ -12,6 +12,7 @@ permissions:
 
 env:
   IMAGE: ghcr.io/${{ github.repository_owner }}/opsdesk-drive-server
+  DESCRIPTION: OpsDesk Drive server. It never sees passwords, keys, names or contents.
 
 jobs:
   build:
@@ -30,19 +31,21 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - name: Build
-        run: |
-          docker build --pull -t "$IMAGE:$GITHUB_SHA-${{ matrix.arch }}" \
-            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
-            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
-            --label "org.opencontainers.image.description=OpsDesk Drive server. It never sees passwords, keys, names or contents." .
-      - name: Publish
-        if: github.ref == 'refs/heads/main'
+      # In the open format, as only that can carry the description that GitHub shows for both together.
+      - name: Build, and on main publish
         env:
           TOKEN: ${{ github.token }}
         run: |
-          docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$TOKEN"
-          docker push "$IMAGE:$GITHUB_SHA-${{ matrix.arch }}"
+          output=type=cacheonly
+          if [ "$GITHUB_REF" = refs/heads/main ]; then
+            docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$TOKEN"
+            output="type=image,name=$IMAGE:$GITHUB_SHA-${{ matrix.arch }},push=true,oci-mediatypes=true"
+          fi
+          docker buildx create --use --driver docker-container
+          docker buildx build --pull --provenance=false --output "$output" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.description=$DESCRIPTION" .
 
   publish:
     name: Publish with the version
@@ -67,7 +70,10 @@ jobs:
         run: |
           docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$GH_TOKEN"
           # Without a version yet, so that it can be signed first.
-          docker buildx imagetools create -t "$IMAGE:$GITHUB_SHA" "$IMAGE:$GITHUB_SHA-amd64" "$IMAGE:$GITHUB_SHA-arm64"
+          docker buildx imagetools create -t "$IMAGE:$GITHUB_SHA" \
+            --annotation "index:org.opencontainers.image.description=$DESCRIPTION" \
+            --annotation "index:org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            "$IMAGE:$GITHUB_SHA-amd64" "$IMAGE:$GITHUB_SHA-arm64"
           digest=$(docker buildx imagetools inspect "$IMAGE:$GITHUB_SHA" --format '{{.Manifest.Digest}}')
           echo "digest=${digest:?}" >> "$GITHUB_OUTPUT"
           # release-windows.yml tags each commit on main.

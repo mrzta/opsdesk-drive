@@ -13,12 +13,12 @@ public enum ActivationAction
 /// another launch, or the invitation of a server. Node ids are always canonical UUIDs; anything else is refused.
 /// </summary>
 public sealed partial record ActivationRequest(
-    ActivationAction Action, string? NodeId, string? Server = null, string? Code = null)
+    ActivationAction Action, string? NodeId, string? Server = null, string? Code = null, string? Name = null)
 {
     private const string JoinPrefix = "opsdeskdrive://join";
 
     [System.Text.RegularExpressions.GeneratedRegex(
-        @"\Aopsdeskdrive://join/?\?server=(?<server>[A-Za-z0-9.-]{1,253}(:|%3A)?[0-9]{0,5})#(?<code>([A-Z2-9]{4}-){3}[A-Z2-9]{4})\z",
+        @"\Aopsdeskdrive://join/?\?server=(?<server>[A-Za-z0-9.-]{1,253}(:|%3A)?[0-9]{0,5})(&name=(?<name>[a-z0-9._-]{1,40}))?#(?<code>([A-Z2-9]{4}-){3}[A-Z2-9]{4})\z",
         System.Text.RegularExpressions.RegexOptions.CultureInvariant)]
     private static partial System.Text.RegularExpressions.Regex Invitation();
 
@@ -68,7 +68,8 @@ public sealed partial record ActivationRequest(
         var match = Invitation().Match(link);
         return match.Success
             ? new ActivationRequest(
-                ActivationAction.Join, null, match.Groups["server"].Value.Replace("%3A", ":"), match.Groups["code"].Value)
+                ActivationAction.Join, null, match.Groups["server"].Value.Replace("%3A", ":"), match.Groups["code"].Value,
+                match.Groups["name"].Success ? match.Groups["name"].Value : null)
             : None;
     }
 
@@ -89,7 +90,7 @@ public sealed partial record ActivationRequest(
     {
         ActivationAction.OpenItem when NodeId is not null => $"open {NodeId}",
         ActivationAction.VersionHistory when NodeId is not null => $"versions {NodeId}",
-        ActivationAction.Join when Server is not null => $"{JoinPrefix}?server={Server}#{Code}",
+        ActivationAction.Join when Server is not null => $"{JoinPrefix}?server={Server}{(Name is null ? "" : $"&name={Name}")}#{Code}",
         _ => null,
     };
 

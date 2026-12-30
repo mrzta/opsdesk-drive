@@ -2,7 +2,7 @@
 name = "drive-menu"
 version.workspace = true
 edition.workspace = true
-license-file.workspace = true
+license.workspace = true
 
 [lib]
 name = "OpsDeskDriveMenu"

@@ -54,6 +54,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.Delete
@@ -982,6 +983,7 @@ private fun Account(model: DriveModel, onSignOut: () -> Unit) {
             Fact(Icons.Outlined.Dns, "Server", shownAddress(model.server))
             Fact(Icons.Outlined.Lock, "Encryption", "On this phone, before anything is sent")
             Fact(Icons.Outlined.Info, "Version", BuildConfig.VERSION_NAME)
+            Fact(Icons.Outlined.Code, "Licence", "Open source, AGPL 3.0")
         }
         // Only for the one who manages the server. Statistics, limits and email are in the Windows app.
         if (model.usage?.isAdmin == true) Card(Modifier.fillMaxWidth()) {

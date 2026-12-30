@@ -12,7 +12,7 @@ members = [
 [workspace.package]
 edition = "2024"
 version = "0.1.0"
-license-file = "LICENSE"
+license = "AGPL-3.0-only"
 
 [workspace.dependencies]
 aes-gcm = "0.11"

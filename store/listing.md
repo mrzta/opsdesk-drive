@@ -8,8 +8,7 @@ Draft for the Store submission. Facts come from this repository.
 - Package/application name: `ZeshanTariq.OpsDeskDrive`, Store ID `9NJK8L97RDM1`
 - Publisher display name: Zeshan Tariq
 - Category: Productivity (suggestion)
-- Price: not set in this repository; the licence is free for personal,
-  non-commercial use
+- Price: free. The app is open source under the AGPL 3.0
 
 ## Short description (at most 100 characters)
 
@@ -135,5 +134,4 @@ local network (for example `192.168.x.x` with a self-signed certificate).
   updates come from the Store. The GitHub-installer build keeps its own updater.
 - The package is x64 only and is unsigned by the publisher; the Store signs it.
 - No telemetry or advertising is included, so there is nothing to opt out of.
-- The app is proprietary but free for personal, non-commercial use
-  (`LICENSE`).
+- The app is open source under the AGPL 3.0 (`LICENSE`).

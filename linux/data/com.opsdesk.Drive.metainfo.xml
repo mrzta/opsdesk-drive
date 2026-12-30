@@ -2,7 +2,7 @@
 <component type="desktop-application">
   <id>com.opsdesk.Drive</id>
   <metadata_license>CC0-1.0</metadata_license>
-  <project_license>LicenseRef-proprietary=https://github.com/mrzta/opsdesk-drive/blob/main/LICENSE</project_license>
+  <project_license>AGPL-3.0-only</project_license>
   <name>OpsDesk Drive</name>
   <summary>Your own encrypted cloud for files and photos</summary>
   <developer id="com.opsdesk">

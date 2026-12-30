@@ -6,7 +6,7 @@ members = ["app", "model", "sync"]
 [workspace.package]
 edition = "2024"
 version = "0.1.0"
-license-file = "../LICENSE"
+license = "AGPL-3.0-only"
 
 [workspace.dependencies]
 drive-ffi = { path = "../crates/drive-ffi" }

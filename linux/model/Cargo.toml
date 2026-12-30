@@ -3,7 +3,7 @@ name = "drive-desktop"
 description = "Everything about the Linux app that is not a window, so that it can be tested anywhere"
 edition.workspace = true
 version.workspace = true
-license-file.workspace = true
+license.workspace = true
 
 [dependencies]
 drive-ffi.workspace = true

@@ -340,8 +340,7 @@ pub fn about(parent: &impl IsA<gtk::Widget>) {
         .website("https://github.com/mrzta/opsdesk-drive")
         .issue_url("https://github.com/mrzta/opsdesk-drive/issues")
         .copyright("© 2026 OpsDesk")
-        .license_type(gtk::License::Custom)
-        .license(include_str!("../../../LICENSE"))
+        .license_type(gtk::License::Agpl30Only)
         .build();
     about.add_legal_section(
         "GTK, GLib, Pango, GdkPixbuf and libadwaita",

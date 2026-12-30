@@ -3,7 +3,7 @@ name = "opsdesk-drive"
 description = "OpsDesk Drive for Ubuntu and other Linux desktops"
 edition.workspace = true
 version.workspace = true
-license-file.workspace = true
+license.workspace = true
 
 [dependencies]
 adw = { package = "libadwaita", version = "0.9", features = ["v1_5"] }

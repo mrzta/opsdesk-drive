@@ -13,7 +13,7 @@
 
 Update the server first, then the apps. [What changed in each version](https://github.com/mrzta/opsdesk-drive/releases).
 
-Self-hosted, zero-knowledge, post-quantum end-to-end encrypted cloud drive built in Rust (edition 2024) for a 2 TB Linux server backed by PostgreSQL.
+Open-source, self-hosted, zero-knowledge, post-quantum end-to-end encrypted cloud drive built in Rust (edition 2024) for a 2 TB Linux server backed by PostgreSQL.
 
 ## Workspace Architecture
 
@@ -376,6 +376,8 @@ A request that was turned off or has run out stays in the list while files that 
 
 ## License
 
-**Proprietary — Free for Personal, Non-Commercial Use Only (All Rights Reserved).**
+Copyright © 2026 OpsDesk (mrzta).
 
-This repository is publicly viewable for transparency and security auditing, **not** open source. Redistribution, modification, commercial/organizational use, code extraction, and AI/ML training are strictly prohibited without prior written permission. See [LICENSE](./LICENSE) for the full agreement.
+OpsDesk Drive is open source under the **GNU Affero General Public License, version 3** (`AGPL-3.0-only`). You may use it, also at work, read it, change it and pass it on. If you pass on a changed version, or let others use one over a network, they must get your changes under the same licence. There is no warranty. The full text is in [LICENSE](./LICENSE).
+
+The libraries that it uses have licences of their own, such as MIT, Apache 2.0 and MPL 2.0. The Windows app comes with parts of Microsoft's Windows App SDK, which are under Microsoft's terms.

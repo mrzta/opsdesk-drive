@@ -39,14 +39,18 @@
             <StackPanel Spacing="5">
                 <TextBlock Text="Licence" FontWeight="SemiBold" />
                 <TextBlock
-                    Text="OpsDesk Drive Proprietary Free-Use License Agreement, version 1.0. Copyright 2026 OpsDesk (mrzta). All rights reserved."
+                    Text="Open source under the GNU Affero General Public License, version 3. Copyright 2026 OpsDesk (mrzta)."
                     TextWrapping="Wrap" />
                 <TextBlock
-                    Text="This licence permits free, personal, non-commercial use of unmodified copies on devices and servers you control. Commercial use, organizational use, redistribution, modification, and reverse engineering are not permitted."
+                    Text="You may use it, also at work, read it, change it and pass it on. If you pass on a changed version, or let others use one over a network, they must get your changes under the same licence. There is no warranty."
                     TextWrapping="Wrap" />
                 <TextBlock
-                    Text="The complete terms are in the LICENSE file distributed with the app."
+                    Text="The complete terms are in the LICENSE file that comes with the app."
                     Style="{StaticResource FaintTextStyle}" />
+                <HyperlinkButton
+                    Content="Source code"
+                    NavigateUri="https://github.com/mrzta/opsdesk-drive"
+                    Padding="0" />
             </StackPanel>
         </StackPanel>
     </Border>

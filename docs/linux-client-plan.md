@@ -62,7 +62,7 @@ The Rust side uses `gtk4` 0.11.5 and `libadwaita` 0.9.2, the newest on [crates.i
 | **Updates** | By hand at first. By itself once we have our own package source | By itself | By itself |
 | **Sync folder, marks in the file manager** | Possible | Fenced off from the rest of the computer, so hard | The same |
 | **Rules of the shop** | None | [Flathub](https://docs.flathub.org/docs/for-app-authors/requirements) wants to know which parts an AI wrote, allows none in its packaging files, and may refuse an app for it | A Snap Store account, and permissions to ask for |
-| **Fits our licence** | Yes, we hand it out ourselves | Flathub has to be allowed to pass it on | The Snap Store has to be allowed to pass it on |
+| **Fits our licence** | Yes | Yes | Yes |
 
 **I suggest the `.deb`.** It is the only one that will not be in the way of the sync folder, and it fits the rule that new versions come from GitHub. It is also the least work.
 

@@ -25,7 +25,7 @@ same engine as on Windows (`crates/drive-sync/src/engine.rs`). What is special a
 | More than 200 items are deleted within ten minutes, or more than half of a folder with at least 20 items, here or elsewhere | Nothing of that happens until you answer. Everything else goes on |
 | Something is missing for less than a second, as when a program saves by deleting first or while it is moved | It does not count as deleted |
 | Something was deleted while the program was not running, such as from another system on the same computer | It comes back. Nobody saw who deleted it, or why |
-| A folder is deleted elsewhere, and here are links or backup copies such as `letter.txt~` in it | They go to the desktop's trash with it |
+| A folder is deleted elsewhere, and here are links or backup copies such as `letter.txt~` in it | They go to the desktop's trash with it. As a [snap](snap.md), the app cannot move links there, so a folder with links in it stays, and the app says why |
 | The same, but with something in it that could not be stored, such as a folder that you may not read | The folder stays, and the app says why |
 | The folder is gone, empty, or on a disk that is not there | Syncing stops and says so. Nothing is deleted on the server |
 | You sign out | Syncing stops. All files stay where they are |
@@ -84,17 +84,20 @@ disks in a format from Windows such as FAT, exFAT and NTFS, are refused with a r
 A program of its own, `opsdesk-drive-sync`, does the work. The desktop (systemd) starts it at login, starts it
 again if it ever fails, and gives everything that you work with the first turn. On a desktop without systemd, the app
 starts it, so syncing begins when you open the app. It is safe to stop it at any
-moment. There is never more than one. The app asks it once a second how it is going, over a socket that only you can
+moment. There is never more than one for a folder, also if the app is installed twice. The app asks it once a second how it is going, over a socket that only you can
 open. What went wrong in detail is in the desktop's log: `journalctl --user -u opsdesk-drive-sync`.
 
 It keeps this in `~/.local/share/opsdesk-drive/sync`, readable only for you: which file belongs to which stored one, what it
 looked like when it was last synced, what you deleted and is not deleted on the server yet, and your choices. The
 sign-in stays in the keyring.
 
+If the app came from the Snap Store, some of this is done in another way. [What is different in a snap](snap.md) has the
+list.
+
 ## How it is tested
 
 `cargo test -p drive-sync --test linux_folder -- --ignored` syncs real folders through a real server. It needs
-PostgreSQL (`DATABASE_URL`) and `strace`. Besides everyday use and all the cases above, it
+PostgreSQL (`DATABASE_URL`) and `strace`. With `TEST_BIN=desktop`, files go to the trash as they do in a snap. Besides everyday use and all the cases above, it
 
 - kills the program at the first, second, third… time that it moves, removes, writes or flushes a file, and at random
   moments,

@@ -1,0 +1,70 @@
+# The Ubuntu app for the Snap Store. `docs/snap.md` says how to build, try and upload it.
+name: opsdesk-drive
+title: OpsDesk Drive
+summary: Your own encrypted cloud for files and photos
+description: |
+  The files and photos of your own OpsDesk Drive server on your Linux desktop.
+
+  - Browse, search, upload and download files
+  - Photos and videos by day, with albums and memories
+  - Links to share files, and requests for files from others
+  - If you like, a folder on this computer that stays the same as your drive, also while the app is closed.
+    You choose which folders are in it
+
+  Everything is encrypted on your computer before it is sent. The encryption is also made to withstand the
+  quantum computers of the future. Whoever runs the server cannot see your files, their names or what you
+  search for.
+
+  You need an OpsDesk Drive server: your own, or one whose admin invited you. There is no sign-up in the app.
+  How to set up a server: https://github.com/mrzta/opsdesk-drive
+
+  Free and open source, under the AGPL 3.0.
+version: '1.1.2'
+license: AGPL-3.0-only
+website: https://github.com/mrzta/opsdesk-drive
+source-code: https://github.com/mrzta/opsdesk-drive
+issues: https://github.com/mrzta/opsdesk-drive/issues
+contact: https://github.com/mrzta/opsdesk-drive/issues
+icon: linux/data/icons/hicolor/scalable/apps/com.opsdesk.Drive.svg
+
+base: core24
+grade: stable
+confinement: strict
+compression: lzo
+platforms:
+  amd64:
+
+apps:
+  # Also the program that keeps the folder in sync: `opsdesk-drive --sync` becomes that one. As an app of its
+  # own, it would get another key from the desktop, and could not read the sign-in.
+  opsdesk-drive:
+    command: usr/bin/opsdesk-drive
+    desktop: usr/share/applications/com.opsdesk.Drive.desktop
+    extensions: [gnome]
+    # The app writes this file, for the program that syncs to start at each login.
+    autostart: opsdesk-drive-sync.desktop
+    # That one always runs, and would hold up each update for two weeks.
+    refresh-mode: ignore-running
+    # `network-bind` also covers the private sockets that the window and the program that syncs talk over.
+    plugs: [home, network, network-bind]
+
+parts:
+  drive:
+    plugin: rust
+    source: .
+    build-packages: [cmake, pkg-config]
+    override-build: |
+      export DRIVE_VERSION="$(sed -n "s/^version: '\(.*\)'$/\1/p" snap/snapcraft.yaml)"
+      test -n "$DRIVE_VERSION"
+      cargo build --release --locked --manifest-path linux/Cargo.toml -p opsdesk-drive -p opsdesk-drive-sync
+      for program in opsdesk-drive opsdesk-drive-sync; do
+        install -Dm755 "linux/target/release/$program" -t "$CRAFT_PART_INSTALL/usr/bin"
+      done
+      cd linux/data
+      find icons -name '*.svg' -exec install -Dm644 {} "$CRAFT_PART_INSTALL/usr/share/{}" \;
+      install -Dm644 com.opsdesk.Drive.desktop -t "$CRAFT_PART_INSTALL/usr/share/applications"
+      # A snap brings its own icon, and the window finds its way to the entry by its name.
+      sed -i \
+        -e 's|^Icon=.*|Icon=${SNAP}/meta/gui/icon.svg|' \
+        -e '/^StartupNotify=/a StartupWMClass=com.opsdesk.Drive' \
+        "$CRAFT_PART_INSTALL/usr/share/applications/com.opsdesk.Drive.desktop"

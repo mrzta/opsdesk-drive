@@ -13,6 +13,7 @@ use adw::prelude::*;
 use drive_desktop::{
     service,
     session::Session,
+    snap::build,
     sync::{account_of, branches, chosen_bytes, summary, Branch, Check, Choices, Request, State, Status},
     NodeSummary,
 };
@@ -111,7 +112,7 @@ impl SyncFolder {
             let Some(places) = this.upgrade().filter(|this| this.is_on()).map(|this| this.ui.places.clone()) else {
                 return this.upgrade().map(|this| this.watch(round)).unwrap_or_default();
             };
-            let looked_after = work::run(move || service::look_after(&places, crate::VERSION)).await;
+            let looked_after = work::run(move || service::look_after(&places, &build())).await;
             if let Some(this) = this.upgrade() {
                 if let Err(why) = looked_after {
                     this.ui.say(&format!("Your folder is not synced: {why}"));
@@ -141,7 +142,7 @@ impl SyncFolder {
                     let start = unanswered == UNANSWERED;
                     let status = work::run(move || {
                         if start {
-                            let _ = service::look_after(&places, crate::VERSION);
+                            let _ = service::look_after(&places, &build());
                         }
                         service::ask(&places, Request::Status)
                     })

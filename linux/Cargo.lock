@@ -2469,6 +2469,7 @@ dependencies = [
  "drive-desktop",
  "drive-ffi",
  "futures-channel",
+ "futures-util",
  "gtk4",
  "libadwaita",
  "qrcode",

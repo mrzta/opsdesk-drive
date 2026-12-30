@@ -168,6 +168,15 @@ impl Main {
         self.ui.window.present();
     }
 
+    /// With the desktop's permission to come to the front, which whoever started the app again was given.
+    #[cfg(unix)]
+    pub fn present_for(&self, token: Option<&str>) {
+        if let Some(token) = token {
+            self.ui.window.set_startup_id(token);
+        }
+        self.present();
+    }
+
     /// The link holds what is needed to join, so it is never written anywhere.
     pub fn open_invitation(self: &Rc<Self>, link: &str) {
         let Some(invitation) = Invitation::read(link) else {

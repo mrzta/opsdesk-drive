@@ -27,9 +27,8 @@ pub fn connect(session: &Session) -> Result<Vault> {
 
 /// The folder for a vault, whether it is there already or not.
 pub fn folder_of(places: &Places, session: &Session, vault: &Vault) -> Result<PathBuf> {
-    let home = PathBuf::from(std::env::var_os("HOME").context("this needs a home folder")?);
     let known = sync::known_folders(places);
-    Ok(linux::folder_for(&home, &session.shown_server(), &vault.fingerprint(), &known))
+    Ok(linux::folder_for(&places.home, &session.shown_server(), &vault.fingerprint(), &known))
 }
 
 fn open() -> Result<(Session, Arc<Vault>)> {

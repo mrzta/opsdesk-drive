@@ -48,6 +48,8 @@ sudo apt install desktop-file-utils appstream
 scripts/build-deb.sh 1.1.0
 ```
 
+For the Snap Store, see [docs/snap.md](../docs/snap.md).
+
 ## Test
 
 ```sh

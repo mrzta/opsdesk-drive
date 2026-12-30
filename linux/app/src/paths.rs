@@ -16,5 +16,6 @@ pub fn places() -> Places {
         data: glib::user_data_dir().join(NAME),
         cache: glib::user_cache_dir().join(NAME),
         runtime: glib::user_runtime_dir().join(NAME),
+        home: glib::home_dir(),
     }
 }

@@ -1,8 +1,11 @@
 //! What the desktop does for this program: the keyring, messages, and telling it to stop.
 
 use std::{
+    cell::RefCell,
     collections::HashMap,
     future::Future,
+    io,
+    os::fd::BorrowedFd,
     pin::pin,
     sync::Arc,
     task::{Context, Poll, Wake, Waker},
@@ -10,7 +13,8 @@ use std::{
     time::Duration,
 };
 
-use drive_desktop::{keyring, session::Session, APP_ID, APP_NAME};
+use drive_desktop::{keyring, session::Session, snap::Snap, APP_ID, APP_NAME};
+use drive_sync::linux::Ask;
 
 /// Lets this thread wait for something that others work on.
 pub fn wait_for<T>(work: impl Future<Output = T>) -> T {
@@ -50,21 +54,66 @@ pub fn sign_in() -> SignIn {
 
 /// Shows a message, which opens the app when it is clicked. It holds no names of files.
 pub fn tell(text: &str) {
+    let (entry, icon) = match Snap::here() {
+        Some(snap) => (snap.desktop_entry(), snap.icon().display().to_string()),
+        None => (APP_ID.into(), APP_ID.into()),
+    };
     let shown = wait_for(async {
         let bus = zbus::Connection::session().await?;
-        let hints: HashMap<&str, zbus::Variant<'_>> = HashMap::from([("desktop-entry", APP_ID.into())]);
+        let hints: HashMap<&str, zbus::Variant<'_>> = HashMap::from([("desktop-entry", entry.as_str().into())]);
         let actions: Vec<&str> = Vec::new();
         bus.call_method(
             Some("org.freedesktop.Notifications"),
             "/org/freedesktop/Notifications",
             Some("org.freedesktop.Notifications"),
             "Notify",
-            &(APP_NAME, 0u32, APP_ID, APP_NAME, text, actions, hints, -1i32),
+            &(APP_NAME, 0u32, icon.as_str(), APP_NAME, text, actions, hints, -1i32),
         )
         .await
     });
     if let Err(err) = shown {
         eprintln!("could not show a message: {err}");
+    }
+}
+
+/// Lets the desktop put files in its trash, for when this program may not do that itself.
+pub fn ask_for_trash() -> Box<Ask> {
+    // Long, as nobody can take back what the desktop was asked for.
+    const PATIENCE: Duration = Duration::from_secs(120);
+    let bus = RefCell::new(None::<zbus::Connection>);
+    Box::new(move |file: BorrowedFd<'_>| {
+        let known = bus.take();
+        let answer = wait_for(async {
+            let known = match known {
+                Some(known) => known,
+                None => zbus::connection::Builder::session().method_timeout(PATIENCE).build().await?,
+            };
+            let answer = known
+                .call_method(
+                    Some("org.freedesktop.portal.Desktop"),
+                    "/org/freedesktop/portal/desktop",
+                    Some("org.freedesktop.portal.Trash"),
+                    "TrashFile",
+                    &(zbus::Fd::from(file),),
+                )
+                .await?;
+            // After a mistake, the next file gets a new connection.
+            bus.replace(Some(known));
+            answer.body().deserialize::<u32>()
+        });
+        match answer {
+            Ok(1) => Ok(()),
+            Ok(_) => Err(io::Error::other("the desktop refused a file for the trash")),
+            Err(err) => Err(io::Error::other(err)),
+        }
+    })
+}
+
+/// The same as being asked to stop by the desktop.
+pub fn stop() {
+    // SAFETY: this only sends a signal to this program.
+    unsafe {
+        libc::kill(libc::getpid(), libc::SIGTERM);
     }
 }
 

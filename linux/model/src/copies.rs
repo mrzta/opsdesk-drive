@@ -68,7 +68,7 @@ mod tests {
     fn copies_are_private_read_only_and_can_be_removed() {
         let dir = tempfile::tempdir().unwrap();
         let of = |name: &str| dir.path().join(name);
-        let places = Places { config: of("config"), data: of("data"), cache: of("cache"), runtime: of("run") };
+        let places = Places { config: of("config"), data: of("data"), cache: of("cache"), runtime: of("run"), home: of("home") };
         clear(&places).unwrap();
 
         let copy = place_for(&places, &node("id", None, "../a/b.txt", false)).unwrap();

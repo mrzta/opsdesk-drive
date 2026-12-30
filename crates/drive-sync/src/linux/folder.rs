@@ -5,7 +5,7 @@ use std::{
     collections::{HashMap, HashSet},
     fs,
     io::{self, Read},
-    os::unix::fs::DirBuilderExt,
+    os::{fd::AsFd, unix::fs::DirBuilderExt},
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -16,7 +16,7 @@ use std::{
 };
 
 use anyhow::{bail, ensure, Context, Result};
-use rustix::fs::{fchmod, Mode};
+use rustix::fs::{fchmod, Mode, OFlags};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -25,7 +25,7 @@ use super::{
     files::{check_disk, has_writer, usual_mode, Identity, Kind, Look, Root},
     later,
     notes::{Notes, Record},
-    trash::Trash,
+    trash::{Ask, Bin, Trash},
     watch::Watcher,
 };
 use crate::{
@@ -203,8 +203,7 @@ pub struct HomeFolder {
     reads: Reads,
     /// Only while there is a connection.
     downloads: RefCell<Option<Arc<Downloads>>>,
-    /// The person's own data folder, which has the trash.
-    home: PathBuf,
+    bin: Bin,
     watcher: Option<Watcher>,
     /// Set by others to end a run soon, in the middle of a large upload too. It goes on later.
     stop: Arc<AtomicBool>,
@@ -220,7 +219,7 @@ pub struct Changes {
 }
 
 impl HomeFolder {
-    pub fn open(root: Root, vault: &str, notes: &Path, home: &Path) -> Result<Self> {
+    pub fn open(root: Root, vault: &str, notes: &Path, bin: Bin) -> Result<Self> {
         let folder = Self {
             notes: RefCell::new(Notes::open(notes, root.identity()?)?),
             root,
@@ -228,7 +227,7 @@ impl HomeFolder {
             state: RefCell::default(),
             reads: Arc::default(),
             downloads: RefCell::default(),
-            home: home.to_path_buf(),
+            bin,
             watcher: None,
             stop: Arc::default(),
         };
@@ -278,9 +277,20 @@ impl HomeFolder {
     fn clear_leftovers(&self) {
         let dir = Path::new(HIDDEN).join("outgoing");
         let left = self.root.open_dir(&dir).and_then(|dir| self.root.list(&dir)).unwrap_or_default();
-        if let Some(trash) = (!left.is_empty()).then(|| Trash::open(&self.root, &self.home).ok()).flatten() {
-            for (name, _) in left {
-                let _ = trash.throw(&self.root, &dir.join(name));
+        if left.is_empty() {
+            return;
+        }
+        match &self.bin {
+            Bin::In(home) => {
+                let Ok(trash) = Trash::open(&self.root, home) else { return };
+                for (name, _) in left {
+                    let _ = trash.throw(&self.root, &dir.join(name));
+                }
+            }
+            Bin::Desktop(ask) => {
+                for (name, look) in left {
+                    let _ = self.hand_over(ask, &dir.join(name), &look);
+                }
             }
         }
     }
@@ -783,20 +793,76 @@ impl HomeFolder {
 
     /// To the trash of the desktop. If that does not take it, it stays.
     fn throw_away(&self, path: &Path, tag: &Tag) -> Result<()> {
-        let (_, before) = self.untouched(path, tag)?;
-        let trash = Trash::open(&self.root, &self.home).context("the trash of this computer does not work")?;
+        let (record, before) = self.untouched(path, tag)?;
+        match &self.bin {
+            Bin::In(home) => self.throw_in(home, path, &before)?,
+            // The desktop only takes files from others.
+            Bin::Desktop(ask) if record.is_dir => {
+                let inside = self.root.open_dir(path).and_then(|dir| self.root.list(&dir)).map_err(passing)?;
+                for (name, look) in inside {
+                    self.hand_over(ask, &path.join(name), &look)?;
+                }
+                self.root.remove_dir(path).map_err(passing)?;
+            }
+            Bin::Desktop(ask) => self.hand_over(ask, path, &before)?,
+        }
+        self.forget(path, tag);
+        Ok(())
+    }
+
+    fn throw_in(&self, home: &Path, path: &Path, before: &Look) -> Result<()> {
+        let trash = Trash::open(&self.root, home).context("the trash of this computer does not work")?;
         let file = self.root.open_file(path).ok();
         let thrown = trash.throw(&self.root, path).context("the trash of this computer did not take it")?;
         // What is there now, as a program can have put a new file in its place in the last moment.
         let now = trash.look(&self.root, &thrown);
         if let Some(file) = &file
-            && !now.is_ok_and(|now| self.stayed(&before, &now, Some(file)))
+            && !now.is_ok_and(|now| self.stayed(before, &now, Some(file)))
         {
             self.put_back(path, |to| trash.take_back(&self.root, &thrown, to))?;
             return Err(later());
         }
-        self.forget(path, tag);
         Ok(())
+    }
+
+    /// Asks the desktop to take a file into its trash. Nobody can look into that from here, but a file that
+    /// is open can be read wherever it is.
+    fn hand_over(&self, ask: &Ask, path: &Path, before: &Look) -> Result<()> {
+        const REFUSED: &str = "the trash of this computer did not take it";
+        let mut file = self.root.open_file(path).map_err(passing)?;
+        if self.root.look_at(&file).map_err(passing)?.identity != before.identity {
+            return Err(later());
+        }
+        // Files that nobody may write to cannot be opened as the desktop wants it.
+        let is_protected = before.mode & 0o200 == 0;
+        if is_protected {
+            fchmod(&file, Mode::from_raw_mode(before.mode | 0o200))?;
+        }
+        let asked = self
+            .root
+            .open_at(path, OFlags::RDWR | OFlags::NONBLOCK, Mode::empty())
+            .and_then(|open| if self.root.look_at(&open)?.identity == before.identity { ask(open.as_fd()) } else { Ok(()) });
+        if is_protected {
+            // A snap may only do that if the file is still here.
+            let _ = fchmod(&file, Mode::from_raw_mode(before.mode));
+        }
+        asked.context(REFUSED)?;
+        // What is there now is something else, or the desktop took nothing.
+        match self.root.look(path) {
+            Ok(now) if now.identity == before.identity => bail!(REFUSED),
+            Ok(_) => return Err(later()),
+            Err(_) => {}
+        }
+        if self.root.look_at(&file).is_ok_and(|now| before.stamp.is_like(&now.stamp)) {
+            return Ok(());
+        }
+        // It was changed in that very moment, so the changed file comes back as well.
+        let aside = Path::new(HIDDEN).join("outgoing").join(Uuid::new_v4().to_string());
+        let mut copy = self.root.create_file(&aside)?;
+        io::copy(&mut file, &mut copy).and_then(|_| copy.sync_all()).context("could not get a changed file back")?;
+        fchmod(&copy, Mode::from_raw_mode(before.mode))?;
+        self.put_back(path, |to| self.root.rename(&aside, to))?;
+        Err(later())
     }
 
     /// Whether only such things are left in a folder that are never stored, wherever they are.
@@ -804,7 +870,7 @@ impl HomeFolder {
         let listed = self.root.open_dir(path).and_then(|dir| self.root.list(&dir));
         listed.is_ok_and(|listed| {
             listed.iter().all(|(name, look)| match look.kind {
-                Kind::Link | Kind::Special => true,
+                Kind::Link | Kind::Special => matches!(self.bin, Bin::In(_)),
                 Kind::File => name.to_str().is_some_and(is_litter),
                 Kind::Dir | Kind::OtherDisk => false,
             })
@@ -1177,7 +1243,10 @@ fn is_litter(name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::os::fd::AsRawFd;
+    use std::os::{
+        fd::{AsRawFd, BorrowedFd},
+        unix::fs::PermissionsExt,
+    };
 
     use super::*;
 
@@ -1192,10 +1261,32 @@ mod tests {
         }
 
         fn in_dir(dir: tempfile::TempDir) -> Self {
+            let bin = Bin::In(dir.path().to_path_buf());
+            Self::with(dir, bin)
+        }
+
+        /// With a desktop that moves what it gets to `bin`, and does something else right after that.
+        fn with_desktop(then: impl Fn(&Path) + Send + 'static) -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let to = dir.path().join("bin");
+            fs::create_dir(&to).unwrap();
+            let ask = move |file: BorrowedFd<'_>| {
+                let flags = rustix::fs::fcntl_getfl(file)?;
+                assert!(flags.contains(OFlags::RDWR), "{flags:?}");
+                let from = fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd()))?;
+                let to = to.join(from.file_name().unwrap());
+                fs::rename(from, &to)?;
+                then(&to);
+                Ok(())
+            };
+            Self::with(dir, Bin::Desktop(Box::new(ask)))
+        }
+
+        fn with(dir: tempfile::TempDir, bin: Bin) -> Self {
             let drive = dir.path().join("drive");
             prepare(&drive, "vault").unwrap();
             let root = Root::open(&drive).unwrap();
-            let folder = HomeFolder::open(root, "vault", &dir.path().join("notes"), dir.path()).unwrap();
+            let folder = HomeFolder::open(root, "vault", &dir.path().join("notes"), bin).unwrap();
             Self { dir, folder }
         }
 
@@ -1203,10 +1294,14 @@ mod tests {
             self.dir.path().join("drive").join(path)
         }
 
+        fn tag(path: &str, id: u128) -> Tag {
+            let name = path.rsplit('/').next().unwrap().to_string();
+            Tag { id: Uuid::from_u128(id), version: 1, content_version: 1, parent: None, name }
+        }
+
         /// Reads a file or takes a folder as the engine does, and notes that it is synced.
         fn sync(&self, path: &str, id: u128) -> Result<()> {
-            let name = path.rsplit('/').next().unwrap().to_string();
-            let tag = Tag { id: Uuid::from_u128(id), version: 1, content_version: 1, parent: None, name };
+            let tag = Self::tag(path, id);
             let path = Path::new(path);
             if self.at(path.to_str().unwrap()).is_dir() {
                 return self.folder.mark_synced(path, &tag, None);
@@ -1219,6 +1314,59 @@ mod tests {
         fn edited(&self) -> Vec<String> {
             let items = self.folder.scan().unwrap();
             items.into_iter().filter(|it| it.edited).map(|it| it.path.display().to_string()).collect()
+        }
+    }
+
+    #[test]
+    fn the_desktop_takes_what_was_deleted_elsewhere() {
+        let home = Home::with_desktop(|_| {});
+        for (path, mode) in [("a.txt", 0o644), ("closed.txt", 0o444)] {
+            fs::write(home.at(path), path).unwrap();
+            fs::set_permissions(home.at(path), fs::Permissions::from_mode(mode)).unwrap();
+            home.sync(path, 1).unwrap();
+            home.folder.recycle(Path::new(path), &Home::tag(path, 1)).unwrap();
+            let bin = home.dir.path().join("bin").join(path);
+            assert!(!home.at(path).exists());
+            assert_eq!(fs::read(&bin).unwrap(), path.as_bytes());
+            assert_eq!(fs::metadata(&bin).unwrap().permissions().mode() & 0o777, mode);
+        }
+
+        // A folder goes once nothing is in it that anybody made, and stays with a link in it.
+        for name in ["Work", "Linked"] {
+            fs::create_dir(home.at(name)).unwrap();
+            fs::write(home.at(name).join(format!("{name}~")), "old").unwrap();
+        }
+        std::os::unix::fs::symlink("/", home.at("Linked/link")).unwrap();
+        for (id, name) in ["Work", "Linked"].into_iter().enumerate() {
+            home.sync(name, 5 + id as u128).unwrap();
+            let done = home.folder.recycle(Path::new(name), &Home::tag(name, 5 + id as u128));
+            assert_eq!((done.is_ok(), home.at(name).exists()), (name == "Work", name != "Work"));
+        }
+        assert_eq!(fs::read(home.dir.path().join("bin/Work~")).unwrap(), b"old");
+        assert!(home.at("Linked/Linked~").exists() && home.folder.take_stuck().len() == 1);
+    }
+
+    #[test]
+    fn what_changes_while_the_desktop_takes_it_comes_back() {
+        let home = Home::with_desktop(|taken| fs::write(taken, "changed at the last moment").unwrap());
+        fs::write(home.at("a.txt"), "stored").unwrap();
+        home.sync("a.txt", 1).unwrap();
+        assert!(home.folder.recycle(Path::new("a.txt"), &Home::tag("a.txt", 1)).is_err());
+        assert_eq!(fs::read(home.at("a.txt")).unwrap(), b"changed at the last moment");
+        assert_eq!(home.edited(), ["a.txt"]);
+        assert_eq!(fs::read_dir(home.at(HIDDEN).join("outgoing")).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn what_the_desktop_does_not_take_stays() {
+        for says_yes in [false, true] {
+            let ask = move |_: BorrowedFd<'_>| if says_yes { Ok(()) } else { Err(io::Error::other("no")) };
+            let home = Home::with(tempfile::tempdir().unwrap(), Bin::Desktop(Box::new(ask)));
+            fs::write(home.at("a.txt"), "stored").unwrap();
+            home.sync("a.txt", 1).unwrap();
+            let err = home.folder.recycle(Path::new("a.txt"), &Home::tag("a.txt", 1)).unwrap_err();
+            assert!(format!("{err:#}").contains("the trash of this computer"), "{err:#}");
+            assert_eq!(fs::read(home.at("a.txt")).unwrap(), b"stored");
         }
     }
 

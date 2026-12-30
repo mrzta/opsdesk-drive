@@ -71,7 +71,7 @@ In two steps:
 1. The `.deb` is attached to each release on GitHub, next to the Android app.
 2. Later, a small package source of our own, which is just a few files on a website. After that, new versions come with Ubuntu's normal updates. It needs a signing key that must never be lost, as with the Android app. [Debian describes how](https://wiki.debian.org/DebianRepository/UseThirdParty).
 
-A Snap can come later, for people who only look in the App Center.
+A Snap can come later, for people who only look in the App Center. *It came first: on 30 December 2026 you asked for it, and the sync folder turned out to work in it. [How it is built and what is different](snap.md).*
 
 ## What is still missing
 

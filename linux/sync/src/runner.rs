@@ -23,11 +23,12 @@ use anyhow::{Context, Result};
 use drive_desktop::{
     places::Places,
     session::Session,
+    snap::{build, Snap},
     sync::{self, Choices, Question, Request, State, Status, WhyLeftOut},
 };
 use drive_sync::{
     ignore::Rules,
-    linux::{Answer, Done, Fetching, FolderProblem, Interrupted, LeftOut, Local, Mirror},
+    linux::{Answer, Bin, Done, Fetching, FolderProblem, Interrupted, LeftOut, Local, Mirror},
     vault::{Unauthorized, Vault},
 };
 use uuid::Uuid;
@@ -48,6 +49,8 @@ const QUIET: Duration = Duration::from_millis(1500);
 const LONGEST_WAIT: Duration = Duration::from_secs(20);
 const FIRST_RETRY: Duration = Duration::from_secs(2);
 const LAST_RETRY: Duration = Duration::from_secs(60);
+/// For the keyring, if the person did not want to open it.
+const ASK_AGAIN: Duration = Duration::from_secs(4 * 60 * 60);
 /// How long the desktop waits for this when the person logs out.
 const LAST_MOMENTS: Duration = Duration::from_secs(5);
 /// The server is not being waited on.
@@ -132,7 +135,7 @@ pub fn run(places: Places) -> ExitCode {
     if choices.on_for.is_none() {
         return ExitCode::SUCCESS;
     }
-    shown.change(|status| status.program = drive_desktop::VERSION.to_string());
+    shown.change(|status| status.program = build());
     let _lock = match listen(&places, shown.clone(), events.clone()) {
         Ok(Some(lock)) => lock,
         // Another one is running, which will do.
@@ -168,8 +171,10 @@ fn listen(places: &Places, shown: Arc<Shown>, events: Sender<Event>) -> Result<O
                 if request == Request::Reload {
                     shown.stop(true);
                 }
-                if request != Request::Status {
-                    let _ = events.send(Event::Asked(request));
+                match request {
+                    Request::Status => {}
+                    Request::Quit => desktop::stop(),
+                    _ => drop(events.send(Event::Asked(request))),
                 }
                 shown.get()
             });
@@ -207,11 +212,15 @@ impl Runner {
                     }
                 }
             }
+            let asked = Instant::now();
             let session = match desktop::sign_in() {
                 SignIn::Here(session) if self.choices.is_on(&session) => session,
                 SignIn::Locked => {
                     self.set(State::Locked, "");
-                    if self.rest(Duration::from_secs(10)) {
+                    // In a snap, the desktop shows a window to open the keyring. Whoever has closed that is not
+                    // asked again, and the app says when it is open.
+                    let was_shown = Snap::here().is_some() && asked.elapsed() > Duration::from_secs(2);
+                    if self.rest(if was_shown { ASK_AGAIN } else { Duration::from_secs(10) }) {
                         return;
                     }
                     continue;
@@ -304,10 +313,14 @@ impl Runner {
     }
 
     fn open_folder(&self, folder: &Path, vault: &str) -> Result<Local> {
-        let home = self.places.data.parent().unwrap_or(&self.places.data);
+        let bin = match Snap::here() {
+            // The hidden folders of the person are out of its reach.
+            Some(_) => Bin::Desktop(desktop::ask_for_trash()),
+            None => Bin::In(self.places.data.parent().unwrap_or(&self.places.data).to_path_buf()),
+        };
         let events = self.events.clone();
         self.shown.change(|status| status.folder = Some(folder.to_path_buf()));
-        let local = Local::open(folder, vault, &sync::state_dir(&self.places, vault), home, move || {
+        let local = Local::open(folder, vault, &sync::state_dir(&self.places, vault), bin, move || {
             let _ = events.send(Event::Changed);
         })?;
         *self.shown.stopper.lock().unwrap_or_else(PoisonError::into_inner) = Some(local.stopper());
@@ -401,7 +414,7 @@ impl Runner {
                 }
                 Ok(Event::Asked(request)) => {
                     match request {
-                        Request::Status => continue,
+                        Request::Status | Request::Quit => continue,
                         Request::Now => mirror.try_again(),
                         // The app passes on what was decided about its own view, which can differ.
                         Request::AcceptOlder if self.shown.get().state != State::OlderCopy => continue,
@@ -642,7 +655,7 @@ mod tests {
     fn each_account_has_a_note_of_its_own() {
         let dir = std::env::temp_dir().join(format!("drive-runner-{}", std::process::id()));
         let of = |name: &str| dir.join(name);
-        let places = Places { config: of("c"), data: of("d"), cache: of("k"), runtime: of("r") };
+        let places = Places { config: of("c"), data: of("d"), cache: of("k"), runtime: of("r"), home: of("h") };
         sync::remember_folder(&places, "vault1", Path::new("/home/anna/OpsDesk Drive")).unwrap();
         remember_account(&places, "anna@host/../x", "vault1");
         assert_eq!(known_folder(&places, "anna@host/../x").unwrap().1, Path::new("/home/anna/OpsDesk Drive"));

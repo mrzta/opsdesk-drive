@@ -5,7 +5,7 @@ use std::{
     ffi::{OsStr, OsString},
     fs, io,
     os::{
-        fd::{AsFd, OwnedFd},
+        fd::{AsFd, BorrowedFd, OwnedFd},
         unix::{
             ffi::OsStrExt,
             fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
@@ -18,6 +18,18 @@ use anyhow::{ensure, Context, Result};
 use rustix::fs::{self as sys, Mode, OFlags};
 
 use super::files::{Look, Root};
+
+/// Where files go that were deleted elsewhere, for the person to get them back from.
+pub enum Bin {
+    /// The trash in the folder where the desktop keeps the person's own data, such as `~/.local/share`.
+    In(PathBuf),
+    /// The desktop is asked to put a file in its trash, by a program that may not do that itself.
+    Desktop(Box<Ask>),
+}
+
+/// Gets a file that is open for reading and writing, as the desktop only takes what a program could also
+/// delete.
+pub type Ask = dyn Fn(BorrowedFd<'_>) -> io::Result<()> + Send;
 
 /// A trash on the same disk as the synced folder.
 pub struct Trash {

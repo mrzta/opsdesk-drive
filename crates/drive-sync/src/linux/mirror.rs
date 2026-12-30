@@ -10,7 +10,8 @@ use std::{
         atomic::{AtomicBool, Ordering},
         Arc,
     },
-    time::Instant,
+    thread,
+    time::{Duration, Instant},
 };
 
 use anyhow::{bail, ensure, Context, Result};
@@ -20,7 +21,8 @@ use uuid::Uuid;
 use super::{
     downloads::{Downloads, Left},
     files::Root,
-    folder::{vault_of, FolderProblem, HomeFolder, LeftOut, LITTER},
+    folder::{vault_of, FolderProblem, HomeFolder, LeftOut, HIDDEN, LITTER},
+    trash::Bin,
 };
 use crate::{
     delete_guard::{DeleteGuard, Held},
@@ -73,8 +75,8 @@ pub struct Local {
     state: PathBuf,
     /// Deleted here, and not yet on the server, with the contents each had.
     deleted: HashMap<Uuid, u64>,
-    /// As long as this is open, no second program works on the same folder.
-    _lock: OwnedFd,
+    /// As long as these are open, no second program works on the same folder.
+    _locks: (OwnedFd, Option<OwnedFd>),
 }
 
 pub struct Mirror {
@@ -152,31 +154,50 @@ fn below(nodes: &HashMap<Uuid, Node>, tops: &HashSet<Uuid>) -> HashSet<Uuid> {
     found
 }
 
+/// Gives one that is about to end a moment to do so.
+fn take(lock: &OwnedFd) -> bool {
+    for _ in 0..20 {
+        if flock(lock, FlockOperation::NonBlockingLockExclusive).is_ok() {
+            return true;
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    false
+}
+
 impl Local {
     /// `vault` is the fingerprint of the vault that the folder belongs to, and `state` the folder for what
-    /// has to be remembered about it. `home` is where the desktop keeps the person's own data, such as
-    /// `~/.local/share`. `changed` is called when something in the folder may have changed.
+    /// has to be remembered about it. `changed` is called when something in the folder may have changed.
     pub fn open(
         folder: &Path,
         vault: &str,
         state: &Path,
-        home: &Path,
+        bin: Bin,
         changed: impl Fn() + Send + 'static,
     ) -> Result<Self> {
         fs::DirBuilder::new().recursive(true).mode(0o700).create(state)?;
         let lock = OwnedFd::from(fs::File::create(state.join("lock"))?);
-        if flock(&lock, FlockOperation::NonBlockingLockExclusive).is_err() {
+        if !take(&lock) {
             bail!("the folder is being synced by another program already");
         }
         let root = Root::open(folder).map_err(|err| match err.kind() {
             io::ErrorKind::NotFound => FolderProblem::missing(folder).into(),
             _ => anyhow::Error::from(err).context(format!("could not open {}", folder.display())),
         })?;
+        // The same app can be installed twice, such as from the Snap Store too, and then each has its own
+        // `state`. If this folder is not there, the next step says what is wrong.
+        let place = root.open_dir(Path::new(HIDDEN)).ok();
+        if place.as_ref().is_some_and(|place| !take(place)) {
+            bail!(FolderProblem(
+                "Another OpsDesk Drive on this computer syncs this folder already. Turn syncing off in one of them.".into()
+            ));
+        }
         let deleted = load_deleted(&state.join("deleted.json"));
-        let mut folder = HomeFolder::open(root.again()?, vault, &state.join("notes"), home)?;
+        let mut folder = HomeFolder::open(root.again()?, vault, &state.join("notes"), bin)?;
         folder.watch(changed)?;
         folder.keep_deleted_contents(&deleted);
-        Ok(Self { folder, vault: vault.to_string(), root, state: state.to_path_buf(), deleted, _lock: lock })
+        let locks = (lock, place);
+        Ok(Self { folder, vault: vault.to_string(), root, state: state.to_path_buf(), deleted, _locks: locks })
     }
 
     /// Looks at what the person did. True if something here differs from what is stored, as far as this
@@ -420,4 +441,27 @@ fn save_deleted(path: &Path, deleted: &HashMap<Uuid, u64>) -> Result<()> {
     io::Write::write_all(&mut file, &bytes)?;
     file.sync_all()?;
     fs::rename(new, path).context("could not save what was deleted")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn two_programs_never_sync_the_same_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("drive");
+        super::super::prepare(&folder, "vault").unwrap();
+        // The same app, installed in two ways, has two places for what it remembers.
+        let open = |state: &str| {
+            let state = dir.path().join(state);
+            Local::open(&folder, "vault", &state, Bin::In(dir.path().join("share")), || {})
+        };
+        let first = open("one").unwrap();
+        for state in ["one", "two"] {
+            assert!(open(state).is_err_and(|err| format!("{err:#}").contains("already")));
+        }
+        drop(first);
+        open("two").unwrap();
+    }
 }

@@ -10,5 +10,6 @@ adw = { package = "libadwaita", version = "0.9", features = ["v1_5"] }
 drive-desktop = { path = "../model" }
 drive-ffi.workspace = true
 futures-channel = "0.3"
+futures-util = { version = "0.3", default-features = false }
 gtk = { package = "gtk4", version = "0.11", features = ["gnome_46"] }
 qrcode = { version = "0.14", default-features = false }

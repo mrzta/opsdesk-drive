@@ -7,7 +7,7 @@
 | For | Where |
 |---|---|
 | **Android** | [Download the app](https://github.com/mrzta/opsdesk-drive/releases/latest/download/OpsDeskDrive-android.apk) from GitHub. It tells you on its first screen when there is a newer one. |
-| **Ubuntu** | For Ubuntu 24.04 and newer, on Intel, AMD and ARM64. Paste this line into the Terminal, the first time and for each update: `wget -O /tmp/opsdesk-drive.deb "https://github.com/mrzta/opsdesk-drive/releases/latest/download/OpsDeskDrive-ubuntu-$(dpkg --print-architecture).deb" && sudo apt install /tmp/opsdesk-drive.deb` |
+| **Ubuntu** | For Ubuntu 24.04 and newer. On Intel and AMD, get it from the [Snap Store](https://snapcraft.io/opsdesk-drive), which keeps it up to date: `sudo snap install opsdesk-drive`. Or, also on ARM64, paste this line into the Terminal, the first time and for each update: `wget -O /tmp/opsdesk-drive.deb "https://github.com/mrzta/opsdesk-drive/releases/latest/download/OpsDeskDrive-ubuntu-$(dpkg --print-architecture).deb" && sudo apt install /tmp/opsdesk-drive.deb` |
 | **Windows** | [Microsoft Store](https://apps.microsoft.com/detail/9NJK8L97RDM1), which also keeps it up to date. |
 | **Your server** | Run this line on it, the first time and for each update: `curl -fsSL https://github.com/mrzta/opsdesk-drive/releases/latest/download/install.sh \| sudo bash` |
 

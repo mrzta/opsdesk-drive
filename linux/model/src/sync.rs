@@ -69,6 +69,8 @@ pub enum Request {
     Reload,
     /// Now, without waiting for anything that is put off.
     Now,
+    /// End, as another version is about to take over.
+    Quit,
     /// Go on with the older copy that the server shows.
     AcceptOlder,
     /// About what was deleted in the folder.
@@ -329,7 +331,8 @@ mod tests {
     use crate::library::tests::node;
 
     fn places(dir: &Path) -> Places {
-        Places { config: dir.join("config"), data: dir.join("data"), cache: dir.join("cache"), runtime: dir.join("run") }
+        let of = |name: &str| dir.join(name);
+        Places { config: of("config"), data: of("data"), cache: of("cache"), runtime: of("run"), home: of("home") }
     }
 
     #[test]

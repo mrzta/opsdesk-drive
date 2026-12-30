@@ -1,7 +1,8 @@
 //! File operations that cannot leave one folder, whatever other programs change in it meanwhile.
 //!
 //! Every path is relative to the folder and is opened by the kernel in one step that follows no
-//! links and enters no other disk.
+//! links and enters no other disk. Where a program may not ask for that, such as in a snap, each part of
+//! the path is opened on its own, with the same rules.
 
 use std::{
     ffi::{OsStr, OsString},
@@ -10,8 +11,8 @@ use std::{
         fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd},
         unix::ffi::OsStringExt,
     },
-    path::{Path, PathBuf},
-    sync::Once,
+    path::{Component, Path, PathBuf},
+    sync::{Once, OnceLock},
 };
 
 use rustix::fs::{self as sys, AtFlags, FileType, Mode, OFlags, RenameFlags, ResolveFlags, StatxFlags};
@@ -125,12 +126,40 @@ impl Root {
         let path = if path.as_os_str().is_empty() { Path::new(".") } else { path };
         let resolve = ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_XDEV;
         let flags = flags | OFlags::CLOEXEC | OFlags::NOFOLLOW;
+        if !opens_in_one_step() {
+            return self.open_part_by_part(path, flags, mode);
+        }
         loop {
             match sys::openat2(&self.dir, path, flags, mode, resolve) {
                 Err(rustix::io::Errno::INTR) => {}
                 result => return Ok(result?),
             }
         }
+    }
+
+    fn open_part_by_part(&self, path: &Path, flags: OFlags, mode: Mode) -> io::Result<OwnedFd> {
+        let mut dir = None;
+        let mut parts = path.components().peekable();
+        while let Some(part) = parts.next() {
+            let name = match part {
+                Component::Normal(name) => name,
+                Component::CurDir => OsStr::new("."),
+                _ => return Err(io::Error::from_raw_os_error(libc::EXDEV)),
+            };
+            let above = dir.as_ref().map_or(self.dir.as_fd(), AsFd::as_fd);
+            let opened = match parts.peek() {
+                Some(_) => {
+                    let way = OFlags::PATH | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+                    sys::openat(above, name, way, Mode::empty())
+                }
+                None => sys::openat(above, name, flags, mode),
+            }?;
+            if self.look_at(&opened)?.kind == Kind::OtherDisk {
+                return Err(io::Error::from_raw_os_error(libc::EXDEV));
+            }
+            dir = Some(opened);
+        }
+        dir.ok_or_else(|| io::ErrorKind::InvalidInput.into())
     }
 
     pub fn open_dir(&self, path: &Path) -> io::Result<OwnedFd> {
@@ -248,6 +277,17 @@ impl Root {
         #[allow(clippy::unnecessary_cast, clippy::cast_sign_loss)]
         Ok(sys::fstatfs(&self.dir)?.f_type as u64 & 0xffff_ffff)
     }
+}
+
+/// Whether this program may leave the way to a file to the kernel. Snaps may not, and hear so in one of two
+/// ways, depending on their age.
+fn opens_in_one_step() -> bool {
+    static CAN: OnceLock<bool> = OnceLock::new();
+    *CAN.get_or_init(|| {
+        let flags = OFlags::PATH | OFlags::CLOEXEC;
+        let tried = sys::openat2(sys::CWD, "/", flags, Mode::empty(), ResolveFlags::empty());
+        !matches!(tried, Err(rustix::io::Errno::NOSYS | rustix::io::Errno::PERM))
+    })
 }
 
 /// Linux sends this signal when a program wants to write to a file that is being asked about. By default

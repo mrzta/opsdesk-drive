@@ -8,6 +8,8 @@ pub mod copies;
 pub mod keyring;
 pub mod library;
 pub mod links;
+#[cfg(unix)]
+pub mod only_one;
 pub mod people;
 pub mod photos;
 pub mod places;
@@ -15,6 +17,7 @@ pub mod session;
 pub mod settings;
 pub mod service;
 pub mod sign_in;
+pub mod snap;
 pub mod sync;
 pub mod transfers;
 pub mod words;

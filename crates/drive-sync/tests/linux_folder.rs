@@ -2,7 +2,8 @@
 //! `DATABASE_URL=... cargo test -p drive-sync --test linux_folder -- --ignored`
 //!
 //! `TEST_FOLDERS` says where to make the folders, to try another disk. The one that cuts the program off
-//! in the middle of each step also needs `strace`.
+//! in the middle of each step also needs `strace`. With `TEST_BIN=desktop`, the trash is out of reach and
+//! the desktop is asked to take files, as in a snap.
 #![cfg(target_os = "linux")]
 
 mod common;
@@ -12,10 +13,13 @@ use std::{
     collections::{BTreeMap, HashSet},
     fs::{self, File, OpenOptions},
     io::{Read, Write},
-    os::unix::{
-        ffi::OsStrExt,
-        fs::{symlink, FileTypeExt, MetadataExt, PermissionsExt},
-        process::ExitStatusExt,
+    os::{
+        fd::AsRawFd,
+        unix::{
+            ffi::OsStrExt,
+            fs::{symlink, FileTypeExt, MetadataExt, PermissionsExt},
+            process::ExitStatusExt,
+        },
     },
     path::PathBuf,
     process::{Command, Stdio},
@@ -27,7 +31,7 @@ use std::{
 use drive_ffi::DriveClient;
 use drive_server::{build_router, AppState, BlobStore};
 use drive_sync::{
-    linux::{needed, prepare, Answer, Done, Interrupted, LeftOut, Local, Mirror, HIDDEN},
+    linux::{needed, prepare, Answer, Bin, Done, Interrupted, LeftOut, Local, Mirror, HIDDEN},
     vault::Vault,
 };
 use sqlx::PgPool;
@@ -61,6 +65,33 @@ fn temp_dir() -> TempDir {
         Some(dir) => TempDir::new_in(dir).unwrap(),
         None => TempDir::new().unwrap(),
     }
+}
+
+fn has_desktop() -> bool {
+    std::env::var_os("TEST_BIN").is_some_and(|bin| bin == "desktop")
+}
+
+fn bin(home: PathBuf) -> Bin {
+    if !has_desktop() {
+        return Bin::In(home);
+    }
+    Bin::Desktop(Box::new(move |file| {
+        let from = fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd()))?;
+        let files = home.join("Trash/files");
+        fs::create_dir_all(&files)?;
+        let name = from.file_name().unwrap().to_string_lossy().into_owned();
+        let mut to = files.join(&name);
+        for number in 2.. {
+            if fs::symlink_metadata(&to).is_err() {
+                break;
+            }
+            to = files.join(match name.rsplit_once('.') {
+                Some((stem, ending)) => format!("{stem}.{number}.{ending}"),
+                None => format!("{name}.{number}"),
+            });
+        }
+        fs::rename(from, to)
+    }))
 }
 
 impl Setup {
@@ -145,7 +176,7 @@ impl Place {
 
     fn try_start(&self) -> anyhow::Result<()> {
         let home = self.dir.path().join("share");
-        let local = Local::open(&self.drive(), &self.vault.fingerprint(), &self.state(), &home, || {})?;
+        let local = Local::open(&self.drive(), &self.vault.fingerprint(), &self.state(), bin(home), || {})?;
         let mirror = Mirror::connect(local, self.vault.clone(), || {}).map_err(|(_, err)| err)?;
         *self.mirror.borrow_mut() = Some(mirror);
         Ok(())
@@ -827,6 +858,12 @@ async fn unusual_things_stay_out_and_stay_there(pool: PgPool) {
         a.mkdir(&format!("Closed/{HIDDEN}"));
         a.write("Closed/secret.txt~", "x");
         b.settle();
+        if has_desktop() {
+            // It takes nothing but files.
+            for name in ["link", "round"] {
+                fs::remove_file(a.at("Work").join(name)).unwrap();
+            }
+        }
         for name in ["Work", "Closed"] {
             fs::remove_dir_all(b.at(name)).unwrap();
         }
@@ -837,9 +874,13 @@ async fn unusual_things_stay_out_and_stay_there(pool: PgPool) {
         }
         assert_eq!(setup.names(), ["linked.txt", "private.txt", "same.txt"]);
         assert!(!a.at("Work").exists() && a.at("Closed/secret.txt~").exists());
-        let trashed = a.dir.path().join("share/Trash/files/Work");
-        assert_eq!(fs::read(trashed.join("draft.txt~")).unwrap(), b"only here");
-        assert!(fs::symlink_metadata(trashed.join("link")).unwrap().is_symlink());
+        let trashed = a.dir.path().join("share/Trash/files");
+        if has_desktop() {
+            assert_eq!(fs::read(trashed.join("draft.txt~")).unwrap(), b"only here");
+        } else {
+            assert_eq!(fs::read(trashed.join("Work/draft.txt~")).unwrap(), b"only here");
+            assert!(fs::symlink_metadata(trashed.join("Work/link")).unwrap().is_symlink());
+        }
         assert!(fs::metadata(a.at("pipe")).unwrap().file_type().is_fifo());
         assert_eq!(fs::read_dir(&outside).unwrap().count(), 1);
 
@@ -935,9 +976,10 @@ async fn changes_in_two_places_keep_both(pool: PgPool) {
         a.settle();
         b.settle();
         a.write("plan.txt", "from a");
+        a.settle();
+        // What the server got counts from then on, in whole seconds.
         sleep(Duration::from_millis(1100));
         b.write("plan.txt", "from b, which is newer");
-        a.settle();
         b.settle();
         a.settle();
         assert_eq!((a.read("plan.txt"), b.read("plan.txt")), (b.read("plan.txt"), "from b, which is newer".into()));
@@ -1312,7 +1354,7 @@ fn the_program_to_cut_off() {
     let dir = PathBuf::from(std::env::var_os("CUT_OFF_DIR").unwrap());
     let vault = Arc::new(Vault::unlock(&url, "token", "pw").unwrap());
     let local =
-        Local::open(&dir.join("OpsDesk Drive"), &vault.fingerprint(), &dir.join("state"), &dir.join("share"), || {});
+        Local::open(&dir.join("OpsDesk Drive"), &vault.fingerprint(), &dir.join("state"), bin(dir.join("share")), || {});
     let mut mirror = Mirror::connect(local.unwrap(), vault, || {}).map_err(|(_, err)| err).unwrap();
     println!("ready");
     for _ in 0..12 {

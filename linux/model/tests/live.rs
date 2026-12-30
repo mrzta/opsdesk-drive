@@ -48,7 +48,7 @@ fn a_first_day_with_the_app() {
     let starting = env::var("OPSDESK_TEST_STARTING_PASSWORD").unwrap();
     let dir = tempfile::tempdir().unwrap();
     let of = |name: &str| dir.path().join(name);
-    let places = Places { config: of("config"), data: of("data"), cache: of("cache"), runtime: of("run") };
+    let places = Places { config: of("config"), data: of("data"), cache: of("cache"), runtime: of("run"), home: of("home") };
 
     let session = first_sign_in(&server, &starting);
     let (session, backup_codes) = with_a_code(&server, &session);

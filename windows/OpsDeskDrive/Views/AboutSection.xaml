@@ -17,10 +17,10 @@
             <StackPanel Spacing="5">
                 <TextBlock Text="What the server can see" FontWeight="SemiBold" />
                 <TextBlock
-                    Text="Your username or email, how much you store and in how many files, and when your devices connect."
+                    Text="How much you store and in how many files, and when and from where your devices connect."
                     TextWrapping="Wrap" />
                 <TextBlock
-                    Text="It never sees your password, your keys, or the names and contents of your files and folders."
+                    Text="It never sees your username, your password, your keys, or the names and contents of your files and folders."
                     TextWrapping="Wrap" />
             </StackPanel>
 

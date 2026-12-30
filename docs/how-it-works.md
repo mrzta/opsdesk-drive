@@ -6,9 +6,10 @@ For the curious, and for who wants to check it. Everything is encrypted and decr
 
 | It never learns | It does see |
 |---|---|
-| Names of files, folders and albums | Usernames, and which of them manages the server |
+| Names of files, folders, albums and devices | How many people there are, and which of them manages the server |
 | Contents, dates and places of photos | How many files there are, their size, and when they change |
-| Your password and your keys | When and from where your devices connect, and what they are called |
+| Your password and your keys | When and from where your devices connect |
+| Your username. It gets a code made from it, so who runs the server can only check a guess | What you did, such as adding or deleting, without the names |
 | What you search for | How folders are nested, and which files are photos or videos, as those have a small picture |
 
 It also can't change a file unnoticed. The details of each file are authenticated together with its place and version, so a server cannot forge a file, move it or mix up its pieces. A server that shows an older copy than a device has seen is noticed, and the apps ask before they go on.

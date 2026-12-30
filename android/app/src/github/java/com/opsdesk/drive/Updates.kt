@@ -1,9 +1,15 @@
 package com.opsdesk.drive
 
+import android.app.job.JobInfo
+import android.app.job.JobScheduler
+import android.content.ComponentName
 import android.content.Context
+import android.os.Build
 import java.io.File
 import java.io.IOException
 import java.net.URL
+import java.time.Duration
+import java.time.Instant
 import javax.net.ssl.HttpsURLConnection
 import org.json.JSONObject
 
@@ -17,7 +23,10 @@ object Updates {
     private const val LATEST = "https://api.github.com/repos/mrzta/opsdesk-drive/releases/latest"
     private const val APK = "OpsDeskDrive-android.apk"
 
-    class Release(val version: String, val address: String, val size: Long)
+    /** No other job of the app may have this number: the second would take the place of the first. */
+    private const val JOB = 7501
+
+    class Release(val version: String, val address: String, val size: Long, val since: Instant)
 
     /** The newest version there is, and the app of it if that is newer than this one. */
     class Newest(val version: String, val app: Release?)
@@ -29,7 +38,31 @@ object Updates {
         // The app is added to a release some minutes after the release itself appears.
         val assets = latest.getJSONArray("assets")
         val asset = (0 until assets.length()).map(assets::getJSONObject).find { it.getString("name") == APK }
-        return Newest(version, asset?.let { Release(version, it.getString("browser_download_url"), it.getLong("size")) })
+        return Newest(version, asset?.let {
+            val since = Instant.parse(latest.getString("published_at"))
+            Release(version, it.getString("browser_download_url"), it.getLong("size"), since)
+        })
+    }
+
+    /**
+     * Whether Android lets the app install its own updates without asking: from version 12 on, once the person
+     * has allowed it to install any.
+     */
+    fun byItself(context: Context) = Build.VERSION.SDK_INT >= 31 && context.packageManager.canRequestPackageInstalls()
+
+    /** The server updates itself in the night after a release, and the app a day later, as the server goes first. */
+    fun isDue(release: Release, now: Instant): Boolean = Duration.between(release.since, now) >= Duration.ofDays(1)
+
+    /** Has [UpdateJob] look once a day, when the phone lies unused on Wi-Fi. */
+    fun goOn(context: Context) {
+        val scheduler = context.getSystemService(JobScheduler::class.java)
+        if (Build.VERSION.SDK_INT < 31 || scheduler.getPendingJob(JOB) != null) return
+        scheduler.schedule(
+            JobInfo.Builder(JOB, ComponentName(context, UpdateJob::class.java))
+                .setPeriodic(Duration.ofDays(1).toMillis()).setPersisted(true)
+                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_UNMETERED).setRequiresDeviceIdle(true)
+                .build()
+        )
     }
 
     /** What is not a release, such as a build from a computer, is never older. */

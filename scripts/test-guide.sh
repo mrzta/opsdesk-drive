@@ -22,7 +22,8 @@ play() {
     export TERMINAL="$work/answers" INSTALL_DIR="$work/etc"
     # shellcheck source=/dev/null
     source "$work/functions.sh"
-    GUIDED="" PROXY="" DOCKER_ACCEPTED="" NO_PHOTO_SEARCH="" UPDATE=0 VERSION=v0.0.0
+    GUIDED="" PROXY="" DOCKER_ACCEPTED="" PHOTO_SEARCH="" UPDATE=0 VERSION=v0.0.0
+    AUTO_UPDATE="" AUTOMATIC="" ANSWERED="" RESTORE="" PRIVATE_DNS="" LOCK="$work/lock"
     DATA_DIR="" BACKUP="" MOVE_TO="" MOVED_FROM="" PROXY_NETWORK=""
     # The pretend server.
     hostname() { echo "10.0.0.5 "; }
@@ -323,6 +324,112 @@ play "moving into another drive" '' "$move; mkdir -p \"\$new/blobs\"; check_data
 check "$code" 1 "stops"
 says "There is something in $there/new already."
 
+# Updates by itself, unless somebody turned that off or chose an image by hand.
+itself='can_update_itself && echo itself || echo not'
+if [ -d /run/systemd/system ]; then
+  play "updates" '' "echo DOMAIN=x > \"\$ENV_FILE\"; $itself"
+  check "$(cat "$work/out")" itself "by itself"
+  play "a server from before" '' "$docker; settings"
+  says "UPDATES_ITSELF=true"
+fi
+play "updates turned off" '' "$docker; AUTO_UPDATE=off; settings; AUTO_UPDATE=''; settings; $itself"
+check "$(grep -c '^AUTO_UPDATE=off' "$work/out") $(tail -n 1 "$work/out")" "2 not" "stay off"
+silent "UPDATES_ITSELF=true"
+play "an image by hand" '' "echo DOMAIN=x > \"\$ENV_FILE\"; DRIVE_IMAGE=mine; $itself"
+check "$(cat "$work/out")" not "stays"
+
+# Undoing an update, up to the files.
+undo='
+  docker() {
+    echo "docker $*" >> "$work/calls"
+    case "$*" in
+      ps*) echo "c-${*##*=}" ;;
+      *Health*) echo "${HEALTH:-healthy}" ;;
+      *Config.Image*) echo "image-of-${*: -1}" ;;
+      *.Image*) echo "sha256:1" ;;
+    esac
+  }
+  compose() { echo "compose $*" >> "$work/calls"; }
+  answers_as_set() { :; }
+  trap cleanup EXIT
+  mkdir "$INSTALL_DIR/certs"; echo old > "$INSTALL_DIR/certs/cert.pem"
+  printf "DRIVE_VERSION=v1.0.0\n" > "$ENV_FILE"; echo old > "$INSTALL_DIR/Caddyfile"
+  remember
+  printf "DRIVE_VERSION=v2.0.0\n" > "$ENV_FILE"; echo new > "$INSTALL_DIR/Caddyfile"
+  echo new > "$INSTALL_DIR/docker-compose.data.yml"; echo new > "$INSTALL_DIR/certs/cert.pem"'
+play "an update that fails early" '' "$undo; fail 'No room.'"
+check "$code" 3 "says that it was undone"
+says "ERROR: No room."
+says "v1.0.0 runs as before, and nothing is lost."
+check "$(cat "$work/etc/.env" "$work/etc/Caddyfile" "$work/etc/certs/cert.pem" | tr '\n' ' ')" "DRIVE_VERSION=v1.0.0 old old " "the files are as before"
+check "$(find "$work/etc" -name '*data.yml' -o -name 'before-update')" "" "nothing new is left"
+check "$(grep -cE '^docker stop|^compose' "$work/calls")" 0 "the server was not touched"
+play "an update of a server that does not run" '' "HEALTH=unhealthy; $undo; fail 'No room.'"
+check "$code $(cat "$work/etc/.env")" "1 DRIVE_VERSION=v2.0.0" "is not undone"
+play "an older version" '' 'VERSION=v1.1.4; find_version; echo went on'
+check "$code" 1 "is for its own script"
+says "releases/download/v1.1.4/install.sh"
+play "a newer version" '' 'VERSION=v1.1.10; find_version; echo went on'
+says "went on"
+play "an update that was cut off" '' "$undo; UNDO=''; remember; UNDO=''; cat \"\$BEFORE/.env\""
+check "$(cat "$work/out")" "DRIVE_VERSION=v1.0.0" "can still be undone to the version before it"
+
+# What the timer starts at night. The setup of the new version is one that only says how it went.
+sed '$d' "$here/deploy/update.sh" > "$work/update.sh"
+tail -n 1 "$here/deploy/update.sh" | grep -q '^{ main .*; exit; }$' || { echo "FAIL  the last line of update.sh"; failed=1; }
+# night NAME COMMANDS: on a server with v1.1.9, where GitHub has NEWEST.
+night() {
+  rm -rf "${work:?}/calls" "${work:?}/etc"
+  mkdir "$work/etc"
+  printf 'DOMAIN=drive.example.com\nDRIVE_VERSION=v1.1.9\n' > "$work/etc/.env"
+  (
+    export INSTALL_DIR="$work/etc"
+    # shellcheck source=/dev/null
+    source "$work/update.sh"
+    id() { echo 0; }
+    curl() {
+      case "$*" in
+        *latest*) printf 'HTTP/2 302\r\nlocation: https://github.com/x/releases/tag/%s\r\n' "${NEWEST-v1.1.10}" ;;
+        *) printf 'echo "setup $* $VERSION" >> "%s"\necho "ERROR: It broke."\nexit %s\n' "$work/calls" "${CODE:-0}" > "${*: -1}" ;;
+      esac
+    }
+    docker() {
+      echo "docker $*" >> "$work/calls"
+      case "$*" in ps*) echo c1 ;; pull*) [ -z "${MISSING:-}" ] ;; esac
+    }
+    eval "$2"
+    main
+  ) > "$work/out" 2>&1
+  code=$?
+  name="$1"
+}
+night "a new version" ''
+check "$code $(grep '^setup' "$work/calls")" "0 setup drive.example.com --automatic v1.1.10" "is installed"
+check "$(head -n 1 "$work/calls")" "docker pull -q ghcr.io/mrzta/opsdesk-drive-server:v1.1.10" "is downloaded first"
+night "no new version" 'NEWEST=v1.1.9'
+check "$code $([ -e "$work/calls" ] && echo asked)" "0 " "changes nothing"
+night "an older one" 'NEWEST=v1.1.8'
+check "$code $([ -e "$work/calls" ] && echo asked)" "0 " "is not installed"
+night "GitHub that does not answer" 'NEWEST='
+check "$code $([ -e "$work/calls" ] && echo asked)" "0 " "is asked the next night"
+night "a release that is not complete" 'MISSING=1'
+check "$code $(grep -c '^setup' "$work/calls")" "0 0" "is left for the next night"
+night "an image by hand" 'echo DRIVE_VERSION= >> "$ENV_FILE"'
+check "$code $([ -e "$work/calls" ] && echo asked)" "0 " "stays"
+night "a version that does not work" 'CODE=3'
+check "$code $(cat "$work/etc/update-failed")" "1 v1.1.10" "is remembered"
+check "$(tail -n 1 "$work/calls")" "docker exec c1 drive-server update-failed v1.1.10 did not work here, so v1.1.9 runs as before. It broke." "is told"
+night "a version that did not work before" 'echo v1.1.10 > "$INSTALL_DIR/update-failed"'
+check "$code $([ -e "$work/calls" ] && echo asked)" "0 " "is not tried again"
+night "the one after it" 'echo v1.1.10 > "$INSTALL_DIR/update-failed"; NEWEST=v1.1.11'
+check "$code $(grep -c '^setup' "$work/calls")" "0 1" "is tried"
+night "a setup that stops before it changes something" 'CODE=1'
+check "$code $([ -e "$work/etc/update-failed" ] && echo kept)" "1 " "is tried again the next night"
+check "$(tail -n 1 "$work/calls")" "docker exec c1 drive-server update-failed v1.1.10 could not be installed. It broke." "is told"
+night "an update that was cut off" 'mkdir "$INSTALL_DIR/before-update"; touch "$INSTALL_DIR/before-update/images"
+  cp "$ENV_FILE" "$INSTALL_DIR/before-update/"; sed -i s/v1.1.9/v1.1.10/ "$ENV_FILE"'
+check "$code $(grep -c '^setup' "$work/calls")" "0 1" "is done again"
+
 # The admin login, which the server makes and the script shows.
 login='ADDRESS=drive.example.com; UPDATE=0; RESTORE=""; compose() { echo "2026 INFO connecting"; echo "$SAYS"; }; make_admin_login; show_admin_login'
 play "the admin login" '' "SAYS=K7QF-92MD-WX4T-HB3N; $login"
@@ -349,10 +456,13 @@ remove() {
   touch "$work/etc/docker-compose.yml"
   printf '%b' "$others\n$lines" > "$work/Caddyfile"
   (
-    export TERMINAL="$work/answers" INSTALL_DIR="$work/etc"
+    export TERMINAL="$work/answers" INSTALL_DIR="$work/etc" UNIT_DIR="$work/etc" LOCK="$work/lock"
     # shellcheck source=/dev/null
     source "$work/uninstall.sh"
     id() { echo 0; }
+    flock() { :; }
+    systemctl() { echo "systemctl $*" >> "$work/calls"; }
+    touch "$work/etc/opsdesk-drive-update.timer"
     docker() {
       echo "docker $*" >> "$work/calls"
       case "$*" in
@@ -380,6 +490,8 @@ says "The backups in /mnt/copy stay."
 remove "uninstalling with the files kept" '1\n' ""
 check "$code" 0 "works"
 check "$(grep -c -- '--volumes' "$work/calls")" 0 "deletes nothing"
+check "$(head -n 1 "$work/calls" | grep -c .; grep -c 'disable -q --now opsdesk-drive-update.timer' "$work/calls")" "$(printf '1\n1')" "no longer updates"
+check "$([ -f "$work/etc/opsdesk-drive-update.timer" ] && echo there)" "" "leaves no timer"
 check "$([ -f "$work/etc/.env" ] && [ -d "$work/blobs/blobs" ] && echo there)" there "keeps files and settings"
 check "$(cat "$work/Caddyfile")" "$(printf '%b' "$others")" "only our lines are gone"
 remove "uninstalling after all not" '2\ndelete\n' ""
@@ -432,6 +544,6 @@ play "photo search files that are wrong" '' "MODEL_FILES='${sums//[1-9]/0}'; $mo
 check "$(grep -c '^compose cp' "$work/calls")" 0 "does not use them"
 says "Everything else works."
 says "went on"
-play "without photo search" '' "NO_PHOTO_SEARCH=1; $model"
+play "without photo search" '' "echo PHOTO_SEARCH=off > \"\$ENV_FILE\"; $model"
 check "$([ -f "$work/calls" ] && echo asked)" "" "does nothing"
 exit $failed

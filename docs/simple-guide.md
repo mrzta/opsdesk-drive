@@ -166,7 +166,9 @@ A share link opens for anyone who has it. Send it only to people you trust, and 
 
 **The phone says "Not in your drive yet".** You saved a file from another app while the server could not be reached. The phone keeps it encrypted and sends it by itself.
 
-**I want to update.** The first screen on your phone tells you when there is a new version, for the phone and for the server. Always do the server first: run the line from step 1 again and press Enter. Then tap **Update** on the phone. On the PC, the Microsoft Store does it by itself. So does the Snap Store on Ubuntu. If you used the line there, run it again.
+**How do I get new versions?** They come by themselves. The server looks for one every night. If it does not work there, the old version goes on, and your apps tell you. The Microsoft Store and the Snap Store update your computers. On the phone, tap **Update** the first time and allow it. From then on, a phone with Android 12 or newer does it overnight on Wi-Fi.
+
+Two things need the line once more: a server that you set up before version 1.1.5 (the line from step 1), and Ubuntu if you used the line there instead of the Snap Store.
 
 **I want my family or friends to use it too.** In the Windows app, choose **People and server**, then **Invite someone**. On the phone, tap **Account**, then **People on this server**. Send them the link that you get, or let them scan the QR code next to it with their phone's camera. It opens the app with everything filled in, or shows them where to get it. It works once, and for 7 days. They choose their own password, and their files are as private from you as yours are from them. You only see how much they store.
 
@@ -190,7 +192,7 @@ curl -fsSL https://github.com/mrzta/opsdesk-drive/releases/latest/download/unins
 2. The recovery key on paper, not only on your PC.
 3. A second copy on another disk (step 5).
 4. App lock on the phone.
-5. Update when the app asks you to.
+5. If an app asks you to update, do it.
 
 ---
 

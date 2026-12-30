@@ -35,6 +35,7 @@ pub use history::{
 pub use people::{build_server, People};
 pub use routes::{build_router, build_router_with, Access, AppState};
 pub use storage::BlobStore;
+pub use warnings::note_update;
 
 /// Notes whose files are in the folder of `blobs`, unless that is known already. Until it is, nothing there is
 /// cleaned up.

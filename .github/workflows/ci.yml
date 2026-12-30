@@ -75,14 +75,16 @@ jobs:
   install:
     name: Install the server
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - run: shellcheck deploy/install.sh deploy/uninstall.sh scripts/test-guide.sh
+      - run: shellcheck deploy/*.sh scripts/test-guide.sh scripts/test-update.sh
       - run: bash scripts/test-guide.sh
       - run: docker build -t drive-server:test .
+      # First, as the other one leaves a web server and changed DNS settings behind.
+      - run: sudo DRIVE_IMAGE=drive-server:test bash scripts/test-update.sh
       - run: sudo DRIVE_IMAGE=drive-server:test scripts/test-install.sh
 
   windows:

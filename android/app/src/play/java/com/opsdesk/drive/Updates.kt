@@ -12,6 +12,10 @@ object Updates {
 
     class Newest(val version: String, val app: Release?)
 
+    fun byItself(context: Context) = false
+
+    fun goOn(context: Context) = Unit
+
     fun find(): Newest = error("not here")
 
     fun isOlder(version: String, than: String) = false

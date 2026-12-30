@@ -87,11 +87,14 @@ echo 'subjectAltName=DNS:drive.example.com' > names
 openssl x509 -req -in own.csr -CA ca.pem -CAkey ca.key -days 9 -extfile names -out own.pem 2> /dev/null
 install_it other.example.com --cert own.pem --key own.key
 expect "certificate for another name" $code 1
+before="$(secrets) $(grep -E '^(DOMAIN|HTTPS_PORT|TLS_LINE)=' $INSTALL_DIR/.env)"
 WAIT_TRIES=3 install_it drive.example.com --cert own.pem --key own.key --port 443
-expect "certificate nobody trusts" $code 1
+expect "certificate nobody trusts" $code 3
+expect "all is as it was" "$(secrets) $(grep -E '^(DOMAIN|HTTPS_PORT|TLS_LINE)=' $INSTALL_DIR/.env)" "$before"
+expect "and the server answers" "$(curl -sk --connect-to 192.168.77.5:9443:127.0.0.1:9443 https://192.168.77.5:9443/healthz)" '{"status":"ok"}'
 cp ca.pem /usr/local/share/ca-certificates/opsdesk-test.crt
 update-ca-certificates > /dev/null 2>&1
-install_it drive.example.com --cert own.pem --key own.key
+install_it drive.example.com --cert own.pem --key own.key --port 443
 expect "own certificate" $code 0
 expect "port 80 only redirects" "$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' --resolve drive.example.com:80:127.0.0.1 http://drive.example.com/a)" "308 https://drive.example.com/a"
 install_it nothing-here.example.com --auto-cert

@@ -15,8 +15,8 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}
       POSTGRES_DB: ${POSTGRES_DB:-opsdesk_drive}
     volumes:
-      # After an older version, run upgrade-postgres.sh first. PostgreSQL refuses to start
-      # on the files of another version, so nothing is lost by forgetting it.
+      # After an older version, run upgrade-postgres.sh first, as install.sh does. A newer
+      # PostgreSQL would start with an empty database next to the old one.
       - pgdata:/var/lib/postgresql
     networks:
       - opsdesk
@@ -59,6 +59,8 @@ services:
       BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-30}
       # What install.sh installed, so that the apps can say when there is a newer version.
       DRIVE_VERSION: ${DRIVE_VERSION:-}
+      # "true" if a timer installs them, so that nobody is asked to.
+      UPDATES_ITSELF: ${UPDATES_ITSELF:-}
     volumes:
       # The managed drive_blobs volume, unless install.sh --data-dir chose a folder.
       - ${BLOBS_PATH:-drive_blobs}:/data

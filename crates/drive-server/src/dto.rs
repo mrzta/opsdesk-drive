@@ -170,6 +170,9 @@ pub struct UsageResponse {
     pub last_backup_at: Option<i64>,
     /// The release that install.sh installed, if it did.
     pub server_version: Option<String>,
+    /// Whether a newer one is installed without anybody doing something. Only the admin is told.
+    #[serde(default)]
+    pub updates_itself: bool,
     /// Whether this is the drive of the one who manages the server.
     pub is_admin: bool,
     /// The most that this drive may hold, if the admin set a limit.

@@ -1077,10 +1077,12 @@ fun NewVersions(model: DriveModel) {
     }
     // The server goes first, since a newer app may need something that an older server does not have.
     model.serverUpdate?.let {
-        NewVersion("New server version: $it", "It now runs ${model.usage?.serverVersion?.removePrefix("v")}", "How") { how = true }
+        if (model.usage?.serverUpdatesItself == true) NewVersion("New server version: $it", "Your server installs it overnight")
+        else NewVersion("New server version: $it", "It now runs ${model.usage?.serverVersion?.removePrefix("v")}", "How") { how = true }
     }
     model.update?.let {
-        NewVersion("New app version: ${it.version}", model.updateStatus ?: "From GitHub", "Update", model::installUpdate)
+        val wait = if (model.updatesItself) "Installs itself overnight" else "From GitHub"
+        NewVersion("New app version: ${it.version}", model.updateStatus ?: wait, "Update", model::installUpdate)
     }
     if (how) AlertDialog(
         { how = false },
@@ -1089,7 +1091,10 @@ fun NewVersions(model: DriveModel) {
         title = { Text("Update your server") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Sign in to the server, as when you set it up, and run this line. Your files, passwords and settings stay.")
+                Text(
+                    "Sign in to the server, as when you set it up, and run this line. Your files, passwords and " +
+                        "settings stay. After that, the server updates itself."
+                )
                 SelectionContainer { Text(SERVER_UPDATE, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall) }
             }
         },
@@ -1100,12 +1105,12 @@ private const val SERVER_UPDATE =
     "curl -fsSL https://github.com/mrzta/opsdesk-drive/releases/latest/download/install.sh | sudo bash"
 
 @Composable
-private fun NewVersion(title: String, detail: String, button: String, onClick: () -> Unit) {
+private fun NewVersion(title: String, detail: String, button: String? = null, onClick: () -> Unit = {}) {
     ListItem(
         headlineContent = { Text(title) },
         supportingContent = { Text(detail) },
         leadingContent = { Icon(Icons.Outlined.SystemUpdate, null) },
-        trailingContent = { Button(onClick) { Text(button) } },
+        trailingContent = button?.let { { Button(onClick) { Text(it) } } },
         colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
     )
 }

@@ -10044,6 +10044,9 @@ class FfiConverterTypeUploadResult: FfiConverterRustBuffer<UploadResult> {
 /// <param name="ServerVersion">
 /// The release that the server was installed from, such as `v0.1.26`. None if it does not say.
 /// </param>
+/// <param name="ServerUpdatesItself">
+/// Whether it installs newer versions by itself, and could the last time.
+/// </param>
 /// <param name="IsAdmin">
 /// Whether this account manages the server. None for a server that does not say.
 /// </param>
@@ -10073,6 +10076,10 @@ internal record UsageSummary (
     /// </summary>
     string? ServerVersion, 
     /// <summary>
+    /// Whether it installs newer versions by itself, and could the last time.
+    /// </summary>
+    bool ServerUpdatesItself, 
+    /// <summary>
     /// Whether this account manages the server. None for a server that does not say.
     /// </summary>
     bool? IsAdmin, 
@@ -10101,6 +10108,7 @@ class FfiConverterTypeUsageSummary: FfiConverterRustBuffer<UsageSummary> {
             BackupsOn: FfiConverterOptionalBoolean.INSTANCE.Read(stream),
             LastBackupAt: FfiConverterOptionalInt64.INSTANCE.Read(stream),
             ServerVersion: FfiConverterOptionalString.INSTANCE.Read(stream),
+            ServerUpdatesItself: FfiConverterBoolean.INSTANCE.Read(stream),
             IsAdmin: FfiConverterOptionalBoolean.INSTANCE.Read(stream),
             LimitBytes: FfiConverterOptionalUInt64.INSTANCE.Read(stream),
             Warnings: FfiConverterSequenceString.INSTANCE.Read(stream)
@@ -10117,6 +10125,7 @@ class FfiConverterTypeUsageSummary: FfiConverterRustBuffer<UsageSummary> {
             + FfiConverterOptionalBoolean.INSTANCE.AllocationSize(value.BackupsOn)
             + FfiConverterOptionalInt64.INSTANCE.AllocationSize(value.LastBackupAt)
             + FfiConverterOptionalString.INSTANCE.AllocationSize(value.ServerVersion)
+            + FfiConverterBoolean.INSTANCE.AllocationSize(value.ServerUpdatesItself)
             + FfiConverterOptionalBoolean.INSTANCE.AllocationSize(value.IsAdmin)
             + FfiConverterOptionalUInt64.INSTANCE.AllocationSize(value.LimitBytes)
             + FfiConverterSequenceString.INSTANCE.AllocationSize(value.Warnings);
@@ -10131,6 +10140,7 @@ class FfiConverterTypeUsageSummary: FfiConverterRustBuffer<UsageSummary> {
             FfiConverterOptionalBoolean.INSTANCE.Write(value.BackupsOn, stream);
             FfiConverterOptionalInt64.INSTANCE.Write(value.LastBackupAt, stream);
             FfiConverterOptionalString.INSTANCE.Write(value.ServerVersion, stream);
+            FfiConverterBoolean.INSTANCE.Write(value.ServerUpdatesItself, stream);
             FfiConverterOptionalBoolean.INSTANCE.Write(value.IsAdmin, stream);
             FfiConverterOptionalUInt64.INSTANCE.Write(value.LimitBytes, stream);
             FfiConverterSequenceString.INSTANCE.Write(value.Warnings, stream);

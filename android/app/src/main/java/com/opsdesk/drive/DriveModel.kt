@@ -208,6 +208,8 @@ class DriveModel(private val app: Application) {
     private var newest by mutableStateOf<Updates.Newest?>(null)
     /** A newer version of this app. */
     val update get() = newest?.app
+    /** Whether it is installed without anybody doing something. */
+    val updatesItself get() = Updates.byItself(app)
     /** A newer version than the server runs. */
     val serverUpdate get() = newest?.version?.takeIf { new -> usage?.serverVersion?.let { Updates.isOlder(it, new) } == true }
     var updateStatus by mutableStateOf<String?>(null)
@@ -310,6 +312,7 @@ class DriveModel(private val app: Application) {
             io {
                 backup.goOn()
                 finder.goOn()
+                Updates.goOn(app)
             }
         }
         scope.launch {

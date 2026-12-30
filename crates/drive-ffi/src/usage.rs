@@ -15,6 +15,8 @@ pub struct UsageSummary {
     pub last_backup_at: Option<i64>,
     /// The release that the server was installed from, such as `v0.1.26`. None if it does not say.
     pub server_version: Option<String>,
+    /// Whether it installs newer versions by itself, and could the last time.
+    pub server_updates_itself: bool,
     /// Whether this account manages the server. None for a server that does not say.
     pub is_admin: Option<bool>,
     /// The most that this account may store, if the admin set a limit.
@@ -43,6 +45,8 @@ struct UsageDto {
     #[serde(default)]
     server_version: Option<String>,
     #[serde(default)]
+    updates_itself: bool,
+    #[serde(default)]
     is_admin: Option<bool>,
     #[serde(default)]
     limit_bytes: Option<u64>,
@@ -66,6 +70,7 @@ impl DriveClient {
             backups_on: dto.backups_on,
             last_backup_at: dto.last_backup_at,
             server_version: dto.server_version,
+            server_updates_itself: dto.updates_itself,
             is_admin: dto.is_admin,
             limit_bytes: dto.limit_bytes,
             warnings: dto.warnings.into_iter().map(|warning| warning.text).collect(),

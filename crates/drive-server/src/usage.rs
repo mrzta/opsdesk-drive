@@ -18,6 +18,10 @@ use crate::{
 pub(crate) static VERSION: LazyLock<Option<String>> =
     LazyLock::new(|| std::env::var("DRIVE_VERSION").ok().filter(|version| !version.is_empty()));
 
+/// Whether install.sh set up the timer that installs newer versions.
+static UPDATES_ITSELF: LazyLock<bool> =
+    LazyLock::new(|| std::env::var("UPDATES_ITSELF").is_ok_and(|value| value == "true"));
+
 /// `GET /api/v1/usage` — bytes in files, bytes that only the trash, older versions, share links and
 /// received files still need, item counts, and free space on the server's disk.
 pub(crate) async fn get_usage(
@@ -64,6 +68,8 @@ pub(crate) async fn get_usage(
         Some(dir) => last_backup_of_everybody(&state.pool, dir).await.map(|at| at.timestamp_millis()),
         None => None,
     };
+    // What is wrong with the server is for the one who can do something about it.
+    let warnings = if guest { None } else { Some(warnings::present(&state.pool).await?) };
     Ok(Json(UsageResponse {
         used_bytes: used as u64,
         reclaimable_bytes: reclaimable as u64,
@@ -74,10 +80,10 @@ pub(crate) async fn get_usage(
         last_backup_at,
         // Only the admin can update the server.
         server_version: VERSION.clone().filter(|_| !guest),
+        updates_itself: *UPDATES_ITSELF && warnings.as_deref().is_some_and(|all| !warnings::update_failed(all)),
         is_admin: !guest,
         limit_bytes: room.limit(),
-        // What is wrong with the server is for the one who can do something about it.
-        warnings: if guest { None } else { Some(warnings::present(&state.pool).await?) },
+        warnings,
     }))
 }
 

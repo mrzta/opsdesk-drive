@@ -7,6 +7,8 @@ set -euo pipefail
 
 INSTALL_DIR="${INSTALL_DIR:-/opt/opsdesk-drive}"
 ENV_FILE="${INSTALL_DIR}/.env"
+UNIT_DIR="${UNIT_DIR:-/etc/systemd/system}"
+LOCK="${LOCK:-/run/opsdesk-drive.lock}"
 # Where the answers come from. This script itself often comes in through standard input.
 TERMINAL="${TERMINAL:-/dev/tty}"
 
@@ -182,6 +184,17 @@ remove_from_proxy() {
   NOTES+=("Caddy did not accept its settings without the lines for ${DOMAIN}, so they are still in ${file}.")
 }
 
+# First, so that no update brings it back.
+remove_timer() {
+  exec 9> "$LOCK"
+  flock -n 9 || fail "The server is being updated right now. Try again in a few minutes."
+  local unit="${UNIT_DIR}/opsdesk-drive-update"
+  if [ ! -f "${unit}.timer" ]; then return 0; fi
+  systemctl disable -q --now opsdesk-drive-update.timer || true
+  rm -f "${unit}.timer" "${unit}.service"
+  systemctl daemon-reload || true
+}
+
 remove_server() {
   local blobs images
   blobs="$(get_env_value BLOBS_PATH)"
@@ -234,6 +247,7 @@ main() {
   fi
 
   echo ""
+  remove_timer
   remove_from_proxy
   remove_server
   if [ -n "$backups" ]; then NOTES+=("The backups in ${backups} stay. Delete them yourself if you do not want them."); fi

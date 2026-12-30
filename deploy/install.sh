@@ -6,12 +6,23 @@
 set -euo pipefail
 
 REPO="mrzta/opsdesk-drive"
-IMAGE="ghcr.io/mrzta/opsdesk-drive-server"
+# Where releases, their files and the server's image come from. Only tests set these.
+RELEASES="${OPSDESK_RELEASES:-https://github.com/${REPO}/releases}"
+SOURCE="${OPSDESK_SOURCE:-https://raw.githubusercontent.com/${REPO}}"
+IMAGE="${OPSDESK_IMAGE:-ghcr.io/mrzta/opsdesk-drive-server}"
 INSTALL_DIR="${INSTALL_DIR:-/opt/opsdesk-drive}"
 ENV_FILE="${INSTALL_DIR}/.env"
 TMP_ENV=""
-# Set while the files are copied to another folder, when the server is off.
-MOVING=""
+# Set while the server is off, to be started again if something goes wrong.
+OFF=""
+# What of an update can be undone now: nothing, the "files" with the settings, or "all".
+UNDO=""
+# The settings, certificates and images from before an update, until the new version answers.
+BEFORE="${INSTALL_DIR}/before-update"
+CHANGED_FILES=(.env docker-compose.yml docker-compose.proxy.yml docker-compose.data.yml Caddyfile
+  uninstall.sh upgrade-postgres.sh update.sh)
+UNIT_DIR="${UNIT_DIR:-/etc/systemd/system}"
+LOCK="${LOCK:-/run/opsdesk-drive.lock}"
 BACKUP_MARKER=opsdesk-backup.txt
 # In a folder that the files are being copied to, until all of them are there.
 COPY_MARKER=opsdesk-copy-not-finished.txt
@@ -41,7 +52,8 @@ Or without questions. First point a DNS name at this machine and open ports 80 a
     | sudo bash -s -- drive.example.com
 
 This installs Docker if it is missing, starts the server and gets its certificate. Run the same
-command again to update: passwords, keys and files are kept.
+command again to update: passwords, keys and files are kept. After that it updates itself at night. An
+update that does not work is undone, and the version from before goes on.
 
 All traffic is encrypted. The server is only reachable over HTTPS, and the installer stops with an
 error when there is no valid certificate. It never falls back to plain HTTP.
@@ -69,7 +81,10 @@ Options, after the name:
                            stops it.
   --restore-from FOLDER    Fill this new, empty server from such a backup, the newest one. Everybody
                            has to sign in again afterwards.
+  --no-auto-update         Do not update by itself. Otherwise the server looks for a new version every
+                           night. --auto-update turns it on again.
   --no-photo-search        Leave out the files with which the apps find photos by what they show (390 MB).
+                           --photo-search gets them later.
   --accept-docker-terms    Install Docker if it is missing, without asking. Its terms are shown when
                            you are asked: Docker Engine is under the Apache License 2.0.
   --private-dns            Encrypt the DNS lookups of this whole machine (DNS over TLS, to Quad9 and
@@ -80,7 +95,8 @@ certificate.
 
 Optional settings, as environment variables:
   INSTALL_DIR              Where the settings go (default: /opt/opsdesk-drive)
-  VERSION                  The release to install, such as v0.1.21 (default: the newest)
+  VERSION                  The release to install, such as v1.1.5 (default: the newest). Add
+                           --no-auto-update to stay on it.
   SKIP_DNS_CHECK=1         Do not check that the name points here
 Used by the first install only:
   BLOBS_PATH               The same as --data-dir
@@ -134,13 +150,25 @@ stop_here() {
   exit 1
 }
 
+# Exits with 3 if an update was undone, which update.sh wants to know.
 cleanup() {
+  local code=$?
   if [ -n "$TMP_ENV" ]; then rm -f "$TMP_ENV"; fi
-  if [ -n "$MOVING" ]; then
-    MOVING=""
-    echo "==> Starting the drive again, with its files where they were..." >&2
+  if [ -n "$UNDO" ]; then
+    # Whoever stopped it, or closed the window, does not stop this too.
+    trap '' INT TERM HUP PIPE
+    if go_back; then code=3; else code=1; fi
+  elif [ -n "$OFF" ]; then
+    echo "==> Starting the drive again, as it was..." >&2
     compose --progress quiet start drive-server > /dev/null 2>&1 || true
   fi
+  exit "$code"
+}
+
+# Not while another one is at work, such as the update at night.
+only_one() {
+  exec 9> "$LOCK"
+  flock -n 9 || fail "The server is being updated right now. Try again in a few minutes."
 }
 
 is_dns_name() {
@@ -594,7 +622,9 @@ EOF
   if [ -f "$ENV_FILE" ] && [ -n "$(get_env_value DOMAIN)" ]; then
     DOMAIN="$(get_env_value DOMAIN)"
     echo "OpsDesk Drive is already on this server, as ${DOMAIN}."
-    agree "Shall it be updated to the newest version? Your files and settings stay." yes ||
+    echo "It will be updated to the newest version. Your files and settings stay."
+    if [ "$(get_env_value AUTO_UPDATE)" != off ]; then echo "After that, it updates itself at night."; fi
+    agree "Shall it start?" yes ||
       stop_here "Stopped. Nothing was changed."
     return 0
   fi
@@ -614,6 +644,7 @@ Ready. This is what happens now:
   1. OpsDesk Drive is started next to what runs here already
   2. Your web server gets the lines that it needs for ${DOMAIN}. You see them first, and nothing
      is changed there without asking you
+  3. From then on, the drive updates itself at night
 
 EOF
     agree "Shall it start?" || stop_here "Stopped. Nothing was changed."
@@ -627,6 +658,7 @@ Ready. This is what happens now:
   2. OpsDesk Drive is started
   3. ${DOMAIN} gets a certificate, so that all traffic is encrypted. It is free, renews
      itself, and comes from Let's Encrypt. Its terms: https://letsencrypt.org/repository/
+  4. From then on, the drive updates itself at night
 
 Your server must be reachable on ports 80 and 443. Most are. If your provider has a firewall page,
 open both there.
@@ -769,11 +801,17 @@ check_certificate() {
 
 find_version() {
   VERSION="${VERSION:-}"
+  local chosen="$VERSION"
   if [ -z "$VERSION" ]; then
-    VERSION="$(curl -fsSI "https://github.com/${REPO}/releases/latest" |
+    VERSION="$(curl -fsSI "${RELEASES}/latest" |
       tr -d '\r' | sed -n 's#^[Ll]ocation: .*/tag/##p')"
   fi
   [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "Could not find the newest release on GitHub."
+  # Those before it have no update.sh.
+  if [ -n "$chosen" ] && [ "$(printf '%s\n' v1.1.5 "$VERSION" | sort -V | head -n 1)" != v1.1.5 ]; then
+    fail "This installs v1.1.5 and newer. Older versions have a script of their own:" \
+      "${RELEASES}/download/${VERSION}/install.sh"
+  fi
 }
 
 # The files that go with this script: next to it in a copy of the code, or from the release.
@@ -781,17 +819,17 @@ get_files() {
   local here name from
   here="$(cd "$(dirname "${BASH_SOURCE[0]:-/nowhere/}")" 2> /dev/null && pwd)" || here=/nowhere
   mkdir -p "$INSTALL_DIR"
-  for name in deploy/docker-compose.yml deploy/Caddyfile deploy/uninstall.sh scripts/upgrade-postgres.sh; do
+  for name in deploy/docker-compose.yml deploy/Caddyfile deploy/uninstall.sh deploy/update.sh scripts/upgrade-postgres.sh; do
     from="${here}/../${name}"
     if [ -f "${here}/docker-compose.yml" ] && [ -f "$from" ] && [ "$here" != "$INSTALL_DIR" ]; then
       cp "$from" "${INSTALL_DIR}/$(basename "$name").new"
     else
-      curl -fsSL "https://raw.githubusercontent.com/${REPO}/${VERSION}/${name}" \
+      curl -fsSL "${SOURCE}/${VERSION}/${name}" \
         -o "${INSTALL_DIR}/$(basename "$name").new" || fail "Could not download ${name} of ${VERSION}."
     fi
   done
   # Written over the old ones, since Caddy would not notice a new file in place of the one it has open.
-  for name in docker-compose.yml Caddyfile uninstall.sh upgrade-postgres.sh; do
+  for name in docker-compose.yml Caddyfile uninstall.sh update.sh upgrade-postgres.sh; do
     cat "${INSTALL_DIR}/${name}.new" > "${INSTALL_DIR}/${name}"
     rm "${INSTALL_DIR}/${name}.new"
   done
@@ -856,6 +894,10 @@ EOF
   set_env_value DRIVE_IMAGE "${DRIVE_IMAGE:-${IMAGE}:${VERSION}}"
   # An image given by hand may be of any version.
   if [ -n "${DRIVE_IMAGE:-}" ]; then set_env_value DRIVE_VERSION ""; else set_env_value DRIVE_VERSION "$VERSION"; fi
+  if [ -n "$AUTO_UPDATE" ]; then set_env_value AUTO_UPDATE "$AUTO_UPDATE"; fi
+  # The apps then know that nobody has to do anything.
+  if can_update_itself; then set_env_value UPDATES_ITSELF true; else set_env_value UPDATES_ITSELF ""; fi
+  if [ -n "$PHOTO_SEARCH" ]; then set_env_value PHOTO_SEARCH "$PHOTO_SEARCH"; fi
 
   set_env_value HTTPS_PORT "$PORT"
   # Without a use for port 80, only this machine itself gets it, on any free port.
@@ -1019,6 +1061,13 @@ list_files() {
   (cd "$1" && find . -type f ! -name "$COPY_MARKER" -printf '%s %P\n' | LC_ALL=C sort | sha256sum)
 }
 
+# Until it is started again. Docker would otherwise leave it off after a power cut in between.
+turn_off() {
+  OFF=1
+  docker update --restart always "$(container drive-server)" > /dev/null 2>&1 || true
+  compose --progress quiet stop drive-server > /dev/null 2>&1 || fail "The server did not stop."
+}
+
 # Copies the files to the folder that was chosen. The old ones stay until somebody deletes them.
 move_files() {
   MOVED_FROM=""
@@ -1034,8 +1083,7 @@ move_files() {
       fail "There is not enough room in ${MOVE_TO}: $(size_text "$free") free, and your files need $(size_text "$used")."
     fi
     echo "==> Copying your files to ${MOVE_TO} ($(size_text "$used")). The drive is off until that is done..."
-    MOVING=1
-    compose --progress quiet stop drive-server > /dev/null 2>&1 || fail "The server did not stop."
+    turn_off
     if ! mkdir -p "$MOVE_TO" || ! echo "Not all files are here yet." > "${MOVE_TO}/${COPY_MARKER}"; then
       fail "Cannot write to ${MOVE_TO}."
     fi
@@ -1052,7 +1100,7 @@ move_files() {
     fi
   fi
   set_env_value BLOBS_PATH "$MOVE_TO"
-  MOVING=""
+  OFF=""
   rm -f "${MOVE_TO:?}/${COPY_MARKER:?}"
   write_data_file
   prepare_data_dir
@@ -1139,23 +1187,20 @@ start() {
     fail "Could not download the server." "A release needs a few minutes to be complete. Try again soon."
 
   if [ "$UPDATE" = 1 ] && [ -n "$(compose ps -q --status running postgres)" ]; then
-    echo "==> Saving a copy of the database..."
+    echo "==> Saving a copy of the database. The drive is off for a moment..."
     local dump
     dump="${INSTALL_DIR}/backup/before-${VERSION}-$(date +%Y%m%d-%H%M%S).dump"
     mkdir -p "${INSTALL_DIR}/backup"
+    # Off already, so that nothing is missing in the copy.
+    if [ -n "$UNDO" ]; then UNDO=all; fi
+    turn_off
     compose exec -T postgres pg_dump -U "$(get_env_value POSTGRES_USER)" -Fc \
-      "$(get_env_value POSTGRES_DB)" > "$dump"
+      "$(get_env_value POSTGRES_DB)" > "$dump" || fail "The database could not be saved."
+    if [ -n "$UNDO" ]; then echo "$dump" > "${BEFORE}/dump"; fi
     echo "    ${dump}"
   fi
   move_files
-
-  # Docker cannot switch IPv6 on or off under running containers without losing their names. The data
-  # is in volumes and stays.
-  local network
-  network="$(docker network inspect -f '{{.EnableIPv6}}' opsdesk-drive_opsdesk 2> /dev/null || true)"
-  if [ -n "$network" ] && [ "$network" != "$(get_env_value ENABLE_IPV6)" ]; then
-    compose --progress quiet down
-  fi
+  settle_network
 
   echo "==> Starting..."
   # Does nothing unless the database is from an older PostgreSQL.
@@ -1165,22 +1210,247 @@ start() {
     fail "The database could not be moved to the new PostgreSQL."
   }
   if [ -n "$RESTORE" ]; then restore_backup; fi
+  OFF=""
+  if ! start_all 2> "${INSTALL_DIR}/start.log"; then
+    cat "${INSTALL_DIR}/start.log" >&2
+    fail "The server did not start."
+  fi
+  rm -f "${INSTALL_DIR}/start.log"
+}
+
+# Docker cannot switch IPv6 on or off under running containers without losing their names. The data is in
+# volumes and stays.
+settle_network() {
+  local network
+  network="$(docker network inspect -f '{{.EnableIPv6}}' opsdesk-drive_opsdesk 2> /dev/null || true)"
+  if [ -n "$network" ] && [ "$network" != "$(get_env_value ENABLE_IPV6)" ]; then
+    compose --progress quiet down
+  fi
+}
+
+# The container of one part of the server, also one that is stopped.
+container() {
+  docker ps -aq --filter label=com.docker.compose.project=opsdesk-drive \
+    --filter "label=com.docker.compose.service=$1" | head -n 1
+}
+
+start_all() {
   local again=()
   # Containers keep the DNS settings they were made with.
   if [ -n "$PRIVATE_DNS" ]; then again=(--force-recreate); fi
-  compose --progress quiet up -d --quiet-pull "${again[@]}" 2> "${INSTALL_DIR}/start.log" || {
-    cat "${INSTALL_DIR}/start.log" >&2
-    fail "The server did not start."
-  }
-  rm -f "${INSTALL_DIR}/start.log"
+  compose --progress quiet up -d --quiet-pull "${again[@]}" drive-server || return 1
+  # As it is in docker-compose.yml, after turn_off.
+  docker update --restart unless-stopped "$(container drive-server)" > /dev/null || true
+  wait_for_server || return 1
+  compose --progress quiet up -d --quiet-pull "${again[@]}" caddy || return 1
   # Takes in a changed Caddyfile or certificate.
   compose exec -T caddy caddy reload --force --config /etc/caddy/Caddyfile > /dev/null 2>&1 || true
+}
+
+# On a large drive, a new version can need minutes for its tables. So it only has failed if it ends by itself,
+# or after a quarter of an hour.
+wait_for_server() {
+  local id restarts health
+  id="$(container drive-server)"
+  for _ in $(seq 900); do
+    read -r restarts health <<< "$(docker inspect -f '{{.RestartCount}} {{.State.Health.Status}}' "$id")"
+    if [ "$health" = healthy ]; then return 0; fi
+    if [ "${restarts:-0}" -ge 3 ]; then break; fi
+    sleep 1
+  done
+  echo "--- What the server says ---" >&2
+  compose logs --no-log-prefix --tail 5 drive-server 2>&1 | cut -c1-400 >&2 || true
+  return 1
+}
+
+# Keeps what an update changes, so that one that does not work can be undone. Only for a server that runs, as
+# there is nothing to go back to otherwise.
+remember() {
+  if [ ! -f "$ENV_FILE" ] || [ -n "$RESTORE" ]; then return 0; fi
+  local name id
+  # After one that was cut off, such as by a power cut. The database stays as it is, since people may have gone
+  # on with the old version.
+  if [ -f "${BEFORE}/images" ]; then put_files_back; fi
+  id="$(container drive-server)"
+  if [ -z "$id" ] || [ "$(docker inspect -f '{{.State.Health.Status}}' "$id")" != healthy ]; then return 0; fi
+  rm -rf "${BEFORE:?}"
+  mkdir "$BEFORE"
+  for name in "${CHANGED_FILES[@]}"; do
+    if [ -f "${INSTALL_DIR}/${name}" ]; then cp -p "${INSTALL_DIR}/${name}" "${BEFORE}/"; fi
+  done
+  if [ -d "${INSTALL_DIR}/certs" ]; then cp -a "${INSTALL_DIR}/certs" "${BEFORE}/"; fi
+  # Names of their own keep the images from being replaced by newer ones.
+  for name in postgres drive-server caddy; do
+    id="$(container "$name")"
+    if [ -z "$id" ]; then continue; fi
+    docker tag "$(docker inspect -f '{{.Image}}' "$id")" "opsdesk-drive-before:${name}" ||
+      fail "Docker could not keep the version that runs now. Nothing was changed."
+    echo "${name} $(docker inspect -f '{{.Config.Image}}' "$id")" >> "${BEFORE}/images"
+  done
+  ANSWERED=""
+  if answers_as_set; then ANSWERED=1; fi
+  UNDO=files
+}
+
+# Whether it answers over HTTPS with the settings in use, which may not be the ones just chosen.
+answers_as_set() {
+  local DOMAIN PORT TLS
+  DOMAIN="$(get_env_value DOMAIN)"
+  PORT="$(get_env_value HTTPS_PORT)"
+  PORT="${PORT:-443}"
+  TLS="$(get_env_value TLS_MODE)"
+  for _ in $(seq "${1:-3}"); do
+    if [[ "$(local_curl -f "https://${DOMAIN}:${PORT}/healthz" 2> /dev/null)" == *'"ok"'* ]]; then return 0; fi
+    sleep 2
+  done
+  return 1
+}
+
+put_files_back() {
+  local name
+  for name in "${CHANGED_FILES[@]}"; do
+    if [ ! -f "${BEFORE}/${name}" ]; then
+      rm -f "${INSTALL_DIR:?}/${name}"
+    elif [ "$name" = .env ]; then
+      # In one step, as it holds the passwords.
+      cp -p "${BEFORE}/.env" "${ENV_FILE}.back" && mv "${ENV_FILE}.back" "$ENV_FILE" || return 1
+    else
+      cat "${BEFORE}/${name}" > "${INSTALL_DIR}/${name}" || return 1
+    fi
+  done
+  if [ -d "${BEFORE}/certs" ]; then cp -a "${BEFORE}/certs/." "${INSTALL_DIR}/certs/" || return 1; fi
+}
+
+# Undoes an update. The copy of the database was made when the server was off already, and nobody could reach
+# the new version, so nothing is lost.
+go_back() {
+  local everything="" name image old_database
+  if [ "$UNDO" = all ]; then everything=1; fi
+  UNDO=""
+  echo "" >&2
+  echo "==> Undoing it..." >&2
+  old_database="$(sed -n 's/^postgres //p' "${BEFORE}/images")"
+  if [ -n "$everything" ]; then
+    for name in caddy drive-server; do docker stop -t 30 "$(container "$name")" > /dev/null 2>&1 || true; done
+    # The files of the database stay with the PostgreSQL that they were moved to.
+    name="$(container postgres)"
+    if [ -n "$name" ] && [ "$(docker inspect -f '{{.Config.Image}}' "$name")" != "$old_database" ]; then
+      cp -p "${INSTALL_DIR}/docker-compose.yml" "${BEFORE}/docker-compose.yml"
+      old_database=""
+    fi
+  fi
+  put_files_back || return 1
+  PROXY_NETWORK="$(get_env_value PROXY_NETWORK)"
+  PRIVATE_DNS=""
+  while read -r name image; do
+    if [ "$name" = postgres ] && [ -z "$old_database" ]; then continue; fi
+    docker tag "opsdesk-drive-before:${name}" "$image" || true
+  done < "${BEFORE}/images"
+  if [ -n "$everything" ]; then
+    settle_network || true
+    compose --progress quiet up -d --wait --quiet-pull postgres > /dev/null 2>&1 || true
+    # Without it, the database is as the new version left it, which may do as well.
+    if [ -f "${BEFORE}/dump" ] && ! put_tables_back "$(cat "${BEFORE}/dump")"; then
+      echo "    The copy of the database could not be put back." >&2
+    fi
+    if ! start_all || { [ -n "$ANSWERED" ] && ! answers_as_set 20; }; then
+      echo "ERROR: The version from before does not run either." >&2
+      echo "  Its settings are in ${BEFORE}. The database from before the update is $(cat "${BEFORE}/dump" 2> /dev/null)" >&2
+      return 1
+    fi
+  fi
+  forget
+  if [ -n "$MOVED_FROM" ]; then echo "Your files are where they were. You can delete the copy in ${MOVE_TO}." >&2; fi
+  echo "The update was undone. $(get_env_value DRIVE_VERSION) runs as before, and nothing is lost." >&2
+}
+
+# Into a database of its own first, so that the one there stays if this fails.
+put_tables_back() {
+  local user name
+  user="$(get_env_value POSTGRES_USER)"
+  name="$(get_env_value POSTGRES_DB)"
+  sql() { compose exec -T -e PGOPTIONS="-c client_min_messages=warning" postgres psql -U "$user" -d postgres -v ON_ERROR_STOP=1 -qc "$1" > /dev/null; }
+  sql "DROP DATABASE IF EXISTS \"${name}_before\"" && sql "CREATE DATABASE \"${name}_before\"" &&
+    compose exec -T postgres pg_restore -U "$user" -d "${name}_before" --exit-on-error < "$1" &&
+    sql "ALTER DATABASE \"${name}\" RENAME TO \"${name}_undone\"; ALTER DATABASE \"${name}_before\" RENAME TO \"${name}\"" &&
+    sql "DROP DATABASE \"${name}_undone\""
+}
+
+# What was kept for going back.
+forget() {
+  rm -rf "${BEFORE:?}"
+  docker image rm opsdesk-drive-before:postgres opsdesk-drive-before:drive-server opsdesk-drive-before:caddy \
+    > /dev/null 2>&1 || true
+}
+
+# With an update every few days, nothing may pile up: the image in use and the newest five copies of the
+# database stay.
+tidy() {
+  local old
+  while read -r old; do
+    # Docker keeps those that something else uses.
+    if [ "$old" != "${IMAGE}:${VERSION}" ]; then docker image rm "$old" > /dev/null 2>&1 || true; fi
+  done <<< "$(docker image ls --format '{{.Repository}}:{{.Tag}}' "$IMAGE" | grep -v '<none>' || true)"
+  if [ ! -d "${INSTALL_DIR}/backup" ]; then return 0; fi
+  find "${INSTALL_DIR}/backup" -maxdepth 1 -name 'before-*.dump' -printf '%T@ %p\n' |
+    sort -rn | tail -n +6 | cut -d ' ' -f 2- | while read -r old; do rm -f "$old"; done
+}
+
+# An image given by hand has no newer version to go to.
+can_update_itself() {
+  [ "$(get_env_value AUTO_UPDATE)" != off ] && [ -z "${DRIVE_IMAGE:-}" ] && [ -d /run/systemd/system ]
+}
+
+# The timer that looks for a new version every night, not at the same minute on all servers.
+set_timer() {
+  local unit="${UNIT_DIR}/opsdesk-drive-update"
+  if ! can_update_itself; then
+    if [ -f "${unit}.timer" ]; then
+      systemctl disable -q --now opsdesk-drive-update.timer || true
+      rm -f "${unit}.timer" "${unit}.service"
+      systemctl daemon-reload || true
+    fi
+    return 0
+  fi
+  cat > "${unit}.service" <<EOF
+# Made by OpsDesk Drive's install.sh. --no-auto-update takes it away.
+[Unit]
+Description=Update of the OpsDesk Drive server
+Wants=network-online.target
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+Environment=INSTALL_DIR=${INSTALL_DIR}
+ExecStart=/bin/bash ${INSTALL_DIR}/update.sh
+# An update that has begun is finished, also when the machine is being shut down. Only update.sh is asked to
+# stop, which knows that, and not the programs that it started.
+KillMode=mixed
+TimeoutStopSec=3min
+EOF
+  cat > "${unit}.timer" <<'EOF'
+# Made by OpsDesk Drive's install.sh. --no-auto-update takes it away.
+[Unit]
+Description=Looks for a new version of the OpsDesk Drive server every night
+
+[Timer]
+OnCalendar=*-*-* 03:00
+RandomizedDelaySec=2h
+# After a night when the machine was off.
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+EOF
+  chmod 644 "${unit}.service" "${unit}.timer"
+  systemctl daemon-reload && systemctl enable -q --now opsdesk-drive-update.timer ||
+    echo "    The timer for updates could not be started. Run the setup line for each update."
 }
 
 # The files with which the apps find photos by what they show. Everything else works without them, so
 # trouble here does not stop anything.
 get_photo_model() {
-  if [ -n "$NO_PHOTO_SEARCH" ]; then return 0; fi
+  if [ "$(get_env_value PHOTO_SEARCH)" = off ]; then return 0; fi
   local mark="/data/photo-model/version-${MODEL_VERSION}" dir hash name
   if compose exec -T drive-server test -f "$mark" 2> /dev/null; then return 0; fi
   echo "==> Getting the files for photo search (390 MB)..."
@@ -1225,9 +1495,14 @@ fingerprint() {
 check_https() {
   echo "==> Waiting for the certificate and a first answer over HTTPS..."
   local answer="" healthy="" plain
+  # If it did not answer before either, the new version is not to blame.
+  if [ -z "$ANSWERED" ]; then UNDO=""; forget; fi
   for _ in $(seq "${WAIT_TRIES:-60}"); do
     if answer="$(local_curl -f "https://${DOMAIN}:${PORT}/healthz" 2>&1)" && [[ "$answer" == *'"ok"'* ]]; then
       healthy=1
+      # From here on people use it, so there is no way back.
+      UNDO=""
+      forget
       break
     fi
     sleep 3
@@ -1243,10 +1518,12 @@ check_https() {
         "Your own certificate must come from an authority that phones and PCs trust, and its file must" \
         "include the certificates in between."
     fi
+    local then=("It keeps trying by itself; run this again to check." \
+      "Until then nobody can sign in, as plain HTTP is never used.")
+    if [ -n "$UNDO" ]; then then=(); fi
     fail "There is no valid certificate yet, so the server is not ready to use." "$answer" \
       "Usually ports 80 and ${PORT} are not open from the internet: check the firewall of the machine," \
-      "your provider and your router. It keeps trying by itself; run this again to check." \
-      "Until then nobody can sign in, as plain HTTP is never used."
+      "your provider and your router." "${then[@]}"
   fi
 
   if [ -n "$IPV6" ] && ! proxy_is_here; then
@@ -1369,6 +1646,14 @@ certificate_file() {
   if [ "$TLS" = own ]; then echo cert.pem; else echo "self-${DOMAIN}.pem"; fi
 }
 
+update_line() {
+  if [ "$(get_env_value UPDATES_ITSELF)" = true ]; then
+    echo "It looks for a new version every night and updates itself."
+  else
+    echo "Run the same line again to update."
+  fi
+}
+
 backup_line() {
   if [ -n "$(get_env_value BACKUP_DIR)" ]; then
     echo "Everything is copied to $(get_env_value BACKUP_PATH) once a day. The app shows when it last was."
@@ -1395,7 +1680,10 @@ main() {
   IPV6=""
   GUIDED=""
   DOCKER_ACCEPTED=""
-  NO_PHOTO_SEARCH=""
+  PHOTO_SEARCH=""
+  AUTO_UPDATE=""
+  AUTOMATIC=""
+  ANSWERED=""
   ADMIN_PASSWORD=""
   while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -1411,7 +1699,12 @@ main() {
       --restore-from) RESTORE="${2:-}"; [ -n "$RESTORE" ] || fail "Give a folder for --restore-from."; shift ;;
       --auto-cert) TLS=auto ;;
       --accept-docker-terms) DOCKER_ACCEPTED=1 ;;
-      --no-photo-search) NO_PHOTO_SEARCH=1 ;;
+      --photo-search) PHOTO_SEARCH=on ;;
+      --no-photo-search) PHOTO_SEARCH=off ;;
+      --auto-update) AUTO_UPDATE=on ;;
+      --no-auto-update) AUTO_UPDATE=off ;;
+      # Only for update.sh.
+      --automatic) AUTOMATIC=1 ;;
       -*) fail "Unknown option $1. Use --help to see what there is." ;;
       *) [ -z "$name" ] || fail "Give one name only."; name="$1" ;;
     esac
@@ -1455,13 +1748,25 @@ main() {
   install_docker
   find_proxy_network
   check_ports
+  only_one
   find_version
+  remember
   get_files
   write_settings
   write_backup_settings
   start
   check_https
+  tidy
+  set_timer
   get_photo_model
+  # Of an update that failed earlier.
+  rm -f "${INSTALL_DIR}/update-failed"
+  compose exec -T drive-server drive-server update-worked > /dev/null 2>&1 || true
+  if [ -n "$AUTOMATIC" ]; then
+    # Nobody is there to read a new admin login, and it would end up in the system's log.
+    echo "OpsDesk Drive is up to date (${VERSION})."
+    exit 0
+  fi
 
   echo ""
   if [ -n "$PROXY_NETWORK" ] && add_to_caddy; then
@@ -1513,6 +1818,7 @@ EOF
     echo ""
     show_admin_login
     data_line
+    update_line
     backup_line
     exit 0
   fi
@@ -1532,7 +1838,8 @@ What to do now:
 
 $(data_line)
 The settings of the server are in ${INSTALL_DIR}.
-Run the same line again to update. To take it off this server: sudo bash ${INSTALL_DIR}/uninstall.sh
+$(update_line)
+To take it off this server: sudo bash ${INSTALL_DIR}/uninstall.sh
 EOF
 }
 

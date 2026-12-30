@@ -38,6 +38,7 @@ DATABASE_URL="postgres://drive:drive@127.0.0.1:5432/opsdesk_drive" \
 | `scripts/soak-test.sh` | Uploads a large file (`SIZE_MB`), stops halfway and goes on, and measures the server's memory. Needs `SERVER_URL`, `API_TOKEN` and `DATA_DIR` |
 | `scripts/test-guide.sh` | Plays through the questions of the installer without installing anything |
 | `scripts/test-install.sh` | Installs for real. Only for a machine that you can throw away |
+| `scripts/test-update.sh` | Lets a server update itself to versions that work and that do not. The same kind of machine |
 
 ## Run a server
 

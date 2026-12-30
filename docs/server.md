@@ -10,7 +10,7 @@ On Debian or Ubuntu, for Intel, AMD and ARM64:
 curl -fsSL https://github.com/mrzta/opsdesk-drive/releases/latest/download/install.sh | sudo bash
 ```
 
-It asks for the name of your drive, shows whether that name points to this machine and what to change if not, asks you to accept Docker's terms before installing it, and gets a certificate that renews itself. Nothing is changed before you agree. **Run the same line again to update.** Update the server first, then the apps.
+It asks for the name of your drive, shows whether that name points to this machine and what to change if not, asks you to accept Docker's terms before installing it, and gets a certificate that renews itself. Nothing is changed before you agree. From then on, it [updates itself](#updates).
 
 Without questions, for example from a script, point a DNS name at the machine, open ports 80 and 443, and give the name:
 
@@ -40,11 +40,28 @@ They go after the name:
 | `--data-dir FOLDER` | Keeps the encrypted files in this folder, such as `/mnt/data/opsdesk-drive`. See [Where the files are](#where-the-files-are). |
 | `--backup-to FOLDER` | Copies everything to another disk once a day. See [Backups](#backups). |
 | `--restore-from FOLDER` | Fills a new, empty server from such a backup. |
-| `--no-photo-search` | Leaves out the 390 MB with which the apps find photos by what they show. |
+| `--no-auto-update` | Does not [update by itself](#updates). `--auto-update` turns it on again. |
+| `--no-photo-search` | Leaves out the 390 MB with which the apps find photos by what they show. `--photo-search` gets them later. |
 | `--accept-docker-terms` | Installs Docker without asking, if it is missing. |
 | `--private-dns` | Encrypts the DNS lookups of the whole machine (DNS over TLS, to Quad9 and Cloudflare), so that the provider does not see them. Needs outgoing TCP port 853. |
 
 `install.sh --help` lists the rest.
+
+## Updates
+
+Every night between three and five, by the clock of the machine, the server asks GitHub for the newest version and installs it. The apps follow a day later at the earliest, as the server goes first. A server from before version 1.1.5 needs the setup line once more for this.
+
+An update first downloads everything, then turns the drive off for a moment, saves a copy of the database, and starts the new version. **If that does not start or cannot be reached, everything goes back to how it was:** version, settings, certificates and database. That version is not tried again, only the next one. The apps of whoever manages the server then say that it could not update itself, and so does the server's email. The same holds when you run the setup line yourself.
+
+```bash
+sudo bash /opt/opsdesk-drive/update.sh                  # look for a new version now
+systemctl list-timers opsdesk-drive-update.timer        # when it looks next
+sudo journalctl -u opsdesk-drive-update.service         # what happened at night
+```
+
+To decide yourself, run the setup line once with the name and `--no-auto-update`. Then the first screen of the Android app tells you about new versions, and the setup line installs them.
+
+An update also brings the current Caddy and PostgreSQL. The newest five copies of the database stay in `/opt/opsdesk-drive/backup`. They are no backup, as they are on the same disk and without the files. New versions come from the [releases](https://github.com/mrzta/opsdesk-drive/releases) of this project, over HTTPS, as with the setup line. They cannot read your files either way: those are encrypted on your devices.
 
 ## Where the files are
 

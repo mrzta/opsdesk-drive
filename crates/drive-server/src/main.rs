@@ -1,6 +1,6 @@
 use axum::serve::ListenerExt;
 use drive_server::{
-    admin_login, backup, build_server, limits::SignInLimiter, live::Live, run_migrations, settle_data_folder,
+    admin_login, backup, build_server, limits::SignInLimiter, live::Live, note_update, run_migrations, settle_data_folder,
     spawn_gc_worker, Access, AppState, BlobStore, Config, People,
 };
 use sqlx::postgres::PgPoolOptions;
@@ -118,7 +118,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 const BACKUP_EVERY: std::time::Duration = std::time::Duration::from_secs(23 * 60 * 60 + 45 * 60);
 
 /// `drive-server new-admin-login`, which prints a starting password for the first sign-in,
-/// `drive-server in-use`, which says whether anybody uses this server, or
+/// `drive-server in-use`, which says whether anybody uses this server,
+/// `drive-server update-failed WHY | update-worked`, for the owner to be told, or
 /// `drive-server backup-prepare | backup | backup-check [NAME] | restore [NAME]`
 async fn run_command(
     command: &str,
@@ -140,8 +141,12 @@ async fn run_command(
         println!("{}", if backup::in_use(&mut *pool.acquire().await?).await? { "yes" } else { "no" });
         return Ok(());
     }
-    let dir = cfg.backup_dir.as_deref().ok_or("BACKUP_DIR is not set.")?;
     let name = std::env::args().nth(2);
+    if command == "update-failed" || command == "update-worked" {
+        let failure = name.as_deref().unwrap_or_default();
+        return Ok(note_update(pool, (command == "update-failed").then_some(failure)).await?);
+    }
+    let dir = cfg.backup_dir.as_deref().ok_or("BACKUP_DIR is not set.")?;
     let checked = match command {
         "backup-prepare" => {
             backup::prepare(dir).await.map_err(|err| err.to_string())?;

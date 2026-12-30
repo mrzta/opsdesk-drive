@@ -21,6 +21,12 @@ in_store() { docker run --rm -v "$store:/store" --entrypoint sh "$new_image" -c 
 
 old=$(in_store 'cat /store/PG_VERSION 2>/dev/null || true')
 if [ -z "$old" ]; then
+  # From version 18 on, each version has a folder of its own, and starts with an empty one if it is missing.
+  there=$(in_store 'cd /store && ls -d [0-9]*/docker 2>/dev/null || true')
+  if [ -n "$there" ] && ! grep -qx "$(docker run --rm --entrypoint sh "$new_image" -c 'echo "$PG_MAJOR"')/docker" <<< "$there"; then
+    echo "ERROR: the database is from an older PostgreSQL ($there), and this script cannot move it yet." >&2
+    exit 1
+  fi
   echo "There is no older database here, so there is nothing to do."
   exit 0
 fi

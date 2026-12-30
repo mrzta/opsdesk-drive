@@ -29,11 +29,18 @@ pub(crate) enum Problem {
     DiskFull,
     BackupDiskFull,
     LimitReached,
+    UpdateFailed,
 }
 
 impl Problem {
-    const ALL: [Problem; 5] =
-        [Problem::BackupFailed, Problem::BackupOld, Problem::DiskFull, Problem::BackupDiskFull, Problem::LimitReached];
+    const ALL: [Problem; 6] = [
+        Problem::BackupFailed,
+        Problem::BackupOld,
+        Problem::DiskFull,
+        Problem::BackupDiskFull,
+        Problem::LimitReached,
+        Problem::UpdateFailed,
+    ];
 
     fn kind(self) -> &'static str {
         match self {
@@ -42,6 +49,7 @@ impl Problem {
             Problem::DiskFull => "disk_full",
             Problem::BackupDiskFull => "backup_disk_full",
             Problem::LimitReached => "limit_reached",
+            Problem::UpdateFailed => "update_failed",
         }
     }
 
@@ -53,6 +61,7 @@ impl Problem {
             Problem::DiskFull => "The server's disk is nearly full.",
             Problem::BackupDiskFull => "The disk for the server's backups is nearly full.",
             Problem::LimitReached => "Somebody has reached their storage limit.",
+            Problem::UpdateFailed => "The server could not update itself.",
         }
     }
 
@@ -121,6 +130,16 @@ pub(crate) async fn note_or_log(pool: &PgPool, problem: Problem, detail: Option<
     if let Err(err) = note(pool, problem, detail).await {
         tracing::error!(error = %err, problem = problem.kind(), "a warning for the owner could not be written down");
     }
+}
+
+/// What update.sh says about its last try: why it did not work, or that all is well.
+pub async fn note_update(pool: &PgPool, failure: Option<&str>) -> Result<(), sqlx::Error> {
+    note(pool, Problem::UpdateFailed, failure).await
+}
+
+/// Whether one of these says that the server could not update itself.
+pub(crate) fn update_failed(warnings: &[Warning]) -> bool {
+    warnings.iter().any(|warning| warning.kind == Problem::UpdateFailed.kind())
 }
 
 /// What is wrong now, the oldest first.
@@ -417,6 +436,21 @@ mod tests {
         // Nothing wrong, nothing sent, with or without email.
         note(&pool, Problem::LimitReached, None).await.unwrap();
         assert_eq!(mail_due(&main).await.unwrap(), 0);
+    }
+
+    #[sqlx::test]
+    #[ignore = "needs PostgreSQL (set DATABASE_URL)"]
+    async fn an_update_that_failed_is_told_until_one_works(pool: PgPool) {
+        assert!(!update_failed(&present(&pool).await.unwrap()));
+        note_update(&pool, Some("v1.2.0 did not work here, so v1.1.9 runs as before.")).await.unwrap();
+        let shown = present(&pool).await.unwrap();
+        assert!(update_failed(&shown));
+        assert_eq!(shown[0].text, "The server could not update itself.");
+        let (_, text) = letter(&due(&pool).await.unwrap());
+        assert!(text.contains("- The server could not update itself. v1.2.0 did not work here, so v1.1.9 runs as before.\n"));
+        note_update(&pool, None).await.unwrap();
+        assert!(!update_failed(&present(&pool).await.unwrap()));
+        assert!(due_kinds(&pool).await.is_empty());
     }
 
     #[sqlx::test]

@@ -68,7 +68,7 @@ New to all this? The [simple guide](docs/simple-guide.md) takes you through ever
   ```bash
   curl -fsSL https://github.com/mrzta/opsdesk-drive/releases/latest/download/install.sh | sudo bash -s -- drive.example.com --backup-to /mnt/backup/opsdesk
   ```
-- **Update** the server first, by running the setup line again. The stores update the apps by themselves, and the Android app tells you when there is a new version. [What is new](https://github.com/mrzta/opsdesk-drive/releases)
+- **Updates come by themselves.** The server looks for a new version every night, and goes back to the old one if the new one does not work. A server from before version 1.1.5 needs the setup line once more for this. The stores update the apps, and the Android app does it itself once you have tapped **Update** the first time. Only the `.deb` needs its line again. [What is new](https://github.com/mrzta/opsdesk-drive/releases)
 
 ## Read more
 

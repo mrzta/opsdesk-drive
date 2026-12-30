@@ -419,22 +419,7 @@ public sealed partial class PreviewDialog : ContentDialog
     }
 
     private static string FormatInfo(ulong sizeBytes, long updatedAtUnix) =>
-        $"{FormatBytes(sizeBytes)}  ·  {DateTimeOffset.FromUnixTimeSeconds(updatedAtUnix).ToLocalTime():yyyy-MM-dd HH:mm}";
-
-    private static string FormatBytes(ulong bytes)
-    {
-        const double KiB = 1024.0;
-        const double MiB = KiB * 1024.0;
-        const double GiB = MiB * 1024.0;
-
-        return bytes switch
-        {
-            >= (ulong)GiB => $"{bytes / GiB:F2} GiB",
-            >= (ulong)MiB => $"{bytes / MiB:F2} MiB",
-            >= (ulong)KiB => $"{bytes / KiB:F1} KiB",
-            _ => $"{bytes} B",
-        };
-    }
+        $"{PresentationFormat.FormatBytes(sizeBytes)}  ·  {PresentationFormat.FormatUnixDate(updatedAtUnix)}";
 
     private static string DescribeError(Exception ex) => ex switch
     {

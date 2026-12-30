@@ -4,35 +4,23 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <Border Style="{StaticResource CardStyle}">
         <StackPanel Spacing="14">
-            <Grid ColumnSpacing="12">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <StackPanel Grid.Column="0" Spacing="3">
-                    <TextBlock
-                        x:Name="VersionText"
-                        Text="OpsDesk Drive"
-                        FontWeight="SemiBold" />
-                    <TextBlock
-                        Text="Keep your data private while syncing across devices."
-                        Style="{StaticResource FaintTextStyle}" />
-                </StackPanel>
-                <Button
-                    x:Name="UpdateButton"
-                    Grid.Column="1"
-                    Content="Check for updates"
-                    VerticalAlignment="Center"
-                    Click="OnCheckForUpdatesClick" />
-            </Grid>
+            <StackPanel Spacing="3">
+                <TextBlock
+                    x:Name="VersionText"
+                    Text="OpsDesk Drive"
+                    FontWeight="SemiBold" />
+                <TextBlock
+                    Text="Your files and photos on your own server, locked so that only you can open them."
+                    Style="{StaticResource FaintTextStyle}" />
+            </StackPanel>
 
             <StackPanel Spacing="5">
                 <TextBlock Text="What the server can see" FontWeight="SemiBold" />
                 <TextBlock
-                    Text="The server can see your account email and basic storage and connection information. It stores the encrypted data for your account but cannot read it."
+                    Text="Your username or email, how much you store and in how many files, and when your devices connect."
                     TextWrapping="Wrap" />
                 <TextBlock
-                    Text="It cannot see your password, password-derived keys, file names, folder names, or file contents."
+                    Text="It never sees your password, your keys, or the names and contents of your files and folders."
                     TextWrapping="Wrap" />
             </StackPanel>
 

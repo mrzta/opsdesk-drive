@@ -247,6 +247,17 @@ pub fn to_keep(text: &str) -> gtk::Label {
     label
 }
 
+/// A link, for the eye only: nobody reads it to the end, and a button copies it.
+pub fn one_line(link: &str) -> gtk::Label {
+    gtk::Label::builder()
+        .label(link)
+        .tooltip_text(link)
+        .ellipsize(gtk::pango::EllipsizeMode::Middle)
+        .max_width_chars(36)
+        .css_classes(["link-line", "card"])
+        .build()
+}
+
 /// Copies and says so where the person is looking, as a dialog covers what the window says.
 pub fn copy_button(label: &'static str, text: impl Fn() -> String + 'static) -> gtk::Button {
     let button = gtk::Button::builder().label(label).halign(gtk::Align::Center).css_classes(["pill"]).build();

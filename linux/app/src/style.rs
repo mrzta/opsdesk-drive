@@ -52,7 +52,9 @@ const CSS: &str = "
 .photo-details { padding: 12px; }
 .photo-details > * { margin-bottom: 12px; }
 .to-keep { font-size: 1.1em; padding: 18px; }
+.link-line { padding: 12px 15px; }
 .to-scan { border-radius: 12px; }
+.trash-top { padding: 6px 12px 0 15px; }
 .waiting { background: @accent_bg_color; color: @accent_fg_color; border-radius: 99px; padding: 1px 8px; font-weight: bold; }
 .transfers { padding: 9px 12px; }
 ";

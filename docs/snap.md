@@ -48,6 +48,7 @@ talk to each other. The app opens no port.
 |---|---|---|
 | To stay within the synced folder | The kernel opens a path in one step (`openat2`) | It is opened part by part, with the same checks (`files.rs`) |
 | The trash | Moves files there itself | Asks the desktop to (`TrashFile` of the portal), which takes files but no folders |
+| Signing out | Also removes what was deleted from the folder from the trash, and the desktop's small pictures and recent files of it | Cannot reach those, and tells you to empty the trash yourself |
 | The sign-in | In the keyring | In a file, with a key that the desktop keeps in the keyring (`keyring.rs`) |
 | Syncing from login on | systemd | `snap userd` starts what is in `~/snap/opsdesk-drive/current/.config/autostart` (`snap.rs`). That is the app itself with `--sync`, as each command of a snap gets a key of its own since Ubuntu 26.10 |
 | Bringing the open window to the front | A name on the desktop's bus | A socket of its own (`only_one.rs`). The store looks at each name by hand, which takes days |

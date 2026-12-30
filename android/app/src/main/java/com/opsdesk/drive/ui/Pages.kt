@@ -344,7 +344,10 @@ private fun LinksPage(model: DriveModel) {
                 val until = request.expiresAt
                 Line(
                     "Into ${nameOf(model, request.folderId)}",
-                    "${request.uploadsPending} waiting, ${request.uploadsReceived} of ${request.maxFiles} received" + when {
+                    when {
+                        request.uploadsReceived == 0uL -> "No files yet"
+                        else -> "${request.uploadsPending} waiting, ${request.uploadsReceived} of ${request.maxFiles} received"
+                    } + when {
                         request.ended -> ", ended"
                         until == null -> ""
                         until <= now -> ", ended"
@@ -1123,7 +1126,7 @@ private fun ActivityPage(model: DriveModel) {
 private fun KeepingPage(model: DriveModel) {
     val settings = asked(model) { it.getRetention() }
     val doing = doing(model)
-    val days = { list: List<Int> -> list.map { it.toUInt() to "$it days" } + (null to "Always") }
+    val days = { list: List<Int> -> list.map { it.toUInt() to if (it == 365) "1 year" else "$it days" } + (null to "Always") }
     val save = { new: RetentionSettings ->
         doing.start({ it.setRetention(new.versionsDays, new.trashDays) }) {
             settings.value = it

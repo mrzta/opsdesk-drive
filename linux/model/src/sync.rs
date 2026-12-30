@@ -13,6 +13,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::{places::Places, session::Session};
 
+/// The folder in the synced one that belongs to that program.
+pub const HIDDEN: &str = ".opsdesk-drive";
+
 /// What the person has chosen. Only the app writes it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -54,6 +57,14 @@ impl Choices {
 
     pub fn is_on(&self, session: &Session) -> bool {
         self.on_for.as_ref() == Some(&account_of(session))
+    }
+
+    /// Once an account is signed out and its folder is gone.
+    pub fn forget_if(&mut self, is_gone: impl Fn(&str) -> bool) {
+        if self.on_for.as_deref().is_some_and(&is_gone) {
+            (self.on_for, self.paused) = (None, false);
+        }
+        self.accounts.retain(|account, _| !is_gone(account));
     }
 
     pub fn left_out(&self, session: &Session) -> BTreeSet<String> {
@@ -314,10 +325,23 @@ pub fn remember_folder(places: &Places, vault: &str, folder: &Path) -> io::Resul
     if known.insert(vault.to_string(), folder.to_path_buf()).as_deref() == Some(folder) {
         return Ok(());
     }
+    store_folders(places, &known)
+}
+
+/// Once the folder is gone, after signing out.
+pub fn forget_folder(places: &Places, vault: &str) -> io::Result<()> {
+    let mut known = known_folders(places);
+    if known.remove(vault).is_none() {
+        return Ok(());
+    }
+    if known.is_empty() { fs::remove_file(folders_file(places)) } else { store_folders(places, &known) }
+}
+
+fn store_folders(places: &Places, known: &BTreeMap<String, PathBuf>) -> io::Result<()> {
     let path = folders_file(places);
     fs::create_dir_all(path.parent().unwrap_or(&places.data))?;
     let next = path.with_extension("tmp");
-    fs::write(&next, serde_json::to_vec_pretty(&known)?)?;
+    fs::write(&next, serde_json::to_vec_pretty(known)?)?;
     fs::rename(next, path)
 }
 

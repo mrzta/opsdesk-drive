@@ -90,7 +90,7 @@ public sealed partial class ImportPage : UserControl
         FolderPathText.Text = path;
         SummaryText.Text = "Looking at this folder...";
         ProgressText.Text = string.Empty;
-        ImportProgressBar.Value = 0;
+        ImportProgressBar.Visibility = Visibility.Collapsed;
         SetStatus(InfoBarSeverity.Informational, "Checking folder", "Counting files and how much space they use.");
         UpdateButtons();
 
@@ -128,10 +128,10 @@ public sealed partial class ImportPage : UserControl
         }
         else
         {
-            var summary = $"{scan.Files.Count:N0} file(s), {ImportService.FormatBytes(scan.TotalBytes)}";
+            var summary = $"{scan.Files.Count:N0} file(s), {PresentationFormat.FormatBytes(scan.TotalBytes)}";
             if (scan.OnlineOnlyFiles.Count > 0)
             {
-                summary += $" · {scan.OnlineOnlyFiles.Count:N0} online-only ({ImportService.FormatBytes(scan.OnlineOnlyBytes)})";
+                summary += $" · {scan.OnlineOnlyFiles.Count:N0} online-only ({PresentationFormat.FormatBytes(scan.OnlineOnlyBytes)})";
             }
             SummaryText.Text = summary;
         }
@@ -141,10 +141,10 @@ public sealed partial class ImportPage : UserControl
         {
             _onlineOnly.Add(new OnlineOnlyRowViewModel(
                 file.RelativePath,
-                ImportService.FormatBytes(file.SizeBytes)));
+                PresentationFormat.FormatBytes(file.SizeBytes)));
         }
         OnlineOnlyHeaderText.Text =
-            $"{scan.OnlineOnlyFiles.Count:N0} online-only file(s), {ImportService.FormatBytes(scan.OnlineOnlyBytes)}";
+            $"{scan.OnlineOnlyFiles.Count:N0} online-only file(s), {PresentationFormat.FormatBytes(scan.OnlineOnlyBytes)}";
         OnlineOnlyPanel.Visibility = scan.OnlineOnlyFiles.Count > 0
             ? Visibility.Visible
             : Visibility.Collapsed;
@@ -169,7 +169,7 @@ public sealed partial class ImportPage : UserControl
             {
                 XamlRoot = XamlRoot,
                 Title = "Download online-only files?",
-                Content = $"{_scan.OnlineOnlyFiles.Count:N0} file(s) ({ImportService.FormatBytes(_scan.OnlineOnlyBytes)}) are only in the cloud and must be downloaded to this PC first. The originals are not changed. Continue?",
+                Content = $"{_scan.OnlineOnlyFiles.Count:N0} file(s) ({PresentationFormat.FormatBytes(_scan.OnlineOnlyBytes)}) are only in the cloud and must be downloaded to this PC first. The originals are not changed. Continue?",
                 PrimaryButtonText = "Download and import",
                 CloseButtonText = "Cancel",
                 DefaultButton = ContentDialogButton.Close,
@@ -190,6 +190,7 @@ public sealed partial class ImportPage : UserControl
         PauseButton.IsEnabled = true;
         StopButton.IsEnabled = true;
         ImportProgressBar.Value = 0;
+        ImportProgressBar.Visibility = Visibility.Visible;
         ProgressText.Text = $"0 of {_scan.Files.Count:N0} files";
         UpdateButtons();
         SetStatus(
@@ -314,7 +315,7 @@ public sealed partial class ImportPage : UserControl
         ImportProgressBar.Value = Math.Clamp(fraction * 100.0, 0, 100);
 
         var line =
-            $"{progress.CompletedFiles:N0} of {progress.TotalFiles:N0} files · {ImportService.FormatBytes(progress.CompletedBytes)} of {ImportService.FormatBytes(progress.TotalBytes)}";
+            $"{progress.CompletedFiles:N0} of {progress.TotalFiles:N0} files · {PresentationFormat.FormatBytes(progress.CompletedBytes)} of {PresentationFormat.FormatBytes(progress.TotalBytes)}";
         if (!string.IsNullOrEmpty(progress.CurrentPath))
         {
             line += $"{Environment.NewLine}{progress.CurrentPath}";
@@ -332,7 +333,7 @@ public sealed partial class ImportPage : UserControl
         };
         _results.Add(new ImportResultRowViewModel(
             result.RelativePath,
-            ImportService.FormatBytes(result.SizeBytes),
+            PresentationFormat.FormatBytes(result.SizeBytes),
             status,
             result.Message));
     }

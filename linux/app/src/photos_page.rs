@@ -83,6 +83,9 @@ pub struct PhotosPage {
     years: gtk::Box,
     albums_box: gtk::Box,
     bar: gtk::Revealer,
+    /// In it.
+    buttons: [gtk::Button; 5],
+    narrow: Cell<bool>,
     count: gtk::Label,
     take_out: gtk::Button,
     star: gtk::Button,
@@ -171,7 +174,10 @@ impl PhotosPage {
             let content = adw::ButtonContent::builder().icon_name(icon).label(label).can_shrink(true).build();
             gtk::Button::builder().child(&content).action_name(action).tooltip_text(label).css_classes(["flat"]).build()
         };
-        let count = gtk::Label::builder().css_classes(["heading"]).build();
+        let count = gtk::Label::builder()
+            .ellipsize(gtk::pango::EllipsizeMode::End)
+            .css_classes(["heading"])
+            .build();
         let close = gtk::Button::builder()
             .icon_name("window-close-symbolic")
             .tooltip_text("Stop selecting")
@@ -183,13 +189,14 @@ impl PhotosPage {
         tools.append(&close);
         tools.append(&count);
         tools.append(&gtk::Box::builder().hexpand(true).build());
-        for button in [
-            &tool("list-add-symbolic", "Add to Album", "win.add-to-album"),
-            &take_out,
-            &star,
-            &tool("document-save-symbolic", "Save", "win.save"),
-            &tool("user-trash-symbolic", "Delete", "win.trash"),
-        ] {
+        let buttons = [
+            tool("list-add-symbolic", "Add to Album", "win.add-to-album"),
+            take_out.clone(),
+            star.clone(),
+            tool("document-save-symbolic", "Download", "win.save"),
+            tool("user-trash-symbolic", "Move to Trash", "win.trash"),
+        ];
+        for button in &buttons {
             tools.append(button);
         }
         let bar = gtk::Revealer::builder()
@@ -214,6 +221,8 @@ impl PhotosPage {
             years,
             albums_box,
             bar,
+            buttons,
+            narrow: Cell::new(false),
             count,
             take_out,
             star,
@@ -244,6 +253,21 @@ impl PhotosPage {
 
     pub fn widget(&self) -> &gtk::Box {
         &self.root
+    }
+
+    /// Without words on the buttons, which would make the window wider than it is.
+    pub fn set_narrow(&self, narrow: bool) {
+        self.narrow.set(narrow);
+        self.name_buttons();
+    }
+
+    fn name_buttons(&self) {
+        for button in &self.buttons {
+            if let Some(content) = button.child().and_downcast::<adw::ButtonContent>() {
+                let name = button.tooltip_text().filter(|_| !self.narrow.get());
+                content.set_label(name.as_deref().unwrap_or_default());
+            }
+        }
     }
 
     pub fn connect_wish(&self, wish: impl Fn(Wish) + 'static) {
@@ -377,9 +401,9 @@ impl PhotosPage {
                 _ if all.is_empty() => (
                     "image-x-generic-symbolic",
                     "No Photos Yet",
-                    "Pictures and videos in your drive show up here by themselves. The app on your phone can put new ones into it.",
+                    "Pictures and videos in your drive show up here. The app on your phone can add new ones by itself.",
                 ),
-                View::Videos => ("video-x-generic-symbolic", "No Videos Yet", "Videos in your drive show up here by themselves."),
+                View::Videos => ("video-x-generic-symbolic", "No Videos Yet", "Videos in your drive show up here."),
                 _ => ("starred-symbolic", "Nothing Starred Yet", "Star the photos you like most to find them here."),
             };
             self.empty.set_icon_name(Some(icon));
@@ -1077,9 +1101,8 @@ impl PhotosPage {
             self.count.set_text(&format!("{} selected", selected.len()));
             let all_starred = selected.iter().all(|photo| photo.starred);
             self.star.set_action_name(Some(if all_starred { "win.unstar" } else { "win.star" }));
-            if let Some(content) = self.star.child().and_downcast::<adw::ButtonContent>() {
-                content.set_label(if all_starred { "Remove Star" } else { "Star" });
-            }
+            self.star.set_tooltip_text(Some(if all_starred { "Remove Star" } else { "Star" }));
+            self.name_buttons();
             self.take_out.set_visible(self.album.borrow().as_ref().is_some_and(|album| album.own));
         }
         self.bar.set_reveal_child(!selected.is_empty());

@@ -6,15 +6,14 @@
     <StackPanel Spacing="6">
         <TextBlock
             x:Name="UsageText"
-            Text="Storage: Loading"
-            TextTrimming="CharacterEllipsis"
-            Style="{StaticResource FaintTextStyle}" />
+                        Style="{StaticResource FaintTextStyle}" />
         <ProgressBar
             x:Name="UsageBar"
             Height="4"
             Minimum="0"
             Maximum="1"
-            Value="0" />
+            Value="0"
+            Visibility="Collapsed" />
         <TextBlock
             x:Name="BackupText"
             TextWrapping="Wrap"

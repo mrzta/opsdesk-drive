@@ -139,7 +139,7 @@ fn writes(path: &Path) -> u64 {
 }
 
 /// Move a file to the Recycle Bin, or fail.
-fn to_recycle_bin(path: &Path) -> Result<()> {
+pub(super) fn to_recycle_bin(path: &Path) -> Result<()> {
     // The list of files ends with an empty one.
     let mut from = wide(path);
     from.push(0);
@@ -160,6 +160,11 @@ fn root_id(fingerprint: &str) -> Result<SyncRootId> {
         .user_security_id(SecurityId::current_user()?)
         .account_name(fingerprint)
         .build())
+}
+
+/// Who is signed in to Windows, as it writes that itself.
+pub(super) fn user_id() -> Result<std::ffi::OsString> {
+    Ok(root_id("")?.to_components().1.to_os_string())
 }
 
 /// Take the folder out of File Explorer's sidebar. Downloaded files stay on disk.
@@ -211,16 +216,17 @@ impl ExplorerFolder {
         Ok((folder, connection))
     }
 
+    /// The folder without a sync session, so nothing is downloaded and nobody hears of changes.
+    pub fn unconnected(root: &Path) -> Self {
+        Self { root: root.to_path_buf(), seen: Arc::new(Mutex::new(Seen::default())) }
+    }
+
     /// Read the folder without connecting a sync session, for checking a choice first.
     pub fn scan_existing(root: &Path) -> Result<Vec<LocalItem>> {
         if !root.exists() {
             return Ok(Vec::new());
         }
-        let folder = Self {
-            root: root.to_path_buf(),
-            seen: Arc::new(Mutex::new(Seen::default())),
-        };
-        folder.scan()
+        Self::unconnected(root).scan()
     }
 
     /// Where `path` is on disk, in a form that reaches it however long or unusual it is.

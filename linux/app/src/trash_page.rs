@@ -14,11 +14,15 @@ use crate::files_page::icon_of;
 pub enum Wish {
     Restore(TrashItem),
     Delete(TrashItem),
+    Empty,
 }
 
 pub struct TrashPage {
     pages: gtk::Stack,
     items: gio::ListStore,
+    about: gtk::Label,
+    empty: gtk::Button,
+    busy: gtk::Spinner,
     wish: OnceCell<Box<dyn Fn(Wish)>>,
 }
 
@@ -41,10 +45,30 @@ impl TrashPage {
             .vexpand(true)
             .build();
         let pages = gtk::Stack::new();
+        let about = gtk::Label::builder().xalign(0.0).wrap(true).hexpand(true).css_classes(["dim-label"]).build();
+        let busy = gtk::Spinner::builder().spinning(true).build();
+        let top = gtk::Box::builder().spacing(12).css_classes(["trash-top"]).build();
+        let button = gtk::Button::builder().label("Empty Trash…").valign(gtk::Align::Center).build();
+        top.append(&about);
+        top.append(&busy);
+        top.append(&button);
+        let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        column.append(&top);
+        column.append(&scroll);
         pages.add_named(&empty, Some("empty"));
-        pages.add_named(&scroll, Some("list"));
+        pages.add_named(&column, Some("list"));
 
-        let this = Rc::new(Self { pages, items, wish: OnceCell::new() });
+        let this = Rc::new(Self { pages, items, about, empty: button, busy, wish: OnceCell::new() });
+        this.set_busy(false);
+        this.empty.connect_clicked(clone!(
+            #[weak]
+            this,
+            move |_| {
+                if let Some(wish) = this.wish.get() {
+                    wish(Wish::Empty);
+                }
+            }
+        ));
         list.set_factory(Some(&this.rows()));
         this
     }
@@ -55,6 +79,13 @@ impl TrashPage {
 
     pub fn connect_wish(&self, wish: impl Fn(Wish) + 'static) {
         let _ = self.wish.set(Box::new(wish));
+    }
+
+    /// While everything is being deleted, which takes a while for many files.
+    pub fn set_busy(&self, busy: bool) {
+        self.about.set_text(if busy { "Emptying the trash…" } else { "Everything in here still takes up space." });
+        self.empty.set_visible(!busy);
+        self.busy.set_visible(busy);
     }
 
     pub fn show(&self, trash: &[TrashItem]) {

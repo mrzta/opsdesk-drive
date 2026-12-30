@@ -25,10 +25,7 @@ public sealed record DeviceRowViewModel(
     // This device signs out from Settings, which also stops the File Explorer folder.
     public Visibility SignOutVisibility => IsCurrent ? Visibility.Collapsed : Visibility.Visible;
 
-    private static string Format(long unixSeconds) =>
-        DateTimeOffset.FromUnixTimeSeconds(unixSeconds)
-            .ToLocalTime()
-            .ToString("yyyy-MM-dd HH:mm");
+    private static string Format(long unixSeconds) => PresentationFormat.FormatUnixDate(unixSeconds);
 }
 
 public sealed partial class DevicesPage : UserControl
@@ -49,6 +46,8 @@ public sealed partial class DevicesPage : UserControl
         _vault = vault;
         _sessionEnded = sessionEnded;
     }
+
+    public void Clear() => _devices.Clear();
 
     /// <summary>Tell the list what this device is called. Never gets in the way of signing in.</summary>
     public async Task RegisterThisDeviceAsync()

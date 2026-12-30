@@ -28,7 +28,8 @@ same engine as on Windows (`crates/drive-sync/src/engine.rs`). What is special a
 | A folder is deleted elsewhere, and here are links or backup copies such as `letter.txt~` in it | They go to the desktop's trash with it. As a [snap](snap.md), the app cannot move links there, so a folder with links in it stays, and the app says why |
 | The same, but with something in it that could not be stored, such as a folder that you may not read | The folder stays, and the app says why |
 | The folder is gone, empty, or on a disk that is not there | Syncing stops and says so. Nothing is deleted on the server |
-| You sign out | Syncing stops. All files stay where they are |
+| You sign out | The folder is removed from this computer, see [below](#signing-out) |
+| The server ends the sign-in, or you turn syncing off | Syncing stops. All files stay where they are |
 | You leave out a folder | Its files are removed here only. Anything in it that is not on the server as it is here keeps the folder here |
 
 The folder is known by a hidden file in it, `.opsdesk-drive/folder.json`. Without that file, or with that of
@@ -49,6 +50,38 @@ another account, nothing is synced.
 A new version is downloaded beside the file, compared with the hash that was stored with it, and then changes places
 with the old one in one step. If the old one turns out to have been changed in that moment, they change places
 again.
+
+## Signing out
+
+Everything of the drive goes from this computer: the folder with all that is in it, small pictures, opened copies, the
+notes about the folder, your choices, your username and the sign-in. Files are deleted for good. What you deleted from
+the folder earlier leaves the desktop's trash too, and the desktop's small pictures and recent files of the folder go as
+well. Your drive and your other devices keep everything.
+
+First the app looks. Every file is either confirmed by the server just as it is here, or named, so that you can decide.
+Then it removes what it saw, file by file, as long as each one is still the same.
+
+| What | What happens |
+|---|---|
+| Everything is in your drive | The folder goes without another question |
+| Something is only here: new, changed, left out by its name such as `film.part`, or not readable | The app says how many files, names the first ones, and deletes them only after a yes |
+| A file is open in another program | The same, as the program may be about to change it |
+| Something is saved, changed or moved into the folder after the question | A yes does not count for it. It stays, and the app asks again |
+| The server cannot be reached, has ended the sign-in, or shows an older copy than this computer has seen | Nobody can tell whether everything is safe, so the app asks before anything is removed |
+| You cancel, even after a part is gone | Syncing goes on, and what is missing comes back |
+| The computer stops in the middle | The app goes on the next time that it is opened, and looks again first. Until then nothing is synced |
+| Links in the folder | Removed as links, once there is nothing left to ask. What they lead to is never touched |
+| Another disk or folder that is mounted inside the folder | Never entered. The app says that something is left |
+| Syncing was turned off earlier, or the server has another address now | The folder is still known, and goes too |
+| Another account has a folder here as well | It stays, with the notes about it |
+| The folder has lost its hidden file, has that of another account, or is still synced by another OpsDesk Drive on this computer | It stays, and the app says why |
+| The folder was moved, or its disk is not connected | The app says so. The files are still in it |
+| You put the whole folder in the trash yourself | It goes from there |
+| Something else is in the trash | It stays. Each entry says where it was before, and only those from the folder go |
+
+What stays is the server's address, how the app looks, and sealed notes about how new the server's copy was. They protect
+the next sign-in, and have no names in them. The app does not know what other programs remember about files that you
+opened with them. As a [snap](snap.md), it cannot reach the trash either, and tells you to empty it yourself.
 
 ## After the server was put back from a backup
 
@@ -85,11 +118,11 @@ A program of its own, `opsdesk-drive-sync`, does the work. The desktop (systemd)
 again if it ever fails, and gives everything that you work with the first turn. On a desktop without systemd, the app
 starts it, so syncing begins when you open the app. It is safe to stop it at any
 moment. There is never more than one for a folder, also if the app is installed twice. The app asks it once a second how it is going, over a socket that only you can
-open. What went wrong in detail is in the desktop's log: `journalctl --user -u opsdesk-drive-sync`.
+open. What went wrong in detail is in a log of its own, `~/.local/share/opsdesk-drive/sync/log`, which goes when you sign out.
 
 It keeps this in `~/.local/share/opsdesk-drive/sync`, readable only for you: which file belongs to which stored one, what it
 looked like when it was last synced, what you deleted and is not deleted on the server yet, and your choices. The
-sign-in stays in the keyring.
+sign-in is in the keyring and nowhere else. [Signing out](#signing-out) removes all of this.
 
 If the app came from the Snap Store, some of this is done in another way. [What is different in a snap](snap.md) has the
 list.
@@ -102,8 +135,12 @@ PostgreSQL (`DATABASE_URL`) and `strace`. With `TEST_BIN=desktop`, files go to t
 - kills the program at the first, second, third… time that it moves, removes, writes or flushes a file, and at random
   moments,
 - lets each of these steps fail as on a full and on a broken disk,
-- changes two folders at random, and looks for every text that was ever saved.
+- changes two folders at random, and looks for every text that was ever saved,
+- signs out with a kill or a failing disk at each step, and while other programs save, move and open files.
 
 After each of these, both folders have to be the same, and nothing that was saved may be missing from the files, their
 earlier versions and the trash. What no test here does is cut the power: for that, only the order in which things are
 written speaks, which is explained in `crates/drive-sync/src/linux/notes.rs`.
+
+`linux/scripts/test-live.sh` signs out with the real program, and lets the server go silent after each thing that it is
+asked.

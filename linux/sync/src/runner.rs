@@ -21,6 +21,7 @@ use std::{
 
 use anyhow::{Context, Result};
 use drive_desktop::{
+    leave,
     places::Places,
     session::Session,
     snap::{build, Snap},
@@ -35,7 +36,7 @@ use uuid::Uuid;
 
 use crate::{
     desktop::{self, SignIn},
-    setup, words,
+    log, setup, words,
 };
 
 /// Compare everything this often, even if nothing seems to have changed.
@@ -132,7 +133,8 @@ pub fn run(places: Places) -> ExitCode {
         std::process::exit(0);
     });
     let choices = Choices::load(&places);
-    if choices.on_for.is_none() {
+    // While somebody is being signed out, a folder with little in it says nothing.
+    if choices.on_for.is_none() || leave::begun(&places).is_some() {
         return ExitCode::SUCCESS;
     }
     shown.change(|status| status.program = build());
@@ -277,7 +279,7 @@ impl Runner {
     }
 
     fn failed(&mut self, err: &anyhow::Error) {
-        eprintln!("{err:#}");
+        log::write(format_args!("{err:#}"));
         self.set(words::state_of(err), &words::problem(err));
     }
 
@@ -304,7 +306,7 @@ impl Runner {
         if let Some(local) = &mut self.local
             && let Err(err) = local.look(&self.rules)
         {
-            eprintln!("could not look at the folder: {err:#}");
+            log::write(format_args!("could not look at the folder: {err:#}"));
         }
     }
 
@@ -498,7 +500,7 @@ impl Runner {
     fn show(&mut self, mirror: &Mirror, done: Done, is_fetching: bool) {
         let report = done.report;
         for problem in &report.problems {
-            eprintln!("{problem}");
+            log::write(problem);
         }
         let problems: Vec<String> = report.problems.iter().map(|problem| words::line(problem)).collect();
         let question = report.held_deletions.as_ref().map(|held| Question {
@@ -567,25 +569,30 @@ fn wait_until_quiet(inbox: &Receiver<Event>, events: &Sender<Event>, quiet: Dura
     }
 }
 
-/// The vault of an account that was synced before, and its folder.
+/// The vault of an account that was synced before.
+pub fn vault_of_account(places: &Places, account: &str) -> Option<String> {
+    fs::read_to_string(account_file(places, account)).ok()
+}
+
+/// The same, and its folder.
 fn known_folder(places: &Places, account: &str) -> Option<(String, PathBuf)> {
-    let vault = fs::read_to_string(account_file(places, account)).ok()?;
+    let vault = vault_of_account(places, account)?;
     let folder = sync::known_folders(places).remove(&vault)?;
     Some((vault, folder))
 }
 
 /// If this does not work, the folder is only opened once there is a connection.
-fn remember_account(places: &Places, account: &str, vault: &str) {
+pub fn remember_account(places: &Places, account: &str, vault: &str) {
     let file = account_file(places, account);
     if fs::read_to_string(&file).is_ok_and(|known| known == vault) {
         return;
     }
     if let Err(err) = fs::write(file, vault) {
-        eprintln!("could not note whose folder it is: {err}");
+        log::write(format_args!("could not note whose folder it is: {err}"));
     }
 }
 
-fn account_file(places: &Places, account: &str) -> PathBuf {
+pub fn account_file(places: &Places, account: &str) -> PathBuf {
     let name = Uuid::new_v5(&Uuid::NAMESPACE_URL, account.as_bytes());
     places.data.join("sync").join(format!("account-{name}"))
 }

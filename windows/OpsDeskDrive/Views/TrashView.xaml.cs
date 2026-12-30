@@ -1,30 +1,31 @@
 using System.Collections.ObjectModel;
 using Microsoft.UI.Xaml;
-using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 using OpsDesk.Drive.Ffi;
+using OpsDeskDrive.Models;
 using OpsDeskDrive.Services;
 
 namespace OpsDeskDrive.Views;
 
-public sealed record TrashItemViewModel(
-    string NodeId,
-    string Name,
-    bool IsDir,
-    ulong SizeBytes,
-    long ExpiresAtUnix)
+public sealed record TrashItemViewModel(DriveItemViewModel Item, long ExpiresAtUnix)
 {
-    public string IconGlyph => IsDir ? "\uE8D5" : "\uE8A5";
+    public string NodeId => Item.NodeId;
 
-    public string FormattedSize => IsDir ? "-" : PresentationFormat.FormatBytes(SizeBytes);
+    public string Name => Item.Name;
 
-    public string DaysLeft
+    public bool IsDir => Item.IsDir;
+
+    public string IconGlyph => Item.IconGlyph;
+
+    public SolidColorBrush IconBrush => Item.IconBrush;
+
+    public string DetailText
     {
         get
         {
-            return PresentationFormat.FormatDaysLeft(
-                ExpiresAtUnix,
-                DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+            var left = PresentationFormat.FormatDaysLeft(ExpiresAtUnix, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+            return IsDir ? left : $"{Item.FormattedSize}  \u00B7  {left}";
         }
     }
 }
@@ -48,6 +49,12 @@ public sealed partial class TrashView : UserControl
         _sessionEnded = sessionEnded;
     }
 
+    public void Clear()
+    {
+        _items.Clear();
+        StatusBar.IsOpen = false;
+    }
+
     public async Task RefreshAsync()
     {
         if (_vault is null)
@@ -55,10 +62,7 @@ public sealed partial class TrashView : UserControl
             return;
         }
 
-        await RunBusyAsync("Loading trash...", async () =>
-        {
-            await LoadItemsAsync();
-        });
+        await RunBusyAsync(LoadItemsAsync);
     }
 
     private async Task LoadItemsAsync()
@@ -75,10 +79,8 @@ public sealed partial class TrashView : UserControl
         foreach (var item in items.Where(item => item.ParentId is null || !ids.Contains(item.ParentId)))
         {
             _items.Add(new TrashItemViewModel(
-                item.NodeId,
-                item.Name,
-                item.IsDir,
-                item.SizeBytes,
+                new DriveItemViewModel(
+                    item.NodeId, item.ParentId, item.IsDir, item.Name, item.Name, item.SizeBytes, string.Empty, 0, 0),
                 item.ExpiresAt));
         }
         EmptyStateText.Visibility = _items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -90,89 +92,60 @@ public sealed partial class TrashView : UserControl
         UpdateButtons();
     }
 
+    private List<TrashItemViewModel> Selected => TrashListView.SelectedItems.OfType<TrashItemViewModel>().ToList();
+
+    private static string Named(IReadOnlyList<TrashItemViewModel> items) =>
+        items.Count == 1 ? $"\"{items[0].Name}\"" : $"{items.Count} items";
+
     private async void OnRestoreClick(object sender, RoutedEventArgs e)
     {
-        if (_vault is null || TrashListView.SelectedItem is not TrashItemViewModel selected)
+        var selected = Selected;
+        if (_vault is null || selected.Count == 0)
         {
             return;
         }
 
-        var includeContents = false;
-        var confirm = new ContentDialog
+        await RunBusyAsync(async () =>
         {
-            Title = "Restore item",
-            CloseButtonText = "Cancel",
-            PrimaryButtonText = "Restore",
-            DefaultButton = ContentDialogButton.Primary,
-            XamlRoot = XamlRoot,
-        };
-
-        if (selected.IsDir)
-        {
-            var choice = new CheckBox
+            var incomplete = false;
+            try
             {
-                Content = "Include everything inside this folder",
-                Name = "IncludeContentsCheckBox",
-                IsChecked = true,
-            };
-            AutomationProperties.SetName(choice, "Include everything inside this folder");
-            confirm.Content = new StackPanel
-            {
-                Spacing = 12,
-                Children =
+                foreach (var item in selected)
                 {
-                    new TextBlock
-                    {
-                        Text = $"Restore '{selected.Name}'?",
-                        TextWrapping = TextWrapping.Wrap,
-                    },
-                    choice,
-                },
-            };
-            if (await DialogForm.ShowAsync(confirm) != ContentDialogResult.Primary)
-            {
-                return;
+                    incomplete |= (await _vault.RestoreFromTrashAsync(item.NodeId, includeContents: true)).Incomplete.Length > 0;
+                    AppEventLog.Current.LogItemRestored(RestoreSource.Trash, 1);
+                }
             }
-            includeContents = choice.IsChecked == true;
-        }
-        else if (await ConfirmWithText(confirm, $"Restore '{selected.Name}'?") != ContentDialogResult.Primary)
-        {
-            return;
-        }
-
-        await RunBusyAsync($"Restoring '{selected.Name}'...", async () =>
-        {
-            var result = await _vault.RestoreFromTrashAsync(selected.NodeId, includeContents);
-            AppEventLog.Current.LogItemRestored(RestoreSource.Trash, 1);
+            finally
+            {
+                // Also after a failure halfway, to show what is left.
+                await LoadItemsAsync();
+            }
             SetStatus(
-                result.Incomplete.Length == 0 ? InfoBarSeverity.Success : InfoBarSeverity.Warning,
-                "Restore complete",
-                result.Incomplete.Length == 0
-                    ? $"Restored {selected.Name}."
-                    : $"Restored {selected.Name}, but some contents could not be restored.");
-            await LoadItemsAsync();
+                incomplete ? InfoBarSeverity.Warning : InfoBarSeverity.Success,
+                "Restored",
+                $"{Named(selected)} {(selected.Count == 1 ? "is" : "are")} back in your drive" +
+                (incomplete ? ", but not everything inside could be restored." : "."));
         });
-    }
-
-    private async Task<ContentDialogResult> ConfirmWithText(ContentDialog dialog, string text)
-    {
-        dialog.Content = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap };
-        return await DialogForm.ShowAsync(dialog);
     }
 
     private async void OnDeleteForeverClick(object sender, RoutedEventArgs e)
     {
-        if (_vault is null || TrashListView.SelectedItem is not TrashItemViewModel selected)
+        var selected = Selected;
+        if (_vault is null || selected.Count == 0)
         {
             return;
         }
 
         var confirm = new ContentDialog
         {
-            Title = "Delete forever",
-            Content = $"Permanently delete '{selected.Name}'"
-                + (selected.IsDir ? " and everything inside it?" : "?")
-                + " This cannot be undone.",
+            Title = $"Delete {Named(selected)} forever?",
+            Content = new TextBlock
+            {
+                Text = (selected.Any(item => item.IsDir) ? "Everything in a folder goes with it. " : string.Empty) +
+                    "Nobody can bring it back.",
+                TextWrapping = TextWrapping.Wrap,
+            },
             PrimaryButtonText = "Delete forever",
             CloseButtonText = "Cancel",
             DefaultButton = ContentDialogButton.Close,
@@ -184,15 +157,21 @@ public sealed partial class TrashView : UserControl
             return;
         }
 
-        await RunBusyAsync($"Permanently deleting '{selected.Name}'...", async () =>
+        await RunBusyAsync(async () =>
         {
-            var count = await _vault.DeleteForeverAsync(selected.NodeId);
-            AppEventLog.Current.LogItemDeleted(DeleteKind.Permanent, (int)Math.Min(count, int.MaxValue));
-            SetStatus(
-                InfoBarSeverity.Success,
-                "Deleted forever",
-                $"Permanently deleted {count} item(s).");
-            await LoadItemsAsync();
+            try
+            {
+                foreach (var item in selected)
+                {
+                    var count = await _vault.DeleteForeverAsync(item.NodeId);
+                    AppEventLog.Current.LogItemDeleted(DeleteKind.Permanent, (int)Math.Min(count, int.MaxValue));
+                }
+            }
+            finally
+            {
+                await LoadItemsAsync();
+            }
+            SetStatus(InfoBarSeverity.Success, "Deleted forever", $"{Named(selected)} {(selected.Count == 1 ? "is" : "are")} gone.");
         });
     }
 
@@ -217,7 +196,7 @@ public sealed partial class TrashView : UserControl
             return;
         }
 
-        await RunBusyAsync("Emptying the trash...", async () =>
+        await RunBusyAsync(async () =>
         {
             var count = await _vault.EmptyTrashAsync();
             AppEventLog.Current.LogItemDeleted(DeleteKind.Permanent, (int)Math.Min(count, int.MaxValue));
@@ -227,12 +206,12 @@ public sealed partial class TrashView : UserControl
                 _items.Count == 0 ? InfoBarSeverity.Success : InfoBarSeverity.Warning,
                 "Deleted forever",
                 _items.Count == 0
-                    ? $"Permanently deleted {count} item(s)."
-                    : $"Permanently deleted {count} item(s). What is left still holds files that are not in the trash.");
+                    ? "The trash is empty."
+                    : "What is left still holds files that are not in the trash.");
         });
     }
 
-    private async Task RunBusyAsync(string message, Func<Task> action)
+    private async Task RunBusyAsync(Func<Task> action)
     {
         if (_isBusy)
         {
@@ -256,8 +235,7 @@ public sealed partial class TrashView : UserControl
                 return;
             }
             AppEventLog.LogActionErrorOrOffline(AppAction.Delete, OfflineOperation.VaultRequest, ex);
-            SetStatus(InfoBarSeverity.Error, "Operation failed", DriveVaultService.FormatError(ex));
-            SetStatus(InfoBarSeverity.Error, "Operation failed", ErrorText.FormatError(ex));
+            SetStatus(InfoBarSeverity.Error, "That did not work", ErrorText.FormatError(ex));
         }
         finally
         {
@@ -271,8 +249,8 @@ public sealed partial class TrashView : UserControl
     private void UpdateButtons()
     {
         var ready = !_isBusy && _vault is not null;
-        RestoreButton.IsEnabled = ready && TrashListView.SelectedItem is not null;
-        DeleteForeverButton.IsEnabled = ready && TrashListView.SelectedItem is not null;
+        RestoreButton.IsEnabled = ready && TrashListView.SelectedItems.Count > 0;
+        DeleteForeverButton.IsEnabled = ready && TrashListView.SelectedItems.Count > 0;
         EmptyTrashButton.IsEnabled = ready && _items.Count > 0;
     }
 

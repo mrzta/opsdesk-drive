@@ -10,13 +10,14 @@ use adw::prelude::*;
 use drive_desktop::library::Library;
 use gtk::glib::{self, clone};
 
-use crate::{APP_ID, APP_NAME};
+use crate::{APP_ID, APP_NAME, WEBSITE};
 
 /// Whether the person is sure about something that cannot be taken back.
 pub async fn confirm(parent: &impl IsA<gtk::Widget>, title: &str, text: &str, go: &str) -> bool {
     let dialog = adw::AlertDialog::new(Some(title), Some(text));
     dialog.add_responses(&[("cancel", "Cancel"), ("go", go)]);
     dialog.set_response_appearance("go", adw::ResponseAppearance::Destructive);
+    dialog.set_default_response(Some("cancel"));
     dialog.set_close_response("cancel");
     dialog.choose_future(Some(parent)).await == "go"
 }
@@ -114,7 +115,7 @@ pub async fn ask_folder(
 
     let back = gtk::Button::from_icon_name("go-previous-symbolic");
     back.set_tooltip_text(Some("Back"));
-    let title = adw::WindowTitle::new("", "");
+    let title = adw::WindowTitle::new("Move To", "");
     let cancel = gtk::Button::with_label("Cancel");
     let go = gtk::Button::with_label("Move Here");
     go.add_css_class("suggested-action");
@@ -196,7 +197,7 @@ pub async fn ask_folder(
             pages.set_visible_child_name(if folders.is_empty() { "empty" } else { "list" });
             back.set_sensitive(at.is_some());
             let name = at.as_deref().and_then(|id| library.get(id)).map_or("Files", |node| &node.name);
-            title.set_title(name);
+            title.set_subtitle(name);
             go.set_sensitive(library.can_move(&moving, at.as_deref()));
         }
     ));
@@ -337,8 +338,8 @@ pub fn about(parent: &impl IsA<gtk::Widget>) {
             "Your own encrypted cloud. Everything is encrypted on this computer before it is sent. The app \
              connects to your own server and to nothing else.",
         )
-        .website("https://github.com/mrzta/opsdesk-drive")
-        .issue_url("https://github.com/mrzta/opsdesk-drive/issues")
+        .website(WEBSITE)
+        .issue_url(format!("{WEBSITE}/issues"))
         .copyright("© 2026 OpsDesk")
         .license_type(gtk::License::Agpl30Only)
         .build();
@@ -349,7 +350,7 @@ pub fn about(parent: &impl IsA<gtk::Widget>) {
         None,
     );
     about.add_legal_section(
-        "gtk-rs, libadwaita-rs, oo7 and qrcode",
+        "gtk-rs, libadwaita-rs and oo7",
         Some("© Their contributors"),
         gtk::License::MitX11,
         None,
@@ -366,7 +367,7 @@ pub fn shortcuts(parent: &impl IsA<gtk::Window>) {
                 ("Upload files", "<Control>u"),
                 ("New folder", "<Shift><Control>n"),
                 ("Open", "Return"),
-                ("Save a copy", "<Control>s"),
+                ("Download", "<Control>s"),
                 ("Rename", "F2"),
                 ("Move to Trash", "Delete"),
                 ("Select all", "<Control>a"),

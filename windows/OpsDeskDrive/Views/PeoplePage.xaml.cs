@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Collections.ObjectModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -146,7 +147,7 @@ public sealed partial class PeoplePage : UserControl
         for (var at = 0; at < days.Count; at++)
         {
             Chart.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            var value = known.TryGetValue(days[at].ToString("yyyy-MM-dd"), out var day) ? Value(day) : 0;
+            var value = known.TryGetValue(days[at].ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), out var day) ? Value(day) : 0;
             var bar = new Border
             {
                 Height = Math.Max(2, Chart.Height * value / highest),
@@ -160,7 +161,7 @@ public sealed partial class PeoplePage : UserControl
             Chart.Children.Add(bar);
         }
         ChartFromText.Text = $"{days[0]:d MMM}";
-        ChartToText.Text = $"Today: {Text(known.TryGetValue(days[^1].ToString("yyyy-MM-dd"), out var last) ? Value(last) : 0)}";
+        ChartToText.Text = $"Today: {Text(known.TryGetValue(days[^1].ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), out var last) ? Value(last) : 0)}";
         AutomationProperties.SetName(Chart, $"{(ChartChoice.SelectedItem as ComboBoxItem)?.Content}, highest {Text(highest)}. {ChartToText.Text}");
     }
 
@@ -340,7 +341,7 @@ public sealed partial class PeoplePage : UserControl
         PersonSummary Person(string name, string? email, ulong? limit, ulong used, ulong files, double active, bool paused = false) =>
             new($"{name}", name, email, limit, used, files, 2, At(active), At(90), At(80), null, paused);
         var days = Enumerable.Range(0, 30).Select(i => new ServerDay(
-            DateOnly.FromDateTime(DateTime.UtcNow).AddDays(i - 29).ToString("yyyy-MM-dd"),
+            DateOnly.FromDateTime(DateTime.UtcNow).AddDays(i - 29).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
             900 + (i * 13 % 170), (long)((i * 7 % 11) + 1) << 28, (long)((i * 5 % 13) + 2) << 28, i % 9 == 4 ? 3 : 0,
             (long)(180 + (i * 3)) << 30)).ToArray();
         Show(
@@ -350,7 +351,7 @@ public sealed partial class PeoplePage : UserControl
                 Person("Ben", "ben@example.com", 100 * gb, 91 * gb, 15022, 6, paused: true),
                 new("4", "Mia", "mia@example.com", 50 * gb, 0, 0, 0, null, At(1), null, At(-6), false),
             ],
-            new ServerStats("v0.1.28", 1_900_000, 3, 1, 116 * gb, 267 * gb, 90_000_000, 1500 * gb, 2000 * gb,
+            new ServerStats("v1.1.3", 1_900_000, 3, 1, 116 * gb, 267 * gb, 90_000_000, 1500 * gb, 2000 * gb,
                 1_200_000_000, 2_000_000_000, 0.12, 1, true, At(0.2), true, true, days),
             new MailSettings("smtp.example.com", 465, "tls", "drive", "Our drive <drive@example.com>", true, null));
     }

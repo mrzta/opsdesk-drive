@@ -37,6 +37,7 @@
             <ListView
                 x:Name="DevicesListView"
                 SelectionMode="None"
+                ItemContainerStyle="{StaticResource RowStyle}"
                 AutomationProperties.Name="Signed-in devices">
                 <ListView.ItemTemplate>
                     <DataTemplate x:DataType="views:DeviceRowViewModel">

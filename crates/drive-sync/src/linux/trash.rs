@@ -89,7 +89,7 @@ impl Trash {
             Some(top) => full.strip_prefix(top).context("the folder is not on that disk")?,
             None => &full,
         };
-        let text = format!("[Trash Info]\nPath={}\nDeletionDate={}\n", encoded(noted), now()?);
+        let text = format!("[Trash Info]\nPath={}\nDeletionDate={}\n", encoded(noted), local_time()?);
         let wanted = path.file_name().context("no name")?;
         for number in 1..10_000 {
             let name = numbered(wanted, number);
@@ -162,7 +162,7 @@ fn encoded(path: &Path) -> String {
 }
 
 /// The time on this computer's clock.
-fn now() -> Result<String> {
+pub fn local_time() -> Result<String> {
     // SAFETY: `localtime_r` only writes to the structure it is given, which is valid when it says so.
     let (time, done) = unsafe {
         let mut time: libc::tm = std::mem::zeroed();

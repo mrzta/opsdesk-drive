@@ -316,11 +316,11 @@ public sealed partial class PhotosPage : UserControl
     {
         var memories = withMemories ? PhotoTimeline.Memories(days, Today) : [];
         MemoriesList.Visibility = VisibleIf(memories.Count > 0);
-        if (MemoriesList.Tag is not IReadOnlyList<string> shown || !shown.SequenceEqual(memories.Select(m => m.Photos[0].NodeId)))
+        if (MemoriesList.Tag is not IReadOnlyList<string> shown || !shown.SequenceEqual(memories.Select(m => m.Cover.NodeId)))
         {
-            MemoriesList.Tag = memories.Select(memory => memory.Photos[0].NodeId).ToList();
+            MemoriesList.Tag = memories.Select(memory => memory.Cover.NodeId).ToList();
             MemoriesList.ItemsSource = memories
-                .Select(memory => Card(memory.Title, string.Empty, memory.Photos[0], memory.Photos)).ToList();
+                .Select(memory => Card(memory.Title, string.Empty, memory.Cover, memory.Photos)).ToList();
         }
 
         _onlyMonths = SizeSlider.Value < OnlyMonthsBelow;

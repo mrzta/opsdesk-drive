@@ -69,15 +69,12 @@ public sealed partial class MainWindow : Window
             UpdatesCard.Visibility = Visibility.Collapsed;
             // It would ask GitHub.
             UpdatedBanner.ActionButton = null;
-            AboutSectionControl.HideUpdateButton();
         }
-        AboutSectionControl.CheckForUpdatesRequested += async (_, _) =>
-            await CheckForUpdatesAsync(interactive: true, _lifecycleCts.Token);
         TrashPageControl.Initialize(_vault, OnSessionEnded);
         TransfersPanelControl.Initialize(_vault, OnSessionEnded, OnTransferFinished);
         SharedLinksPage.Initialize(_vault, OnSessionEnded);
         FileRequestsPageControl.Initialize(_vault, OnSessionEnded);
-        StarredPageControl.Initialize(_vault);
+        StarredPageControl.Initialize(_vault, OnSessionEnded);
         InitializeRecentPage();
         InitializePhotos();
         Activated += (_, e) =>
@@ -199,6 +196,13 @@ public sealed partial class MainWindow : Window
         ClearPhotos();
         ClearFiles();
         RecentPageControl.Clear();
+        StarredPageControl.Clear();
+        SharedLinksPage.Clear();
+        ActivityPageControl.Clear();
+        DevicesPageControl.Clear();
+        CleanUpPageControl.Clear();
+        TrashPageControl.Clear();
+        SyncCard.Stop();
         SearchBox.Text = string.Empty;
     }
 
@@ -223,6 +227,7 @@ public sealed partial class MainWindow : Window
         FolderLocationText.Text = GetFolderLocation();
         ShowView(VaultView);
         MainNavigation.SelectedItem ??= FilesNavItem;
+        SyncCard.Watch(SettingsPage.Visibility == Visibility.Visible);
         _ = StorageUsageFooter.LoadAsync();
         _ = DevicesPageControl.RegisterThisDeviceAsync();
         _ = _photoPreviews?.KeepOnThisPcAsync();
@@ -447,6 +452,7 @@ public sealed partial class MainWindow : Window
         {
             return;
         }
+        SyncCard.Watch(page == "Settings");
         switch (page)
         {
             case "Files":
@@ -945,18 +951,75 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        await SignOutAsync("Signed out", "Your session was revoked and keys were cleared from memory.");
+        if (await AskAsync(
+            "Sign out?",
+            "Everything from your drive is removed from this PC, also from the Recycle Bin. It stays in your drive and on your other devices. " +
+            "You need your password to sign in again.",
+            "Sign out") is false)
+        {
+            return;
+        }
+
+        BeforeSignOut before;
+        SetBusy(true, "Checking that everything is in your drive...");
+        try
+        {
+            before = await ExplorerService.BeforeSignOutAsync();
+        }
+        catch (Exception ex)
+        {
+            AppEventLog.LogActionErrorOrOffline(AppAction.SignOut, OfflineOperation.VaultRequest, ex);
+            before = new(false, 0, []);
+        }
+        finally
+        {
+            SetBusy(false, null);
+        }
+
+        var everything = false;
+        if (!before.IsKnown || before.OnlyHere > 0)
+        {
+            var (title, text) = SignOutText.Warning(before);
+            everything = await AskAsync(title, text, "Delete and sign out");
+            if (!everything)
+            {
+                return;
+            }
+        }
+        await SignOutAsync("Signed out", "Nothing of your drive is left on this PC.", removes: true, everything);
     }
 
-    private async Task SignOutAsync(string title, string message)
+    /// <summary>Something that cannot be taken back. Cancel is the default.</summary>
+    private async Task<bool> AskAsync(string title, string text, string yes) =>
+        await DialogForm.ShowAsync(new ContentDialog
+        {
+            XamlRoot = Content.XamlRoot,
+            Title = title,
+            Content = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap },
+            PrimaryButtonText = yes,
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Close,
+        }) == ContentDialogResult.Primary;
+
+    /// <param name="removes">Whether the drive's files go from this PC. Not for a deleted account, as these are
+    /// the last copies then.</param>
+    private async Task SignOutAsync(string title, string message, bool removes = false, bool everything = false)
     {
         SetBusy(true, "Signing out...");
         try
         {
             string? explorerProblem = null;
+            var left = new LeftOnThisPc([], 0);
             try
             {
-                await ExplorerService.SignOutAsync();
+                if (removes)
+                {
+                    left = await ExplorerService.SignOutAndRemoveAsync(everything);
+                }
+                else
+                {
+                    await ExplorerService.SignOutAsync();
+                }
             }
             catch (Exception ex)
             {
@@ -967,11 +1030,19 @@ public sealed partial class MainWindow : Window
             _photoPreviews?.ForgetHere();
             await _vault.SignOutAsync();
             AppSettingsService.SetSavedSession(_settings, null);
+            _settings.Email = string.Empty;
             AppSettingsService.Save(_settings);
             MainNavigation.SelectedItem = null;
             ShowSignInView();
             AccountText.Text = string.Empty;
-            if (explorerProblem is null)
+            AuthEmailBox.Text = string.Empty;
+            if (!left.IsNothing)
+            {
+                // Changed or opened by another program in the last moment.
+                AppEventLog.Current.LogSignOutResult(SignOutOutcome.Partial);
+                SetAuthStatus(InfoBarSeverity.Warning, title, SignOutText.Left(left));
+            }
+            else if (explorerProblem is null)
             {
                 AppEventLog.Current.LogSignOutResult(SignOutOutcome.Succeeded);
                 SetAuthStatus(InfoBarSeverity.Informational, title, message);
@@ -981,8 +1052,9 @@ public sealed partial class MainWindow : Window
                 AppEventLog.Current.LogSignOutResult(SignOutOutcome.Partial);
                 SetAuthStatus(
                     InfoBarSeverity.Warning,
-                    $"{title}, but not signed out of File Explorer",
-                    "The OpsDesk Drive folder may still show your files. Restart this PC, then sign in and out again. " + explorerProblem);
+                    $"{title}, but files may be left",
+                    "Look for the OpsDesk Drive folder in your user folder, and delete it if it is still there. That does " +
+                    "not touch your drive. " + explorerProblem);
             }
         }
         finally

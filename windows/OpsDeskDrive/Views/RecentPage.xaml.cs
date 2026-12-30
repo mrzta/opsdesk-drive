@@ -21,10 +21,7 @@ public sealed record RecentRowViewModel(
 
     public bool CanPreview => !Item.IsDir;
 
-    public string TimeLabel =>
-        DateTimeOffset.FromUnixTimeSeconds(Item.UpdatedAtUnix)
-            .ToLocalTime()
-            .ToString("HH:mm");
+    public string TimeLabel => PresentationFormat.FormatTime(Item.UpdatedAtUnix);
 
     public string DetailText => Item.IsDir
         ? $"{TimeLabel}  ·  {Location}"
@@ -126,7 +123,7 @@ public sealed partial class RecentPage : UserControl
             _rows.Add(new RecentRowViewModel(
                 item,
                 showHeader,
-                DayLabel(day),
+                PresentationFormat.DayTitle(day, DateTime.Today),
                 ResolveLocation(item, byId)));
         }
 
@@ -155,6 +152,14 @@ public sealed partial class RecentPage : UserControl
     private void OnOpenClick(object sender, RoutedEventArgs e)
     {
         if (RowFrom(sender) is { } row)
+        {
+            OpenRequested?.Invoke(row.Item);
+        }
+    }
+
+    private void OnDoubleTapped(object sender, Microsoft.UI.Xaml.Input.DoubleTappedRoutedEventArgs e)
+    {
+        if (RowFrom(e.OriginalSource) is { } row)
         {
             OpenRequested?.Invoke(row.Item);
         }
@@ -204,19 +209,5 @@ public sealed partial class RecentPage : UserControl
         PageStatus.Title = title;
         PageStatus.Message = message;
         PageStatus.IsOpen = true;
-    }
-
-    private static string DayLabel(DateTime day)
-    {
-        var today = DateTimeOffset.Now.Date;
-        if (day == today)
-        {
-            return "Today";
-        }
-        if (day == today.AddDays(-1))
-        {
-            return "Yesterday";
-        }
-        return day.ToString("dddd, MMMM d, yyyy");
     }
 }

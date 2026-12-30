@@ -11,6 +11,8 @@ public sealed partial class MainWindow
         RecentPageControl.Initialize(_vault, OnSessionEnded);
         RecentPageControl.OpenRequested += OnRecentOpenRequested;
         RecentPageControl.ShowInFolderRequested += OnRecentShowInFolderRequested;
+        StarredPageControl.OpenRequested += OnRecentOpenRequested;
+        StarredPageControl.ShowInFolderRequested += OnRecentShowInFolderRequested;
     }
 
     private async void OnRecentOpenRequested(DriveItemViewModel item)

@@ -20,6 +20,8 @@
              Link="Linked\AppSettingsMigration.cs" />
     <Compile Include="..\OpsDeskDrive\Services\ServerAddress.cs"
              Link="Linked\ServerAddress.cs" />
+    <Compile Include="..\OpsDeskDrive\Services\SignOutText.cs"
+             Link="Linked\SignOutText.cs" />
     <Compile Include="..\OpsDeskDrive\Services\PresentationFormat.cs"
              Link="Linked\PresentationFormat.cs" />
     <Compile Include="..\OpsDeskDrive\Services\PeopleFormat.cs"

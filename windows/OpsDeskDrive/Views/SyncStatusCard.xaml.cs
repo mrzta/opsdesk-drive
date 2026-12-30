@@ -8,10 +8,12 @@ using OpsDeskDrive.Services;
 
 namespace OpsDeskDrive.Views;
 
-/// <summary>Shows how syncing is going, refreshed every second while on screen.</summary>
+/// <summary>Shows how syncing is going, looked at every second while on screen and now and then otherwise.</summary>
 public sealed partial class SyncStatusCard : UserControl
 {
-    private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(1) };
+    private static readonly TimeSpan OnScreen = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan OutOfSight = TimeSpan.FromSeconds(5);
+    private readonly DispatcherTimer _timer = new();
     private IReadOnlyList<string> _activity = [];
     private bool _paused;
     private bool _pauseRequested;
@@ -28,12 +30,26 @@ public sealed partial class SyncStatusCard : UserControl
     {
         InitializeComponent();
         _timer.Tick += (_, _) => Refresh();
-        Loaded += (_, _) =>
-        {
-            Refresh();
-            _timer.Start();
-        };
         Unloaded += (_, _) => _timer.Stop();
+    }
+
+    /// <summary>The line at the bottom of the menu needs it too, before the card was ever on screen.</summary>
+    public void Watch(bool onScreen)
+    {
+        _timer.Interval = onScreen ? OnScreen : OutOfSight;
+        Refresh();
+        _timer.Start();
+    }
+
+    public void Stop() => _timer.Stop();
+
+    /// <summary>For the pictures of the app.</summary>
+    public void ShowSample()
+    {
+        Stop();
+        HeadlineText.Text = "Up to date";
+        DetailText.Visibility = Visibility.Collapsed;
+        HeadlineChanged?.Invoke(HeadlineText.Text);
     }
 
     private void Refresh()

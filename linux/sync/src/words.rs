@@ -1,5 +1,5 @@
 //! Turns what went wrong into words for the person. The full text can quote the server, and goes to the
-//! desktop's log only.
+//! program's own log only.
 
 use std::io::ErrorKind;
 

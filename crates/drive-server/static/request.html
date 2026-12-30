@@ -8,23 +8,36 @@
     body { font: 16px system-ui, sans-serif; margin: 0; min-height: 100vh; display: grid; place-items: center; background: #f5f6f8; color: #1c1d21; }
     main { background: #fff; padding: 2rem; border-radius: 12px; width: min(32rem, calc(100vw - 4rem)); box-shadow: 0 2px 12px #0002; overflow-wrap: anywhere; }
     h1 { font-size: 1.25rem; margin-top: 0; }
+    .logo { display: block; margin-bottom: 1rem; }
+    p { line-height: 1.5; }
+    input { font: inherit; max-width: 100%; margin: .5rem 0 1rem; display: block; }
+    details { margin-top: 1rem; color: #575c69; font-size: .9rem; }
+    summary { cursor: pointer; }
     code { font-size: .85rem; }
+    [hidden] { display: none !important; }
     #limits { color: #555; }
     #error { color: #b00020; min-height: 1.2em; }
-    button { padding: .6rem 1rem; border: 0; border-radius: 8px; background: #2257d6; color: #fff; }
-    button[disabled] { opacity: .5; }
-    @media (prefers-color-scheme: dark) { body { background: #17181b; color: #eee; } main { background: #232529; } #limits { color: #bbb; } #error { color: #ff8a9a; } }
+    button { font: inherit; font-weight: 600; cursor: pointer; padding: .7rem 1.2rem; border: 0; border-radius: 8px; background: #2257d6; color: #fff; }
+    button[disabled] { opacity: .5; cursor: default; }
+    :focus-visible { outline: 3px solid #d97706; outline-offset: 2px; }
+    @media (prefers-color-scheme: dark) { body { background: #17181b; color: #eee; } main { background: #232529; } button { background: #6d9dff; color: #10131a; } #limits, details { color: #bbb; } #error { color: #ff8a9a; } }
   </style>
 </head>
 <body>
   <main>
-    <h1 id="title">Loading file request...</h1>
-    <p id="status">Checking this link.</p>
+    <svg class="logo" width="72" height="50" viewBox="0 0 100 70" aria-hidden="true"><defs><linearGradient id="sky" x1=".3" y1="0" x2=".7" y2="1"><stop stop-color="#38bdf8"/><stop offset="1" stop-color="#4338ca"/></linearGradient></defs><path fill="url(#sky)" d="M23 70A21 21 0 0 1 21 28 29 29 0 0 1 76 23 23.5 23.5 0 0 1 76 70Z"/><path fill="#fff" d="M46 27a7 7 0 0 1 3.5 13L52 55H40l2.5-15A7 7 0 0 1 46 27Z"/></svg>
+    <h1 id="title">One moment</h1>
+    <p id="status" role="status">Checking this link.</p>
     <p id="limits"></p>
-    <p>Vault fingerprint: <code id="fingerprint"></code></p>
-    <input id="files" type="file" multiple>
-    <button id="send" type="button" disabled>Upload files</button>
-    <p id="error" role="alert"></p>
+    <div id="form" hidden>
+      <input id="files" type="file" multiple aria-label="Files to send">
+      <button id="send" type="button" disabled>Send</button>
+      <p id="error" role="alert"></p>
+      <details>
+        <summary>Is this the right drive?</summary>
+        <p>The link holds a fingerprint of the drive's key, and this page has checked it. To be sure that nobody changed the link on its way to you, compare this with the person who sent it: <code id="fingerprint"></code></p>
+      </details>
+    </div>
   </main>
   <script nonce="__CSP_NONCE__">
 __REQUEST_CRYPTO__
@@ -186,9 +199,8 @@ __REQUEST_CRYPTO__
 
     function showError(error) {
       const message = error instanceof Error ? error.message : String(error || "Unknown error");
-      document.getElementById("title").textContent = "File request unavailable";
+      document.getElementById("title").textContent = "This link does not work";
       document.getElementById("status").textContent = message;
-      document.getElementById("error").textContent = message;
     }
 
     // In the units of the apps, where the person who asks gives the limit in MB.
@@ -204,8 +216,8 @@ __REQUEST_CRYPTO__
 
     async function uploadOne(file, manifest) {
       if (!file.name || file.size > manifest.max_file_bytes) {
-        throw new Error("File is too large for this request (limit " +
-          sizeText(manifest.max_file_bytes) + ").");
+        throw new Error(file.name + " is too large. Each file can have up to " +
+          sizeText(manifest.max_file_bytes) + ".");
       }
       const uploadId = randomUuid();
       const fileKeyBytes = randomBytes(32);
@@ -268,7 +280,7 @@ __REQUEST_CRYPTO__
         );
         if (!chunkResponse.ok) throw new Error(await errorText(chunkResponse));
         document.getElementById("status").textContent =
-          "Sending " + file.name + " (" + (index + 1) + "/" + chunkCount + " chunks).";
+          "Sending " + file.name + " (" + Math.floor(100 * (index + 1) / chunkCount) + "%).";
       }
 
       const completeResponse = await fetch(
@@ -280,19 +292,34 @@ __REQUEST_CRYPTO__
     }
 
     async function uploadFiles(files) {
-      if (!manifestState || !vaultKeys) throw new Error("This file request is not ready yet.");
+      if (!manifestState || !vaultKeys) throw new Error("One moment, this page is not ready yet.");
       const selected = Array.from(files || []);
       if (selected.length === 0) throw new Error("Choose at least one file to send.");
       let remaining = manifestState.remaining_files;
       for (const file of selected) {
-        if (remaining <= 0) throw new Error("This file request has reached its file limit.");
+        if (remaining <= 0) throw new Error("No more files can be sent with this link.");
         document.getElementById("status").textContent = "Encrypting " + file.name + "...";
         await uploadOne(file, manifestState);
         remaining -= 1;
+        manifestState.remaining_files = remaining;
       }
+      // So that a second click does not send them again.
+      document.getElementById("files").value = "";
       document.getElementById("status").textContent =
-        "Sent " + selected.length + " file(s). The owner can now save them.";
+        (selected.length === 1 ? "Your file has" : "Your " + selected.length + " files have") +
+        " arrived. You can close this page, or send more.";
+      showLimits(manifestState);
       document.getElementById("error").textContent = "";
+    }
+
+    function showLimits(manifest) {
+      const left = manifest.remaining_files;
+      document.getElementById("limits").textContent =
+        (left === 1 ? "One file" : left + " files") + " can still be sent, each up to " +
+        sizeText(manifest.max_file_bytes) + "." +
+        (manifest.expires_at
+          ? " The link works until " + new Date(manifest.expires_at * 1000).toLocaleString() + "."
+          : "");
     }
 
     async function main() {
@@ -301,7 +328,7 @@ __REQUEST_CRYPTO__
           throw new Error("Your browser only encrypts files on pages opened over https.");
         }
         const fingerprint = location.hash.slice(1).trim().toLowerCase();
-        if (!fingerprint) throw new Error("The link's fingerprint is missing.");
+        if (!fingerprint) throw new Error("It is not complete. Open the whole link that you were sent.");
 
         const response = await fetch("/api/v1/request/" + encodeURIComponent(requestId), {
           credentials: "omit",
@@ -312,10 +339,10 @@ __REQUEST_CRYPTO__
 
         const rawPublicKey = base64ToBytes(manifest.public_key_b64 || "");
         if (rawPublicKey.length !== VAULT_KEY_LEN) {
-          throw new Error("The vault returned an invalid key.");
+          throw new Error("The server gave a key that cannot be right. Tell the person who sent you the link.");
         }
         if (!fingerprintMatches(fingerprint, rawPublicKey)) {
-          throw new Error("The link's fingerprint does not match the vault public key.");
+          throw new Error("It does not fit this drive. Ask the person who sent it for a new one.");
         }
         vaultKeys = await importVaultKey(rawPublicKey);
         manifestState = manifest;
@@ -324,19 +351,15 @@ __REQUEST_CRYPTO__
         document.getElementById("fingerprint").textContent = fingerprintText;
         document.title = "Send files to OpsDesk Drive";
         document.getElementById("title").textContent = "Send files";
-        document.getElementById("limits").textContent =
-          "Up to " + sizeText(manifest.max_file_bytes) + " per file. " +
-          manifest.remaining_files + " of " + manifest.max_files + " file(s) remaining." +
-          (manifest.expires_at
-            ? " Link expires " + new Date(manifest.expires_at * 1000).toLocaleString() + "."
-            : "");
         if (manifest.remaining_files <= 0) {
           document.getElementById("status").textContent =
-            "This file request has already received all of its files.";
+            "Everything that was asked for has arrived already.";
           return;
         }
+        showLimits(manifest);
+        document.getElementById("form").hidden = false;
         document.getElementById("status").textContent =
-          "Choose files. They are encrypted in this browser before upload.";
+          "Choose the files. They are encrypted in your browser, and only the person who sent you this link can open them.";
         document.getElementById("send").disabled = false;
         document.getElementById("send").addEventListener("click", async () => {
           const button = document.getElementById("send");

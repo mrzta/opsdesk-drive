@@ -85,6 +85,18 @@ class SessionStore(context: Context) {
         cache.listFiles()?.forEach { it.deleteRecursively() }
     }
 
+    /**
+     * For signing out: nothing about the drive stays on the phone. The server's address does, and the sealed
+     * notes about how new the server was, which protect the next sign-in.
+     */
+    fun clearAll(alsoIn: File) {
+        clear()
+        val stays = setOf("history", rememberedFile.name, "profileInstalled")
+        listOf(files, alsoIn).flatMap { it.listFiles()?.asList().orEmpty() }
+            .filter { it.name !in stays }.forEach { it.deleteRecursively() }
+        remember(server, "")
+    }
+
     val server: String get() = remembered().optString("server")
     val email: String get() = remembered().optString("email")
 

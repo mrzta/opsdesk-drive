@@ -2,6 +2,8 @@ using System.Collections.ObjectModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using OpsDeskDrive.Models;
 using OpsDeskDrive.Services;
 using Windows.ApplicationModel.DataTransfer;
 
@@ -10,6 +12,8 @@ namespace OpsDeskDrive.Views;
 public sealed record SharedLinkRowViewModel(
     string ShareId,
     string FileName,
+    string IconGlyph,
+    SolidColorBrush IconBrush,
     long Created,
     long? Expires,
     string? Url,
@@ -18,32 +22,24 @@ public sealed record SharedLinkRowViewModel(
 {
     public bool CanCopy => Url is not null;
 
-    public string Note =>
+    public string Details => string.Join("  \u00B7  ", new[]
+    {
+        $"Made {PresentationFormat.FormatUnixDate(Created)}",
+        Expires is { } end ? $"Ends {PresentationFormat.FormatUnixDate(end)}" : "No end date",
         Url is null ? "Made before the app kept links, so it cannot be shown again"
-        : HasPassword ? "With a password"
-        : string.Empty;
-
-    public Visibility NoteVisibility => Note.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+            : HasPassword ? "With a password"
+            : string.Empty,
+    }.Where(part => part.Length > 0));
 
     /// <summary>Who gets in with the link, to end a sentence.</summary>
     public string Who => HasPassword ? ", with the password." : ", without an account.";
-
-    public string CreatedLabel =>
-        DateTimeOffset.FromUnixTimeSeconds(Created)
-            .ToLocalTime()
-            .ToString("yyyy-MM-dd HH:mm");
-
-    public string ExpiresLabel =>
-        Expires is null
-            ? "No expiry"
-            : DateTimeOffset.FromUnixTimeSeconds(Expires.Value)
-                .ToLocalTime()
-                .ToString("yyyy-MM-dd HH:mm");
 }
 
 public sealed partial class SharedLinksPage : UserControl
 {
     private readonly ObservableCollection<SharedLinkRowViewModel> _links = new();
+    private static readonly DriveItemViewModel Unavailable =
+        new(string.Empty, null, false, "File no longer there", string.Empty, 0, string.Empty, 0, 0);
     private DriveVaultService? _vault;
     private Action? _sessionEnded;
     private bool _loading;
@@ -60,6 +56,12 @@ public sealed partial class SharedLinksPage : UserControl
         _sessionEnded = sessionEnded;
     }
 
+    public void Clear()
+    {
+        _links.Clear();
+        PageStatus.IsOpen = false;
+    }
+
     public async Task LoadAsync()
     {
         if (_vault is null || _loading)
@@ -72,19 +74,18 @@ public sealed partial class SharedLinksPage : UserControl
         try
         {
             var nodes = await _vault.ListNodesAsync();
-            var names = nodes.ToDictionary(
-                node => node.NodeId,
-                node => node.Name,
-                StringComparer.Ordinal);
+            var byId = nodes.ToDictionary(node => node.NodeId, StringComparer.Ordinal);
             var shares = await _vault.ListSharesAsync();
 
             _links.Clear();
             foreach (var share in shares)
             {
-                names.TryGetValue(share.NodeId, out var fileName);
+                var item = byId.GetValueOrDefault(share.NodeId) ?? Unavailable;
                 _links.Add(new SharedLinkRowViewModel(
                     share.ShareId,
-                    fileName ?? "File unavailable",
+                    item.Name,
+                    item.IconGlyph,
+                    item.IconBrush,
                     share.Created,
                     share.Expires,
                     share.Url,

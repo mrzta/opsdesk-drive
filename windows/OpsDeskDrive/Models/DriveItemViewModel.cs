@@ -103,34 +103,6 @@ public sealed record DriveItemViewModel(
     public string FormattedUpdatedAt => PresentationFormat.FormatUnixDate(UpdatedAtUnix);
 }
 
-public static class Format
-{
-    /// <summary>In the units File Explorer uses.</summary>
-    public static string Size(ulong bytes)
-    {
-        const double KB = 1024;
-        return bytes switch
-        {
-            >= 1UL << 30 => $"{bytes / (KB * KB * KB):0.##} GB",
-            >= 1UL << 20 => $"{bytes / (KB * KB):0.#} MB",
-            >= 1UL << 10 => $"{bytes / KB:0} KB",
-            _ => $"{bytes} bytes",
-        };
-    }
-
-    public static string When(long unixSeconds)
-    {
-        var time = DateTimeOffset.FromUnixTimeSeconds(unixSeconds).LocalDateTime;
-        var days = (DateTime.Today - time.Date).Days;
-        return days switch
-        {
-            0 => $"Today, {time:t}",
-            1 => $"Yesterday, {time:t}",
-            _ => $"{time:d MMM yyyy}",
-        };
-    }
-}
-
 public sealed record UploadSummaryViewModel(
     string NodeId,
     ulong Version,

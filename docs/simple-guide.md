@@ -79,7 +79,9 @@ You now have a folder called **OpsDesk Drive** in File Explorer. Whatever you pu
 
 ### If your computer runs Ubuntu
 
-This needs Ubuntu 24.04 or newer. The app is new in version 1.1.
+This needs Ubuntu 24.04 or newer. Open **App Center**, search for **OpsDesk Drive** and install it. It then keeps itself up to date. Go on with step 3 below.
+
+If it is not there, as on a computer with an ARM processor:
 
 1. Open **Terminal**, copy this line into it and press Enter:
 
@@ -152,6 +154,8 @@ A share link opens for anyone who has it. Send it only to people you trust, and 
 
 **I forgot my password.** Tap **Forgot password?** on the sign-in page and type your recovery key.
 
+**I give a phone or PC away.** Sign out in the app first. It removes everything of the drive from that device, also the **OpsDesk Drive** folder and what you deleted from it. Your files stay in your drive. If something is only on that device, the app tells you before.
+
 **I lost my phone or PC.** Use another device: **I lost a device** on the phone, or **Settings** and **Lost a device?** on the PC. It signs the lost device out and changes the locks. Afterwards save a new recovery key, as the old one stops working.
 
 **The app can't reach the server.** Check your internet first. Then check that the server is on. Files that are already on the PC still open.
@@ -162,7 +166,7 @@ A share link opens for anyone who has it. Send it only to people you trust, and 
 
 **The phone says "Not in your drive yet".** You saved a file from another app while the server could not be reached. The phone keeps it encrypted and sends it by itself.
 
-**I want to update.** The first screen on your phone tells you when there is a new version, for the phone and for the server. Always do the server first: run the line from step 1 again and press Enter. Then tap **Update** on the phone. On the PC, the Microsoft Store does it by itself. On Ubuntu, run the same line as the first time.
+**I want to update.** The first screen on your phone tells you when there is a new version, for the phone and for the server. Always do the server first: run the line from step 1 again and press Enter. Then tap **Update** on the phone. On the PC, the Microsoft Store does it by itself. So does the Snap Store on Ubuntu. If you used the line there, run it again.
 
 **I want my family or friends to use it too.** In the Windows app, choose **People and server**, then **Invite someone**. On the phone, tap **Account**, then **People on this server**. Send them the link that you get, or let them scan the QR code next to it with their phone's camera. It opens the app with everything filled in, or shows them where to get it. It works once, and for 7 days. They choose their own password, and their files are as private from you as yours are from them. You only see how much they store.
 
@@ -190,6 +194,4 @@ curl -fsSL https://github.com/mrzta/opsdesk-drive/releases/latest/download/unins
 
 ---
 
-*Some of this comes with the version after v0.1.25: "I lost a device", "Delete my account", the warning about an older copy, daily backups, the setup that asks you everything, the **Photos** page sorted by date, and finding photos by what they show. Albums, memories, the **Photos** page on the PC and **Free up space** come with version 1.0. The Ubuntu app, sending a link again and QR codes come with version 1.1.*
-
-*Want the technical details? They are in the [README](../README.md).*
+*More about [the server](server.md) and [how it works](how-it-works.md).*

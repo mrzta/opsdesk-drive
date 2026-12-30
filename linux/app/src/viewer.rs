@@ -435,7 +435,7 @@ impl Viewer {
         let first = gio::Menu::new();
         first.append(Some("Add to Album…"), Some("win.add-to-album"));
         first.append(Some("Share a Link…"), Some("win.share"));
-        first.append(Some("Save a Copy…"), Some("win.save"));
+        first.append(Some("Download…"), Some("win.save"));
         first.append(Some("Open in Another App"), Some("viewer.elsewhere"));
         first.append(Some("Show in Its Folder"), Some("viewer.folder"));
         menu.append_section(None, &first);

@@ -43,14 +43,9 @@
                 <ListView
                     x:Name="RecentListView"
                     SelectionMode="None"
+                    ItemContainerStyle="{StaticResource RowStyle}"
+                    DoubleTapped="OnDoubleTapped"
                     AutomationProperties.Name="Recently changed files">
-                    <ListView.ItemContainerStyle>
-                        <Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
-                            <Setter Property="Padding" Value="16,0" />
-                            <Setter Property="MinHeight" Value="44" />
-                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                        </Style>
-                    </ListView.ItemContainerStyle>
                     <ListView.ItemTemplate>
                         <DataTemplate x:DataType="views:RecentRowViewModel">
                             <StackPanel>

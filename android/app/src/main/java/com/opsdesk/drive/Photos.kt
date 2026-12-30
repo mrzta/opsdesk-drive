@@ -96,7 +96,11 @@ fun cellsOf(days: List<Day>, onlyMonths: Boolean): List<Cell> {
 /** Photos of this day in earlier years. */
 class Memory(val years: Int, val photos: List<NodeSummary>) {
     val title get() = if (years == 1) "1 year ago" else "$years years ago"
+    val cover get() = coverOf(photos)
 }
+
+/** A photo is there at once, while a video may first have to be opened. */
+fun coverOf(photos: List<NodeSummary>) = photos.firstOrNull { !isVideo(it) } ?: photos[0]
 
 fun memoriesOf(days: List<Day>, today: LocalDate = LocalDate.now()): List<Memory> =
     days.filter { it.date.year < today.year && it.date.month == today.month && it.date.dayOfMonth == today.dayOfMonth }

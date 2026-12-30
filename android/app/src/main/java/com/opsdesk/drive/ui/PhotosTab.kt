@@ -93,6 +93,7 @@ import com.opsdesk.drive.Day
 import com.opsdesk.drive.DayCell
 import com.opsdesk.drive.DriveModel
 import com.opsdesk.drive.Memory
+import com.opsdesk.drive.coverOf
 import com.opsdesk.drive.MonthCell
 import com.opsdesk.drive.OpenAlbum
 import com.opsdesk.drive.Page
@@ -325,9 +326,9 @@ private fun Memories(model: DriveModel, memories: List<Memory>) = LazyRow(
         Box(
             Modifier.size(132.dp, 176.dp).clip(RoundedCornerShape(16.dp))
                 .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                .clickable { model.showPhotos(memory.photos, memory.photos[0]) },
+                .clickable { model.showPhotos(memory.photos, memory.cover) },
         ) {
-            Preview(model, memory.photos[0], true, Modifier.fillMaxSize()) {}
+            Preview(model, memory.cover, true, Modifier.fillMaxSize()) {}
             Box(
                 Modifier.fillMaxWidth().align(Alignment.BottomStart)
                     .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.7f))))
@@ -385,7 +386,7 @@ private fun AlbumTile(model: DriveModel, album: Album, modifier: Modifier) = Col
 fun Cover(model: DriveModel, album: Album, modifier: Modifier) =
     Box(modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh), Alignment.Center) {
         // A photo is there at once, while a video may first have to be opened.
-        val cover = remember(album) { album.photos.firstOrNull { !isVideo(it) } ?: album.photos[0] }
+        val cover = remember(album) { coverOf(album.photos) }
         Preview(model, cover, true, Modifier.fillMaxSize()) {
             Icon(Icons.Outlined.PhotoAlbum, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }

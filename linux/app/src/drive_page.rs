@@ -5,7 +5,7 @@ use std::{
     cell::{Cell, OnceCell, RefCell},
     path::PathBuf,
     rc::Rc,
-    sync::Arc,
+    sync::{Arc, Mutex, PoisonError},
     time::{Duration, Instant},
 };
 
@@ -161,6 +161,7 @@ pub struct DrivePage {
     settling: Cell<bool>,
     /// What the menu for the page is about. A new one closes it, which only may happen for a reason.
     menu_is_for: Cell<Option<(Place, bool)>>,
+    leaving: Cell<bool>,
 }
 
 impl DrivePage {
@@ -192,6 +193,8 @@ impl DrivePage {
             .build();
         let search = gtk::SearchEntry::builder()
             .placeholder_text("Search your drive")
+            // By itself it takes so much that a narrow window has no room for its buttons.
+            .width_chars(8)
             .hexpand(true)
             .valign(gtk::Align::Center)
             .build();
@@ -243,6 +246,7 @@ impl DrivePage {
             renewed: OnceCell::new(),
             settling: Cell::new(false),
             menu_is_for: Cell::new(None),
+            leaving: Cell::new(false),
         });
         let stored = clone!(
             #[weak]
@@ -397,6 +401,7 @@ impl DrivePage {
                 this.bottom.set_center_widget(Some(&this.tools));
                 this.bottom.set_visible(true);
                 this.files.set_narrow(true);
+                this.photos.set_narrow(true);
             }
         ));
         narrow.connect_unapply(clone!(
@@ -410,6 +415,7 @@ impl DrivePage {
                 this.tools.set_spacing(6);
                 bar.insert_child_after(&this.tools, Some(&this.top));
                 this.files.set_narrow(false);
+                this.photos.set_narrow(false);
             }
         ));
         self.ui.window.add_breakpoint(narrow);
@@ -497,6 +503,7 @@ impl DrivePage {
         });
         action("save", |this| this.spawn(|this| async move { this.save().await }));
         action("rename", |this| this.spawn(|this| async move { this.rename().await }));
+        action("copy", |this| this.copy());
         action("move", |this| this.spawn(|this| async move { this.move_away().await }));
         action("star", |this| this.star(&this.chosen(), true));
         action("unstar", |this| this.star(&this.chosen(), false));
@@ -575,7 +582,12 @@ impl DrivePage {
 
     /// Whether somebody is signed in, and not busy with a question: keys work behind it too.
     fn is_free(&self) -> bool {
-        self.state.borrow().drive.is_some() && open_dialog(&self.ui.window).is_none()
+        self.state.borrow().drive.is_some() && !self.leaving.get() && open_dialog(&self.ui.window).is_none()
+    }
+
+    /// While the drive is taken off this computer, no key does anything here.
+    pub fn set_leaving(&self, leaving: bool) {
+        self.leaving.set(leaving);
     }
 
     fn enable(&self, action: &str, on: bool) {
@@ -652,7 +664,17 @@ impl DrivePage {
                         this.ui.say("Link copied");
                     }
                 }
+                shared_page::Wish::ShareCode(link) => {
+                    let how = if link.has_password { "with the password" } else { "without an account" };
+                    let about = format!("Whoever scans this can open {}, {how}.", called(&link.node));
+                    share_dialogs::show_code(&this.ui.window, link.url.as_deref().unwrap_or_default(), &about);
+                }
+                shared_page::Wish::ChangeEnd(link) => this.change_link_end(link),
+                shared_page::Wish::ChangePassword(link) => this.change_link_password(link),
                 shared_page::Wish::CopyLink(request) => this.spawn(|this| async move { this.copy_link(request).await }),
+                shared_page::Wish::RequestCode(request) => {
+                    this.spawn(|this| async move { this.show_request_code(request).await });
+                }
                 shared_page::Wish::Stop(request) => this.spawn(|this| async move { this.stop_request(request).await }),
             }
         ));
@@ -664,6 +686,7 @@ impl DrivePage {
                     match wish {
                         trash_page::Wish::Restore(item) => this.restore(item).await,
                         trash_page::Wish::Delete(item) => this.delete_forever(item).await,
+                        trash_page::Wish::Empty => this.empty_trash().await,
                     }
                 });
             }
@@ -821,7 +844,7 @@ impl DrivePage {
         } else {
             ("Add to Starred", "win.star")
         };
-        section(&[("Save a Copy…", "win.save"), star]);
+        section(&[("Download…", "win.save"), star]);
         if let [node] = selected.as_slice() {
             let mut share = vec![("Share a Link…", "win.share")];
             if node.is_dir {
@@ -838,6 +861,9 @@ impl DrivePage {
             section(&albums);
         }
         let mut change = vec![("Move…", "win.move")];
+        if selected.iter().all(|node| !node.is_dir) {
+            change.insert(0, ("Make a Copy", "win.copy"));
+        }
         if selected.len() == 1 {
             change.insert(0, ("Rename…", "win.rename"));
             if on_photos || self.kind() != Kind::Folder {
@@ -859,6 +885,7 @@ impl DrivePage {
         self.enable("request-files", only(|node| node.is_dir));
         self.enable("versions", only(|node| !node.is_dir));
         self.enable("change-date", selected > 0 && chosen.iter().all(belongs));
+        self.enable("copy", selected > 0 && chosen.iter().all(|node| !node.is_dir));
         for action in ["save", "move", "star", "unstar", "trash", "add-to-album", "take-out"] {
             self.enable(action, selected > 0);
         }
@@ -1135,13 +1162,16 @@ impl DrivePage {
         Ok(())
     }
 
-    pub fn sign_out(&self) {
+    pub fn session(&self) -> Option<Session> {
+        self.state.borrow().session.clone()
+    }
+
+    /// Ends the sign-in, here at once, and on the server when what this returns is done.
+    pub fn sign_out(&self) -> Option<glib::JoinHandle<()>> {
         let drive = self.state.borrow().drive.clone();
-        self.sync().sign_out();
         self.leave(None);
-        if let Some(drive) = drive {
-            glib::spawn_future_local(work::run(move || drop(drive.sign_out())));
-        }
+        let drive = drive?;
+        Some(glib::spawn_future_local(work::run(move || drop(drive.sign_out()))))
     }
 
     /// Everything that came out of the vault goes.
@@ -1696,6 +1726,27 @@ impl DrivePage {
         }
     }
 
+    async fn empty_trash(self: Rc<Self>) {
+        let text = "Everything in it is deleted for good. This can't be undone.";
+        if !dialogs::confirm(&self.ui.window, "Empty the Trash?", text, "Empty Trash").await {
+            return;
+        }
+        self.trash.set_busy(true);
+        let is_empty = self
+            .change(None, |drive| {
+                drive.empty_trash()?;
+                // A folder stays while something in it is not in the trash.
+                Ok(drive.list_trash().map_or(true, |left| trash_shown(left).is_empty()))
+            })
+            .await;
+        self.trash.set_busy(false);
+        match is_empty {
+            Some(true) => self.ui.say("The trash is empty"),
+            Some(false) => self.ui.say("Folders with something in them that is not in the trash are still here"),
+            None => {}
+        }
+    }
+
     async fn earlier_versions(self: Rc<Self>) {
         let Ok([file]) = <[NodeSummary; 1]>::try_from(self.chosen()) else { return };
         let Some(drive) = self.state.borrow().drive.clone() else { return };
@@ -1745,9 +1796,30 @@ impl DrivePage {
         }
     }
 
+    fn change_link_end(self: &Rc<Self>, link: Link) {
+        let (Some(node), Some(drive)) = (link.node.clone(), self.state.borrow().drive.clone()) else { return };
+        let this = self.for_now(&drive);
+        share_dialogs::change_end(&self.ui.window, drive, link, &node.name, move |said| {
+            if let Some(this) = this() {
+                this.ui.say(&said);
+                this.refresh();
+            }
+        });
+    }
+
+    fn change_link_password(self: &Rc<Self>, link: Link) {
+        let (Some(node), Some(drive)) = (link.node.clone(), self.state.borrow().drive.clone()) else { return };
+        let this = self.for_now(&drive);
+        share_dialogs::change_password(&self.ui.window, drive, link, &node.name, move || {
+            if let Some(this) = this() {
+                this.refresh();
+            }
+        });
+    }
+
     async fn turn_link_off(self: Rc<Self>, link: Link) {
-        let what = link.node.as_ref().map_or("this".to_string(), |node| format!("\"{}\"", node.name));
-        let text = format!("Whoever has it can't open {what} any more. The file itself stays in your drive.");
+        let what = called(&link.node);
+        let text = format!("Whoever has it can't open {what} any more. Nothing is deleted from your drive.");
         if dialogs::confirm(&self.ui.window, "Turn Off This Link?", &text, "Turn Off").await {
             self.change(Some("Link turned off"), move |drive| drive.revoke_share(link.id)).await;
         }
@@ -1809,6 +1881,12 @@ impl DrivePage {
         if let Some(link) = self.change(Some("Link copied"), move |drive| drive.file_request_link(request.id)).await {
             self.ui.window.clipboard().set_text(&link);
         }
+    }
+
+    async fn show_request_code(self: Rc<Self>, request: Request) {
+        let Some(link) = self.change(None, move |drive| drive.file_request_link(request.id)).await else { return };
+        let into = called(&request.folder);
+        share_dialogs::show_code(&self.ui.window, &link, &format!("Whoever scans this can send files for {into}."));
     }
 
     /// A server from before 1.0.1 does not list it any more then, with what still waits there. So that comes
@@ -1901,7 +1979,39 @@ impl DrivePage {
         self.refresh();
     }
 
-    // --- Uploads and downloads ---
+    // --- Uploads, copies and downloads ---
+
+    /// Next to each file, a second one.
+    fn copy(self: &Rc<Self>) {
+        let files = self.chosen();
+        let Some(drive) = self.state.borrow().drive.clone() else { return };
+        if files.is_empty() || files.iter().any(|node| node.is_dir) {
+            return;
+        }
+        let this = self.for_now(&drive);
+        let only = only_one(files.iter().map(|file| &file.name));
+        let made: Arc<Mutex<Option<String>>> = Arc::default();
+        self.transfers.add(Batch {
+            doing: "Copying",
+            files: files.iter().map(|file| (file.name.clone(), file.size_bytes)).collect(),
+            work: Box::new({
+                let made = made.clone();
+                move |meter| {
+                    transfers::run_copy(&drive, &files, meter, |id| {
+                        *made.lock().unwrap_or_else(PoisonError::into_inner) = Some(id.to_string());
+                    })
+                }
+            }),
+            then: Box::new(move |outcome, stopped| {
+                let Some(this) = this() else { return };
+                if let (Some(copy), 1) = (made.lock().unwrap_or_else(PoisonError::into_inner).take(), outcome.done) {
+                    this.files.select_later(copy);
+                }
+                this.tell(&outcome, stopped, "copied", only.as_deref());
+                this.refresh();
+            }),
+        });
+    }
 
     pub fn is_transferring(&self) -> bool {
         self.transfers.is_busy()
@@ -2035,7 +2145,7 @@ impl DrivePage {
         if let Err(error) = launcher.launch_future(Some(&self.ui.window)).await
             && !error.matches(gtk::DialogError::Dismissed)
         {
-            self.ui.say("No app on this computer opens this kind of file. Save a copy instead.");
+            self.ui.say("No app on this computer opens this kind of file. You can still download it.");
         }
     }
 
@@ -2043,7 +2153,7 @@ impl DrivePage {
         let selected = self.chosen();
         let Some(drive) = self.state.borrow().drive.clone() else { return };
         let library = self.state.borrow().library.clone();
-        let dialog = gtk::FileDialog::builder().accept_label("Save").modal(true).build();
+        let dialog = gtk::FileDialog::builder().title("Download").accept_label("Download").modal(true).build();
         if let Some(downloads) = glib::user_special_dir(glib::UserDirectory::Downloads) {
             dialog.set_initial_folder(Some(&gio::File::for_path(downloads)));
         }
@@ -2052,7 +2162,6 @@ impl DrivePage {
             [] => return,
             // The person sees the name and is asked before anything is replaced.
             [node] if !node.is_dir => {
-                dialog.set_title("Save a Copy");
                 dialog.set_initial_name(Some(&transfers::safe_name(&node.name)));
                 let Some(to) = dialog.save_future(window).await.ok().and_then(|file| file.path()) else { return };
                 let (node_id, name, bytes) = (node.node_id.clone(), node.name.clone(), node.size_bytes);
@@ -2060,7 +2169,7 @@ impl DrivePage {
                 (DownloadPlan { files: vec![file], folders: Vec::new() }, to)
             }
             _ => {
-                dialog.set_title("Save Copies In");
+                dialog.set_title("Download To");
                 let into = dialog.select_folder_future(window).await.ok().and_then(|folder| folder.path());
                 let Some(into) = into else { return };
                 let ids: Vec<String> = selected.iter().map(|node| node.node_id.clone()).collect();
@@ -2075,16 +2184,16 @@ impl DrivePage {
         let this = self.for_now(&drive);
         let only = only_one(plan.files.iter().map(|file| &file.name));
         self.transfers.add(Batch {
-            doing: "Saving",
+            doing: "Downloading",
             files: plan.files.iter().map(|file| (file.name.clone(), file.bytes)).collect(),
             work: Box::new(move |meter| transfers::run_download(&drive, &plan, meter)),
             then: Box::new(move |outcome, stopped| {
                 let Some(this) = this() else { return };
                 if stopped || !outcome.problems.is_empty() {
-                    return this.tell(&outcome, stopped, "saved", None);
+                    return this.tell(&outcome, stopped, "downloaded", None);
                 }
                 let window = this.ui.window.clone();
-                this.ui.say_with(&said(outcome.done, "saved", only.as_deref()), "Show", move || {
+                this.ui.say_with(&said(outcome.done, "downloaded", only.as_deref()), "Show", move || {
                     let launcher = gtk::FileLauncher::new(Some(&gio::File::for_path(&shown)));
                     launcher.open_containing_folder(Some(&window), gio::Cancellable::NONE, |_| {});
                 });
@@ -2113,6 +2222,11 @@ impl DrivePage {
             None => self.ui.say(&said(outcome.done, done, only)),
         }
     }
+}
+
+/// "\"Plan.pdf\"", or a word for something that is gone.
+fn called(node: &Option<NodeSummary>) -> String {
+    node.as_ref().map_or("this".to_string(), |node| format!("\"{}\"", node.name))
 }
 
 /// Only for the list of devices, so it does not matter if it fails.

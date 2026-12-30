@@ -61,7 +61,7 @@ impl SyncFolder {
             .child(&content)
             .css_classes(["flat"])
             .action_name("win.sync-folder")
-            .tooltip_text("Your folder on this computer")
+            .tooltip_text("All your files in a folder on this computer")
             .margin_start(6)
             .margin_end(6)
             .visible(false)
@@ -168,10 +168,20 @@ impl SyncFolder {
         self.session.borrow().as_ref().is_some_and(|session| self.choices.borrow().is_on(session))
     }
 
-    /// Nothing is synced for somebody who has signed out. The files stay.
-    pub fn sign_out(&self) {
-        self.turn_off();
-        self.leave();
+    /// Stops the program for now, whoever it syncs for, so that somebody else can work on the folder.
+    /// [`Self::enter`] starts it again.
+    pub async fn hold(&self) {
+        self.round.set(self.round.get().wrapping_add(1));
+        let places = self.ui.places.clone();
+        work::run(move || service::hold(&places)).await;
+    }
+
+    /// Makes sure that the program runs, if it is on. For when nobody looks after it any more.
+    pub async fn go_on(&self) {
+        if self.is_on() {
+            let places = self.ui.places.clone();
+            let _ = work::run(move || service::look_after(&places, &build())).await;
+        }
     }
 
     pub fn leave(&self) {
@@ -226,17 +236,23 @@ impl SyncFolder {
 
     fn show(&self) {
         let is_on = self.is_on();
-        self.line.set_visible(is_on);
+        self.line.set_visible(self.session.borrow().is_some());
         let status = self.status.borrow();
         let state = status.as_ref().map(|status| status.state);
         self.picture.set_icon_name(Some(match state {
+            // The way there, for those who do not know about it.
+            _ if !is_on => "folder-symbolic",
             None | Some(State::Starting | State::Locked | State::Busy) => "emblem-synchronizing-symbolic",
             Some(State::InSync) => "emblem-ok-symbolic",
             Some(State::Paused) => "media-playback-pause-symbolic",
             Some(State::Offline) => "network-offline-symbolic",
             Some(_) => "dialog-warning-symbolic",
         }));
-        self.text.set_text(&status.as_ref().map_or_else(|| "Starting".to_string(), summary));
+        self.text.set_text(&match &*status {
+            _ if !is_on => "Sync a Folder…".to_string(),
+            None => "Starting".to_string(),
+            Some(status) => summary(status),
+        });
         let asks = match (state, status.as_ref().and_then(|status| status.question)) {
             (Some(State::Question), Some(question)) if question.elsewhere => {
                 format!("{} were deleted on another device", things(question.deleted))
@@ -436,7 +452,6 @@ pub struct SyncPage {
     on: adw::SwitchRow,
     /// Turning it on or off takes a moment, or the page itself moves the switch.
     turning: Cell<bool>,
-    spinner: gtk::Spinner,
     now: adw::ActionRow,
     pause: gtk::Button,
     decide: gtk::Button,
@@ -452,7 +467,6 @@ pub struct SyncPage {
 
 impl SyncPage {
     fn new(folder: &Rc<SyncFolder>) -> Rc<Self> {
-        let spinner = gtk::Spinner::builder().spinning(true).visible(false).valign(gtk::Align::Center).build();
         let pause = gtk::Button::builder().valign(gtk::Align::Center).css_classes(["flat"]).build();
         let decide = gtk::Button::builder()
             .label("Decide…")
@@ -465,7 +479,6 @@ impl SyncPage {
             page: adw::PreferencesPage::builder().title("Folder").icon_name("folder-symbolic").name("folder").build(),
             on: adw::SwitchRow::builder().title("Keep a Folder in Sync").build(),
             turning: Cell::new(false),
-            spinner,
             now: adw::ActionRow::builder().use_markup(false).build(),
             pause,
             decide,
@@ -485,7 +498,6 @@ impl SyncPage {
     }
 
     fn lay_out(self: &Rc<Self>) {
-        self.on.add_prefix(&self.spinner);
         let first = adw::PreferencesGroup::new();
         first.add(&self.on);
         self.page.add(&first);
@@ -567,13 +579,12 @@ impl SyncPage {
             return;
         }
         self.on.set_sensitive(false);
-        self.spinner.set_visible(true);
+        self.on.set_subtitle("Looking how much space it needs…");
         let this = self.clone();
         glib::spawn_future_local(async move {
             let done = folder.turn_on(this.page.upcast_ref()).await;
             this.on.set_active(done);
             this.on.set_sensitive(true);
-            this.spinner.set_visible(false);
             this.turning.set(false);
             folder.show();
         });
@@ -586,10 +597,12 @@ impl SyncPage {
             self.on.set_active(is_on);
             self.turning.set(false);
         }
-        self.on.set_subtitle(
-            "All files of your drive in a folder on this computer, also without a connection. Works while this \
-             window is closed.",
-        );
+        if self.on.is_sensitive() {
+            self.on.set_subtitle(
+                "All files of your drive in a folder on this computer, also without a connection. Works while this \
+                 window is closed.",
+            );
+        }
         self.more.set_visible(is_on);
         let status = folder.status.borrow().clone().unwrap_or_default();
         self.now.set_title(&summary(&status));

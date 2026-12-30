@@ -6,41 +6,53 @@ namespace OpsDeskDrive.Tests;
 public class PresentationFormatTests
 {
     [Theory]
-    [InlineData(0UL, "0 B")]
-    [InlineData(1023UL, "1023 B")]
-    [InlineData(1024UL, "1.0 KiB")]
-    [InlineData(1048576UL, "1.00 MiB")]
-    [InlineData(1073741824UL, "1.00 GiB")]
-    [InlineData(1536UL, "1.5 KiB")]
-    public void FormatBytes_UsesHumanReadableUnits(ulong bytes, string expected)
+    [InlineData(0UL, "0 bytes")]
+    [InlineData(1UL, "1 byte")]
+    [InlineData(1023UL, "1023 bytes")]
+    [InlineData(1536UL, "2 KB")]
+    [InlineData(1048576UL, "1 MB")]
+    [InlineData(3400000UL, "3.2 MB")]
+    [InlineData(1073741824UL, "1 GB")]
+    [InlineData(1649267441664UL, "1.5 TB")]
+    public void FormatBytes_UsesTheUnitsOfFileExplorer(ulong bytes, string expected)
     {
         Assert.Equal(expected, PresentationFormat.FormatBytes(bytes));
     }
 
     [Fact]
-    public void FormatUnixDate_ReturnsStableLocalDateShape()
+    public void FormatUnixDate_HasTheDayAndTheClock()
     {
-        var formatted = PresentationFormat.FormatUnixDate(0);
-        Assert.Matches(@"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$", formatted);
-    }
-
-    [Theory]
-    [InlineData(172800L, 86400L, "1")]
-    [InlineData(86400L, 86400L, "Today")]
-    [InlineData(0L, 86400L, "Today")]
-    public void FormatDaysLeft_UsesTodayForExpiredOrCurrentDay(
-        long expiresAt,
-        long now,
-        string expected)
-    {
-        Assert.Equal(expected, PresentationFormat.FormatDaysLeft(expiresAt, now));
+        var at = new DateTimeOffset(new DateTime(2027, 1, 6, 14, 30, 0, DateTimeKind.Local));
+        Assert.Equal($"6 Jan 2027, {at:t}", PresentationFormat.FormatUnixDate(at.ToUnixTimeSeconds()));
     }
 
     [Fact]
-    public void FormatDaysLeft_ShowsNeverForForever()
+    public void DayTitle_NamesTheLastTwoDays()
     {
-        Assert.Equal("Never", PresentationFormat.FormatDaysLeft(long.MaxValue, 86400L));
+        var today = new DateTime(2027, 1, 1);
+        Assert.Equal("Today", PresentationFormat.DayTitle(today, today));
+        Assert.Equal("Yesterday", PresentationFormat.DayTitle(new DateTime(2026, 12, 31), today));
+        Assert.Equal($"{new DateTime(2026, 12, 30):D}", PresentationFormat.DayTitle(new DateTime(2026, 12, 30), today));
     }
+
+    [Theory]
+    [InlineData("/Plan.txt", "My Drive")]
+    [InlineData("/Work/Taxes 2026/Bill.pdf", "My Drive / Work / Taxes 2026")]
+    [InlineData("Camera/a.jpg", "My Drive / Camera")]
+    public void FolderOf_SaysWhereSomethingIs(string path, string expected) =>
+        Assert.Equal(expected, PresentationFormat.FolderOf(path));
+
+    [Theory]
+    [InlineData(29 * 86400L + 5, "30 days left")]
+    [InlineData(86400L, "1 day left")]
+    [InlineData(3600L, "1 day left")]
+    [InlineData(-5L, "0 days left")]
+    public void FormatDaysLeft_CountsADayThatHasBegun(long left, string expected) =>
+        Assert.Equal(expected, PresentationFormat.FormatDaysLeft(1_000_000 + left, 1_000_000));
+
+    [Fact]
+    public void FormatDaysLeft_NamesWhatIsNeverDeletedByItself() =>
+        Assert.Equal("Kept until you delete it", PresentationFormat.FormatDaysLeft(long.MaxValue, 86400L));
 
     [Theory]
     [InlineData(null, 0, "")]

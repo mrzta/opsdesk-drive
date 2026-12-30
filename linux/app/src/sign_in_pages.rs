@@ -11,6 +11,7 @@ use drive_desktop::{
     account::{recover, Recovery},
     session::{shown, Session},
     sign_in::{self, Challenge, Details, Invitation, Step, Welcome},
+    words::in_lines,
 };
 use drive_ffi::trust::UnknownCertificate;
 use gtk::glib::{self, clone};
@@ -18,7 +19,7 @@ use gtk::glib::{self, clone};
 use crate::{
     form::{copy_button, to_keep, Form},
     window::Ui,
-    work,
+    work, WEBSITE,
 };
 
 pub struct SignInPages {
@@ -78,10 +79,17 @@ impl SignInPages {
             "Sign In",
             &[server.upcast_ref(), username.upcast_ref(), password.upcast_ref()],
         );
+        // Only while there is nothing in it, as it stays above what is typed.
+        let example = |server: &adw::EntryRow| {
+            let empty = server.text().is_empty();
+            server.set_title(if empty { "Server address, such as drive.example.com" } else { "Server address" });
+        };
+        example(&server);
+        server.connect_changed(example);
         let new_here = gtk::Label::builder()
             .label(
-                "First time? Open the link of your invitation. Or use the starting password from it, or from the \
-                 setup of your server.",
+                "First time? Open the link of your invitation, or sign in with the starting password from the setup \
+                 of your server.",
             )
             .wrap(true)
             .justify(gtk::Justification::Center)
@@ -91,8 +99,15 @@ impl SignInPages {
         new_here.add_css_class("caption");
         let forgot = gtk::Button::builder().label("Forgot Password?").halign(gtk::Align::Center).build();
         forgot.add_css_class("flat");
+        let no_server = gtk::Label::builder()
+            .label(format!("No server yet? <a href=\"{WEBSITE}\">See how to set one up</a>"))
+            .use_markup(true)
+            .wrap(true)
+            .css_classes(["caption"])
+            .build();
         first.add_below(&forgot);
         first.add_below(&new_here);
+        first.add_below(&no_server);
 
         let code = adw::EntryRow::builder().title("Code").build();
         code.set_input_hints(gtk::InputHints::NO_SPELLCHECK);
@@ -225,6 +240,11 @@ impl SignInPages {
         self.first.show_problem(why);
     }
 
+    /// For after signing out. The server's address stays.
+    pub fn forget_name(&self) {
+        self.username.set_text("");
+    }
+
     /// The first field that is still empty.
     pub fn focus(&self) {
         if self.server.text().is_empty() {
@@ -246,7 +266,7 @@ impl SignInPages {
         );
         form.add_above(&self.key);
         let key = self.key.downgrade();
-        form.add_below(&copy_button("Copy the Key", move || key.upgrade().map(|key| key.text().into()).unwrap_or_default()));
+        form.add_below(&copy_button("Copy the Key", move || key.upgrade().map(|key| key.text().replace('\n', "")).unwrap_or_default()));
         form.button.connect_clicked(clone!(
             #[weak(rename_to = this)]
             self,
@@ -492,7 +512,7 @@ impl SignInPages {
     fn welcome(self: &Rc<Self>, welcome: Welcome) {
         match welcome.recovery_key {
             Ok(key) => {
-                self.key.set_text(&key);
+                self.key.set_text(&in_lines(&key));
                 self.waiting.replace(Some(welcome.session));
                 self.pages.push_by_tag("recovery-key");
                 // As the first thing to go to, all of it would be marked.

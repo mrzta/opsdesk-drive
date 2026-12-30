@@ -248,8 +248,10 @@ public sealed partial class FilesGrid : UserControl
     {
         if (_modeButton is not null)
         {
-            _modeButton.Content = _isGridMode ? "List view" : "Grid view";
-            AutomationProperties.SetName(_modeButton, _isGridMode ? "Show list view" : "Show grid view");
+            var other = _isGridMode ? "Show as a list" : "Show as a grid";
+            ((FontIcon)_modeButton.Content).Glyph = _isGridMode ? "\uE8FD" : "\uE80A";
+            AutomationProperties.SetName(_modeButton, other);
+            ToolTipService.SetToolTip(_modeButton, other);
         }
         if (_listView is not null)
         {

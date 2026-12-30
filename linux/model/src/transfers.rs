@@ -12,7 +12,7 @@ use std::{
     time::Duration,
 };
 
-use drive_ffi::{DriveClient, DriveError, TransferProgress, UploadResult};
+use drive_ffi::{DriveClient, DriveError, NodeSummary, TransferProgress, UploadResult};
 
 use crate::library::Library;
 
@@ -458,6 +458,25 @@ pub fn run_upload(
     outcome.replaced = replaced.into_inner();
     outcome.problems.append(&mut empty.problems);
     outcome
+}
+
+/// Stores files a second time, each next to the first one. `stored` hears the id of each copy.
+pub fn run_copy(
+    drive: &DriveClient,
+    files: &[NodeSummary],
+    meter: &Arc<Meter>,
+    stored: impl Fn(&str) + Sync,
+) -> Outcome {
+    each(
+        meter,
+        files,
+        |file| (&file.name, file.size_bytes),
+        |file, progress| {
+            let made = drive.copy_file(file.node_id.clone(), Some(progress))?;
+            stored(&made.node_id);
+            Ok(())
+        },
+    )
 }
 
 /// Small pictures of photos that were just uploaded, for the other devices. The client library takes them

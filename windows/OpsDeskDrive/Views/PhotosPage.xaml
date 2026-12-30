@@ -67,6 +67,7 @@
                 <Slider
                     x:Name="SizeSlider"
                     Width="110"
+                    VerticalAlignment="Center"
                     Minimum="90"
                     Maximum="330"
                     StepFrequency="20"

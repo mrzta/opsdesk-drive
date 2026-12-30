@@ -147,6 +147,14 @@ public sealed partial class CleanUpPage : UserControl
         _sessionEnded = sessionEnded;
     }
 
+    public void Clear()
+    {
+        _largest.Clear();
+        _duplicates.Clear();
+        _chosen.Clear();
+        UpdateSelectionControls();
+    }
+
     public async Task LoadAsync()
     {
         if (_vault is null || !_vault.IsConnected || _busy)

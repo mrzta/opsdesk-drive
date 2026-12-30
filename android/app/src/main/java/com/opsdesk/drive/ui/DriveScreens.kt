@@ -50,6 +50,7 @@ import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.AccountCircle
@@ -524,7 +525,10 @@ private fun Drive(model: DriveModel) {
                 else -> " $count files from other apps are not in your drive yet, and will be lost."
             }
             ConfirmDialog(
-                "Sign out?", "You need your password to sign in again.$lost", "Sign out", close, model::signOut,
+                "Sign out?",
+                "Everything from your drive is removed from this phone. It stays in your drive and on your other " +
+                    "devices. Photos in the phone's own gallery stay too. You need your password to sign in again.$lost",
+                "Sign out", close, model::signOut,
             )
         }
     }
@@ -853,16 +857,18 @@ private fun FileCard(
 }
 
 @Composable
-private fun FileIcon(node: NodeSummary, size: Int = 44) {
-    val type = node.mimeType
-    val name = node.name.lowercase()
+private fun FileIcon(node: NodeSummary, size: Int = 44) = FileIcon(node.isDir, node.name.lowercase(), node.mimeType, size)
+
+@Composable
+private fun FileIcon(isDir: Boolean, name: String, type: String, size: Int = 44) {
     val (icon, color) = when {
-        node.isDir -> Icons.Filled.Folder to MaterialTheme.colorScheme.primary
+        isDir -> Icons.Filled.Folder to MaterialTheme.colorScheme.primary
         type.startsWith("image/") -> Icons.Filled.Image to Color(0xFF2E9E5B)
         type.startsWith("video/") -> Icons.Filled.Movie to Color(0xFFD9534F)
         type.startsWith("audio/") -> Icons.Filled.AudioFile to Color(0xFF9C5BD0)
         type == "application/pdf" || name.endsWith(".pdf") -> Icons.Filled.PictureAsPdf to Color(0xFFD9453A)
         listOf(".zip", ".7z", ".rar", ".gz").any(name::endsWith) -> Icons.Filled.FolderZip to Color(0xFFC98A12)
+        listOf(".xls", ".xlsx", ".csv", ".ods").any(name::endsWith) -> Icons.Filled.TableChart to Color(0xFF2E9E5B)
         else -> Icons.Filled.Description to Color(0xFF4A83D9)
     }
     Box(
@@ -907,17 +913,14 @@ private fun Trash(all: List<TrashItem>, restore: (TrashItem) -> Unit, forever: (
             ListItem(
                 headlineContent = { Text(item.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 supportingContent = {
-                    Text(
-                        when {
-                            item.expiresAt == Long.MAX_VALUE -> "Kept until you delete it"
-                            days == 1L -> "1 day left"
-                            else -> "$days days left"
-                        }
-                    )
+                    val left = when {
+                        item.expiresAt == Long.MAX_VALUE -> "Kept until you delete it"
+                        days == 1L -> "1 day left"
+                        else -> "$days days left"
+                    }
+                    Text(if (item.isDir) left else "${size(item.sizeBytes)} · $left")
                 },
-                leadingContent = {
-                    Icon(if (item.isDir) Icons.Filled.Folder else Icons.Filled.Description, null)
-                },
+                leadingContent = { FileIcon(item.isDir, item.name.lowercase(), item.mimeType) },
                 trailingContent = {
                     Row {
                         IconButton({ restore(item) }) { Icon(Icons.Outlined.Restore, "Restore ${item.name}") }
@@ -981,9 +984,6 @@ private fun Account(model: DriveModel, onSignOut: () -> Unit) {
         Card(Modifier.fillMaxWidth()) {
             Fact(Icons.Outlined.AccountCircle, "Signed in as", model.email)
             Fact(Icons.Outlined.Dns, "Server", shownAddress(model.server))
-            Fact(Icons.Outlined.Lock, "Encryption", "On this phone, before anything is sent")
-            Fact(Icons.Outlined.Info, "Version", BuildConfig.VERSION_NAME)
-            Fact(Icons.Outlined.Code, "Licence", "Open source, AGPL 3.0")
         }
         // Only for the one who manages the server. Statistics, limits and email are in the Windows app.
         if (model.usage?.isAdmin == true) Card(Modifier.fillMaxWidth()) {
@@ -1006,10 +1006,15 @@ private fun Account(model: DriveModel, onSignOut: () -> Unit) {
                 group.forEach { (icon, page) -> Action(icon, page.title) { model.page = page } }
             }
         }
-        if (Updates.HERE) UpdateCard(model)
         Card(Modifier.fillMaxWidth()) {
             Action(Icons.AutoMirrored.Outlined.Logout, "Sign out", onSignOut)
             Action(Icons.Outlined.PersonRemove, Page.DeleteAccount.title) { model.page = Page.DeleteAccount }
+        }
+        if (Updates.HERE) UpdateCard(model)
+        Card(Modifier.fillMaxWidth()) {
+            Fact(Icons.Outlined.Info, "Version", BuildConfig.VERSION_NAME)
+            Fact(Icons.Outlined.Lock, "Encryption", "On this phone, before anything is sent")
+            Fact(Icons.Outlined.Code, "Licence", "Open source, AGPL 3.0")
         }
     }
 }

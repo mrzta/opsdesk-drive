@@ -63,6 +63,7 @@ public sealed partial class MainWindow
             SetAll(sample);
         }
         ShowFolder(null);
+        SyncCard.ShowSample();
         if (name == "files")
         {
             FilesListView.SelectedItem = _shown[2];

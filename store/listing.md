@@ -16,51 +16,98 @@ End-to-end encrypted cloud drive for your own server, with post-quantum crypto.
 
 ## Long description
 
-OpsDesk Drive keeps your files in sync with your own server, encrypted end to end
-on your PC before anything leaves it. The server stores the encrypted data but
-cannot read it: it never sees your password, your file or folder names, or the
-contents of your files.
+The Store shows plain text, so the headings go there in capitals. Paste it from the text file that comes with
+each package.
 
-**You need your own server.** OpsDesk Drive is a client, not a cloud service. The
-server is installed separately on a Debian or Ubuntu machine (or run with Docker
-for development) from this project's repository at
-`github.com/mrzta/opsdesk-drive`. There is no account with the publisher and no
-publisher-run service. Until a server address is entered, the app cannot sign in
-or sync anything.
+OpsDesk Drive is your own private cloud for files and photos, like the big ones, but
+nobody else can look inside. Everything is encrypted on your PC before it leaves it.
+The server stores the encrypted data but cannot read it: it never sees your password,
+your file or folder names, or the contents of your files.
 
-The encryption is post-quantum by default: ML-KEM-1024 (NIST FIPS 203) together
-with X25519, SHA3-256 and AES-256-GCM, with authenticated file details so the
-server cannot forge files or move them between folders. Keys are derived from your
-password with Argon2id and stay on your devices; the server keeps only wrapped
-copies that it cannot open. There is no way to recover a lost password, so keep a
-recovery key or a key backup. Files that others send you through a file request
-link are encrypted the same way, in their browser, before they are uploaded.
+### Before you start
 
-On Windows the app syncs a folder in File Explorer in the background, so your
-files are ordinary files on your disk as well. From the app you can:
+You need one of these two. The app does nothing without it, as there is no company
+behind it that keeps your files.
+- An invitation to the server of somebody you know, or
+- a server of your own: a computer with Debian or Ubuntu that is always on. You can
+  rent one.
 
-- Sign in to your server, join with an invitation, or use two-step sign-in.
-- Upload, download, preview, rename, move, star and delete files and folders.
-- Restore deleted items from the trash, or earlier versions of a file.
-- Share a file or folder with a link, optionally protected by a password.
-- Create file requests so that others can send files to your server.
-- Look through your photos and videos by month and day, with albums and memories,
-  and find them by what they show, worked out on your PC.
-- Invite others to your server and see how it is doing, if you run it. Everybody has
-  a separate drive, and nobody can read anybody else's files.
-- Lock out a device that you lost, and delete your account.
-- See devices, activity, storage usage, and set how long the trash and versions
-  are kept.
-- Back up chosen folders continuously, change your password and manage a
+### How to start with an invitation
+
+1. Install this app.
+2. Click the link in your invitation, and then Open OpsDesk Drive. The app opens with
+   everything filled in.
+3. Choose a username and your own password, and click Join.
+
+### How to start with your own server
+
+1. Open github.com/mrzta/opsdesk-drive and follow step 1 of the simple guide there.
+   You paste one line on the server. At the end it shows your server's address, a
+   username and a starting password.
+2. Open this app, click Server and type that address.
+3. Type the username and the starting password, and click Sign in.
+4. Choose your own password. It needs at least 12 characters, and four random words
+   are good.
+
+### Then, for everybody
+
+1. Save your recovery key when the app shows it, on paper or in a password manager. If
+   you forget your password, this key is the only way back to your files. Nobody can
+   reset the password for you.
+2. Open the folder OpsDesk Drive in File Explorer. Whatever you put there is on all
+   your devices.
+3. Look at the OpsDesk Drive icon near the clock. It shows whether everything is up to
+   date.
+
+### How to do everyday things
+
+- Add files: put them into the OpsDesk Drive folder, or click New and then Upload
+  files.
+- See your photos: click Photos. They are sorted by day, and you can put them in
+  albums.
+- Share something: right-click it in the OpsDesk Drive folder and choose Copy share
+  link. Whoever has the link can open it, so send it only to people you trust.
+- Send a link again, or turn it off: click Shared links.
+- Let others send you files: click File requests, and then New request.
+- Get back something you deleted: click Trash.
+- Get back an earlier version: right-click the file in the folder and choose Version
+  history.
+- Keep other folders of your PC safe too: click Backup.
+- Let family or friends use your server: click People and server, and then Invite
+  someone. Each person has a separate drive that nobody else can read, not even you.
+- Leave this PC: open Settings and click Sign out. It removes everything of the drive
+  from this PC. Your files stay in your drive.
+- Forgot your password: click Forgot password? on the sign-in page and type your
   recovery key.
-- Use a right-click menu in File Explorer for items inside a synced folder.
-- Pause on metered connections or battery saver, limit transfer speeds, set
-  ignore patterns and free up disk space.
-- Save a redacted problem report when something goes wrong.
 
-All traffic between the app and your server is encrypted with HTTPS. A
-self-signed certificate is shown once as a fingerprint for comparison and then
-pinned.
+There is an app for Android phones and for Ubuntu as well. Your server's own page has
+the links.
+
+### More that it can do
+
+- Two-step sign-in, a list of your devices, and "Lost a device?", which locks a lost
+  one out.
+- Find photos by what they show, worked out on your PC.
+- Choose which folders are on this PC. Files that you have not opened yet take up no
+  space.
+- Pause on metered connections or battery saver, limit the speed, and leave out files
+  by name.
+- Choose how long the trash and earlier versions are kept.
+- A problem report without names or addresses, which you can read before you save it.
+
+### For those who want to know
+
+The encryption is post-quantum by default: ML-KEM-1024 (NIST FIPS 203) together with
+X25519, SHA3-256 and AES-256-GCM, with authenticated file details so the server cannot
+forge files or move them between folders. Keys are made from your password with
+Argon2id and stay on your devices; the server keeps only wrapped copies that it cannot
+open. Files that others send you through a file request are encrypted the same way, in
+their browser, before they are uploaded. All traffic goes over HTTPS. A certificate
+that your server made itself is shown once for you to compare, and then only that one
+is trusted.
+
+The app has no telemetry and no advertising. It is open source under the AGPL 3.0:
+github.com/mrzta/opsdesk-drive
 
 ## Features (bullets for the Store form)
 
@@ -118,7 +165,7 @@ local network (for example `192.168.x.x` with a self-signed certificate).
   server in this repository; the publisher runs no service. A reviewer needs a
   reachable HTTPS server address, or can start the development server from the
   repository (`docker compose up -d postgres`, then `cargo run -p drive-server`;
-  see README). A test account is needed to get past sign-in, as there is no public
+  see docs/development.md). A test account is needed to get past sign-in, as there is no public
   sign-up. Server address and test credentials should be put in the submission
   notes by the publisher.
 - First run shows the welcome/onboarding pages; the server address is typed in

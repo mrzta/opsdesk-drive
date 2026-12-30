@@ -11,7 +11,7 @@ use drive_desktop::{
     account::{TwoStepSetup, TwoStepStatus},
     session::Session,
     sign_in::password_problem,
-    words::plain,
+    words::{in_lines, plain},
     DeviceSummary, DriveClient, DriveError, RetentionSettings, UsageSummary,
 };
 use gtk::glib::{self, clone};
@@ -19,7 +19,7 @@ use gtk::glib::{self, clone};
 use crate::{
     dialogs,
     form::{choice, chosen, copy_button, leads_on, page_of, refill, to_keep, Form},
-    pictures::code_to_scan,
+    pictures::to_scan,
     server_pages::ServerPages,
     sync_folder::SyncPage,
     when, work,
@@ -405,8 +405,8 @@ impl Preferences {
 
     fn show_key(&self, key: &str) {
         self.show_once(
-            "Write This Down",
-            "Keep it on paper, in a safe place. It is shown only now.",
+            "Write Down Your Recovery Key",
+            "Keep it on paper, in a safe place. It is shown only now, and an earlier one no longer works.",
             &[key],
             "Copy the Key",
             "I Wrote It Down",
@@ -418,7 +418,7 @@ impl Preferences {
         let text = lines.join("\n");
         let column = gtk::Box::new(gtk::Orientation::Vertical, 12);
         column.append(&gtk::Label::builder().label(about).wrap(true).justify(gtk::Justification::Center).build());
-        column.append(&to_keep(&text));
+        column.append(&to_keep(&lines.iter().map(|line| in_lines(line)).collect::<Vec<_>>().join("\n")));
         column.append(&copy_button(copy, move || text.clone()));
         let done = gtk::Button::builder().label(done).halign(gtk::Align::Center).css_classes(["pill", "suggested-action"]).build();
         done.connect_clicked(clone!(
@@ -524,16 +524,8 @@ impl Preferences {
         );
         let key = to_keep(&setup.secret_base32);
         form.add_above(&key);
-        if let Some(picture) = code_to_scan(&setup.otpauth_uri) {
-            let picture = gtk::Picture::builder()
-                .paintable(&picture)
-                .content_fit(gtk::ContentFit::ScaleDown)
-                .can_shrink(false)
-                .halign(gtk::Align::Center)
-                .alternative_text("The code to scan. The key below it says the same.")
-                .css_classes(["to-scan"])
-                .build();
-            form.add_above(&picture);
+        if let Some(code) = to_scan(&setup.otpauth_uri, "The code to scan. The key below it says the same.") {
+            form.add_above(&code);
         }
         self.on_go(&form, clone!(
             #[weak]

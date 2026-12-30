@@ -76,7 +76,7 @@ pub struct Local {
     /// Deleted here, and not yet on the server, with the contents each had.
     deleted: HashMap<Uuid, u64>,
     /// As long as these are open, no second program works on the same folder.
-    _locks: (OwnedFd, Option<OwnedFd>),
+    _locks: Locks,
 }
 
 pub struct Mirror {
@@ -154,15 +154,39 @@ fn below(nodes: &HashMap<Uuid, Node>, tops: &HashSet<Uuid>) -> HashSet<Uuid> {
     found
 }
 
-/// Gives one that is about to end a moment to do so.
-fn take(lock: &OwnedFd) -> bool {
-    for _ in 0..20 {
+pub(super) type Locks = (OwnedFd, Option<OwnedFd>);
+
+/// Opens a folder that nobody else is working on, and keeps others away as long as the locks are open.
+/// Gives one that is about to end some time to do so.
+pub(super) fn claim(folder: &Path, state: &Path, patience: Duration) -> Result<(Root, Locks)> {
+    let until = Instant::now() + patience;
+    let take = |lock: &OwnedFd| loop {
         if flock(lock, FlockOperation::NonBlockingLockExclusive).is_ok() {
             return true;
         }
+        if Instant::now() >= until {
+            return false;
+        }
         thread::sleep(Duration::from_millis(100));
+    };
+    fs::DirBuilder::new().recursive(true).mode(0o700).create(state)?;
+    let lock = OwnedFd::from(fs::File::create(state.join("lock"))?);
+    if !take(&lock) {
+        bail!("the folder is being synced by another program already");
     }
-    false
+    let root = Root::open(folder).map_err(|err| match err.kind() {
+        io::ErrorKind::NotFound => FolderProblem::missing(folder).into(),
+        _ => anyhow::Error::from(err).context(format!("could not open {}", folder.display())),
+    })?;
+    // The same app can be installed twice, such as from the Snap Store too, and then each has its own
+    // `state`. If this folder is not there, the next step says what is wrong.
+    let place = root.open_dir(Path::new(HIDDEN)).ok();
+    if place.as_ref().is_some_and(|place| !take(place)) {
+        bail!(FolderProblem(
+            "Another OpsDesk Drive on this computer syncs this folder already. Turn syncing off in one of them.".into()
+        ));
+    }
+    Ok((root, (lock, place)))
 }
 
 impl Local {
@@ -175,28 +199,12 @@ impl Local {
         bin: Bin,
         changed: impl Fn() + Send + 'static,
     ) -> Result<Self> {
-        fs::DirBuilder::new().recursive(true).mode(0o700).create(state)?;
-        let lock = OwnedFd::from(fs::File::create(state.join("lock"))?);
-        if !take(&lock) {
-            bail!("the folder is being synced by another program already");
-        }
-        let root = Root::open(folder).map_err(|err| match err.kind() {
-            io::ErrorKind::NotFound => FolderProblem::missing(folder).into(),
-            _ => anyhow::Error::from(err).context(format!("could not open {}", folder.display())),
-        })?;
-        // The same app can be installed twice, such as from the Snap Store too, and then each has its own
-        // `state`. If this folder is not there, the next step says what is wrong.
-        let place = root.open_dir(Path::new(HIDDEN)).ok();
-        if place.as_ref().is_some_and(|place| !take(place)) {
-            bail!(FolderProblem(
-                "Another OpsDesk Drive on this computer syncs this folder already. Turn syncing off in one of them.".into()
-            ));
-        }
+        let (root, locks) = claim(folder, state, Duration::from_secs(2))?;
+        super::leave::stays(state);
         let deleted = load_deleted(&state.join("deleted.json"));
         let mut folder = HomeFolder::open(root.again()?, vault, &state.join("notes"), bin)?;
         folder.watch(changed)?;
         folder.keep_deleted_contents(&deleted);
-        let locks = (lock, place);
         Ok(Self { folder, vault: vault.to_string(), root, state: state.to_path_buf(), deleted, _locks: locks })
     }
 

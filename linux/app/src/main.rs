@@ -52,6 +52,9 @@ use gtk::{
 
 pub use drive_desktop::{APP_ID, APP_NAME, VERSION};
 
+/// With the guide and the source code. Only opened in the browser, never by the app itself.
+const WEBSITE: &str = "https://github.com/mrzta/opsdesk-drive";
+
 fn main() -> glib::ExitCode {
     #[cfg(unix)]
     if Snap::here().is_some() && std::env::args_os().nth(1).is_some_and(|word| word == SYNC) {

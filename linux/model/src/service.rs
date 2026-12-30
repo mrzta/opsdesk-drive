@@ -1,7 +1,7 @@
 //! Starts and stops the program that syncs the folder, now and whenever the person logs in.
 
 use std::{
-    io,
+    io::{self, Write},
     path::PathBuf,
     process::{Command, Output, Stdio},
     thread::sleep,
@@ -9,7 +9,9 @@ use std::{
 };
 
 use crate::{
+    leave::{AtRisk, Removed},
     places::Places,
+    session::Session,
     snap::Snap,
     sync::{talk, Check, Request, State, Status},
 };
@@ -121,6 +123,46 @@ pub fn stop(places: &Places) {
     } else if is_known() {
         let _ = systemd(&["disable", "--now", UNIT]);
     }
+}
+
+/// Ends it for now, though it stays turned on. True if nothing syncs any more.
+pub fn hold(places: &Places) -> bool {
+    if is_known() {
+        let _ = systemd(&["stop", UNIT]);
+    }
+    let _ = talk::ask(places, Request::Quit);
+    wait_until(|| !is_running(places))
+}
+
+/// Asks the program for something that needs the sign-in, which goes to it in a way that nobody else can read.
+fn ask_with<T: serde::de::DeserializeOwned>(session: &Session, words: &[&str]) -> Result<T, String> {
+    let told = (|| {
+        let mut run = Command::new(program()?);
+        let mut child = run.args(words).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?;
+        child.stdin.take().expect("it was asked for").write_all(session.secret().as_bytes())?;
+        child.wait_with_output()
+    })();
+    let told = told.map_err(|error: io::Error| error.to_string())?;
+    serde_json::from_slice(&told.stdout).map_err(|_| "The program that syncs did not answer.".into())
+}
+
+/// Finds out what is only on this computer. Removes nothing.
+pub fn look_before_leaving(session: &Session) -> Result<AtRisk, String> {
+    ask_with(session, &["before-sign-out"])
+}
+
+/// Removes the folder of this account with what was seen in the look with this pass, and what is known about it. If
+/// anything is new or changed since, that stays, and the answer says so.
+pub fn remove(session: &Session, pass: Option<&str>) -> Result<Removed, String> {
+    match pass {
+        Some(pass) => ask_with(session, &["remove", pass]),
+        None => ask_with(session, &["remove"]),
+    }
+}
+
+/// The person has decided not to sign out.
+pub fn stay(session: &Session) {
+    let _: Result<(), String> = ask_with(session, &["stay"]);
 }
 
 pub fn ask(places: &Places, request: Request) -> Option<Status> {

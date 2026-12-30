@@ -2,7 +2,10 @@
 //!
 //! - `run`: sync until told to quit, with an icon by the clock. Used when Windows starts.
 //! - `sign-in`: read `{"server", "session_token", "kek"}` from standard input, save it, then `run`.
-//! - `sign-out`: forget the sign-in and stop. Files already on this device stay there.
+//! - `before-sign-out`: tell which files exist only on this PC, as JSON.
+//! - `sign-out-and-remove [everything]`: also take the drive off this PC. Without `everything`, files that
+//!   exist only here stay, and are named as JSON.
+//! - `sign-out`: forget the sign-in and stop, for a deleted account and for updates. Files stay.
 //! - `stop`: close the running copy, for updates.
 //! - `copy-share-link <file>`, `open-in-app <item>`, `version-history <file>`: what File
 //!   Explorer's right-click menu runs.
@@ -60,7 +63,7 @@ mod app {
         vault::Vault,
         windows::{
             account::{data_dir, folder_for, known_vaults, selection_path, start_with_windows, Account},
-            folder, menu,
+            folder, leave, menu,
             runner::{self, Event, Shared},
             backup::Request,
             tray::{tell_backup, tell_running, RunningCopy, Window},
@@ -128,7 +131,18 @@ mod app {
                 tell_backup(&Request::Remove(folder()?, shown))
             }
             Some("backup-keep") => tell_backup(&Request::Keep(folder()?)),
+            Some("before-sign-out") => {
+                let account = Account::load().context("nobody is signed in")?;
+                println!("{}", serde_json::to_string(&leave::look(&account)?)?);
+                Ok(())
+            }
             Some("sign-out") => sign_out(),
+            Some("sign-out-and-remove") => {
+                let everything = std::env::args_os().nth(2).is_some_and(|word| word == "everything");
+                let left = sign_out_and_remove(everything)?;
+                println!("{}", serde_json::to_string(&left)?);
+                Ok(())
+            }
             Some("uninstall") => {
                 sign_out()?;
                 for fingerprint in known_vaults() {
@@ -333,6 +347,19 @@ mod app {
         }
         drive_sync::event_log::global().flush(Duration::from_millis(500));
         stopped
+    }
+
+    /// Take the drive off this PC, and then forget the sign-in, which is needed for the first.
+    fn sign_out_and_remove(everything: bool) -> Result<leave::Left> {
+        stop()?;
+        // So that no other copy starts in the middle.
+        let only = OnlyCopy::claim()?.context("syncing has started again")?;
+        let left = Account::load().map(|account| leave::remove(&account, everything)).transpose();
+        drop(only);
+        // Whatever went wrong, nobody stays signed in.
+        sign_out()?;
+        leave::forget_notes()?;
+        Ok(left?.unwrap_or_default())
     }
 
     /// The status names files of the account that was signed in.

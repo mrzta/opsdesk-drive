@@ -7,12 +7,7 @@ public static class PeopleFormat
 {
     private const double Gigabyte = 1024.0 * 1024.0 * 1024.0;
 
-    public static string Bytes(ulong bytes) =>
-        bytes >= 1UL << 40 ? $"{bytes / (Gigabyte * 1024.0):0.##} TB"
-        : bytes >= 1UL << 30 ? $"{bytes / Gigabyte:0.##} GB"
-        : bytes >= 1UL << 20 ? $"{bytes / (1024.0 * 1024.0):0.#} MB"
-        : bytes >= 1UL << 10 ? $"{bytes / 1024.0:0} KB"
-        : $"{bytes} bytes";
+    public static string Bytes(ulong bytes) => PresentationFormat.FormatBytes(bytes);
 
     public static string Bytes(long bytes) => Bytes((ulong)Math.Max(0, bytes));
 

@@ -19,21 +19,21 @@
     a { color: var(--accent); }
     a:focus-visible { outline: 3px solid #d97706; outline-offset: 2px; }
     .small { color: var(--muted); font-size: .9rem; }
-    code { overflow-wrap: anywhere; }
+    .logo { display: block; margin-bottom: 1rem; }
   </style>
 </head>
 <body>
   <main>
+    <svg class="logo" width="72" height="50" viewBox="0 0 100 70" aria-hidden="true"><defs><linearGradient id="sky" x1=".3" y1="0" x2=".7" y2="1"><stop stop-color="#38bdf8"/><stop offset="1" stop-color="#4338ca"/></linearGradient></defs><path fill="url(#sky)" d="M23 70A21 21 0 0 1 21 28 29 29 0 0 1 76 23 23.5 23.5 0 0 1 76 70Z"/><path fill="#fff" d="M46 27a7 7 0 0 1 3.5 13L52 55H40l2.5-15A7 7 0 0 1 46 27Z"/></svg>
     <h1>OpsDesk Drive</h1>
-    <p>This is an OpsDesk Drive server. You open your files with the app, which encrypts them before they leave your device.</p>
+    <p>This is somebody's private cloud for files and photos. You open it with the app, which encrypts everything before it leaves your device.</p>
     <div class="apps">
       <a href="https://github.com/mrzta/opsdesk-drive/releases/latest/download/OpsDeskDrive-android.apk">Get it for Android</a>
       <a href="https://apps.microsoft.com/detail/9NJK8L97RDM1">Get it for Windows</a>
       <a href="https://github.com/mrzta/opsdesk-drive/blob/main/docs/simple-guide.md#if-your-computer-runs-ubuntu">Get it for Ubuntu</a>
     </div>
-    <p class="small">Always the newest version: Android and Ubuntu from GitHub, Windows from the Microsoft Store.</p>
-    <p class="small">On Ubuntu 24.04 or newer, paste this line into the Terminal, the first time and for each update: <code>wget -O /tmp/opsdesk-drive.deb &quot;https://github.com/mrzta/opsdesk-drive/releases/latest/download/OpsDeskDrive-ubuntu-$(dpkg --print-architecture).deb&quot; &amp;&amp; sudo apt install /tmp/opsdesk-drive.deb</code></p>
     <p>In the app, type the address of this page as the server.</p>
+    <p class="small">You need an invitation from whoever runs this server.</p>
     <p class="small"><a href="https://github.com/mrzta/opsdesk-drive/blob/main/docs/simple-guide.md">Step-by-step guide</a> · <a href="https://github.com/mrzta/opsdesk-drive">Open source</a></p>
   </main>
 </body>

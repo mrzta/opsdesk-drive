@@ -7,7 +7,7 @@ runs. Nobody else has a copy, so nobody else can delete it for you.
 
 1. Open OpsDesk Drive and sign in.
 2. On Android, open **Account** and tap **Delete my account**. On Windows, open **Settings** and
-   choose **Delete account**.
+   choose **Delete account**. On Ubuntu, open **Preferences** and choose **Delete My Account**.
 3. Enter your password and confirm.
 
 This works from any device that is signed in, also after the app was removed from another one.
@@ -21,7 +21,8 @@ Later: if the server makes backups, encrypted copies stay in them until they get
 30 days unless whoever runs the server chose another number. They can only be opened with your
 password or recovery key.
 
-Not deleted: photos in your phone's own gallery, and files you saved outside OpsDesk Drive.
+Not deleted: photos in your phone's own gallery, files you saved outside OpsDesk Drive, and what is in the
+**OpsDesk Drive** folder on a PC at that moment, as these are the last copies then.
 
 ## If you cannot sign in
 

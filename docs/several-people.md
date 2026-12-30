@@ -56,4 +56,4 @@ there before, in the schema `public`.
 
 - **Shared folders** between people. Their keys would be passed on sealed for the other person.
 - **More than one admin.**
-- An independent review of the door and the encryption. See `encryption-review-brief.md`.
+- An independent review of the door and the encryption.

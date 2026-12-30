@@ -323,9 +323,9 @@ jobs:
           } else {
             git rev-parse -q --verify "refs/tags/$env:PREV_TAG" *> $null
             if ($env:PREV_TAG -and $LASTEXITCODE -eq 0) {
-              $changes = @(git log "$env:PREV_TAG..HEAD" --no-merges --pretty=format:"- %s (%h)")
+              $changes = @(git log "$env:PREV_TAG..HEAD" --no-merges --pretty=format:"**%s**%n%n%b")
             } else {
-              $changes = @(git log -n 10 --no-merges --pretty=format:"- %s (%h)")
+              $changes = @(git log -n 10 --no-merges --pretty=format:"**%s**%n%n%b")
             }
             if ($changes.Count -eq 0) {
               $shortSha = git rev-parse --short HEAD
@@ -333,28 +333,28 @@ jobs:
             }
 
             $notesLines = @(
-              "## OpsDesk Drive $env:RELEASE_TAG (Windows x64 Installer)",
-              "",
-              "Native **WinUI 3 (.NET 11 / Windows App SDK 2.7.2)** zero-knowledge post-quantum desktop client (``ML-KEM-1024 + X25519 + SHA3-256 + AES-256-GCM`` with ``AU01`` authenticated file metadata).",
-              "",
-              "### What's New"
+              "## What is new",
+              ""
             ) + $changes + @(
               "",
-              "### Windows",
-              "Get it from the [Microsoft Store](https://apps.microsoft.com/detail/9NJK8L97RDM1), which also keeps it up to date. **``$env:INSTALLER_NAME``** is for PCs that got the app from here before.",
+              "## Get it",
               "",
-              "### Ubuntu",
-              "For Ubuntu 24.04 and newer. From the [Snap Store](https://snapcraft.io/opsdesk-drive), which also keeps it up to date (Intel and AMD): ``sudo snap install opsdesk-drive``. Or with the package below: **``OpsDeskDrive-ubuntu-amd64.deb``** for Intel and AMD, **``OpsDeskDrive-ubuntu-arm64.deb``** for ARM64.",
+              "Update the server first, then the apps.",
               "",
-              "### Server",
-              "On a server with Debian or Ubuntu. It asks for everything it needs: ``curl -fsSL https://github.com/$env:GITHUB_REPOSITORY/releases/latest/download/install.sh | sudo bash``",
+              "| For | How |",
+              "|---|---|",
+              "| **Server** | Run this line on it, the first time and for each update: ``curl -fsSL https://github.com/$env:GITHUB_REPOSITORY/releases/latest/download/install.sh \| sudo bash`` |",
+              "| **Windows** | [Microsoft Store](https://apps.microsoft.com/detail/9NJK8L97RDM1), which keeps it up to date. ``$env:INSTALLER_NAME`` is for PCs that got the app from here before |",
+              "| **Android** | ``OpsDeskDrive-android.apk`` below. The app also offers it by itself |",
+              "| **Ubuntu** | ``sudo snap install opsdesk-drive``, which keeps it up to date. Or ``OpsDeskDrive-ubuntu-amd64.deb`` below, and for ARM ``OpsDeskDrive-ubuntu-arm64.deb`` |",
               "",
-              "### SHA-256",
+              "New here? Start with the [guide](https://github.com/$env:GITHUB_REPOSITORY#set-it-up).",
+              "",
+              "### Check the files",
               "``````",
               "$env:INSTALLER_SHA256  $env:INSTALLER_NAME",
               "``````",
               "",
-              "### Signature",
               "Check that this repository built the file: ``gh attestation verify $env:INSTALLER_NAME --repo $env:GITHUB_REPOSITORY``"
             )
             $notesFile = "dist\release\RELEASE_NOTES.md"
@@ -362,7 +362,7 @@ jobs:
 
             gh release create $env:RELEASE_TAG $env:INSTALLER_PATH $env:SERVER_SCRIPT $env:UNINSTALL_SCRIPT `
               --target "${{ matrix.release.sha }}" `
-              --title "OpsDesk Drive $env:RELEASE_TAG (Windows x64)" `
+              --title "OpsDesk Drive $env:RELEASE_TAG" `
               --notes-file $notesFile
             if ($LASTEXITCODE -ne 0) { throw "gh release create failed" }
           }

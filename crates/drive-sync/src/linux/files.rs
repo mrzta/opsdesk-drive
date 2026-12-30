@@ -53,7 +53,7 @@ pub struct Look {
 
 pub struct Root {
     pub path: PathBuf,
-    dir: OwnedFd,
+    pub(super) dir: OwnedFd,
     device: (u32, u32),
     mount: u64,
 }
@@ -312,6 +312,13 @@ pub fn has_writer(file: &fs::File) -> bool {
         return false;
     }
     io::Error::last_os_error().raw_os_error() == Some(libc::EAGAIN)
+}
+
+/// Tells one mounted disk from another. A folder can also be mounted in another place of the same disk, which
+/// `statx` only says since Linux 5.8.
+pub fn mount_of(file: &impl AsFd) -> Option<u64> {
+    let about = fs::read_to_string(format!("/proc/self/fdinfo/{}", file.as_fd().as_raw_fd())).ok()?;
+    about.lines().find_map(|line| line.strip_prefix("mnt_id:"))?.trim().parse().ok()
 }
 
 /// The rights that a new file gets from other programs of this person.

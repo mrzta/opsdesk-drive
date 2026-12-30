@@ -2472,7 +2472,6 @@ dependencies = [
  "futures-util",
  "gtk4",
  "libadwaita",
- "qrcode",
 ]
 
 [[package]]
@@ -2483,7 +2482,9 @@ dependencies = [
  "drive-desktop",
  "drive-sync",
  "libc",
+ "serde",
  "serde_json",
+ "tempfile",
  "uuid",
  "zbus",
 ]
@@ -2707,12 +2708,6 @@ checksum = "00f528c9ee4b908f08eb962dc889d0131b4f10de6eecd9e83c18fbaee1bef229"
 dependencies = [
  "unicode-ident",
 ]
-
-[[package]]
-name = "qrcode"
-version = "0.14.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d68782463e408eb1e668cf6152704bd856c78c5b6417adaee3203d8f4c1fc9ec"
 
 [[package]]
 name = "quinn"

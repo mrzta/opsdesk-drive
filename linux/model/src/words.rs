@@ -27,6 +27,12 @@ pub fn plain(error: &DriveError) -> String {
     fixed.to_string()
 }
 
+/// A long key in lines of four groups, which are easier to write down. Without the breaks it is the same.
+pub fn in_lines(key: &str) -> String {
+    let groups: Vec<&str> = key.split('-').collect();
+    groups.chunks(4).map(|line| line.join("-")).collect::<Vec<_>>().join("-\n")
+}
+
 /// The same for signing in.
 pub fn plain_sign_in(error: &DriveError) -> String {
     match error {
@@ -74,6 +80,12 @@ mod tests {
         assert_eq!(server(500, "  "), "Something went wrong.");
         assert_eq!(plain(&DriveError::InvalidArgument { message: "élan.".into() }), "Élan.");
         assert!(!plain(&DriveError::Io { message: "os error 28".into() }).contains("os error"));
+    }
+
+    #[test]
+    fn a_key_is_shown_in_even_lines() {
+        assert_eq!(in_lines("A-B-C-D-E-F"), "A-B-C-D-\nE-F");
+        assert_eq!(in_lines("A-B-C-D").replace('\n', ""), "A-B-C-D");
     }
 
     #[test]

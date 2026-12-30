@@ -5,7 +5,7 @@ use std::{
     env, fs,
     path::Path,
     process::Command,
-    sync::Arc,
+    sync::{Arc, Mutex},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -19,7 +19,7 @@ use drive_desktop::{
     places::Places,
     session::Session,
     sign_in::{accept, choose_password, enter_code, sign_in, Details, Invitation, Step},
-    transfers::{plan_download, plan_upload, run_download, run_upload, Meter, SmallPictures},
+    transfers::{plan_download, plan_upload, run_copy, run_download, run_upload, Meter, SmallPictures},
     DriveClient, DriveError,
 };
 use drive_server::two_step::{decode_base32, totp_code};
@@ -190,6 +190,22 @@ fn changes(drive: &DriveClient) {
     drive.delete_node(empty.clone()).unwrap();
     assert_eq!(drive.delete_forever(empty).unwrap(), 1);
     assert!(drive.list_trash().unwrap().is_empty());
+
+    // A second copy next to the first one, and then away with both copies at once.
+    let library = list(drive);
+    let map = library.list(&Shown::Search("map".into()))[0];
+    for _ in 0..2 {
+        let made = Mutex::new(Vec::new());
+        let done = run_copy(drive, std::slice::from_ref(map), &Arc::default(), |id| made.lock().unwrap().push(id.to_string()));
+        assert_eq!((done.done, done.problems.len(), made.into_inner().unwrap().len()), (1, 0, 1));
+    }
+    assert_eq!(names(&list(drive), Shown::Search("map".into())), ["map copy 2.txt", "map copy.txt", "map.txt"]);
+    for copy in list(drive).list(&Shown::Search("copy".into())) {
+        assert_eq!((&copy.parent_id, copy.size_bytes), (&map.parent_id, map.size_bytes));
+        drive.delete_node(copy.node_id.clone()).unwrap();
+    }
+    assert_eq!(drive.empty_trash().unwrap(), 2);
+    assert!(drive.list_trash().unwrap().is_empty());
 }
 
 fn photos(drive: &DriveClient, dir: &Path) {
@@ -273,9 +289,19 @@ fn links(drive: &DriveClient, dir: &Path) {
     names.sort_unstable();
     assert_eq!(names, ["Trip", "map.txt"]);
     assert!(links.iter().any(|link| link.until == Some(now + 604_800)));
+    assert!(links.iter().all(|link| link.can_change_end));
     for link in links {
         assert_eq!(link.url.as_ref(), Some(if link.has_password { &folder } else { &file }));
-        drive.revoke_share(link.id).unwrap();
+        if !link.has_password {
+            assert_eq!(drive.change_share_end(link.id.clone(), None).unwrap(), None);
+            assert!(shared().links.iter().all(|link| link.until.is_none()));
+            drive.revoke_share(link.id).unwrap();
+            continue;
+        }
+        // Another password makes another link, and the old one opens nothing any more.
+        let new = drive.change_share_password(link.id, None).unwrap();
+        assert!(new.url != folder && as_a_guest("run_share_page.mjs", &[&new.url, "", "same.txt"]).contains(&hex("turn left")));
+        drive.revoke_share(new.share_id).unwrap();
     }
     assert!(shared().is_empty());
 

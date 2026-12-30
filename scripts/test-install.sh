@@ -67,7 +67,9 @@ install_it 192.168.77.5 --backup-to /not/there
 expect "a backup disk that is not there" $code 1
 install_it 192.168.77.5 --backup-to "$disk"
 expect "backups switched on" $code 0
-for _ in $(seq 20); do ls "$disk"/databases/*/backup.json > /dev/null 2>&1 && break; sleep 1; done
+# If the first try fails, the next one comes after a minute.
+for _ in $(seq 100); do ls "$disk"/databases/*/backup.json > /dev/null 2>&1 && break; sleep 1; done
+docker logs opsdesk-drive-drive-server-1 > "$out" 2>&1
 expect "the first backup is complete" "$(docker exec opsdesk-drive-drive-server-1 drive-server backup-check > /dev/null 2>&1; echo $?)" 0
 install_it 192.168.77.5 --restore-from "$disk"
 expect "a server in use is not overwritten" "$code $(query 'SELECT count(*) FROM nodes')" "1 1"

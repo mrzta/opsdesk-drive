@@ -9,7 +9,7 @@
 mod common;
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::{BTreeMap, HashSet},
     fs::{self, File, OpenOptions},
     io::{Read, Write},
@@ -31,7 +31,10 @@ use std::{
 use drive_ffi::DriveClient;
 use drive_server::{build_router, AppState, BlobStore};
 use drive_sync::{
-    linux::{needed, prepare, Answer, Bin, Done, Interrupted, LeftOut, Local, Mirror, HIDDEN},
+    linux::{
+        forget, has_begun, needed, prepare, stays, stored_now, Answer, Bin, Done, Found, Interrupted, Leaving, LeftBehind, LeftOut,
+        Local, Mirror, HIDDEN,
+    },
     vault::Vault,
 };
 use sqlx::PgPool;
@@ -58,6 +61,8 @@ struct Place {
     mirror: RefCell<Option<Mirror>>,
     /// Folders that are not on this computer.
     hidden: RefCell<HashSet<Uuid>>,
+    /// Stands for what was seen last when signing out.
+    pass: Cell<Uuid>,
 }
 
 fn temp_dir() -> TempDir {
@@ -101,6 +106,7 @@ impl Setup {
             vault: self.vault.clone(),
             mirror: RefCell::default(),
             hidden: RefCell::default(),
+            pass: Cell::default(),
         };
         prepare(&place.drive(), &self.vault.fingerprint()).unwrap();
         place.start();
@@ -272,7 +278,8 @@ impl Place {
 
     fn files(&self) -> BTreeMap<String, Vec<u8>> {
         let files = self.paths().into_iter().filter(|path| !path.ends_with('/'));
-        files.map(|path| (path.clone(), fs::read(self.at(&path)).unwrap())).collect()
+        let is_link = |path: &String| fs::symlink_metadata(self.at(path)).unwrap().is_symlink();
+        files.filter(|path| !is_link(path)).map(|path| (path.clone(), fs::read(self.at(&path)).unwrap())).collect()
     }
 
     /// The names in the trash of this computer.
@@ -284,6 +291,40 @@ impl Place {
         names
     }
 
+    /// For signing out. `None` if the folder is gone.
+    fn leaving(&self) -> Option<Leaving> {
+        self.stop();
+        Leaving::open(&self.drive(), &self.vault.fingerprint(), &self.state(), Duration::from_secs(5)).unwrap()
+    }
+
+    /// What the person would be asked about.
+    fn look(&self) -> Found {
+        let stored = stored_now(&self.vault, &self.state()).unwrap().expect("the server is up to date");
+        let Some(leaving) = self.leaving() else { return Found::default() };
+        let (found, pass) = leaving.look(Some(&stored)).unwrap();
+        self.pass.set(pass);
+        found
+    }
+
+    /// After a yes, or if there was nothing to ask.
+    fn remove(&self) -> LeftBehind {
+        let Some(leaving) = self.leaving() else { return LeftBehind::default() };
+        let left = leaving.remove(self.pass.get()).unwrap();
+        if let Some(pass) = left.pass {
+            self.pass.set(pass);
+        }
+        left
+    }
+
+    /// Everything of the drive is gone from this computer, but for the sealed notes.
+    fn assert_gone(&self) {
+        assert!(fs::symlink_metadata(self.drive()).is_err(), "{:?}", self.paths());
+        assert!(self.trash().is_empty(), "{:?}", self.trash());
+        forget(&self.state()).unwrap();
+        let left: Vec<_> = fs::read_dir(self.state()).unwrap().map(|it| it.unwrap().file_name()).collect();
+        assert_eq!(left, ["freshness.bin"]);
+    }
+
     /// Nothing may be left behind in the program's own folder.
     fn assert_tidy(&self) {
         for name in ["incoming", "outgoing"] {
@@ -291,6 +332,10 @@ impl Place {
             assert!(left.is_empty(), "{left:?}");
         }
     }
+}
+
+fn shown(paths: &[PathBuf]) -> Vec<String> {
+    paths.iter().map(|path| path.to_string_lossy().into_owned()).collect()
 }
 
 /// Run `test` against a fresh vault, with a server on a real port.
@@ -1370,11 +1415,15 @@ fn the_program_to_cut_off() {
 }
 
 fn program(setup: &Setup, place: &Place, before: &[&str]) -> Command {
+    program_called("the_program_to_cut_off", setup, place, before)
+}
+
+fn program_called(name: &str, setup: &Setup, place: &Place, before: &[&str]) -> Command {
     let me = std::env::current_exe().unwrap();
     let mut words: Vec<&std::ffi::OsStr> = before.iter().map(std::ffi::OsStr::new).collect();
     words.push(me.as_os_str());
     let mut command = Command::new(words[0]);
-    command.args(&words[1..]).args(["--exact", "the_program_to_cut_off", "--ignored", "--nocapture"]);
+    command.args(&words[1..]).args(["--exact", name, "--ignored", "--nocapture"]);
     command.env("CUT_OFF_URL", &setup.url).env("CUT_OFF_DIR", place.dir.path());
     command.stdout(Stdio::piped()).stderr(Stdio::null());
     command
@@ -1503,4 +1552,634 @@ async fn a_full_disk_loses_nothing(pool: PgPool) {
 #[ignore = "needs PostgreSQL (set DATABASE_URL) and strace"]
 async fn a_failing_disk_loses_nothing(pool: PgPool) {
     with_server(pool, |setup| at_each_step(&setup, &["renameat2", "pwrite64", "openat2", "statx"], &["error=EIO"])).await;
+}
+
+#[sqlx::test(migrations = "../drive-server/migrations")]
+#[ignore = "needs PostgreSQL (set DATABASE_URL)"]
+async fn signing_out_leaves_nothing_here_and_everything_there(pool: PgPool) {
+    with_server(pool, |setup| {
+        let (a, b) = (setup.place(), setup.place());
+        a.mkdir("Work/Old/Empty");
+        a.write("Work/plan.odt", "plan");
+        a.write("Work/Old/big.bin", vec![7; 2 * MIB]);
+        a.write("letter.txt", "Dear Anna");
+        a.write("nothing.txt", "");
+        a.write("one.txt", "two names");
+        fs::hard_link(a.at("one.txt"), a.at("other.txt")).unwrap();
+        a.settle();
+        b.settle();
+        let stored = setup.names();
+
+        // Not of the drive, though links in the folder lead there.
+        let other = a.dir.path().join("other");
+        fs::create_dir(&other).unwrap();
+        fs::write(other.join("mine.txt"), "mine").unwrap();
+        symlink(&other, a.at("Work/a folder")).unwrap();
+        symlink(other.join("mine.txt"), a.at("a file")).unwrap();
+        symlink("nowhere", a.at("nothing")).unwrap();
+        assert!(Command::new("mkfifo").arg(a.at("pipe")).status().unwrap().success());
+        // Nobody's work, a new empty folder, and one that nothing can be removed from as it is.
+        a.write("Work/.~lock.plan.odt#", "anna");
+        a.write(".directory", "[Desktop Entry]");
+        a.mkdir("New");
+        // Touched, moved and renamed, but with the same contents.
+        a.write("letter.txt", "Dear Anna");
+        a.mv("nothing.txt", "New/still nothing.txt");
+        fs::set_permissions(a.at("Work/plan.odt"), fs::Permissions::from_mode(0o400)).unwrap();
+        fs::set_permissions(a.at("Work/Old"), fs::Permissions::from_mode(0o500)).unwrap();
+
+        let before = a.paths();
+        assert_eq!(a.look(), Found::default());
+        assert_eq!(a.paths(), before, "looking removes nothing");
+        assert!(!has_begun(&a.state()));
+        assert_eq!(a.remove(), LeftBehind::default());
+        assert!(has_begun(&a.state()));
+        // Again, as when the app was closed just before it could note that.
+        assert_eq!((a.look(), a.remove()), (Found::default(), LeftBehind::default()));
+        a.assert_gone();
+        assert_eq!(fs::read_to_string(other.join("mine.txt")).unwrap(), "mine");
+
+        // To the other computer and the server, nothing has happened.
+        b.settle();
+        assert_eq!(setup.names(), stored);
+        assert!(setup.app.list_trash().unwrap().is_empty());
+        // Whoever signs in again gets everything back.
+        prepare(&a.drive(), &setup.vault.fingerprint()).unwrap();
+        a.start();
+        a.settle();
+        assert_eq!(a.files(), b.files());
+        assert_eq!(setup.names(), stored);
+    })
+    .await;
+}
+
+#[sqlx::test(migrations = "../drive-server/migrations")]
+#[ignore = "needs PostgreSQL (set DATABASE_URL)"]
+async fn signing_out_names_everything_that_is_only_here(pool: PgPool) {
+    with_server(pool, |setup| {
+        let (a, b) = (setup.place(), setup.place());
+        a.mkdir("Work/Closed");
+        for name in ["safe", "edited", "same length", "gone elsewhere", "Work/Closed/in it", "saved", "open"] {
+            a.write(&format!("{name}.txt"), format!("{name} 1"));
+        }
+        a.settle();
+        b.settle();
+        b.rm("gone elsewhere.txt");
+        b.write("safe.txt", "safe 2, which is newer");
+        b.settle();
+
+        a.write("edited.txt", "edited, and longer");
+        let before = fs::metadata(a.at("same length.txt")).unwrap().modified().unwrap();
+        a.write("same length.txt", "same length 2");
+        File::options().write(true).open(a.at("same length.txt")).unwrap().set_modified(before).unwrap();
+        a.write("new.txt", "new");
+        a.write("Work/unfinished.part", "half a film");
+        a.write("Work/#notes#", "not saved yet");
+        // As a program saves that keeps the old version.
+        a.mv("saved.txt", "saved.txt~");
+        a.write("saved.txt", "saved 2");
+        fs::write(a.drive().join(std::ffi::OsStr::from_bytes(b"no \xff text")), "odd").unwrap();
+        fs::set_permissions(a.at("Work/Closed"), fs::Permissions::from_mode(0o000)).unwrap();
+        // What was put aside when the computer stopped: once a stored version, once something else.
+        a.stop();
+        a.write(&format!("{HIDDEN}/outgoing/one"), "safe 2, which is newer");
+        a.write(&format!("{HIDDEN}/outgoing/two"), "nobody knows this");
+        symlink("safe.txt", a.at("a link")).unwrap();
+        let open = OpenOptions::new().append(true).open(a.at("open.txt")).unwrap();
+
+        let expected = [
+            ".opsdesk-drive/outgoing/two",
+            "Work/#notes#",
+            "Work/Closed",
+            "Work/unfinished.part",
+            "edited.txt",
+            "gone elsewhere.txt",
+            "new.txt",
+            "no \u{fffd} text",
+            "same length.txt",
+            "saved.txt",
+        ];
+        let names = || fs::read_dir(a.drive()).unwrap().map(|it| it.unwrap().file_name()).collect::<HashSet<_>>();
+        let before = names();
+        let found = a.look();
+        // The backup is the version that is stored, or was.
+        let mut named = shown(&found.only_here);
+        named.retain(|name| name != "saved.txt~");
+        assert_eq!(named, expected);
+        assert_eq!(shown(&found.in_use), ["open.txt"]);
+        // With a no, everything stays and syncing goes on with it.
+        assert_eq!(names(), before);
+        drop(open);
+        fs::remove_file(a.at(HIDDEN).join("outgoing/two")).unwrap();
+        fs::set_permissions(a.at("Work/Closed"), fs::Permissions::from_mode(0o700)).unwrap();
+        a.start();
+        settle_all(&[&a, &b], "after a no");
+        assert_eq!(b.read("edited.txt"), "edited, and longer");
+        assert_eq!(b.read("same length.txt"), "same length 2");
+        assert!(setup.app.list_trash().unwrap().iter().all(|item| item.name == "gone elsewhere.txt"));
+
+        // A yes is for what was named, with what is in a closed folder, and for nothing that comes later.
+        a.write("agreed.txt", "the person knows");
+        a.write("Work/Closed/new.txt", "in a closed folder");
+        a.mkdir("Work/Closed/deep");
+        a.write("Work/Closed/deep/new.txt", "also in there");
+        fs::set_permissions(a.at("Work/Closed"), fs::Permissions::from_mode(0o000)).unwrap();
+        let old = a.dir.path().join("old folder");
+        fs::create_dir(&old).unwrap();
+        fs::write(old.join("old.txt"), "older than the question as well").unwrap();
+        sleep(Duration::from_millis(50));
+        let writer = OpenOptions::new().append(true).open(a.at("open.txt")).unwrap();
+        let found = a.look();
+        assert!(shown(&found.only_here).contains(&"agreed.txt".into()) && shown(&found.in_use) == ["open.txt"]);
+        a.write("after the question.txt", "nobody was asked");
+        a.write("agreed.txt", "changed after the question");
+        let moved = a.dir.path().join("moved in");
+        fs::create_dir(&moved).unwrap();
+        fs::write(moved.join("old file.txt"), "older than the question").unwrap();
+        fs::rename(moved, a.at("Work/moved in")).unwrap();
+        // Also into the folder that was closed.
+        fs::set_permissions(a.at("Work/Closed"), fs::Permissions::from_mode(0o700)).unwrap();
+        fs::rename(old, a.at("Work/Closed/deep/moved")).unwrap();
+        let left = a.remove();
+        let expected =
+            ["Work/Closed/deep/moved/old.txt", "Work/moved in/old file.txt", "after the question.txt", "agreed.txt"];
+        // Nobody can tell which files in there are old, once something was moved to them.
+        let named: Vec<String> = shown(&left.changed).into_iter().filter(|it| it != "Work/Closed/deep/new.txt").collect();
+        assert_eq!(named, expected);
+        assert!(!a.at("safe.txt").exists() && !a.at("Work/Closed").join("new.txt").exists());
+        assert!(!a.at("open.txt").exists(), "the person knew that it is open");
+        // They can still decide to stay, so what cannot come back is still there.
+        assert!(fs::symlink_metadata(a.at("a link")).unwrap().is_symlink());
+        drop(writer);
+        // Another yes, this time for these.
+        assert_eq!(a.remove(), LeftBehind::default());
+        assert!(!a.drive().exists());
+        assert!(!setup.names().contains(&"agreed.txt".to_string()));
+        b.settle();
+        assert_eq!(b.read("new.txt"), "new");
+    })
+    .await;
+}
+
+#[sqlx::test(migrations = "../drive-server/migrations")]
+#[ignore = "needs PostgreSQL (set DATABASE_URL)"]
+async fn signing_out_never_trusts_a_server_that_went_back(pool: PgPool) {
+    with_server(pool, |setup| {
+        let a = setup.place();
+        a.write("report.txt", "old");
+        a.settle();
+        setup.sql(REMEMBER);
+        a.write("report.txt", "new work");
+        a.write("yesterday.txt", "only here");
+        a.settle();
+        assert!(stored_now(&a.vault, &a.state()).unwrap().is_some());
+        setup.sql(PUT_BACK);
+        assert!(stored_now(&a.vault, &a.state()).unwrap().is_none());
+        // Also once the person goes on with it, until both are the same.
+        a.with(Mirror::accept_older);
+        fs::write(a.state().join("went-back"), "").unwrap();
+        assert!(stored_now(&a.vault, &a.state()).unwrap().is_none());
+        a.settle();
+        assert!(stored_now(&a.vault, &a.state()).unwrap().is_some());
+        assert_eq!(a.look(), Found::default());
+    })
+    .await;
+}
+
+#[sqlx::test(migrations = "../drive-server/migrations")]
+#[ignore = "needs PostgreSQL (set DATABASE_URL)"]
+async fn signing_out_leaves_other_folders_alone(pool: PgPool) {
+    with_server(pool, |setup| {
+        let a = setup.place();
+        a.write("letter.txt", "Dear Anna");
+        a.settle();
+        let open_as = |vault: &str, state: PathBuf| {
+            Leaving::open(&a.drive(), vault, &state, Duration::ZERO).err().map(|err| format!("{err:#}"))
+        };
+        let open = || open_as(&a.vault.fingerprint(), a.state());
+
+        // Another one by the same name, one of another account, and one that is in use.
+        assert!(open_as("other", a.dir.path().join("elsewhere")).unwrap().contains("Another OpsDesk Drive"));
+        assert!(open().unwrap().contains("another program"));
+        a.stop();
+        fs::rename(a.drive(), a.dir.path().join("moved")).unwrap();
+        assert!(open().is_none() && a.leaving().is_none());
+        // Where a disk is missing, there is an empty folder.
+        fs::create_dir(a.drive()).unwrap();
+        assert!(open().unwrap().contains("hidden folder") && a.drive().exists());
+        a.write("holiday.txt", "not of the drive");
+        assert!(open().unwrap().contains("hidden folder"));
+        prepare(&a.drive(), "somebody else").unwrap();
+        assert!(open().unwrap().contains("another account"));
+        assert_eq!(a.read("holiday.txt"), "not of the drive");
+        fs::remove_dir_all(a.drive()).unwrap();
+
+        // The person has put it elsewhere, with a link to it.
+        symlink(a.dir.path().join("moved"), a.drive()).unwrap();
+        // Without a look, nothing goes, also not by one from before the person decided otherwise.
+        assert!(a.leaving().unwrap().remove(Uuid::nil()).is_err());
+        assert_eq!(a.look(), Found::default());
+        let first = a.pass.get();
+        assert_eq!(a.look(), Found::default());
+        assert!(a.leaving().unwrap().remove(first).is_err());
+        stays(&a.state());
+        assert!(a.leaving().unwrap().remove(a.pass.get()).is_err());
+        assert!(a.at("letter.txt").exists() && !has_begun(&a.state()));
+        assert_eq!(a.look(), Found::default());
+        assert_eq!(a.remove(), LeftBehind::default());
+        assert!(!a.dir.path().join("moved").exists());
+        // Stopped in the last moment, when only an empty folder was left.
+        for dir in ["", HIDDEN] {
+            fs::create_dir_all(a.at(dir)).unwrap();
+            assert!(a.leaving().is_none());
+            assert!(!a.drive().exists());
+        }
+        a.assert_gone();
+    })
+    .await;
+}
+
+/// Looks and removes at the same time as `work` goes on, many times, and tells what is there in the end.
+fn while_working<T: Send + 'static>(
+    setup: &Setup,
+    fill: fn(&Place),
+    work: fn(&std::path::Path, Instant) -> T,
+) -> Vec<(Place, Found, T)> {
+    let round = |round: u64| {
+        let a = setup.place();
+        a.settle();
+        fill(&a);
+        let folder = a.drive();
+        let until = Instant::now() + Duration::from_millis(300);
+        let busy = std::thread::spawn(move || work(&folder, until));
+        sleep(Duration::from_millis(round * 7));
+        let found = a.look();
+        a.remove();
+        let done = busy.join().unwrap();
+        a.stop();
+        (a, found, done)
+    };
+    let mut all = Vec::new();
+    for four in 0..3 {
+        std::thread::scope(|scope| {
+            let some: Vec<_> = (0..4).map(|one| scope.spawn(move || round(four * 4 + one))).collect();
+            all.extend(some.into_iter().map(|one| one.join().unwrap()));
+        });
+    }
+    all
+}
+
+#[sqlx::test(migrations = "../drive-server/migrations")]
+#[ignore = "needs PostgreSQL (set DATABASE_URL)"]
+async fn signing_out_is_not_fooled_by_what_changes_places(pool: PgPool) {
+    with_server(pool, |setup| {
+        let b = setup.place();
+        b.mkdir("A");
+        b.mkdir("B");
+        for file in 0..40 {
+            b.write(&format!("A/{file}.txt"), format!("a{file}"));
+            b.write(&format!("B/{file}.txt"), format!("b{file}"));
+        }
+        b.settle();
+        // Two folders change places all the time, and only one has something new in it.
+        let fill = |a: &Place| {
+            a.write("A/7.txt", "only here");
+            a.write("A/new.txt", "only here too");
+        };
+        let work = |folder: &std::path::Path, until: Instant| {
+            let at = |name: &str| folder.join(name);
+            while Instant::now() < until {
+                for (from, to) in [("A", "C"), ("B", "A"), ("C", "B")] {
+                    let _ = fs::rename(at(from), at(to));
+                    sleep(Duration::from_micros(1200));
+                }
+            }
+        };
+        let mut unnamed = 0;
+        for (a, found, ()) in while_working(&setup, fill, work) {
+            let named = shown(&found.only_here).join(" ");
+            let there: Vec<Vec<u8>> = if a.drive().exists() { a.files().into_values().collect() } else { Vec::new() };
+            for (name, text) in [("7.txt", "only here"), ("new.txt", "only here too")] {
+                let is_there = there.iter().any(|file| file == text.as_bytes());
+                assert!(is_there || named.contains(name), "{text} is gone, and the person only heard of {named}");
+                unnamed += usize::from(!named.contains(name));
+            }
+        }
+        println!("{unnamed} were not named at first");
+
+        // A program saves by putting a file in the place of a link, just when these are removed.
+        let round = |round: u64| {
+            let a = setup.place();
+            a.settle();
+            for link in 0..1500 {
+                symlink("nowhere", a.at(&format!("link {link}"))).unwrap();
+            }
+            assert_eq!(a.look(), Found::default());
+            let folder = a.drive();
+            let busy = std::thread::spawn(move || {
+                // Until everything but links is gone.
+                let has_files = |dir: &str| fs::read_dir(folder.join(dir)).is_ok_and(|mut inside| inside.next().is_some());
+                while has_files("A") || has_files("B") {
+                    sleep(Duration::from_micros(100));
+                }
+                sleep(Duration::from_millis(round * 3));
+                let mut rng = Rng(round + 1);
+                let mut saved = Vec::new();
+                for _ in 0..400 {
+                    let link = format!("link {}", rng.below(1500));
+                    let new = folder.join("new");
+                    let is_link = fs::symlink_metadata(folder.join(&link)).is_ok_and(|it| it.is_symlink());
+                    if is_link && fs::write(&new, &link).and_then(|()| fs::rename(&new, folder.join(&link))).is_ok() {
+                        saved.push(link);
+                    }
+                }
+                saved
+            });
+            a.remove();
+            let saved = busy.join().unwrap();
+            let there: HashSet<Vec<u8>> = if a.drive().exists() { a.files().into_values().collect() } else { HashSet::new() };
+            for link in &saved {
+                assert!(there.contains(link.as_bytes()), "what was saved as {link} is gone, and nobody was asked");
+            }
+            saved.len()
+        };
+        let saved: usize = std::thread::scope(|scope| {
+            let all: Vec<_> = (0..8).map(|one| scope.spawn(move || round(one))).collect();
+            all.into_iter().map(|one| one.join().unwrap()).sum()
+        });
+        println!("{saved} files took the place of a link");
+        assert!(saved > 0);
+        assert!(setup.app.list_trash().unwrap().is_empty());
+    })
+    .await;
+}
+
+#[sqlx::test(migrations = "../drive-server/migrations")]
+#[ignore = "needs PostgreSQL (set DATABASE_URL)"]
+async fn signing_out_asks_only_once_about_a_file_that_is_written_all_the_time(pool: PgPool) {
+    with_server(pool, |setup| {
+        // As a recording does it, too: so often that it never settles.
+        for pause in [Duration::from_millis(3), Duration::from_micros(50)] {
+            asks_only_once(&setup, pause);
+        }
+    })
+    .await;
+}
+
+fn asks_only_once(setup: &Setup, pause: Duration) {
+    let a = setup.place();
+    a.write("log.txt", "start");
+    for name in 1..=7 {
+        // One file with many names.
+        let _ = if name == 1 { fs::write(a.at("name 1"), "x") } else { fs::hard_link(a.at("name 1"), a.at(&format!("name {name}"))) };
+    }
+    a.settle();
+    let path = a.at("log.txt");
+    let until = Instant::now() + Duration::from_millis(900);
+    let log = std::thread::spawn(move || {
+        let mut file = OpenOptions::new().append(true).open(path).unwrap();
+        while Instant::now() < until {
+            file.write_all(b"one more line").unwrap();
+            sleep(pause);
+        }
+    });
+    sleep(Duration::from_millis(50));
+    let found = a.look();
+    assert!(shown(&[found.only_here, found.in_use].concat()).contains(&"log.txt".to_string()));
+    assert_eq!(a.remove(), LeftBehind::default());
+    assert!(!a.drive().exists());
+    log.join().unwrap();
+}
+
+/// Programs go on saving and moving files while the folder is emptied. Returns what each file has to hold in the
+/// end, wherever it is by then.
+fn work_meanwhile(folder: &std::path::Path, mut rng: Rng) -> BTreeMap<String, Vec<String>> {
+    let mut expected: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let until = Instant::now() + Duration::from_millis(150);
+    let mut count = 0;
+    while Instant::now() < until {
+        count += 1;
+        let text = format!("<change {count}>");
+        let name = format!("{}.txt", rng.below(30));
+        let path = folder.join(&name);
+        match rng.below(4) {
+            // Only one that is still there, and keeps it open for a moment.
+            0 => {
+                if let Ok(mut file) = OpenOptions::new().append(true).open(&path) {
+                    sleep(Duration::from_micros(rng.below(900) as u64));
+                    file.write_all(text.as_bytes()).unwrap();
+                    expected.entry(name).or_default().push(text);
+                }
+            }
+            1 => {
+                let next = folder.join("next");
+                if fs::write(&next, &text).and_then(|()| fs::rename(&next, &path)).is_ok() {
+                    expected.insert(name, vec![text]);
+                }
+            }
+            2 => {
+                let new = format!("new {count}.txt");
+                if fs::write(folder.join(&new), &text).is_ok() {
+                    expected.insert(new, vec![text]);
+                }
+            }
+            _ => {
+                let to = format!("moved {count}.txt");
+                if fs::rename(&path, folder.join(&to)).is_ok()
+                    && let Some(texts) = expected.remove(&name)
+                {
+                    expected.insert(to, texts);
+                }
+            }
+        }
+        sleep(Duration::from_micros(rng.below(1200) as u64));
+    }
+    expected
+}
+
+#[sqlx::test(migrations = "../drive-server/migrations")]
+#[ignore = "needs PostgreSQL (set DATABASE_URL)"]
+async fn signing_out_while_files_change_loses_nothing(pool: PgPool) {
+    with_server(pool, |setup| {
+        let b = setup.place();
+        for file in 0..30 {
+            b.write(&format!("{file}.txt"), format!("{file} stored"));
+        }
+        b.settle();
+        let round = |round: usize| {
+            let a = setup.place();
+            a.settle();
+            // Somebody works before the look, during it, or while everything is removed.
+            let start = |a: &Place| {
+                let folder = a.drive();
+                std::thread::spawn(move || work_meanwhile(&folder, Rng(round as u64 + 1)))
+            };
+            let early = (round % 3 == 0).then(|| start(&a));
+            let found = a.look();
+            let named: HashSet<String> = shown(&found.only_here).into_iter().chain(shown(&found.in_use)).collect();
+            // Without a yes, only if there was nothing to ask.
+            let agreed: Vec<Vec<u8>> = a.files().into_iter().filter(|(path, _)| named.contains(path)).map(|it| it.1).collect();
+            let busy = early.unwrap_or_else(|| start(&a));
+            sleep(Duration::from_millis(round as u64 % 12 * 3));
+            let left = a.remove();
+            let expected: Vec<String> = busy.join().unwrap().into_values().flatten().collect();
+            let there = if a.drive().exists() { a.files() } else { BTreeMap::new() };
+            let known: String = there.values().chain(&agreed).map(|text| String::from_utf8_lossy(text)).collect();
+            for text in &expected {
+                assert!(known.contains(text), "round {round}: lost {text}, found {found:?}, left {left:?}");
+            }
+            let stayed = there.values().filter(|text| String::from_utf8_lossy(text).contains("stored")).count();
+            // Now that nobody works on them any more, a look and a yes are enough.
+            a.look();
+            assert_eq!(a.remove(), LeftBehind::default());
+            a.assert_gone();
+            (expected.len(), 30 - stayed.min(30))
+        };
+        let mut counts = (0, 0);
+        for four in 0..6 {
+            std::thread::scope(|scope| {
+                let all: Vec<_> = (0..4).map(|one| scope.spawn(move || round(four * 4 + one))).collect();
+                for one in all {
+                    let (changed, removed) = one.join().unwrap();
+                    counts = (counts.0 + changed, counts.1 + removed);
+                }
+            });
+        }
+        println!("{} changes were kept, {} stored files removed", counts.0, counts.1);
+        assert!(counts.0 > 200 && counts.1 > 200, "too little happened at the same time: {counts:?}");
+        // To the server, nothing has happened.
+        assert_eq!(setup.names().len(), 30);
+        assert!(setup.app.list_trash().unwrap().is_empty());
+    })
+    .await;
+}
+
+/// Looks, and then removes what it saw, as the program does that is cut off. With `SAVE_LATE`, a file is saved
+/// in between.
+#[test]
+#[ignore = "only run by other tests"]
+fn the_program_that_leaves() {
+    let Ok(url) = std::env::var("CUT_OFF_URL") else { return };
+    let dir = PathBuf::from(std::env::var_os("CUT_OFF_DIR").unwrap());
+    let vault = Vault::unlock(&url, "token", "pw").unwrap();
+    let state = dir.join("state");
+    let drive = dir.join("OpsDesk Drive");
+    let open = || Leaving::open(&drive, &vault.fingerprint(), &state, Duration::from_secs(5)).unwrap();
+    let stored = stored_now(&vault, &state).unwrap().unwrap();
+    let (_, pass) = open().unwrap().look(Some(&stored)).unwrap();
+    if let Ok(late) = std::env::var("SAVE_LATE") {
+        fs::write(drive.join(late), "only here").unwrap();
+        println!("saved late");
+    }
+    if open().unwrap().remove(pass).unwrap() == LeftBehind::default() {
+        forget(&state).unwrap();
+    }
+}
+
+/// Cuts signing out off at, or lets it fail at, the first, second, third… time that it asks Linux for one kind
+/// of thing. Then the person either goes on with it, or decides to stay.
+fn leaving_at_each_step(setup: &Setup, calls: &[&str], how: &str) {
+    let b = setup.place();
+    b.mkdir("Work/Old");
+    for path in ["Work/plan.txt", "Work/Old/letter.txt", "list.txt"] {
+        b.write(path, path);
+    }
+    b.settle();
+    // Each has its own computers, so that they can all be at it at the same time.
+    const AT_ONCE: usize = 6;
+    for call in calls {
+        for only_here in [None, Some(false), Some(true)] {
+            let reached: usize = std::thread::scope(|scope| {
+                let all: Vec<_> = (1..=AT_ONCE)
+                    .map(|first| {
+                        scope.spawn(move || {
+                            let times = (first..90).step_by(AT_ONCE);
+                            times.take_while(|when| leaving_cut_off(setup, call, how, *when, only_here)).count()
+                        })
+                    })
+                    .collect();
+                all.into_iter().map(|one| one.join().unwrap()).sum()
+            });
+            println!("{call} {how} {only_here:?}: {reached}");
+            assert!(reached >= 3, "{call}: only {reached}");
+        }
+    }
+    b.settle();
+    assert_eq!(b.read("Work/Old/letter.txt"), "Work/Old/letter.txt");
+    assert!(setup.app.list_trash().unwrap().is_empty(), "something counts as deleted");
+}
+
+/// False if signing out was done before that step. If something is `only_here`, it is either there from the
+/// beginning, and the person has agreed to lose it, or it is saved late.
+fn leaving_cut_off(setup: &Setup, call: &str, how: &str, when: usize, only_here: Option<bool>) -> bool {
+    let what = format!("{call} {how} {when} {only_here:?}");
+    let a = setup.place();
+    a.settle();
+    a.stop();
+    symlink("/etc/hostname", a.at("Work/a link~")).unwrap();
+    let new = format!("Work/{} {when}.txt", what.replace(|sign: char| !sign.is_ascii_alphanumeric(), " "));
+    let log = a.dir.path().join("strace");
+    let (trace, inject) = (format!("trace={call}"), format!("inject={call}:{how}:when={when}"));
+    let trace = ["strace", "-f", "-qq", "-o", log.to_str().unwrap(), "-e", &trace, "-e", &inject];
+    let mut program = program_called("the_program_that_leaves", setup, &a, &trace);
+    match only_here {
+        Some(true) => drop(program.env("SAVE_LATE", &new)),
+        Some(false) => a.write(&new, "only here"),
+        None => {}
+    }
+    let told = program.output().unwrap();
+    let log = fs::read_to_string(&log).unwrap_or_default();
+    if !log.contains("INJECTED") && !log.contains("killed by") {
+        return false;
+    }
+
+    if String::from_utf8_lossy(&told.stdout).contains("saved late") {
+        assert!(a.at(&new).exists(), "{what}: lost what nobody was asked about");
+    }
+    let is_new_there = a.at(&new).exists();
+    assert!(a.trash().is_empty());
+    if when % 2 == 0 && a.at(HIDDEN).join("folder.json").exists() {
+        // They stay after all, and nothing counts as deleted.
+        let has_files = a.at("Work").exists();
+        a.start();
+        a.settle();
+        for path in ["Work/plan.txt", "Work/Old/letter.txt", "list.txt"] {
+            assert_eq!(a.read(path), path, "{what}");
+        }
+        assert!(!is_new_there || setup.names().contains(&new.replace("Work/", "")), "{what}");
+        assert!(!has_begun(&a.state()) && (has_files || !is_new_there));
+        return true;
+    }
+    // The app looks again, whatever was agreed to before.
+    let found = a.look();
+    let is_aside = |path: &PathBuf| path.starts_with(HIDDEN) && only_here == Some(false);
+    if is_new_there {
+        assert_eq!(shown(&found.only_here), [new], "{what}");
+    } else if found.only_here.iter().any(is_aside) {
+        // Stopped in the moment that it went, and nobody can say any more what it was.
+        assert_eq!(found.only_here.len(), 1, "{what}");
+    } else {
+        assert_eq!(found, Found::default(), "{what}");
+    }
+    assert_eq!(a.remove(), LeftBehind::default(), "{what}");
+    a.assert_gone();
+    true
+}
+
+#[sqlx::test(migrations = "../drive-server/migrations")]
+#[ignore = "needs PostgreSQL (set DATABASE_URL) and strace"]
+async fn signing_out_cut_off_at_each_step(pool: PgPool) {
+    with_server(pool, |setup| leaving_at_each_step(&setup, &["unlinkat", "renameat2"], "signal=KILL")).await;
+}
+
+#[sqlx::test(migrations = "../drive-server/migrations")]
+#[ignore = "needs PostgreSQL (set DATABASE_URL) and strace"]
+async fn signing_out_on_a_failing_disk_loses_nothing(pool: PgPool) {
+    with_server(pool, |setup| leaving_at_each_step(&setup, &["unlinkat", "renameat2"], "error=EIO")).await;
+}
+
+#[sqlx::test(migrations = "../drive-server/migrations")]
+#[ignore = "needs PostgreSQL (set DATABASE_URL) and strace"]
+async fn signing_out_with_folders_that_cannot_be_read_loses_nothing(pool: PgPool) {
+    with_server(pool, |setup| leaving_at_each_step(&setup, &["getdents64"], "error=EIO")).await;
 }

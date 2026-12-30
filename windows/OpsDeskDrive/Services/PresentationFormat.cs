@@ -2,36 +2,50 @@ namespace OpsDeskDrive.Services;
 
 public static class PresentationFormat
 {
+    /// <summary>In the units File Explorer uses.</summary>
     public static string FormatBytes(ulong bytes)
     {
-        const double KiB = 1024.0;
-        const double MiB = KiB * 1024.0;
-        const double GiB = MiB * 1024.0;
-
+        const double KB = 1024.0;
         return bytes switch
         {
-            >= (ulong)GiB => $"{bytes / GiB:F2} GiB",
-            >= (ulong)MiB => $"{bytes / MiB:F2} MiB",
-            >= (ulong)KiB => $"{bytes / KiB:F1} KiB",
-            _ => $"{bytes} B",
+            >= 1UL << 40 => $"{bytes / (KB * KB * KB * KB):0.##} TB",
+            >= 1UL << 30 => $"{bytes / (KB * KB * KB):0.##} GB",
+            >= 1UL << 20 => $"{bytes / (KB * KB):0.#} MB",
+            >= 1UL << 10 => $"{bytes / KB:0} KB",
+            1 => "1 byte",
+            _ => $"{bytes} bytes",
         };
     }
 
-    public static string FormatUnixDate(long unixSeconds)
+    /// <summary>Such as 6 Jan 2027, 14:30, with the clock as this PC shows it.</summary>
+    public static string FormatUnixDate(long unixSeconds) =>
+        $"{DateTimeOffset.FromUnixTimeSeconds(unixSeconds).ToLocalTime():d MMM yyyy}, {FormatTime(unixSeconds)}";
+
+    public static string FormatTime(long unixSeconds) =>
+        $"{DateTimeOffset.FromUnixTimeSeconds(unixSeconds).ToLocalTime():t}";
+
+    /// <summary>The heading above everything of one day.</summary>
+    public static string DayTitle(DateTime day, DateTime today) =>
+        day == today ? "Today"
+        : day == today.AddDays(-1) ? "Yesterday"
+        : $"{day:D}";
+
+    /// <summary>The folder something is in, from its whole path in the drive.</summary>
+    public static string FolderOf(string path)
     {
-        return DateTimeOffset.FromUnixTimeSeconds(unixSeconds)
-            .ToLocalTime()
-            .ToString("yyyy-MM-dd HH:mm:ss");
+        var parts = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        return string.Join(" / ", parts.SkipLast(1).Prepend("My Drive"));
     }
 
     public static string FormatDaysLeft(long expiresAtUnix, long nowUnix)
     {
         if (expiresAtUnix == long.MaxValue)
         {
-            return "Never";
+            return "Kept until you delete it";
         }
-        var remaining = (expiresAtUnix - nowUnix) / 86400;
-        return remaining > 0 ? remaining.ToString() : "Today";
+        // A day that has begun counts as a day.
+        var remaining = (long)Math.Ceiling(Math.Max(0, expiresAtUnix - nowUnix) / 86400.0);
+        return remaining == 1 ? "1 day left" : $"{remaining} days left";
     }
 
     /// <summary>Empty for a server from before it could make backups, which does not say.</summary>

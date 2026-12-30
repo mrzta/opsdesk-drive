@@ -71,7 +71,7 @@ async fn an_upload_link_encrypts_then_the_app_files_it(pool: PgPool) {
         let wrong_link = format!("{address}#{}", "0".repeat(32));
         let wrong = run_page(&wrong_link, None, "", "");
         assert!(
-            wrong["error"].as_str().unwrap_or("").contains("fingerprint"),
+            wrong["status"].as_str().unwrap_or("").contains("does not fit this drive"),
             "{wrong}"
         );
         assert_eq!(client.list_file_requests().unwrap()[0].uploads_pending, 0);
@@ -102,7 +102,7 @@ async fn an_upload_link_encrypts_then_the_app_files_it(pool: PgPool) {
             "late.bin",
             "text/plain",
         );
-        assert!(!refused["error"].as_str().unwrap_or("").is_empty(), "{refused}");
+        assert_eq!(refused["title"], "This link does not work", "{refused}");
         let left = client.list_file_requests().unwrap();
         assert!(left.len() == 1 && left[0].ended && left[0].uploads_pending == 1);
 
@@ -282,7 +282,7 @@ async fn a_server_that_swaps_either_half_of_the_key_is_caught(pool: PgPool) {
                 Err(DriveError::Integrity { .. })
             ));
             let page = run_page(&request.url, Some(source.as_path()), "a.txt", "text/plain");
-            assert!(page["error"].as_str().unwrap().contains("fingerprint"), "{page}");
+            assert!(page["status"].as_str().unwrap().contains("does not fit this drive"), "{page}");
             // Nothing was sent, and the requests without a link are gone.
             let requests = client.list_file_requests().unwrap();
             assert_eq!(requests.len(), 1);

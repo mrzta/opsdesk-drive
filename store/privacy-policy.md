@@ -25,7 +25,7 @@ The app and its sync program keep data under your Windows user profile:
 
 - **The synced folder** (`%USERPROFILE%\OpsDesk Drive`): ordinary, readable copies of the files you sync. They are on your
   disk like any other file, and you can open, move or delete them. What you delete on
-  another device goes to the Recycle Bin of this PC.
+  another device goes to the Recycle Bin of this PC. Removed when you sign out.
 - **The app data folder** (`%LOCALAPPDATA%\OpsDeskDrive`, or the package's local
   data folder when installed from the Microsoft Store):
   - `settings.json`: the server address, your username, your preferences,
@@ -43,11 +43,13 @@ The app and its sync program keep data under your Windows user profile:
     server was put back from a backup.
   - `history` and `freshness-*.bin`: how new the server's copy of your drive has
     been, encrypted, to notice when it shows an older one. Kept after signing out.
+  - `backup-*.json`: which other folders of this PC you chose to keep a copy of. Kept
+    after signing out, so that signing in again does not store everything twice.
   - `pieces-*.bin`: fingerprints of the parts of large files you changed,
     encrypted, so that only changed parts are sent again.
   - `photo-search` and `photo-model`, only if you turn on finding photos by what
     they show: the encrypted results, removed when you sign out, and the
-    recognition model.
+    recognition model, which holds nothing of yours.
   - `PhotoPreviews`: small pictures of your photos, as encrypted as they are on your
     server, and a list of codes for photos that hold no date, which does not say what
     they are. Removed when you sign out.
@@ -58,6 +60,17 @@ The app and its sync program keep data under your Windows user profile:
 - **The Windows Application log**, which other users of the same PC can read: that
   the app started, synced or had a problem, with counts, times and error codes. It
   never holds names, paths, addresses, passwords or keys.
+
+**Signing out** removes the synced folder with all files in it, your sign-in, your
+username, the small pictures and all notes about your files from this PC. If something
+is only on this PC, or your server cannot be asked, the app tells you first and lets you
+decide. What was deleted from the synced folder goes from the Recycle Bin too. The files
+stay on your server. What stays on the PC: the server's address, your preferences, and
+what is marked above as kept. Windows and other programs may still remember names or
+small pictures of files that you opened, such as in a list of recent files.
+
+A session that ran out, or that you ended from another device, only asks for your
+password again and removes nothing.
 
 Uninstalling the Store version removes its program files and its app data folder
 with the sign-in. If the version from GitHub was on the same PC before, the app data
@@ -151,12 +164,13 @@ the server and all devices in Settings.
 
 ## Your choices
 
-- Sign out in the app to remove the saved session; clear the app data folder to
-  remove all local settings.
+- Sign out in the app to remove your files, your sign-in and all notes about them from
+  this PC; clear the app data folder to remove all local settings.
 - Delete, trash, restore or permanently delete items in the app; the trash and
   kept versions expire after the retention you choose (30, 90 or 365 days, or
   always).
-- Delete the synced folder's files like any other files.
+- Delete the synced folder's files like any other files. They then go to the trash of
+  your drive, too.
 - On the server, you (as its administrator) control the database and the
   encrypted blobs, and can delete them.
 

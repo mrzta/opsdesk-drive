@@ -24,6 +24,7 @@ use super::{
     downloads::{incoming, reserve, Downloads},
     files::{check_disk, has_writer, usual_mode, Identity, Kind, Look, Root},
     later,
+    leave::AsSeen,
     notes::{Notes, Record},
     trash::{Ask, Bin, Trash},
     watch::Watcher,
@@ -37,14 +38,14 @@ use crate::{
 
 /// The one folder in the synced one that belongs to this program.
 pub const HIDDEN: &str = ".opsdesk-drive";
-const MARK: &str = "folder.json";
+pub(super) const MARK: &str = "folder.json";
 /// Something is only taken for deleted if it is missing twice, this far apart. Programs often delete a file
 /// just before they write it again, and something can be missed while it is moved.
 const BETWEEN_LOOKS: Duration = Duration::from_secs(1);
 /// A program that has a file open but has not written to it for this long is not in the middle of saving.
 const STILL_SAVING: Duration = Duration::from_secs(15);
 /// Linux notes times in steps of a few milliseconds.
-const CLOCK_STEP: Duration = Duration::from_millis(20);
+pub(super) const CLOCK_STEP: Duration = Duration::from_millis(20);
 
 /// Says which vault the files in a folder belong to.
 #[derive(Serialize, Deserialize)]
@@ -106,6 +107,33 @@ pub fn prepare(path: &Path, vault: &str) -> Result<()> {
     };
     fs::write(root.path.join(mark_file()), serde_json::to_vec_pretty(&mark)?)?;
     Ok(())
+}
+
+/// Whether this still is the folder that was synced before. If not, nothing in it, or not in it, says
+/// anything about what the person wants.
+fn check(root: &Root, vault: &str) -> Result<()> {
+    let place = root.path.display();
+    match root.is_in_place() {
+        Ok(true) => {}
+        Ok(false) => bail!(FolderProblem(format!(
+            "The folder {place} was replaced by another one. Nothing was deleted on the server."
+        ))),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => bail!(FolderProblem::missing(&root.path)),
+        Err(err) => return Err(err).context("could not open the folder"),
+    }
+    let mark = root.open_file(&mark_file()).and_then(|mut file| {
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes).map(|_| bytes)
+    });
+    let owner = mark.ok().and_then(|bytes| serde_json::from_slice::<Mark>(&bytes).ok());
+    match owner {
+        Some(mark) if mark.vault == vault => Ok(()),
+        Some(_) => bail!(FolderProblem(format!("The folder {place} belongs to another account."))),
+        None => bail!(FolderProblem(format!(
+            "The folder {place} has lost its hidden folder {HIDDEN}, so it may not be the right one. Nothing \
+             was deleted on the server."
+        ))),
+    }
 }
 
 /// Bytes that can be downloaded to where `folder` is or will be.
@@ -193,10 +221,12 @@ struct State {
     not_wanted: HashSet<Uuid>,
     /// Folders that cannot be removed, which the engine takes for something that passes.
     stuck: Vec<String>,
+    /// How each file among the items looked in the last scan. Only for signing out.
+    scanned: HashMap<PathBuf, Look>,
 }
 
 pub struct HomeFolder {
-    root: Root,
+    pub(super) root: Root,
     vault: String,
     notes: RefCell<Notes>,
     state: RefCell<State>,
@@ -207,6 +237,8 @@ pub struct HomeFolder {
     watcher: Option<Watcher>,
     /// Set by others to end a run soon, in the middle of a large upload too. It goes on later.
     stop: Arc<AtomicBool>,
+    /// The folder is about to go, so nothing in it can wait for a next time.
+    leaving: bool,
 }
 
 /// What the person did since the last look.
@@ -220,7 +252,24 @@ pub struct Changes {
 
 impl HomeFolder {
     pub fn open(root: Root, vault: &str, notes: &Path, bin: Bin) -> Result<Self> {
-        let folder = Self {
+        let folder = Self::new(root, vault, notes, bin)?;
+        folder.make_own_folders()?;
+        folder.clear_leftovers();
+        Ok(folder)
+    }
+
+    /// For [`super::Leaving`], which leaves nothing in the trash of the desktop, where others could read it.
+    pub(super) fn open_to_leave(root: Root, vault: &str, notes: &Path) -> Result<Self> {
+        let nowhere = Bin::Desktop(Box::new(|_| Err(io::ErrorKind::Unsupported.into())));
+        let folder = Self { leaving: true, ..Self::new(root, vault, notes, nowhere)? };
+        folder.make_own_folders()?;
+        Ok(folder)
+    }
+
+    fn new(root: Root, vault: &str, notes: &Path, bin: Bin) -> Result<Self> {
+        // First, because the notes start over for another folder than the one they are about.
+        check(&root, vault)?;
+        Ok(Self {
             notes: RefCell::new(Notes::open(notes, root.identity()?)?),
             root,
             vault: vault.to_string(),
@@ -230,11 +279,8 @@ impl HomeFolder {
             bin,
             watcher: None,
             stop: Arc::default(),
-        };
-        folder.check()?;
-        folder.make_own_folders()?;
-        folder.clear_leftovers();
-        Ok(folder)
+            leaving: false,
+        })
     }
 
     pub fn stopper(&self) -> Arc<AtomicBool> {
@@ -295,31 +341,8 @@ impl HomeFolder {
         }
     }
 
-    /// Whether this still is the folder that was synced before. If not, nothing in it, or not in it, says
-    /// anything about what the person wants.
     pub fn check(&self) -> Result<()> {
-        let place = self.root.path.display();
-        match self.root.is_in_place() {
-            Ok(true) => {}
-            Ok(false) => bail!(FolderProblem(format!(
-                "The folder {place} was replaced by another one. Nothing was deleted on the server."
-            ))),
-            Err(err) if err.kind() == io::ErrorKind::NotFound => bail!(FolderProblem::missing(&self.root.path)),
-            Err(err) => return Err(err).context("could not open the folder"),
-        }
-        let mark = self.root.open_file(&mark_file()).and_then(|mut file| {
-            let mut bytes = Vec::new();
-            file.read_to_end(&mut bytes).map(|_| bytes)
-        });
-        let owner = mark.ok().and_then(|bytes| serde_json::from_slice::<Mark>(&bytes).ok());
-        match owner {
-            Some(mark) if mark.vault == self.vault => Ok(()),
-            Some(_) => bail!(FolderProblem(format!("The folder {place} belongs to another account."))),
-            None => bail!(FolderProblem(format!(
-                "The folder {place} has lost its hidden folder {HIDDEN}, so it may not be the right one. Nothing \
-                 was deleted on the server."
-            ))),
-        }
+        check(&self.root, &self.vault)
     }
 
     fn walk(&self) -> Result<Walk> {
@@ -553,9 +576,58 @@ impl HomeFolder {
         (after.stamp == look.stamp).then(|| hasher.finalize().to_hex().to_string())
     }
 
+    /// For signing out: removes a file for good if it still is as somebody saw it. False if it is not. True if it
+    /// is not there any more.
+    pub(super) fn remove_as_seen(&self, path: &Path, identity: Identity, seen: AsSeen) -> io::Result<bool> {
+        // One that a program writes to all the time never settles.
+        let look = || self.root.look(path);
+        let before = match if seen.in_use { look() } else { self.settled(look) } {
+            Ok(look) => look,
+            Err(err) if matches!(err.raw_os_error(), Some(libc::ENOENT | libc::ENOTDIR | libc::ELOOP)) => return Ok(true),
+            Err(err) if err.kind() == io::ErrorKind::WouldBlock => return Ok(false),
+            Err(err) => return Err(err),
+        };
+        // One that nobody may read can still be removed.
+        let file = self.root.open_file(path).ok();
+        let is_same = |now: &Look| now.kind == Kind::File && now.identity == identity;
+        let is_free = || seen.in_use || !file.as_ref().is_some_and(has_writer);
+        if !is_same(&before) || !seen.in_use && before.stamp != seen.stamp || !is_free() {
+            return Ok(false);
+        }
+        // Out of the way first, so that nobody can open it any more, and then once more.
+        let aside = Path::new(HIDDEN).join("outgoing").join(Uuid::new_v4().to_string());
+        self.root.rename(path, &aside)?;
+        // Whether somebody writes comes before how it looks, or what they wrote in between would not show.
+        let stayed = is_free() && {
+            let now = self.root.look(&aside)?;
+            is_same(&now) && (seen.in_use || now.stamp.is_like(&before.stamp))
+        };
+        if !stayed {
+            self.put_back(path, |to| self.root.rename(&aside, to)).map_err(io::Error::other)?;
+            return Ok(false);
+        }
+        self.root.remove_file(&aside)?;
+        Ok(true)
+    }
+
+    /// For signing out: removes a link, a pipe or the like for good. Something else that has its name by now stays.
+    pub(super) fn remove_link(&self, path: &Path) -> io::Result<()> {
+        let aside = Path::new(HIDDEN).join("outgoing").join(Uuid::new_v4().to_string());
+        self.root.rename(path, &aside)?;
+        if matches!(self.root.look(&aside)?.kind, Kind::Link | Kind::Special) {
+            return self.root.remove_file(&aside);
+        }
+        self.put_back(path, |to| self.root.rename(&aside, to)).map_err(io::Error::other)
+    }
+
+    /// For signing out: how each file among the items looked in the last scan.
+    pub(super) fn take_scanned(&self) -> HashMap<PathBuf, Look> {
+        std::mem::take(&mut self.state.borrow_mut().scanned)
+    }
+
     /// Looks again until a further change would show, because one within the same step of the clock as the
     /// last does not.
-    fn settled(&self, look: impl Fn() -> io::Result<Look>) -> io::Result<Look> {
+    pub(super) fn settled(&self, look: impl Fn() -> io::Result<Look>) -> io::Result<Look> {
         for _ in 0..10 {
             let now = look()?;
             match age_of(now.stamp.writes) {
@@ -762,9 +834,10 @@ impl HomeFolder {
 
     /// Whether a file that was just taken out of its place is as it was before that.
     fn stayed(&self, before: &Look, now: &Look, file: Option<&fs::File>) -> bool {
-        before.identity == now.identity
-            && before.stamp.is_like(&now.stamp)
-            && !file.is_some_and(has_writer)
+        let is_like = |now: &Look| before.identity == now.identity && before.stamp.is_like(&now.stamp);
+        // Once more after nobody writes, or what they wrote in between would not show.
+        let is_free = |file: &fs::File| !has_writer(file) && self.root.look_at(file).is_ok_and(|now| is_like(&now));
+        is_like(now) && file.is_none_or(is_free)
     }
 
     /// Back to where it was, or beside that if something new is there. Never replaces anything.
@@ -895,7 +968,15 @@ impl LocalFolder for HomeFolder {
     fn scan(&self) -> Result<Vec<LocalItem>> {
         let walk = self.walk()?;
         self.check()?;
-        Ok(self.match_up(&walk, false).0)
+        let (items, _) = self.match_up(&walk, self.leaving);
+        if self.leaving {
+            // Only of the items, as nobody judges what is left out.
+            let looks: HashMap<&Path, Look> = walk.found.iter().map(|it| (it.path.as_path(), it.look)).collect();
+            let files = items.iter().filter(|item| !item.is_dir);
+            self.state.borrow_mut().scanned =
+                files.filter_map(|item| Some((item.path.clone(), *looks.get(item.path.as_path())?))).collect();
+        }
+        Ok(items)
     }
 
     fn stamp(&self, path: &Path) -> Result<Stamp> {
@@ -1099,7 +1180,8 @@ impl LocalFolder for HomeFolder {
     }
 
     fn is_here(&self, path: &Path) -> bool {
-        self.root.look(path).is_ok_and(|look| look.kind == Kind::File)
+        // When signing out, what is not here was only moved just now, and that says nothing about the vault.
+        self.leaving || self.root.look(path).is_ok_and(|look| look.kind == Kind::File)
     }
 
     fn deleted_contents(&self, id: Uuid) -> Option<u64> {

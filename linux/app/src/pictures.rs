@@ -58,17 +58,34 @@ impl Pixels {
     }
 }
 
-/// What a phone scans, black on white in any style.
-pub fn code_to_scan(text: &str) -> Option<gdk::Texture> {
-    /// Points for each square, and squares of white around all of them.
-    const LARGE: usize = 5;
+/// Something for the camera of a phone. `about` says what it is to those who cannot see it.
+pub fn to_scan(text: &str, about: &str) -> Option<gtk::Image> {
+    let code = code_for(text)?;
+    // Not a `GtkPicture`, which asks for as much height as the page is wide.
+    let image = gtk::Image::builder()
+        .paintable(&code)
+        .pixel_size(code.width())
+        .halign(gtk::Align::Center)
+        .css_classes(["to-scan"])
+        .build();
+    image.update_property(&[gtk::accessible::Property::Label(about)]);
+    Some(image)
+}
+
+/// Black on white in any style.
+fn code_for(text: &str) -> Option<gdk::Texture> {
+    /// Squares of white around all others.
     const EDGE: usize = 4;
-    let code = qrcode::QrCode::new(text).ok()?;
-    let (width, squares) = (code.width(), code.to_colors());
-    let side = (width + 2 * EDGE) * LARGE;
+    /// About how wide it gets, in points.
+    const WIDTH: usize = 240;
+    let code = drive_desktop::qr_code_for(text.to_string()).ok()?;
+    let width = usize::try_from(code.side).ok()?;
+    // Points for each square. Fewer than this, and older phones have a hard time.
+    let large = (WIDTH / (width + 2 * EDGE)).max(3);
+    let side = (width + 2 * EDGE) * large;
     let dark = |x: usize, y: usize| {
-        let at = |place: usize| (place / LARGE).checked_sub(EDGE).filter(|at| *at < width);
-        at(x).zip(at(y)).is_some_and(|(x, y)| squares[y * width + x] == qrcode::Color::Dark)
+        let at = |place: usize| (place / large).checked_sub(EDGE).filter(|at| *at < width);
+        at(x).zip(at(y)).is_some_and(|(x, y)| code.modules[y * width + x] == 1)
     };
     let points = (0..side * side).flat_map(|at| [if dark(at % side, at / side) { 0 } else { 255 }; 3]);
     let bytes = glib::Bytes::from_owned(points.collect::<Vec<u8>>());

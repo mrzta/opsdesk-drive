@@ -1,6 +1,8 @@
 using System.Collections.ObjectModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using OpsDeskDrive.Models;
 using OpsDeskDrive.Services;
 
 namespace OpsDeskDrive.Views;
@@ -13,7 +15,12 @@ public sealed record ActivityRowViewModel(
     bool ShowDayHeader,
     string DayLabel)
 {
-    public string IconGlyph => IsDir ? "\uE8B7" : "\uE8A5";
+    // Only for the picture that goes with its name.
+    private DriveItemViewModel Item => new(string.Empty, null, IsDir, Name, Name, 0, string.Empty, 0, 0);
+
+    public string IconGlyph => Item.IconGlyph;
+
+    public SolidColorBrush IconBrush => Item.IconBrush;
 
     public string ActionLabel => Kind switch
     {
@@ -26,10 +33,7 @@ public sealed record ActivityRowViewModel(
 
     public string Summary => $"{ActionLabel} {Name}";
 
-    public string TimeLabel =>
-        DateTimeOffset.FromUnixTimeSeconds(TimestampUnix)
-            .ToLocalTime()
-            .ToString("HH:mm");
+    public string TimeLabel => PresentationFormat.FormatTime(TimestampUnix);
 
     public Visibility DayHeaderVisibility =>
         ShowDayHeader ? Visibility.Visible : Visibility.Collapsed;
@@ -57,6 +61,8 @@ public sealed partial class ActivityPage : UserControl
         _vault = vault;
         _sessionEnded = sessionEnded;
     }
+
+    public void Clear() => _rows.Clear();
 
     public async Task LoadAsync()
     {
@@ -121,7 +127,7 @@ public sealed partial class ActivityPage : UserControl
                 item.IsDir,
                 item.TimestampUnix,
                 showHeader,
-                DayLabel(day)));
+                PresentationFormat.DayTitle(day, DateTime.Today)));
         }
         _nextBeforeSeq = page.NextBeforeSeq;
         _hasMore = page.HasMore && page.NextBeforeSeq is not null;
@@ -164,19 +170,5 @@ public sealed partial class ActivityPage : UserControl
         PageStatus.Title = title;
         PageStatus.Message = ErrorText.FormatError(ex);
         PageStatus.IsOpen = true;
-    }
-
-    private static string DayLabel(DateTime day)
-    {
-        var today = DateTimeOffset.Now.Date;
-        if (day == today)
-        {
-            return "Today";
-        }
-        if (day == today.AddDays(-1))
-        {
-            return "Yesterday";
-        }
-        return day.ToString("dddd, MMMM d, yyyy");
     }
 }

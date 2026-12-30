@@ -16,6 +16,7 @@ use drive_sync::{
     delete_guard::DeleteGuard,
     engine::{Engine, Report},
     ignore::Rules,
+    leave::{only_here, remove_stored},
     vault::Vault,
 };
 use sqlx::PgPool;
@@ -945,6 +946,62 @@ async fn a_folder_is_left_out_only_once_the_restored_server_has_all_of_it(pool: 
             assert!(s.run_without(&left_out, a, &guard, false).problems.is_empty());
         }
         assert_eq!(a.paths(), Vec::<String>::new());
+    })
+    .await;
+}
+
+#[sqlx::test(migrations = "../drive-server/migrations")]
+#[ignore = "needs PostgreSQL (set DATABASE_URL)"]
+async fn signing_out_takes_only_what_is_safely_stored(pool: PgPool) {
+    with_server(pool, |s| {
+        let (a, b) = (&s.a, &s.b);
+        for folder in ["Work", "Work/Old", "Empty"] {
+            a.mkdir(folder);
+        }
+        for file in ["Work/plan.txt", "Work/Old/letter.txt", "Work/both.txt", "Work/gone.txt", "a.txt", "copied.txt"] {
+            a.write(file, file.as_bytes());
+        }
+        a.settle();
+        b.settle();
+        // Another device went on with one file and deleted another. This one has not heard of either.
+        b.write("Work/both.txt", b"newer");
+        b.delete("Work/gone.txt");
+        b.settle();
+        // Not stored yet: changed, new, and a copy that still has the tag of the first.
+        a.write("Work/plan.txt", b"changed on the way out");
+        a.write("new.txt", b"new");
+        let copy = a.items.borrow()[Path::new("copied.txt")].clone();
+        a.items.borrow_mut().insert("copied - Copy.txt".into(), copy);
+
+        let stored = s.vault.list().unwrap().0;
+        let only = only_here(a, &stored).unwrap();
+        let names: Vec<String> = only.iter().map(|path| path.to_string_lossy().replace('\\', "/")).collect();
+        assert_eq!(names, ["Work/gone.txt", "Work/plan.txt", "copied - Copy.txt", "copied.txt", "new.txt"]);
+        assert!(a.paths().contains(&"a.txt".to_string()), "looking removes nothing");
+        assert_eq!(remove_stored(a, &stored).unwrap(), only);
+        assert_eq!(a.paths(), ["Work", "Work/gone.txt", "Work/plan.txt", "copied - Copy.txt", "copied.txt", "new.txt"]);
+        assert_eq!(a.read("Work/plan.txt"), b"changed on the way out");
+        // The vault and the other device keep everything.
+        assert_eq!(s.vault.list().unwrap().0.len(), stored.len());
+        b.settle();
+        assert_eq!(b.read("a.txt"), b"a.txt");
+    })
+    .await;
+}
+
+#[sqlx::test(migrations = "../drive-server/migrations")]
+#[ignore = "needs PostgreSQL (set DATABASE_URL)"]
+async fn a_server_that_went_back_does_not_have_the_newer_files(pool: PgPool) {
+    with_server(pool, |s| {
+        s.a.write("report.docx", b"old");
+        s.a.settle();
+        s.sql(REMEMBER);
+        s.a.write("report.docx", b"new work");
+        s.a.write("yesterday.txt", b"only here");
+        s.a.settle();
+        s.sql(PUT_BACK);
+        assert_eq!(remove_stored(&s.a, &s.vault.list().unwrap().0).unwrap().len(), 2);
+        assert_eq!(s.a.read("report.docx"), b"new work");
     })
     .await;
 }

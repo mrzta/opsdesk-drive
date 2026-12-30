@@ -11,6 +11,8 @@ internal sealed record PhotoDay(DateOnly Date, IReadOnlyList<NodeSummary> Photos
 internal sealed record PhotoMemory(int Years, IReadOnlyList<NodeSummary> Photos)
 {
     public string Title => Years == 1 ? "1 year ago" : $"{Years} years ago";
+
+    public NodeSummary Cover => PhotoTimeline.CoverOf(Photos);
 }
 
 /// <summary>
@@ -19,8 +21,7 @@ internal sealed record PhotoMemory(int Years, IReadOnlyList<NodeSummary> Photos)
 /// </summary>
 internal sealed record PhotoAlbum(string Name, bool Own, IReadOnlyList<NodeSummary> Photos)
 {
-    /// <summary>A photo is there at once, while a video may first have to be opened.</summary>
-    public NodeSummary Cover => Photos.FirstOrDefault(photo => !PhotoTimeline.IsVideo(photo)) ?? Photos[0];
+    public NodeSummary Cover => PhotoTimeline.CoverOf(Photos);
 }
 
 /// <summary>Puts the photos and videos of the drive in order. The Android app does the same.</summary>
@@ -30,6 +31,10 @@ internal static partial class PhotoTimeline
     private static partial Regex WhatsApp();
 
     public static bool IsVideo(NodeSummary node) => node.MimeType.StartsWith("video/", StringComparison.Ordinal);
+
+    /// <summary>A photo is there at once, while a video may first have to be opened.</summary>
+    public static NodeSummary CoverOf(IReadOnlyList<NodeSummary> photos) =>
+        photos.FirstOrDefault(photo => !IsVideo(photo)) ?? photos[0];
 
     /// <summary>An SVG is a drawing, and could hold scripts.</summary>
     public static bool Belongs(NodeSummary node) =>

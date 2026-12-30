@@ -760,11 +760,18 @@ class DriveModel(private val app: Application) {
     }
 
     fun signOut() = leave {
+        email = ""
         backup.turnOff()
         finder.turnOffAndTidy()
         finder.forgetHere()
         DocumentsJob.forget(app)
-        scope.launch { io { DriveDocuments.signedOut() } }
+        scope.launch {
+            io {
+                DriveDocuments.signedOut()
+                // Last, for whatever the others do not know about.
+                store.clearAll(alsoIn = app.noBackupFilesDir)
+            }
+        }
     }
 
     private fun leave(stopWork: () -> Unit) {

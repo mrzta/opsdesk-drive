@@ -52,6 +52,8 @@ const NEVER_EMPTY: [&str; 4] = ["server_history", "data_folder", "server_days", 
 const FIRST_BACKUP_WITHIN: Duration = Duration::from_secs(2 * 24 * 60 * 60);
 const COPIES_AT_ONCE: usize = 8;
 const CHECK_EVERY: Duration = Duration::from_secs(15 * 60);
+/// After a failure, the first tries come sooner than that, as many a trouble is over in a minute.
+const TRY_AGAIN_AFTER: [Duration; 2] = [Duration::from_secs(60), Duration::from_secs(5 * 60)];
 
 #[derive(Debug, Error)]
 pub enum BackupError {
@@ -224,17 +226,21 @@ pub fn spawn_backup_worker(
     mut shutdown: watch::Receiver<bool>,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
-        let mut ticker = tokio::time::interval(CHECK_EVERY);
-        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let (mut wait, mut failures) = (Duration::ZERO, 0);
         loop {
             tokio::select! {
-                _ = ticker.tick() => {}
+                _ = tokio::time::sleep(wait) => {}
                 _ = shutdown.changed() => break,
             }
             // Dropping an unfinished backup is safe: it has no `backup.json` yet.
             let result = tokio::select! {
                 result = make_due(&pool, &data_dir, &backup_dir, keep_days, Some(every)) => result,
                 _ = shutdown.changed() => break,
+            };
+            failures = if result.is_err() { failures + 1 } else { 0 };
+            wait = match failures {
+                0 => CHECK_EVERY,
+                many => TRY_AGAIN_AFTER.get(many - 1).copied().unwrap_or(CHECK_EVERY),
             };
             // The owner hears of it too, in the apps and by mail.
             let failed = match &result {

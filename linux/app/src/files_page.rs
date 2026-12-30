@@ -102,7 +102,7 @@ impl FilesPage {
                 "empty-folder",
                 "folder-symbolic",
                 "Nothing Here Yet",
-                "Drop files into this window, or press the plus button at the top.",
+                "Drop files into this window, or choose them.",
             ),
             (
                 "empty-starred",
@@ -113,6 +113,15 @@ impl FilesPage {
             ("empty-found", "edit-find-symbolic", "Nothing Found", "Try another word."),
         ] {
             let page = adw::StatusPage::builder().icon_name(icon).title(title).description(text).build();
+            if name == "empty-folder" {
+                let upload = gtk::Button::builder()
+                    .label("Upload Files…")
+                    .action_name("win.upload-files")
+                    .halign(gtk::Align::Center)
+                    .css_classes(["pill", "suggested-action"])
+                    .build();
+                page.set_child(Some(&upload));
+            }
             pages.add_named(&page, Some(name));
         }
         let scroll = gtk::ScrolledWindow::builder()

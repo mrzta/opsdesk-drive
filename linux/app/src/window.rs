@@ -2,12 +2,26 @@
 
 use std::{
     cell::{Cell, RefCell},
+    path::PathBuf,
+    pin::pin,
     rc::Rc,
     time::Duration,
 };
 
 use adw::prelude::*;
-use drive_desktop::{copies, keyring, places::Places, session::Session, settings::Settings, sign_in::Invitation};
+use drive_desktop::{
+    copies, keyring,
+    leave::{self, Removed},
+    places::Places,
+    service,
+    session::Session,
+    settings::Settings,
+    sign_in::Invitation,
+    snap::Snap,
+    sync::{account_of, known_folders, Choices},
+};
+use futures_channel::oneshot;
+use futures_util::future::{select, Either};
 use gtk::{
     gio,
     glib::{self, clone},
@@ -21,6 +35,8 @@ use crate::{
 pub struct Ui {
     pub window: adw::ApplicationWindow,
     toasts: adw::ToastOverlay,
+    /// The last message with a button.
+    offer: RefCell<Option<adw::Toast>>,
     pub places: Places,
     pub settings: RefCell<Settings>,
 }
@@ -35,6 +51,10 @@ impl Ui {
         let toast = toast(text);
         toast.set_button_label(Some(button));
         toast.connect_button_clicked(move |_| clicked());
+        // What was done before that is no longer what the person thinks of.
+        if let Some(before) = self.offer.replace(Some(toast.clone())) {
+            before.dismiss();
+        }
         self.toasts.add_toast(toast);
     }
 
@@ -49,6 +69,20 @@ fn toast(text: &str) -> adw::Toast {
     adw::Toast::builder().title(text).use_markup(false).build()
 }
 
+/// The person decided not to sign out.
+struct Stays;
+
+/// The desktop's list of recent files names what was opened from the drive.
+fn forget_recent(folders: &[PathBuf]) {
+    let recent = gtk::RecentManager::default();
+    for uri in recent.items().iter().map(gtk::RecentInfo::uri) {
+        let path = gio::File::for_uri(&uri).path();
+        if path.is_some_and(|path| folders.iter().any(|folder| path.starts_with(folder))) {
+            let _ = recent.remove_item(&uri);
+        }
+    }
+}
+
 pub struct Main {
     ui: Rc<Ui>,
     parts: gtk::Stack,
@@ -58,6 +92,13 @@ pub struct Main {
     entering: Cell<bool>,
     /// Asked already whether to stop the uploads.
     closing: Cell<bool>,
+    /// The drive is being taken off this computer, and the page that says so.
+    leaving: Cell<bool>,
+    leaving_page: adw::StatusPage,
+    /// Ends the question whether to go on with that, if there is one.
+    asking: RefCell<Option<oneshot::Sender<()>>>,
+    /// The sign-in is in the keyring, as far as the app knows.
+    in_keyring: Cell<bool>,
 }
 
 pub fn open(app: &adw::Application) -> Rc<Main> {
@@ -78,14 +119,28 @@ pub fn open(app: &adw::Application) -> Rc<Main> {
     toasts.set_child(Some(&parts));
     window.set_content(Some(&toasts));
 
-    let ui = Rc::new(Ui { window, toasts, places, settings: RefCell::new(settings) });
+    let ui = Rc::new(Ui { window, toasts, offer: RefCell::default(), places, settings: RefCell::new(settings) });
     let sign_in = SignInPages::new(&ui);
     let drive = DrivePage::new(&ui);
     parts.add_named(&opening(), Some("opening"));
     parts.add_named(sign_in.widget(), Some("sign-in"));
     parts.add_named(drive.widget(), Some("drive"));
+    let leaving_page = adw::StatusPage::builder().title("Signing Out").child(&spinner()).build();
+    parts.add_named(&waiting(&leaving_page), Some("leaving"));
 
-    let main = Rc::new(Main { ui, parts, sign_in, drive, entering: Cell::new(false), closing: Cell::new(false) });
+    let no = || Cell::new(false);
+    let main = Rc::new(Main {
+        ui,
+        parts,
+        sign_in,
+        drive,
+        entering: no(),
+        closing: no(),
+        leaving: no(),
+        leaving_page,
+        asking: RefCell::default(),
+        in_keyring: no(),
+    });
     main.connect();
     main.ui.window.present();
     glib::spawn_future_local(clone!(
@@ -98,9 +153,17 @@ pub fn open(app: &adw::Application) -> Rc<Main> {
 
 /// Shown while the keyring opens, which can ask for its password.
 fn opening() -> gtk::Widget {
+    waiting(&spinner())
+}
+
+fn spinner() -> gtk::Spinner {
     let spinner = gtk::Spinner::builder().spinning(true).width_request(32).height_request(32).build();
     spinner.set_halign(gtk::Align::Center);
-    let view = adw::ToolbarView::builder().content(&spinner).build();
+    spinner
+}
+
+fn waiting(content: &impl IsA<gtk::Widget>) -> gtk::Widget {
+    let view = adw::ToolbarView::builder().content(content).build();
     view.add_top_bar(&adw::HeaderBar::builder().show_title(false).build());
     view.upcast()
 }
@@ -139,18 +202,7 @@ impl Main {
         };
         action("sign-out", |main| {
             let main = main.clone();
-            glib::spawn_future_local(async move {
-                let text = if main.drive.sync().is_on() {
-                    "You need your password to sign in again. Your folder stays on this computer with everything \
-                     in it, but is no longer synced."
-                } else {
-                    "You need your password to sign in again."
-                };
-                let sure = dialogs::confirm(&main.ui.window, "Sign Out?", text, "Sign Out");
-                if sure.await {
-                    main.drive.sign_out();
-                }
-            });
+            glib::spawn_future_local(async move { main.sign_out().await });
         });
         action("about", |main| dialogs::about(&main.ui.window));
         action("shortcuts", |main| dialogs::shortcuts(&main.ui.window));
@@ -187,7 +239,10 @@ impl Main {
             self,
             async move {
                 // The app may just have started, and not know yet whether somebody is signed in.
-                while main.part() == "opening" || main.entering.get() || main.sign_in.is_busy() {
+                while ["opening", "leaving"].contains(&main.part().as_str())
+                    || main.entering.get()
+                    || main.sign_in.is_busy()
+                {
                     glib::timeout_future(Duration::from_millis(50)).await;
                 }
                 if main.part() == "drive" || main.sign_in.has_joined() {
@@ -207,10 +262,179 @@ impl Main {
         // Left behind if the app was stopped the hard way.
         let places = self.ui.places.clone();
         let _ = work::run(move || copies::clear(&places)).await;
+        let begun = leave::begun(&self.ui.places);
         match keyring::load().await {
-            Ok(Some(session)) => self.enter(session).await,
-            Ok(None) | Err(_) => self.show_sign_in(None),
+            Ok(Some(session)) => {
+                self.in_keyring.set(true);
+                if begun.is_some_and(|account| account == account_of(&session)) {
+                    // Stopped in the middle of it.
+                    return self.take_off(session).await;
+                }
+                let _ = leave::end(&self.ui.places);
+                self.enter(session).await;
+            }
+            Ok(None) => {
+                let problem = match begun {
+                    Some(account) => self.forget(account).await,
+                    None => None,
+                };
+                self.show_sign_in(problem.as_deref());
+                // Some that were on their way when somebody signed out can have come after that.
+                let places = self.ui.places.clone();
+                let _ = work::run(move || copies::clear_previews(&places)).await;
+            }
+            Err(_) => self.show_sign_in(None),
         }
+    }
+
+    async fn sign_out(self: &Rc<Self>) {
+        let Some(session) = self.drive.session().filter(|_| !self.leaving.get()) else { return };
+        let has_folder = !known_folders(&self.ui.places).is_empty();
+        let text = leave::first_question(has_folder, Snap::here().is_none());
+        if dialogs::confirm(&self.ui.window, "Sign Out?", &text, "Sign Out").await {
+            self.take_off(session).await;
+        }
+    }
+
+    /// Takes the drive off this computer, and then ends the sign-in, which is needed for the first. Also to go on
+    /// with that if it was interrupted: then it starts over, as anything can have happened in the meantime.
+    async fn take_off(self: &Rc<Self>, session: Session) {
+        if self.leaving.replace(true) {
+            return;
+        }
+        self.drive.set_leaving(true);
+        match self.remove_drive(&session).await {
+            Ok(removed) => self.leave_for_good(&session, removed).await,
+            Err(Stays) => {
+                if !self.ui.window.is_visible() {
+                    self.drive.sync().go_on().await;
+                }
+                self.leaving.set(false);
+                self.drive.set_leaving(false);
+                // Unless the app was opened once more in the meantime.
+                if !self.ui.window.is_visible() {
+                    return self.ui.window.close();
+                }
+                match self.drive.session() {
+                    Some(session) => {
+                        self.parts.set_visible_child_name("drive");
+                        // Or the keyboard would lead nowhere.
+                        self.drive.widget().child_focus(gtk::DirectionType::TabForward);
+                        self.drive.sync().enter(&session);
+                    }
+                    None => self.enter(session).await,
+                }
+            }
+        }
+    }
+
+    async fn leave_for_good(self: &Rc<Self>, session: &Session, removed: Removed) {
+        let Removed { problem, mut was_at, .. } = removed;
+        was_at.push(self.ui.places.cache.clone());
+        forget_recent(&was_at);
+        let ending = self.drive.sign_out();
+        // On a desktop without a keyring, there is nothing in it.
+        let is_kept = keyring::forget().await.is_err() && self.in_keyring.get();
+        self.in_keyring.set(is_kept);
+        let kept = is_kept.then(|| {
+            "Your sign-in could not be removed from the keyring of this computer. Open the app once more, and sign out \
+             again if it lets you in."
+                .to_string()
+        });
+        let forgotten = self.forget(account_of(session)).await;
+        let problems: Vec<String> = [problem, kept, forgotten].into_iter().flatten().collect();
+        self.show_sign_in((!problems.is_empty()).then(|| problems.join(" ")).as_deref());
+        self.leaving.set(false);
+        self.drive.set_leaving(false);
+        if !problems.is_empty() {
+            // Also if the window was closed in the meantime.
+            self.present();
+        } else if self.ui.window.is_visible() {
+            self.ui.say("Your drive is removed from this computer");
+        }
+        // Small pictures that were on their way are stored even now, until the server has heard of it.
+        if let Some(ending) = ending {
+            let _ = ending.await;
+        }
+        if self.drive.session().is_none() {
+            let places = self.ui.places.clone();
+            let _ = work::run(move || copies::clear_previews(&places)).await;
+        }
+        if !self.ui.window.is_visible() {
+            // The list of recent files is only written after a moment.
+            glib::timeout_future(Duration::from_millis(500)).await;
+            self.ui.window.close();
+        }
+    }
+
+    /// Returns what came of it, or an error if the person decided to stay.
+    async fn remove_drive(self: &Rc<Self>, session: &Session) -> Result<Removed, Stays> {
+        let page = &self.leaving_page;
+        page.set_description(Some("Checking that everything is in your drive…"));
+        self.parts.set_visible_child_name("leaving");
+        self.drive.sync().hold().await;
+        let asking = session.clone();
+        // Without an answer, there is no pass either, and the folder stays, which comes next.
+        let mut risk = work::run(move || service::look_before_leaving(&asking)).await.unwrap_or_default();
+        loop {
+            if let Some((title, text)) = risk.question()
+                && !self.ask(&title, &text, "Delete and Sign Out").await
+            {
+                let (places, asking) = (self.ui.places.clone(), session.clone());
+                work::run(move || {
+                    service::stay(&asking);
+                    let _ = leave::end(&places);
+                })
+                .await;
+                return Err(Stays);
+            }
+            page.set_description(Some("Removing your drive from this computer…"));
+            self.drive.stop_transfers();
+            // If this does not work, there is only nothing to go on from after a power cut.
+            let _ = leave::begin(&self.ui.places, &account_of(session));
+            let asking = session.clone();
+            let pass = risk.pass.take();
+            match work::run(move || service::remove(&asking, pass.as_deref())).await {
+                Ok(Removed { ask: Some(ask), .. }) => risk = ask,
+                Ok(removed) => return Ok(removed),
+                Err(why) => {
+                    let sorry = "Files of your drive may be left on this computer, in the folder OpsDesk Drive.";
+                    return Ok(Removed { problem: Some(format!("{sorry} {why}")), ..Removed::default() });
+                }
+            }
+        }
+    }
+
+    /// Like [`dialogs::confirm`], but closing the window is a no.
+    async fn ask(&self, title: &str, text: &str, go: &str) -> bool {
+        self.present();
+        let (close, closed) = oneshot::channel::<()>();
+        self.asking.replace(Some(close));
+        let confirm = pin!(dialogs::confirm(&self.ui.window, title, text, go));
+        let is_sure = matches!(select(confirm, closed).await, Either::Left((true, _)));
+        self.asking.take();
+        is_sure
+    }
+
+    /// Removes the rest, which works without the sign-in too. Returns what went wrong.
+    async fn forget(&self, account: String) -> Option<String> {
+        let places = self.ui.places.clone();
+        let forgotten = work::run(move || {
+            let forgotten = leave::forget(&places, &account);
+            if Choices::load(&places).on_for.is_none() {
+                service::stop(&places);
+            }
+            forgotten
+        });
+        let problem = forgotten.await.err().map(|error| {
+            let cache = self.ui.places.cache.display();
+            format!("Small pictures or opened files could not be removed from {cache}: {error}.")
+        });
+        self.ui.settings.borrow_mut().username.clear();
+        self.ui.store_settings();
+        self.sign_in.forget_name();
+        let _ = leave::end(&self.ui.places);
+        problem
     }
 
     fn show_sign_in(&self, why: Option<&str>) {
@@ -226,13 +450,17 @@ impl Main {
             settings.username = session.username.clone();
         }
         self.ui.store_settings();
+        // Whoever signs in wants their drive here, whatever was left of signing out.
+        let _ = leave::end(&self.ui.places);
         self.enter(session.clone()).await;
         self.entering.set(false);
         self.keep(&session).await;
     }
 
     async fn keep(&self, session: &Session) {
-        if keyring::store(session).await.is_err() {
+        let is_kept = keyring::store(session).await.is_ok();
+        self.in_keyring.set(is_kept);
+        if !is_kept {
             self.ui.say("This desktop has no keyring, so you have to sign in at each start");
         }
     }
@@ -247,7 +475,13 @@ impl Main {
         }
     }
 
+    /// Also if the server has ended the sign-in. That is no reason to remove the folder: after the server was
+    /// put back from a backup, it may have the newest files.
     fn signed_out(self: &Rc<Self>, why: Option<&str>) {
+        if self.leaving.get() {
+            // That looks after everything.
+            return;
+        }
         self.show_sign_in(why);
         let places = self.ui.places.clone();
         glib::spawn_future_local(async move {
@@ -261,6 +495,14 @@ impl Main {
     }
 
     fn close(self: &Rc<Self>) -> glib::Propagation {
+        if self.leaving.get() {
+            // It goes on without the window, and ends the app when it is done.
+            self.ui.window.set_visible(false);
+            if let Some(asking) = self.asking.take() {
+                let _ = asking.send(());
+            }
+            return glib::Propagation::Stop;
+        }
         if self.drive.is_transferring() && !self.closing.get() {
             let main = self.clone();
             glib::spawn_future_local(async move {

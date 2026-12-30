@@ -30,6 +30,8 @@ pub struct Link {
     /// To hand it out again. `None` for one that was made before links were kept.
     pub url: Option<String>,
     pub has_password: bool,
+    /// Whether the server lets it end at another time.
+    pub can_change_end: bool,
 }
 
 /// A link that brings files.
@@ -77,6 +79,7 @@ impl Shared {
                     until: link.expires,
                     url: link.url,
                     has_password: link.has_password,
+                    can_change_end: link.can_change_end,
                 }
             })
             .collect();
@@ -136,6 +139,16 @@ pub fn share(
         drive.share_file_with_password(id, until, password)
     };
     made.map(|made| made.url)
+}
+
+/// The place in [`LASTING`] that is closest to what a link has left, to begin with when that is changed.
+pub fn lasting_now(until: Option<i64>, now: i64) -> usize {
+    let left = until.map(|until| (until - now).max(0));
+    let fits = |days: Option<i64>| match (days, left) {
+        (Some(days), Some(left)) => left <= days * DAY,
+        (days, _) => days.is_none(),
+    };
+    LASTING.iter().position(|(days, _)| fits(*days)).unwrap_or(LASTING.len() - 1)
 }
 
 /// The moment after so many days.
@@ -212,5 +225,8 @@ mod tests {
     fn a_link_ends_after_whole_days() {
         assert_eq!(end_of(Some(7), 1_000), Some(1_000 + 604_800));
         assert_eq!(end_of(None, 1_000), None);
+        for (left, at) in [(Some(5), 0), (Some(DAY), 0), (Some(DAY + 1), 1), (Some(20 * DAY), 2), (Some(90 * DAY), 3), (None, 3)] {
+            assert_eq!(lasting_now(left.map(|left| 1_000 + left), 1_000), at);
+        }
     }
 }

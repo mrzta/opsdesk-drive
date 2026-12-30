@@ -46,15 +46,8 @@ public sealed record FileRequestRowViewModel(
     {
         get
         {
-            var created = DateTimeOffset.FromUnixTimeSeconds(Created)
-                .ToLocalTime()
-                .ToString("yyyy-MM-dd HH:mm");
-            var expires = ExpiresAt is null
-                ? "No end date"
-                : "Ends " + DateTimeOffset.FromUnixTimeSeconds(ExpiresAt.Value)
-                    .ToLocalTime()
-                    .ToString("yyyy-MM-dd HH:mm");
-            return $"Created {created} · {expires}";
+            var expires = ExpiresAt is { } end ? $"Ends {PresentationFormat.FormatUnixDate(end)}" : "No end date";
+            return $"Created {PresentationFormat.FormatUnixDate(Created)} · {expires}";
         }
     }
 

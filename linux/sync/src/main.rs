@@ -4,12 +4,19 @@
 //! - `check` tells the app what turning it on would mean, and changes nothing. Folders to leave out can
 //!   follow, by their ids.
 //! - `prepare` makes the folder.
+//! - `before-sign-out` tells the app which files are only on this computer, and removes nothing. `remove`, with the
+//!   pass from that answer, takes the folder with what was seen then off this computer. `stay` says that the person
+//!   decided otherwise. All three read the sign-in from the app.
 //!
 //! It stores nothing about the sign-in, which is in the keyring, and talks to nobody but the person's own
 //! server, the desktop and the app.
 
 #[cfg(target_os = "linux")]
 mod desktop;
+#[cfg(target_os = "linux")]
+mod leave;
+#[cfg(target_os = "linux")]
+mod log;
 #[cfg(target_os = "linux")]
 mod runner;
 #[cfg(target_os = "linux")]
@@ -26,6 +33,7 @@ fn main() -> std::process::ExitCode {
         eprintln!("this needs a home folder");
         return ExitCode::FAILURE;
     };
+    log::open(&places);
     match words.next().as_deref() {
         Some("run") => runner::run(places),
         Some("check") => {
@@ -43,8 +51,27 @@ fn main() -> std::process::ExitCode {
                 ExitCode::FAILURE
             }
         },
+        Some(word @ ("before-sign-out" | "remove" | "stay")) => {
+            let session = match leave::session() {
+                Ok(session) => session,
+                Err(err) => {
+                    eprintln!("{err:#}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            let answer = match word {
+                "remove" => {
+                    let pass = words.next().and_then(|pass| pass.parse().ok());
+                    serde_json::to_string(&leave::remove(&places, &session, pass))
+                }
+                "stay" => serde_json::to_string(&leave::stay(&places, &session)),
+                _ => serde_json::to_string(&leave::look(&places, &session)),
+            };
+            println!("{}", answer.expect("an answer is text"));
+            ExitCode::SUCCESS
+        }
         _ => {
-            eprintln!("usage: opsdesk-drive-sync run | check [ID...] | prepare");
+            eprintln!("usage: opsdesk-drive-sync run | check [ID...] | prepare | before-sign-out | remove [PASS] | stay");
             ExitCode::FAILURE
         }
     }

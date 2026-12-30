@@ -11,18 +11,26 @@ use drive_desktop::{
     links::{files, Link, Request, Shared},
     NodeSummary,
 };
-use gtk::glib::{self, clone};
+use gtk::{
+    gio,
+    glib,
+};
 
 use crate::{files_page::icon_of, form::refill, when};
 
+#[derive(Clone)]
 pub enum Wish {
     /// In its folder.
     Show(NodeSummary),
-    TurnOff(Link),
     CopyShare(Link),
+    ShareCode(Link),
+    ChangeEnd(Link),
+    ChangePassword(Link),
+    TurnOff(Link),
     /// Puts what arrived into the folder.
     Collect(Request),
     CopyLink(Request),
+    RequestCode(Request),
     Stop(Request),
 }
 
@@ -52,6 +60,13 @@ impl SharedPage {
         // What waits for the person comes first.
         page.add(&requests);
         page.add(&links);
+        let files = gtk::Button::builder()
+            .label("Go to Files")
+            .action_name("win.show")
+            .action_target(&"files".to_variant())
+            .halign(gtk::Align::Center)
+            .css_classes(["pill"])
+            .build();
         let empty = adw::StatusPage::builder()
             .icon_name("emblem-shared-symbolic")
             .title("Nothing Is Shared")
@@ -59,6 +74,7 @@ impl SharedPage {
                 "Right-click a file or folder and choose Share a Link. To let others send you files, right-click \
                  a folder and choose Ask for Files.",
             )
+            .child(&files)
             .build();
         let problem = adw::StatusPage::builder().icon_name("network-offline-symbolic").title("Can't Show This").build();
         let spinner = gtk::Spinner::builder().spinning(true).width_request(32).height_request(32).build();
@@ -160,21 +176,47 @@ impl SharedPage {
         icon.set_pixel_size(32);
         row.add_prefix(&icon);
         if let Some(node) = node.cloned() {
-            row.connect_activated(self.wishes(move || Wish::Show(node.clone())));
+            row.connect_activated(self.wishes(Wish::Show(node)));
         }
         row
     }
 
     /// Something that wishes for this when it is clicked.
-    fn wishes<W: IsA<glib::Object>>(self: &Rc<Self>, make: impl Fn() -> Wish + 'static) -> impl Fn(&W) + 'static {
+    fn wishes<W: IsA<glib::Object>>(self: &Rc<Self>, wanted: Wish) -> impl Fn(&W) + 'static {
         let this = Rc::downgrade(self);
         move |_| {
             if let Some(this) = this.upgrade()
                 && let Some(wish) = this.wish.get()
             {
-                wish(make());
+                wish(wanted.clone());
             }
         }
+    }
+
+    /// What is not needed each day, in a menu at the end of the line.
+    fn add_menu(self: &Rc<Self>, row: &adw::ActionRow, parts: Vec<Vec<(&str, Wish)>>) {
+        let (menu, actions) = (gio::Menu::new(), gio::SimpleActionGroup::new());
+        for (part, items) in parts.into_iter().enumerate() {
+            let section = gio::Menu::new();
+            for (at, (label, wish)) in items.into_iter().enumerate() {
+                let name = format!("{part}-{at}");
+                let action = gio::SimpleAction::new(&name, None);
+                let go = self.wishes(wish);
+                action.connect_activate(move |action, _| go(action));
+                actions.add_action(&action);
+                section.append(Some(label), Some(&format!("line.{name}")));
+            }
+            menu.append_section(None, &section);
+        }
+        row.insert_action_group("line", Some(&actions));
+        let more = gtk::MenuButton::builder()
+            .icon_name("view-more-symbolic")
+            .tooltip_text("More")
+            .menu_model(&menu)
+            .valign(gtk::Align::Center)
+            .css_classes(["flat"])
+            .build();
+        row.add_suffix(&more);
     }
 
     fn link_row(self: &Rc<Self>, link: Link) -> adw::ActionRow {
@@ -182,18 +224,20 @@ impl SharedPage {
         let until = if link.has_password { format!("{until} · with a password") } else { until };
         let about = if link.place.is_empty() { until } else { format!("{} · {until}", link.place) };
         let row = self.row(link.node.as_ref(), &about);
+        let (mut change, there) = (Vec::new(), link.node.is_some());
         if link.url.is_some() {
             let copy = small_button("edit-copy-symbolic", "Copy the Link");
-            copy.connect_clicked(self.wishes(clone!(
-                #[strong]
-                link,
-                move || Wish::CopyShare(link.clone())
-            )));
+            copy.connect_clicked(self.wishes(Wish::CopyShare(link.clone())));
             row.add_suffix(&copy);
+            change.push(("Show QR Code", Wish::ShareCode(link.clone())));
         }
-        let off = turn_off("Turn off this link");
-        off.connect_clicked(self.wishes(move || Wish::TurnOff(link.clone())));
-        row.add_suffix(&off);
+        if there && link.can_change_end {
+            change.push(("Change End Date…", Wish::ChangeEnd(link.clone())));
+        }
+        if there {
+            change.push(("Change Password…", Wish::ChangePassword(link.clone())));
+        }
+        self.add_menu(&row, vec![change, vec![("Turn Off…", Wish::TurnOff(link))]]);
         row
     }
 
@@ -216,35 +260,24 @@ impl SharedPage {
                 .valign(gtk::Align::Center)
                 .css_classes(["suggested-action"])
                 .build();
-            collect.connect_clicked(self.wishes(clone!(
-                #[strong]
-                request,
-                move || Wish::Collect(request.clone())
-            )));
+            collect.connect_clicked(self.wishes(Wish::Collect(request.clone())));
             row.add_suffix(&collect);
         }
         if request.ended {
             return row;
         }
         let copy = small_button("edit-copy-symbolic", "Copy the Link");
-        copy.connect_clicked(self.wishes(clone!(
-            #[strong]
-            request,
-            move || Wish::CopyLink(request.clone())
-        )));
+        copy.connect_clicked(self.wishes(Wish::CopyLink(request.clone())));
         row.add_suffix(&copy);
-        let off = turn_off("Turn off this request");
-        off.connect_clicked(self.wishes(move || Wish::Stop(request.clone())));
-        row.add_suffix(&off);
+        let menu = vec![
+            vec![("Show QR Code", Wish::RequestCode(request.clone()))],
+            vec![("Turn Off…", Wish::Stop(request))],
+        ];
+        self.add_menu(&row, menu);
         row
     }
 }
 
 fn small_button(icon: &str, tip: &str) -> gtk::Button {
     gtk::Button::builder().icon_name(icon).tooltip_text(tip).valign(gtk::Align::Center).css_classes(["flat"]).build()
-}
-
-/// In words, as a bin would look as if the file itself was to go.
-fn turn_off(tip: &str) -> gtk::Button {
-    gtk::Button::builder().label("Turn Off").tooltip_text(tip).valign(gtk::Align::Center).css_classes(["flat"]).build()
 }

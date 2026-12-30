@@ -6,6 +6,7 @@
 pub mod account;
 pub mod copies;
 pub mod keyring;
+pub mod leave;
 pub mod library;
 pub mod links;
 #[cfg(unix)]
@@ -34,6 +35,7 @@ pub const VERSION: &str = match option_env!("DRIVE_VERSION") {
 pub use drive_ffi::{
     gallery::PhotoDetails,
     people::{Invitation, MailSettings, PersonSummary, ServerStats},
+    qr::qr_code_for,
     DeviceSummary, DriveClient, DriveError, FileRequestResult, FileVersion, NodeSummary, RetentionSettings,
     TrashItem, UsageSummary,
 };

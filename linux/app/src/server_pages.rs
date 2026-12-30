@@ -15,8 +15,10 @@ use gtk::glib::{self, clone};
 
 use crate::{
     dialogs,
-    form::{boxed_list, choice, chosen, copy_button, leads_on, page_of, refill, to_keep, Form},
+    form::{boxed_list, choice, chosen, copy_button, leads_on, one_line, page_of, refill, Form},
+    pictures::to_scan,
     preferences::{fact, first_row, Preferences},
+    share_dialogs::or_scan,
     when,
 };
 
@@ -325,9 +327,7 @@ impl ServerPages {
         );
         let column = gtk::Box::new(gtk::Orientation::Vertical, 12);
         column.append(&gtk::Label::builder().label(text).wrap(true).justify(gtk::Justification::Center).build());
-        let link = to_keep(&invitation.link);
-        link.set_wrap_mode(gtk::pango::WrapMode::Char);
-        column.append(&link);
+        column.append(&one_line(&invitation.link));
         let copy = copy_button("Copy a Message With It", {
             let text = message(&invitation, &until);
             move || text.clone()
@@ -338,6 +338,10 @@ impl ServerPages {
             let link = invitation.link.clone();
             move || link.clone()
         }));
+        if let Some(code) = to_scan(&invitation.link, "QR code of the invitation") {
+            column.append(&or_scan());
+            column.append(&code);
+        }
         let by_hand = gtk::Label::builder()
             .label(format!("Starting password, if they type it themselves: {}", invitation.starting_password))
             .wrap(true)

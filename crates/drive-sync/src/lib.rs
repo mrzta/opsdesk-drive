@@ -12,6 +12,7 @@ pub mod free_space;
 pub use drive_core::freshness;
 pub mod icon;
 pub mod ignore;
+pub mod leave;
 #[cfg(target_os = "linux")]
 pub mod linux;
 pub mod names;

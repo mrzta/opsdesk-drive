@@ -232,6 +232,11 @@ fn known_folders() -> BTreeMap<String, PathBuf> {
         .unwrap_or_default()
 }
 
+/// The folder of a vault, if it has had one here.
+pub fn known_folder(fingerprint: &str) -> Option<PathBuf> {
+    known_folders().remove(fingerprint)
+}
+
 /// Every vault that has had a folder here.
 pub fn known_vaults() -> Vec<String> {
     known_folders().into_keys().collect()

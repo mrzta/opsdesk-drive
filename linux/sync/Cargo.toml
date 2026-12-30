@@ -14,3 +14,7 @@ libc = "0.2"
 serde_json.workspace = true
 uuid = { version = "1", features = ["v5"] }
 zbus = { version = "6", default-features = false, features = ["default-rt", "proxy"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+serde.workspace = true
+tempfile = "3"

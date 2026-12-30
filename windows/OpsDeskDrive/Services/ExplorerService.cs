@@ -22,8 +22,33 @@ public static class ExplorerService
         RunAsync("sign-in", JsonSerializer.SerializeToUtf8Bytes(
             new { server, session_token = sessionToken, kek = kekBase64 }));
 
-    /// <summary>Stop syncing and forget the sign-in. Downloaded files stay on this device.</summary>
+    /// <summary>Stop syncing and forget the sign-in. The files stay, as for a deleted account.</summary>
     public static Task SignOutAsync() => RunAsync("sign-out", []);
+
+    /// <summary>Which files exist only on this PC, and would be lost by signing out.</summary>
+    internal static async Task<BeforeSignOut> BeforeSignOutAsync()
+    {
+        using var document = JsonDocument.Parse(await RunCaptureAsync("before-sign-out", []));
+        var root = document.RootElement;
+        return new(
+            root.GetProperty("state").GetString() == "ready",
+            root.GetProperty("only_here").GetInt32(),
+            root.GetProperty("names").EnumerateArray().Select(name => name.GetString()!).ToArray());
+    }
+
+    /// <summary>
+    /// Take the drive off this PC and forget the sign-in. Files that exist only here go too if
+    /// <paramref name="everything"/>. Returns what is still here.
+    /// </summary>
+    internal static async Task<LeftOnThisPc> SignOutAndRemoveAsync(bool everything)
+    {
+        var command = everything ? "sign-out-and-remove everything" : "sign-out-and-remove";
+        using var document = JsonDocument.Parse(await RunCaptureAsync(command, []));
+        var root = document.RootElement;
+        return new(
+            root.GetProperty("left").EnumerateArray().Select(name => name.GetString()!).ToArray(),
+            root.GetProperty("in_bin").GetInt32());
+    }
 
     /// <summary>The folder ids hidden on this PC, from the background program's saved choice.</summary>
     public static async Task<HashSet<string>> GetHiddenFoldersAsync()

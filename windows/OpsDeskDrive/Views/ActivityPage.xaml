@@ -39,6 +39,7 @@
                 <ListView
                     x:Name="ActivityListView"
                     SelectionMode="None"
+                    ItemContainerStyle="{StaticResource RowStyle}"
                     AutomationProperties.Name="Recent activity">
                     <ListView.ItemTemplate>
                         <DataTemplate x:DataType="views:ActivityRowViewModel">
@@ -58,7 +59,8 @@
                                     <FontIcon
                                         Grid.Column="0"
                                         Glyph="{x:Bind IconGlyph}"
-                                        FontSize="15"
+                                        Foreground="{x:Bind IconBrush}"
+                                        FontSize="18"
                                         VerticalAlignment="Center" />
                                     <TextBlock
                                         Grid.Column="1"

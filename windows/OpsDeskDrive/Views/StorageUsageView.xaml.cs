@@ -36,12 +36,15 @@ public sealed partial class StorageUsageView : UserControl
             var usage = await _vault.GetUsageAsync();
             AdminKnown?.Invoke(usage.IsAdmin);
             var occupied = SaturatingAdd(usage.UsedBytes, usage.ReclaimableBytes);
-            var total = usage.LimitBytes ?? SaturatingAdd(occupied, usage.FreeBytes);
+            // The server's disk belongs to everybody on it, so without a limit there is nothing to fill up.
             UsageText.Text = usage.LimitBytes is { } limit
-                ? $"Storage: {FormatBytes(occupied)} of {FormatBytes(limit)} used"
-                : $"Storage: {FormatBytes(usage.UsedBytes)} used";
-            UsageBar.Maximum = total == 0 ? 1 : (double)total;
-            UsageBar.Value = total == 0 ? 0 : (double)occupied;
+                ? $"{PresentationFormat.FormatBytes(occupied)} of {PresentationFormat.FormatBytes(limit)} used"
+                : usage.FreeBytes > 0
+                    ? $"{PresentationFormat.FormatBytes(usage.UsedBytes)} used, {PresentationFormat.FormatBytes(usage.FreeBytes)} free"
+                    : $"{PresentationFormat.FormatBytes(usage.UsedBytes)} used";
+            UsageBar.Visibility = usage.LimitBytes is > 0 ? Visibility.Visible : Visibility.Collapsed;
+            UsageBar.Maximum = usage.LimitBytes ?? 1;
+            UsageBar.Value = Math.Min(occupied, usage.LimitBytes ?? 0);
             BackupText.Text = PresentationFormat.ServerBackup(usage.BackupsOn, usage.LastBackup, DateTimeOffset.Now);
             BackupText.Visibility = BackupText.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
             WarningText.Text = string.Join(" ", usage.Warnings);
@@ -49,8 +52,8 @@ public sealed partial class StorageUsageView : UserControl
         }
         catch (Exception ex)
         {
-            UsageText.Text = $"Storage: unavailable - {DriveVaultService.FormatError(ex)}";
-            UsageBar.Value = 0;
+            UsageText.Text = $"Storage not known. {ErrorText.FormatError(ex)}";
+            UsageBar.Visibility = Visibility.Collapsed;
         }
         finally
         {
@@ -61,33 +64,10 @@ public sealed partial class StorageUsageView : UserControl
     /// <summary>Made-up numbers for the pictures of the app.</summary>
     public void ShowSample()
     {
-        UsageText.Text = "Storage: 212 GB used";
-        UsageBar.Maximum = 1000;
-        UsageBar.Value = 212;
+        UsageText.Text = "212 GB used, 1.4 TB free";
         var now = DateTimeOffset.Now;
         BackupText.Text = PresentationFormat.ServerBackup(true, now.AddHours(-5), now);
         BackupText.Visibility = Visibility.Visible;
-    }
-
-    private static string FormatBytes(ulong bytes)
-    {
-        if (bytes >= 1UL << 40)
-        {
-            return $"{bytes / (1024.0 * 1024.0 * 1024.0 * 1024.0):0.##} TB";
-        }
-        if (bytes >= 1UL << 30)
-        {
-            return $"{bytes / (1024.0 * 1024.0 * 1024.0):0.##} GB";
-        }
-        if (bytes >= 1UL << 20)
-        {
-            return $"{bytes / (1024.0 * 1024.0):0.#} MB";
-        }
-        if (bytes >= 1UL << 10)
-        {
-            return $"{bytes / 1024.0:0} KB";
-        }
-        return $"{bytes} bytes";
     }
 
     private static ulong SaturatingAdd(ulong left, ulong right) =>

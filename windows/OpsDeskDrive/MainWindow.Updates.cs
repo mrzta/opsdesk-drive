@@ -203,7 +203,7 @@ public sealed partial class MainWindow
             UpdateProgress.Value = done * 100;
             if (_downloadedInstallerPath is null)
             {
-                UpdateDetail.Text = $"{done:P0} of {Models.Format.Size((ulong)update.AssetSizeBytes)}";
+                UpdateDetail.Text = $"{done:P0} of {PresentationFormat.FormatBytes((ulong)update.AssetSizeBytes)}";
             }
         });
         try

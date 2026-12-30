@@ -4,9 +4,10 @@ use zeroize::Zeroizing;
 
 use crate::{
     chunker::{decrypt_chunk, decrypt_stored_chunk},
-    crypto::{decrypt_bytes_with_aad, encrypt_bytes_with_aad, SecretKey},
+    crypto::{decode_b64, decrypt_bytes_with_aad, encode_b64, encrypt_bytes_with_aad, SecretKey},
     error::CoreError,
     media::date_in_name,
+    piece_hashes::{PieceChecker, PieceHashes},
     pq::{pq_open_with_aad, pq_seal_with_aad, PqPublicKey, PqSecretKey},
 };
 
@@ -73,6 +74,8 @@ pub struct FileMetadata {
     /// Pieces that were the same in earlier contents of this file, and so were not sent again.
     /// Every other piece has `file_key`.
     pub earlier: Vec<EarlierPieces>,
+    /// For checking a part of the contents without the rest.
+    pub piece_hashes: PieceHashes,
     /// What a newer version of the app noted, which this one does not know. It must not get lost here.
     pub other: serde_json::Map<String, serde_json::Value>,
 }
@@ -154,6 +157,9 @@ struct StoredFileMetadata {
     dated_by_owner: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     earlier: Vec<EarlierPieces>,
+    /// Base64.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    piece_hashes: String,
     #[serde(flatten)]
     other: serde_json::Map<String, serde_json::Value>,
 }
@@ -178,6 +184,7 @@ impl From<FileMetadata> for StoredFileMetadata {
             albums: file.albums,
             dated_by_owner: file.dated_by_owner,
             earlier: file.earlier,
+            piece_hashes: encode_b64(&file.piece_hashes.to_bytes()),
             other: file.other,
         }
     }
@@ -204,6 +211,8 @@ impl TryFrom<StoredFileMetadata> for FileMetadata {
             albums: stored.albums,
             dated_by_owner: stored.dated_by_owner,
             earlier: stored.earlier,
+            // Damaged is as good as none: the file can still be checked as a whole.
+            piece_hashes: PieceHashes::from_bytes(&decode_b64(&stored.piece_hashes).unwrap_or_default()),
             other: stored.other,
         })
     }
@@ -224,6 +233,12 @@ impl FileMetadata {
     /// encrypted under it.
     pub fn chunk_version(&self, node_version: u64) -> u64 {
         self.content_version.unwrap_or(node_version)
+    }
+
+    /// For checking parts of the contents. None for a file from before 1.0.1, of which only the whole can be
+    /// checked.
+    pub fn piece_checker(&self) -> Option<PieceChecker> {
+        self.piece_hashes.checker(self.size_bytes, &self.blake3_hash)
     }
 
     /// The key and version that piece `index` was encrypted with.
@@ -390,6 +405,7 @@ mod tests {
             albums: Vec::new(),
             dated_by_owner: false,
             earlier: Vec::new(),
+            piece_hashes: Default::default(),
             other: Default::default(),
         }
     }

@@ -98,10 +98,8 @@ async fn an_upload_link_encrypts_then_the_app_files_it(pool: PgPool) {
             "text/plain",
         );
         assert!(!refused["error"].as_str().unwrap_or("").is_empty(), "{refused}");
-        assert_eq!(
-            client.list_file_requests().unwrap().len(),
-            0
-        );
+        let left = client.list_file_requests().unwrap();
+        assert!(left.len() == 1 && left[0].ended && left[0].uploads_pending == 1);
 
         let received = client
             .fetch_file_request_uploads(request.request_id.clone())

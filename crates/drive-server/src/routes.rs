@@ -1,4 +1,7 @@
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 use axum::{
     body::Body,
@@ -59,6 +62,9 @@ const SESSION_TTL_DAYS: i64 = 30;
 const AUTH_VERIFIER_CONTEXT: &str = "opsdesk-drive v1 server-auth-verifier";
 
 pub(crate) const MAX_JSON_BODY_BYTES: usize = 2 * 1024 * 1024; // 2 MiB safety cap for JSON API bodies
+
+/// Real details are some hundred bytes, and at most some ten thousand for a very large file.
+const MAX_DETAILS_BYTES: usize = 1024 * 1024;
 
 /// Cap for node commits, which list every chunk of a file at up to ~95 bytes per 1 MiB chunk:
 /// enough for a single file of about 2.7 TiB.
@@ -143,6 +149,7 @@ pub fn build_router_with(state: AppState, access: Access) -> Router {
             "/api/v1/nodes/{node_id}",
             get(get_node).delete(delete_node),
         )
+        .route("/api/v1/nodes/whole", post(whole_files))
         .route(
             "/api/v1/nodes/{node_id}/versions",
             get(history::list_versions),
@@ -173,6 +180,7 @@ pub fn build_router_with(state: AppState, access: Access) -> Router {
 
     let commit_routes = Router::new()
         .route("/api/v1/nodes", post(commit_node).get(list_nodes))
+        .route("/api/v1/versions", get(history::list_all_versions))
         // Has a line for every item in the vault.
         .route("/api/v1/auth/new-keys", post(recovery::replace_keys))
         .layer(DefaultBodyLimit::max(MAX_COMMIT_BODY_BYTES));
@@ -890,30 +898,39 @@ async fn put_blob(
         .bind(GC_LOCK_KEY)
         .execute(&mut *tx)
         .await?;
-    let referenced: bool = sqlx::query_scalar(
+    let referenced: Option<i64> = sqlx::query_scalar(
         r#"
-        SELECT EXISTS (
-            SELECT 1 FROM file_chunks WHERE blob_id = $1
+        SELECT MAX(size_bytes) FROM (
+            SELECT size_bytes::BIGINT FROM file_chunks WHERE blob_id = $1
             UNION ALL
-            SELECT 1 FROM node_version_chunks WHERE blob_id = $1
+            SELECT size_bytes::BIGINT FROM node_version_chunks WHERE blob_id = $1
             UNION ALL
-            SELECT 1 FROM share_blobs WHERE blob_id = $1
+            SELECT size_bytes::BIGINT FROM share_blobs WHERE blob_id = $1
             UNION ALL
-            SELECT 1 FROM file_request_upload_chunks WHERE blob_id = $1
+            SELECT size_bytes::BIGINT FROM file_request_upload_chunks WHERE blob_id = $1
             UNION ALL
-            SELECT 1 FROM photo_search_packs WHERE blob_id = $1
+            SELECT size_bytes::BIGINT FROM photo_search_packs WHERE blob_id = $1
             UNION ALL
-            SELECT 1 FROM photo_previews WHERE blob_id = $1
-        )
+            SELECT size_bytes::BIGINT FROM photo_previews WHERE blob_id = $1
+        ) AS needed
         "#,
     )
     .bind(blob_id)
     .fetch_one(&mut *tx)
     .await?;
-    if referenced {
+    // One that the disk has lost, or cut short, may come back from a device that still has the file.
+    let lost = match referenced.and_then(|size| u64::try_from(size).ok()) {
+        Some(size) => staged.size_bytes() == size && state.blobs.exists(blob_id).await? != Some(size),
+        None => false,
+    };
+    if referenced.is_some() && !lost {
         return Err(AppError::Conflict(
             "blob is referenced by stored data and cannot be replaced".to_string(),
         ));
+    }
+    if lost {
+        // Whatever is left of it would keep its name.
+        state.blobs.delete(blob_id).await?;
     }
     let outcome = state.blobs.place(staged, blob_id).await?;
     tx.commit().await?;
@@ -1061,6 +1078,9 @@ async fn commit_node(
             "encrypted_meta_b64 must decode to non-empty bytes".to_string(),
         ));
     }
+    if encrypted_meta.len() > MAX_DETAILS_BYTES {
+        return Err(AppError::BadRequest("the details of this item are too large".to_string()));
+    }
     if req.version < 1 {
         return Err(AppError::BadRequest(
             "version must be >= 1".to_string(),
@@ -1173,8 +1193,10 @@ async fn commit_node(
             if is_retry_of(&req, &encrypted_meta, &current, &current_chunks) {
                 // A rename reuses the chunks of the version before it, so equal chunks do not show
                 // that it is the same rename: another device may have renamed the file first.
+                // The version before it may have left the history since then.
                 if encrypted_meta != current.encrypted_meta
-                    && history::reuses_previous_chunks(&mut tx, current.id, current.version).await?
+                    && (history::changed_details_only(&mut tx, current.id).await?
+                        || history::reuses_previous_chunks(&mut tx, current.id, current.version).await?)
                 {
                     return Err(AppError::Conflict(format!(
                         "version conflict: node {} was changed by another device at version {}",
@@ -1378,9 +1400,12 @@ async fn get_node(
 
 /// `DELETE /api/v1/nodes/{node_id}` — move to the trash (`deleted_at = NOW()`) and append
 /// `'DELETE'` to `sync_events` inside a PostgreSQL transaction.
+///
+/// With `?version=n`, only if that is still the current one: 409 if another device was there first.
 async fn delete_node(
     State(state): State<AppState>,
     Path(node_id): Path<Uuid>,
+    Query(seen): Query<Seen>,
 ) -> Result<StatusCode, AppError> {
     let mut tx = state.pool.begin().await?;
 
@@ -1388,14 +1413,25 @@ async fn delete_node(
         r#"
         UPDATE nodes
         SET deleted_at = NOW(), updated_at = NOW()
-        WHERE id = $1 AND deleted_at IS NULL
+        WHERE id = $1 AND deleted_at IS NULL AND ($2::BIGINT IS NULL OR version = $2)
         "#,
     )
     .bind(node_id)
+    .bind(seen.version)
     .execute(&mut *tx)
     .await?;
 
     if updated.rows_affected() == 0 {
+        let there: Option<i64> =
+            sqlx::query_scalar("SELECT version FROM nodes WHERE id = $1 AND deleted_at IS NULL")
+                .bind(node_id)
+                .fetch_optional(&mut *tx)
+                .await?;
+        if let Some(version) = there {
+            return Err(AppError::Conflict(format!(
+                "version conflict: node {node_id} is at version {version} by now"
+            )));
+        }
         return Err(AppError::NotFound(format!(
             "active node {node_id} not found"
         )));
@@ -1409,6 +1445,43 @@ async fn delete_node(
 
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+struct WholeFilesRequest {
+    ids: Vec<Uuid>,
+}
+
+/// `POST /api/v1/nodes/whole` — which of these files, outside the trash, the server can hand out completely:
+/// every piece is on its disk. For a phone, before it lets go of its own copy.
+async fn whole_files(
+    State(state): State<AppState>,
+    Json(req): Json<WholeFilesRequest>,
+) -> Result<Json<Vec<Uuid>>, AppError> {
+    let pieces: Vec<(Uuid, Option<Uuid>, Option<i64>)> = sqlx::query_as(
+        r#"
+        SELECT n.id, c.blob_id, c.size_bytes
+        FROM nodes n LEFT JOIN file_chunks c ON c.node_id = n.id
+        WHERE n.id = ANY($1) AND n.deleted_at IS NULL AND NOT n.is_dir
+        "#,
+    )
+    .bind(&req.ids)
+    .fetch_all(&state.pool)
+    .await?;
+    let expected = pieces.iter().filter_map(|(_, blob, size)| blob.zip(*size)).collect();
+    let unusable = state.blobs.unusable_blobs(expected).await?;
+    let mut whole: HashSet<Uuid> = pieces.iter().map(|(id, ..)| *id).collect();
+    for (id, blob, _) in &pieces {
+        if blob.is_some_and(|blob| unusable.contains(&blob)) {
+            whole.remove(id);
+        }
+    }
+    Ok(Json(whole.into_iter().collect()))
+}
+
+#[derive(Deserialize)]
+struct Seen {
+    version: Option<i64>,
 }
 
 #[derive(Deserialize)]

@@ -109,6 +109,8 @@ struct FileRequestDto {
     created_at: i64,
     uploads_received: u64,
     uploads_pending: u64,
+    #[serde(default)]
+    ended: bool,
 }
 
 /// The part of a request's public details that its link depends on. Older servers leave it out.
@@ -158,6 +160,8 @@ pub struct FileRequestSummary {
     pub created: i64,
     pub uploads_received: u64,
     pub uploads_pending: u64,
+    /// It accepts no more files. Some that were sent before are still waiting.
+    pub ended: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -256,6 +260,7 @@ impl DriveClient {
                 created: entry.created_at,
                 uploads_received: entry.uploads_received,
                 uploads_pending: entry.uploads_pending,
+                ended: entry.ended,
             })
             .collect())
     }
@@ -293,13 +298,15 @@ impl DriveClient {
             .timeout(crate::NODE_REQUEST_TIMEOUT)
             .send()?;
         let listing: FileRequestUploadsDto = check_response(resp)?.json()?;
+        // In the trash, nobody would find them.
+        let folder = self.find_node(listing.folder_id)?.filter(|node| node.deleted_at.is_none()).map(|node| node.id);
         let mut received = Vec::new();
         let mut unreadable = None;
         for upload in listing.uploads {
             match self.receive_upload(
                 &vault,
                 parsed_request,
-                listing.folder_id,
+                folder,
                 listing.max_file_bytes,
                 upload,
             ) {
@@ -328,10 +335,12 @@ impl DriveClient {
         &self,
         vault: &UnlockedVault,
         parsed_request: Uuid,
-        folder_id: Uuid,
+        folder: Option<Uuid>,
         max_file_bytes: u64,
         upload: PendingUploadDto,
     ) -> Result<ReceivedFile, DriveError> {
+        // Empty for the top level.
+        let folder_id = folder.map(|id| id.to_string()).unwrap_or_default();
         let PendingUploadDto {
             id: upload_id,
             encrypted_meta_b64,
@@ -410,7 +419,7 @@ impl DriveClient {
                 node_id: node_id.to_string(),
                 name: meta.name,
                 size_bytes: meta.size_bytes,
-                folder_id: folder_id.to_string(),
+                folder_id,
             });
         }
 
@@ -436,7 +445,7 @@ impl DriveClient {
         let new = NewFile {
             node_id,
             version: super::DEFAULT_FILE_VERSION,
-            parent_id: Some(folder_id),
+            parent_id: folder,
             name: meta.name.clone(),
             mime_type: meta.mime_type.clone(),
             size_bytes: meta.size_bytes,
@@ -457,7 +466,7 @@ impl DriveClient {
             node_id: uploaded.node_id,
             name: meta.name,
             size_bytes: meta.size_bytes,
-            folder_id: folder_id.to_string(),
+            folder_id,
         })
     }
 

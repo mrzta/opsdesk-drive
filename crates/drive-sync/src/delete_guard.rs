@@ -5,9 +5,11 @@
 //! A choice is saved so that a restart before it finishes does not ask again or do the opposite.
 
 use std::{
+    cell::RefCell,
     collections::{BTreeSet, HashSet},
     fs,
     path::{Path, PathBuf},
+    time::{Duration, Instant},
 };
 
 use anyhow::Result;
@@ -18,19 +20,23 @@ use uuid::Uuid;
 pub const ALWAYS_ASK_OVER: usize = 200;
 /// "More than half" is only surprising once the folder had at least this many items.
 pub const HALF_MIN_TOTAL: usize = 20;
+/// Deletions within this time count as one.
+const LATELY: Duration = Duration::from_secs(10 * 60);
 
 /// Whether this many local deletions out of `total` known items need to be confirmed.
 pub fn needs_attention(deleted: usize, total: usize) -> bool {
     deleted > ALWAYS_ASK_OVER || (total >= HALF_MIN_TOTAL && deleted > total / 2)
 }
 
-/// Local deletions the engine left stored until the user chooses.
+/// Deletions the engine left undone until the user chooses.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Held {
     /// Pending deletion roots, kept in the pending set while waiting.
     pub ids: Vec<Uuid>,
     pub deleted: usize,
     pub total: usize,
+    /// They were deleted on another device, or the server says so, and are still on this one.
+    pub elsewhere: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -41,6 +47,9 @@ struct Saved {
     /// Deletion roots the user chose to put back, not yet removed from the pending set.
     #[serde(default)]
     put_back: BTreeSet<Uuid>,
+    /// Deleted elsewhere, and to be stored again from this device.
+    #[serde(default)]
+    keep: BTreeSet<Uuid>,
 }
 
 /// The user's decisions about held deletions, saved per vault.
@@ -48,6 +57,8 @@ struct Saved {
 pub struct DeleteGuard {
     path: Option<PathBuf>,
     saved: Saved,
+    /// How many were deleted lately, and when. A large deletion can be spread over several runs.
+    lately: RefCell<Vec<(Instant, usize)>>,
 }
 
 impl Default for DeleteGuard {
@@ -62,6 +73,7 @@ impl DeleteGuard {
         Self {
             path: None,
             saved: Saved::default(),
+            lately: RefCell::default(),
         }
     }
 
@@ -75,7 +87,38 @@ impl DeleteGuard {
         Self {
             path: Some(path),
             saved,
+            lately: RefCell::default(),
         }
+    }
+
+    /// Counts deletions that nobody had to be asked about.
+    pub(crate) fn note(&self, deleted: usize) {
+        self.lately.borrow_mut().push((Instant::now(), deleted));
+    }
+
+    pub(crate) fn lately(&self) -> usize {
+        let mut lately = self.lately.borrow_mut();
+        lately.retain(|(at, _)| at.elapsed() < LATELY);
+        lately.iter().map(|(_, count)| count).sum()
+    }
+
+    pub fn keeps(&self, id: Uuid) -> bool {
+        self.saved.keep.contains(&id)
+    }
+
+    /// "Keep them": store these again, which were deleted elsewhere.
+    pub fn keep(&mut self, ids: impl IntoIterator<Item = Uuid>) -> Result<()> {
+        self.saved.keep.extend(ids);
+        self.save()
+    }
+
+    /// Once all of them are stored again.
+    pub fn clear_keep(&mut self) -> Result<()> {
+        if !self.saved.keep.is_empty() {
+            self.saved.keep.clear();
+            self.save()?;
+        }
+        Ok(())
     }
 
     pub fn is_approved(&self, id: Uuid) -> bool {

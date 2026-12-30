@@ -12,6 +12,7 @@ pub mod older_keys;
 pub mod photo_index;
 pub mod photo_model;
 pub mod photo_preview;
+pub mod piece_hashes;
 pub mod pq;
 pub mod recovery;
 pub mod request;
@@ -63,6 +64,7 @@ pub use metadata::{
 pub use node_auth::{
     authenticate_metadata, verify_metadata, NodeBinding, SealedMetadata, AUTH_ENVELOPE_MAGIC,
 };
+pub use piece_hashes::{PieceChecker, PieceHasher, PieceHashes};
 pub use older_keys::{older_keys_for, open_older_keys, seal_older_keys, vault_fingerprint, OlderKeys, VaultKeys};
 pub use pq::{
     decrypt_pq_secret_key, encrypt_pq_secret_key, generate_pq_keypair, pq_decapsulate,
@@ -308,6 +310,7 @@ mod tests {
             albums: Vec::new(),
             dated_by_owner: false,
             earlier: Vec::new(),
+            piece_hashes: Default::default(),
             other: Default::default(),
         };
 
@@ -447,6 +450,7 @@ mod tests {
             albums: Vec::new(),
             dated_by_owner: false,
             earlier: Vec::new(),
+            piece_hashes: Default::default(),
             other: Default::default(),
         });
         let archive_meta = NodeMetadata::Directory(DirectoryMetadata {
@@ -605,6 +609,7 @@ mod tests {
             albums: Vec::new(),
             dated_by_owner: false,
             earlier: Vec::new(),
+            piece_hashes: Default::default(),
             other: Default::default(),
         };
         let enc_old = encrypt_metadata(&old_key, &old_meta, &aad).unwrap();

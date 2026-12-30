@@ -222,6 +222,7 @@ fn store_file(
         albums: Vec::new(),
         dated_by_owner: false,
         earlier: Vec::new(),
+        piece_hashes: Default::default(),
         other: Default::default(),
     };
     let blob = Uuid::new_v4();

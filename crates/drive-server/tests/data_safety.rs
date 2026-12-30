@@ -11,7 +11,7 @@ use axum::{
     http::{Method, Request, StatusCode},
     Router,
 };
-use drive_server::{build_router, run_gc_once, AppState, BlobStore, GC_LOCK_KEY};
+use drive_server::{build_router, run_gc, run_gc_once, AppState, BlobStore, GC_LOCK_KEY};
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use sqlx::PgPool;
@@ -899,4 +899,95 @@ async fn a_link_to_something_restored_from_the_trash_still_works(pool: PgPool) {
     s.age(first);
     run_gc_once(&s.pool, &s.data_dir, HOUR).await.unwrap();
     assert!(!s.on_disk(first));
+}
+
+#[sqlx::test]
+#[ignore = "needs PostgreSQL (set DATABASE_URL)"]
+async fn a_new_database_does_not_clean_up_the_files_of_a_lost_one(pool: PgPool) {
+    let s = Server::new(pool);
+    let sweep = async || run_gc(&s.pool, &s.data_dir, HOUR, 48).await.unwrap().blobs_deleted;
+    let note = s.data_dir.join("database.txt");
+    // From before the database was lost.
+    let old = s.put_blob().await;
+    s.age(old);
+    assert_eq!(sweep().await, 0);
+    assert!(std::fs::read_to_string(&note).unwrap().contains("put its backup back"));
+    // Nor once somebody has started afresh with it.
+    let new = s.put_blob().await;
+    assert_eq!(s.commit(Uuid::new_v4(), 1, "AAAA", &[new]).await, StatusCode::OK);
+    assert_eq!(sweep().await, 0);
+    assert!(s.on_disk(old) && s.on_disk(new));
+
+    // Until a person says that nobody needs them.
+    std::fs::remove_file(&note).unwrap();
+    assert_eq!(sweep().await, 1);
+    assert!(!s.on_disk(old) && s.on_disk(new));
+    // From then on it is known whose they are, also while nothing is stored.
+    sqlx::query("DELETE FROM nodes").execute(&s.pool).await.unwrap();
+    s.age(new);
+    assert_eq!(sweep().await, 1);
+    sqlx::query("UPDATE data_folder SET id = gen_random_uuid()").execute(&s.pool).await.unwrap();
+    let other = s.put_blob().await;
+    s.age(other);
+    assert_eq!(sweep().await, 0);
+    // A note that is left in a folder without files, such as after uninstalling, is not in the way.
+    std::fs::remove_file(s.blobs.paths_for(other).1).unwrap();
+    assert_eq!(sweep().await, 0);
+    let new = s.put_blob().await;
+    s.age(new);
+    assert_eq!(sweep().await, 1);
+}
+
+#[sqlx::test]
+#[ignore = "needs PostgreSQL (set DATABASE_URL)"]
+async fn a_piece_that_the_disk_lost_can_come_back(pool: PgPool) {
+    let s = Server::new(pool);
+    let blob = s.put_blob().await;
+    assert_eq!(s.commit(Uuid::new_v4(), 1, "AAAA", &[blob]).await, StatusCode::OK);
+    let put = async |bytes: &'static [u8]| s.send(Method::PUT, format!("/api/v1/blobs/{blob}"), Body::from(bytes)).await.0;
+    assert_eq!(put(BLOB).await, StatusCode::CONFLICT);
+    std::fs::remove_file(s.blobs.paths_for(blob).1).unwrap();
+    assert_eq!(put(b"of another size").await, if BLOB.len() == 15 { StatusCode::CREATED } else { StatusCode::CONFLICT });
+    if !s.on_disk(blob) {
+        assert_eq!(put(BLOB).await, StatusCode::CREATED);
+    }
+    assert_eq!(put(BLOB).await, StatusCode::CONFLICT);
+    // One that was cut short is as good as lost.
+    std::fs::write(s.blobs.paths_for(blob).1, "cut").unwrap();
+    assert_eq!(put(BLOB).await, StatusCode::CREATED);
+    assert_eq!(std::fs::read(s.blobs.paths_for(blob).1).unwrap(), BLOB);
+}
+
+#[sqlx::test]
+#[ignore = "needs PostgreSQL (set DATABASE_URL)"]
+async fn a_deletion_can_insist_on_what_it_saw(pool: PgPool) {
+    let s = Server::new(pool);
+    let node = Uuid::new_v4();
+    for (version, meta) in [(1, "AAAA"), (2, "BBBB")] {
+        let blob = s.put_blob().await;
+        assert_eq!(s.commit(node, version, meta, &[blob]).await, StatusCode::OK);
+    }
+    let delete = async |version: i64| {
+        s.send(Method::DELETE, format!("/api/v1/nodes/{node}?version={version}"), Body::empty()).await.0
+    };
+    assert_eq!(delete(1).await, StatusCode::CONFLICT);
+    assert_eq!(s.get(node).await.0, StatusCode::OK);
+    assert_eq!(delete(2).await, StatusCode::NO_CONTENT);
+    assert_eq!(delete(2).await, StatusCode::NOT_FOUND);
+}
+
+#[sqlx::test]
+#[ignore = "needs PostgreSQL (set DATABASE_URL)"]
+async fn a_second_rename_is_refused_also_without_the_history(pool: PgPool) {
+    let s = Server::new(pool);
+    let (node, blob) = (Uuid::new_v4(), s.put_blob().await);
+    assert_eq!(s.commit(node, 1, "AAAA", &[blob]).await, StatusCode::OK);
+    // The answer to an upload got lost, and it is sent again, sealed anew.
+    assert_eq!(s.commit(node, 1, "CCCC", &[blob]).await, StatusCode::OK);
+    assert_eq!(s.commit(node, 2, "BBBB", &[blob]).await, StatusCode::OK);
+    sqlx::query("DELETE FROM node_versions").execute(&s.pool).await.unwrap();
+    assert_eq!(s.commit(node, 2, "DDDD", &[blob]).await, StatusCode::CONFLICT);
+    // Nobody can put megabytes into the database as the details of a folder.
+    let huge = "A".repeat(2 * 1024 * 1024);
+    assert_eq!(s.commit(Uuid::new_v4(), 1, &huge, &[]).await, StatusCode::BAD_REQUEST);
 }

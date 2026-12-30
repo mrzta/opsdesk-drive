@@ -53,7 +53,9 @@ ask() {
 get_env_value() {
   local line
   line="$(grep -E "^$1=" "$ENV_FILE" | tail -n 1 || true)"
-  printf '%s' "${line#*=}"
+  line="${line#*=}"
+  if [[ "$line" =~ ^\"(.*)\"$ || "$line" =~ ^\'(.*)\'$ ]]; then line="${BASH_REMATCH[1]}"; fi
+  printf '%s' "$line"
 }
 
 compose() {
@@ -193,7 +195,7 @@ remove_server() {
   compose --progress quiet down --remove-orphans --volumes
   # In a folder of their own only what the server made there.
   if [[ "$blobs" == /* ]] && [ -d "$blobs" ]; then
-    rm -rf "${blobs:?}/blobs" "${blobs:?}/photo-model" "${blobs:?}/people"
+    rm -rf "${blobs:?}/blobs" "${blobs:?}/photo-model" "${blobs:?}/people" "${blobs:?}/database.txt"
     rmdir "$blobs" 2> /dev/null || true
   fi
   # Docker keeps those that something else uses.

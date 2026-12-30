@@ -24,6 +24,8 @@ pub(crate) async fn delete_account(
     headers: HeaderMap,
     Json(req): Json<DeleteAccountRequest>,
 ) -> Result<StatusCode, AppError> {
+    // While the database still knows them.
+    crate::settle_data_folder(&state.pool, &state.blobs).await;
     let mut tx = state.pool.begin().await?;
     let (user, _) = user_with_password(&mut tx, &headers, &req.auth_key_b64).await?;
     for key in [AUTH_REGISTER_LOCK_KEY, KEYSTORE_LOCK_KEY, GC_LOCK_KEY] {

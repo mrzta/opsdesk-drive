@@ -115,6 +115,7 @@ fn stamp_of(path: &Path) -> io::Result<Stamp> {
     let modified = info.modified()?.duration_since(UNIX_EPOCH).unwrap();
     Ok(Stamp {
         size: info.len(),
+        writes: 0,
         modified: modified.as_nanos() as u64,
     })
 }

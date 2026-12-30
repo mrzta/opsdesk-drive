@@ -1,7 +1,7 @@
 use std::{
     collections::{HashMap, HashSet},
     fs::{self, File},
-    io::{BufReader, BufWriter, Read, Write},
+    io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::Duration,
@@ -23,7 +23,7 @@ use drive_core::{
     encrypt_metadata_pq, encrypt_node_metadata, encrypt_node_metadata_pq, encrypt_pq_secret_key,
     generate_key, generate_pq_keypair, generate_salt, mime_type_of, node_metadata_aad, older_keys_for, open_older_keys,
     read_chunk_into,
-    unwrap_master_key_with_kek,
+    unwrap_master_key_with_kek, PieceHasher,
     verify_metadata, wrap_master_key_with_kek, EncryptedMasterKey, FileMetadata,
     DirectoryMetadata, Marks, PreviewKey, FolderShareEntry, NodeBinding, NodeKind, NodeMetadata, PqKeyPair, PqPublicKey,
     SealedMetadata, SecretKey, ValidatedServerUrl, OlderKeys, VaultKeys, UNKNOWN_MIME_TYPE, CHUNK_SIZE, KEY_LEN, PQ_CIPHER_SUITE, PQ_ENVELOPE_MAGIC, SALT_LEN,
@@ -64,6 +64,8 @@ uniffi::setup_scaffolding!();
 
 const DEFAULT_KEYSTORE_ID: &str = "default";
 const DEFAULT_FILE_VERSION: u64 = 1;
+/// A larger file would keep somebody who only wants a link waiting for too long.
+const MOST_TO_STORE_ANEW: u64 = 256 * 1024 * 1024;
 
 /// Limit for requests whose body lists every chunk of a file: with millions of chunks these can far
 /// exceed the default 30 seconds.
@@ -160,6 +162,8 @@ pub struct UploadResult {
     pub resumed_skipped_chunks: u32,
     pub size_bytes: u64,
     pub blake3_hash: String,
+    /// There was a file of this name with other contents, which are an earlier version of it now.
+    pub replaced: bool,
 }
 
 /// Decrypted node metadata summary returned by [`DriveClient::list_nodes`].
@@ -1022,15 +1026,7 @@ impl DriveClient {
                     None => hash_file_bounded(path)?.0,
                 };
                 if stored.blake3_hash == blake3::Hash::from(contents).to_hex().as_str() {
-                    let chunk_count = u32::try_from(node.chunks.len()).unwrap_or(u32::MAX);
-                    return Ok(UploadResult {
-                        node_id: node.id.to_string(),
-                        version: old_version,
-                        chunk_count,
-                        resumed_skipped_chunks: chunk_count,
-                        size_bytes: stored.size_bytes,
-                        blake3_hash: stored.blake3_hash,
-                    });
+                    return self.is_there(&node, stored, path);
                 }
                 let version = old_version + 1;
                 let file_key = match &digest {
@@ -1043,9 +1039,21 @@ impl DriveClient {
                 (node.id, version, file_key, stored.marks())
             } else if let Some(digest) = &digest {
                 let version = DEFAULT_FILE_VERSION;
-                let (id, key) =
-                    self.plan_resume(&vault, digest, version, &file_name, parsed_parent)?;
-                (id, version, key, Marks { albums: albums.clone(), ..Marks::default() })
+                match self.plan_resume(&vault, digest, version)? {
+                    Plan::New(id, key) => (id, version, key, Marks { albums: albums.clone(), ..Marks::default() }),
+                    // Wherever the photo is by now, and whatever its name.
+                    Plan::There(found) if !same_name_is_same_file => {
+                        return self.is_there(&found.0, found.1, path);
+                    }
+                    Plan::There(found) => {
+                        return Err(DriveError::InvalidArgument {
+                            message: format!(
+                                "identical content is already stored as '{}'; turn resume off to store a separate copy",
+                                found.1.name
+                            ),
+                        });
+                    }
+                }
             } else {
                 (Uuid::new_v4(), DEFAULT_FILE_VERSION, generate_key(), Marks::default())
             };
@@ -1065,7 +1073,8 @@ impl DriveClient {
             let reader = BufReader::new(File::open(path)?);
             match self.store_contents(&vault, new, reader, progress.clone()) {
                 // Another device stored a version at the same time: go on top of that one.
-                Err(DriveError::Server { status: 409, .. }) if replaces && attempts < 4 => {}
+                Err(DriveError::Server { status: 409, .. })
+                    if (replaces || !same_name_is_same_file) && attempts < 4 => {}
                 Err(error) => return Err(error),
                 Ok(stored) => {
                     if let (Some(picture), Some(key)) = (&origin.preview, sealed_with)
@@ -1079,6 +1088,87 @@ impl DriveClient {
                 }
             }
         }
+    }
+
+    /// Which of these files the server has with all their pieces.
+    pub(crate) fn whole_files(&self, ids: Vec<Uuid>) -> Result<HashSet<Uuid>, DriveError> {
+        let mut whole = HashSet::new();
+        for some in ids.chunks(5000) {
+            let url = format!("{}/api/v1/nodes/whole", self.base_url);
+            let resp = self
+                .with_auth(self.http.post(&url))
+                .json(&serde_json::json!({ "ids": some }))
+                .timeout(NODE_REQUEST_TIMEOUT)
+                .send()?;
+            // A server from before 1.0.1, which has to be asked about each piece.
+            if [StatusCode::NOT_FOUND, StatusCode::METHOD_NOT_ALLOWED].contains(&resp.status()) {
+                let mut some = some.iter().copied();
+                parallel::in_order(
+                    parallel::CHUNKS,
+                    || Ok::<_, DriveError>(some.next()),
+                    |id| {
+                        let Some(node) = self.find_node(id)? else { return Ok(None) };
+                        for chunk in &node.chunks {
+                            let there = self.head_blob(chunk.blob_id)?.and_then(|size| i64::try_from(size).ok());
+                            if there != Some(chunk.size_bytes) {
+                                return Ok(None);
+                            }
+                        }
+                        Ok(Some(id))
+                    },
+                    |id| {
+                        whole.extend(id);
+                        Ok(())
+                    },
+                )?;
+                continue;
+            }
+            whole.extend(check_response(resp)?.json::<Vec<Uuid>>()?);
+        }
+        Ok(whole)
+    }
+
+    /// The result of uploading what the server has already.
+    fn is_there(&self, node: &NodeResponse, stored: FileMetadata, path: &Path) -> Result<UploadResult, DriveError> {
+        let version = node_binding(node)?.version;
+        if !self.whole_files(vec![node.id])?.contains(&node.id) {
+            self.send_lost_pieces(node, version, &stored, path)?;
+        }
+        let chunk_count = u32::try_from(node.chunks.len()).unwrap_or(u32::MAX);
+        Ok(UploadResult {
+            node_id: node.id.to_string(),
+            version,
+            chunk_count,
+            resumed_skipped_chunks: chunk_count,
+            size_bytes: stored.size_bytes,
+            blake3_hash: stored.blake3_hash,
+            replaced: false,
+        })
+    }
+
+    /// The server's disk lost pieces of a file that is still here.
+    fn send_lost_pieces(
+        &self,
+        node: &NodeResponse,
+        version: u64,
+        stored: &FileMetadata,
+        path: &Path,
+    ) -> Result<(), DriveError> {
+        let mut file = File::open(path)?;
+        for chunk in &node.chunks {
+            let there = self.head_blob(chunk.blob_id)?.and_then(|size| i64::try_from(size).ok());
+            if there == Some(chunk.size_bytes) {
+                continue;
+            }
+            let index = u32::try_from(chunk.chunk_index)
+                .map_err(|_| DriveError::Integrity { message: "negative chunk index from server".to_string() })?;
+            let mut plain = Zeroizing::new(vec![0u8; CHUNK_SIZE]);
+            file.seek(SeekFrom::Start(u64::from(index) * CHUNK_SIZE as u64))?;
+            let filled = read_chunk_into(&mut file, &mut plain)?;
+            let (key, version) = stored.piece_key(version, index);
+            self.put_blob(chunk.blob_id, encrypt_chunk(key, node.id, index, version, &plain[..filled])?)?;
+        }
+        Ok(())
     }
 
     /// Encrypt, upload and commit a new file from `reader`.
@@ -1108,7 +1198,7 @@ impl DriveClient {
                 .is_some(),
             _ => false,
         };
-        let mut hasher = blake3::Hasher::new();
+        let mut hasher = PieceHasher::default();
         let mut chunks = Vec::new();
         let mut next_index: u32 = 0;
         let mut total_plaintext_bytes: u64 = 0;
@@ -1124,7 +1214,7 @@ impl DriveClient {
                 if filled == 0 {
                     return Ok(None);
                 }
-                hasher.update(&plaintext[..filled]);
+                hasher.add(&plaintext[..filled]);
                 total_plaintext_bytes += filled as u64;
                 let index = next_index;
                 next_index = index.checked_add(1).ok_or_else(|| DriveError::Integrity {
@@ -1174,7 +1264,13 @@ impl DriveClient {
             },
         )?;
 
-        let blake3_hash = hasher.finalize().to_hex().to_string();
+        // Pieces that an earlier attempt sent are only taken over by the name that this gave them.
+        if resume_digest.is_some_and(|digest| hasher.hash() != digest) {
+            return Err(DriveError::InvalidArgument {
+                message: "the file was changed while it was being uploaded; try again".to_string(),
+            });
+        }
+        let blake3_hash = hasher.hash().to_hex().to_string();
         let taken_at = marks.date(taken_at, &file_name);
         let metadata = FileMetadata {
             name: file_name,
@@ -1189,6 +1285,7 @@ impl DriveClient {
             dated_by_owner: marks.dated_by_owner,
             other: marks.other,
             earlier: Vec::new(),
+            piece_hashes: hasher.finish(),
         };
 
         let aad = node_metadata_aad(node_id, version, NodeKind::File.as_u8());
@@ -1221,6 +1318,7 @@ impl DriveClient {
         let url = format!("{}/api/v1/nodes", self.base_url);
         let resp = self.with_auth(self.http.post(&url)).json(&req).timeout(NODE_REQUEST_TIMEOUT).send()?;
         let stored: NodeResponse = check_response(resp)?.json()?;
+        self.note_stored(vault, node_id, version);
 
         Ok(UploadResult {
             node_id: stored.id.to_string(),
@@ -1229,6 +1327,7 @@ impl DriveClient {
             resumed_skipped_chunks: skipped_chunks,
             size_bytes: total_plaintext_bytes,
             blake3_hash,
+            replaced: version > 1,
         })
     }
 }
@@ -1532,6 +1631,7 @@ impl DriveClient {
                 message: "the file was changed at the same time; try again".to_string(),
             });
         }
+        self.note_stored(&vault, parsed_id, u64::try_from(stored.version).unwrap_or(0));
         u64::try_from(stored.version).map_err(|_| DriveError::Integrity {
             message: "negative node version from server".to_string(),
         })
@@ -1668,6 +1768,16 @@ impl DriveClient {
             Some(pid) if !pid.trim().is_empty() => Some(parse_uuid(&pid, "parent_id")?),
             _ => None,
         };
+        // A later upload would replace either of the two.
+        let (id, parent, wanted) =
+            (parsed_id.to_string(), parsed_parent.map(|id| id.to_string()), move_node::name_key(&new_name));
+        if self.list_known()?.iter().any(|node| {
+            node.node_id != id && node.parent_id == parent && move_node::name_key(&node.name) == wanted
+        }) {
+            return Err(DriveError::InvalidArgument {
+                message: "an item with that name already exists in this folder".to_string(),
+            });
+        }
         let vault = self.fetch_and_unlock_vault()?;
         let url = format!("{}/api/v1/nodes/{parsed_id}", self.base_url);
         let resp = self.with_auth(self.http.get(&url)).send()?;
@@ -1905,6 +2015,7 @@ impl DriveClient {
                             let version = u64::try_from(child.version).map_err(|_| DriveError::Integrity {
                                 message: "negative node version from server".to_string(),
                             })?;
+                            let (file, version) = self.with_one_key(&vault, child, file, version)?;
                             let relative_path = if directory_path.is_empty() {
                                 file.name.clone()
                             } else {
@@ -1945,6 +2056,7 @@ impl DriveClient {
             message: "negative node version from server".to_string(),
         })?;
         let metadata = open_verified_file_metadata(&vault, &node)?;
+        let (metadata, version) = self.with_one_key(&vault, &node, metadata, version)?;
         let sealed = drive_core::seal_share_with_password(&metadata, version, password)?;
         let created = self.create_share_record(parsed_id, sealed.encrypted_payload_b64, expires_at)?;
         Ok(ShareResult {
@@ -1952,6 +2064,36 @@ impl DriveClient {
             url: format!("{}/s/{}#{}", self.base_url, created.id, sealed.link_key),
             expires_at: created.expires_at,
         })
+    }
+
+    /// For a link. A file that was changed in part still has the keys of its earlier contents, for the pieces
+    /// that stayed the same. A link would hand those out too, so all of it is stored anew with one key.
+    fn with_one_key(
+        &self,
+        vault: &UnlockedVault,
+        node: &NodeResponse,
+        metadata: FileMetadata,
+        version: u64,
+    ) -> Result<(FileMetadata, u64), DriveError> {
+        if metadata.earlier.is_empty() || metadata.size_bytes > MOST_TO_STORE_ANEW {
+            return Ok((metadata, version));
+        }
+        let new = NewFile {
+            node_id: node.id,
+            version: version + 1,
+            parent_id: node.parent_id,
+            name: metadata.name.clone(),
+            mime_type: metadata.mime_type.clone(),
+            size_bytes: metadata.size_bytes,
+            file_key: generate_key(),
+            marks: metadata.marks(),
+            taken_at: metadata.taken_at,
+            resume_digest: None,
+        };
+        let contents = reader::Contents::new(self, node, &metadata, version);
+        self.store_contents(vault, new, contents, None)?;
+        let now: NodeResponse = self.get_json(&format!("nodes/{}", node.id))?;
+        Ok((open_verified_file_metadata(vault, &now)?, version + 1))
     }
 
     fn create_share_record(
@@ -1994,30 +2136,21 @@ impl DriveClient {
 
     /// Pick the `(node_id, file_key)` for a resumable upload, taking existing nodes into account.
     ///
-    /// Resume IDs depend only on content and version, so this content may already be stored:
-    /// - under a deleted node: derive the next deterministic ID, so the re-upload is resumable too.
-    /// - under another name: refuse, because the upload would not create a second file.
-    fn plan_resume(
-        &self,
-        vault: &UnlockedVault,
-        digest: &[u8; 32],
-        version: u64,
-        file_name: &str,
-        parent_id: Option<Uuid>,
-    ) -> Result<(Uuid, SecretKey), DriveError> {
+    /// Resume IDs depend only on content and version, so there may be a node already. If it is deleted, or has
+    /// got other contents since, derive the next deterministic ID, so the re-upload is resumable too.
+    fn plan_resume(&self, vault: &UnlockedVault, digest: &[u8; 32], version: u64) -> Result<Plan, DriveError> {
         let mut session: Option<String> = None;
         loop {
             let (node_id, file_key) =
                 derive_resume_plan(&vault.master_key, digest, version, session.as_deref());
             let Some(node) = self.find_node(node_id)? else {
-                return Ok((node_id, file_key));
+                return Ok(Plan::New(node_id, file_key));
             };
             if let Some(deleted_at) = node.deleted_at {
                 session = Some(session_after_delete(session.as_deref(), deleted_at));
                 continue;
             }
-            let (stored, verified) = decrypt_node_summary(vault, &node)?;
-            if !verified {
+            if !decrypt_node_summary(vault, &node)?.1 {
                 return Err(DriveError::Integrity {
                     message: "this content is stored without authenticated details, probably by \
                               an older version; turn resume off to store a verified copy, then \
@@ -2025,23 +2158,11 @@ impl DriveClient {
                         .to_string(),
                 });
             }
-            let stored_name = stored.name;
-            if stored_name != file_name {
-                return Err(DriveError::InvalidArgument {
-                    message: format!(
-                        "identical content is already stored as '{stored_name}'; \
-                         turn resume off to store a separate copy"
-                    ),
-                });
+            let stored = open_verified_file_metadata(vault, &node)?;
+            if stored.blake3_hash == blake3::Hash::from(*digest).to_hex().as_str() {
+                return Ok(Plan::There(Box::new((node, stored))));
             }
-            if node.parent_id != parent_id {
-                return Err(DriveError::InvalidArgument {
-                    message: "identical content is already stored in a different folder; \
-                              turn resume off to store a separate copy"
-                        .to_string(),
-                });
-            }
-            return Ok((node_id, file_key));
+            session = Some(format!("{}|after-change", session.unwrap_or_default()));
         }
     }
 
@@ -2541,6 +2662,12 @@ fn derive_resume_plan(
     (node_id, file_key)
 }
 
+/// Where contents go, or already are.
+enum Plan {
+    New(Uuid, SecretKey),
+    There(Box<(NodeResponse, FileMetadata)>),
+}
+
 /// Session salt for re-uploading content whose previous node was deleted (matches `drive-cli`).
 fn session_after_delete(session: Option<&str>, deleted_at: i64) -> String {
     format!("{}|after-delete-{deleted_at}", session.unwrap_or(""))
@@ -2800,6 +2927,7 @@ mod tests {
             albums: Vec::new(),
             dated_by_owner: false,
             earlier: Vec::new(),
+            piece_hashes: Default::default(),
             other: Default::default(),
         };
         let aad = node_metadata_aad(id, 1, NodeKind::File.as_u8());

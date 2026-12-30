@@ -18,7 +18,7 @@ use drive_core::{
     authenticate_metadata, decode_b64, decrypt_metadata, decrypt_metadata_pq, decrypt_node_metadata,
     decrypt_node_metadata_pq, decrypt_pq_secret_key, derive_kek, encode_b64, encrypt_chunk,
     encrypt_metadata, encrypt_metadata_pq, encrypt_pq_secret_key, generate_key,
-    generate_pq_keypair, mime_type_of, node_metadata_aad, older_keys_for, open_older_keys, read_chunk_into, unwrap_master_key, verify_metadata,
+    generate_pq_keypair, mime_type_of, node_metadata_aad, older_keys_for, open_older_keys, read_chunk_into, unwrap_master_key, PieceHasher, verify_metadata,
     wrap_master_key, EncryptedMasterKey, FileMetadata, NodeBinding, NodeKind, NodeMetadata, PqKeyPair, PqPublicKey, SealedMetadata,
     OlderKeys, SecretKey, VaultKeys,
     CHUNK_SIZE, ENVELOPE_VERSION_AES256_GCM, PQ_CIPHER_SUITE, PQ_ENVELOPE_MAGIC, SALT_LEN,
@@ -495,7 +495,7 @@ fn cmd_upload(
 
     // Single reusable 1 MiB buffer — never loads the full file into RAM.
     let mut chunk_buf = vec![0u8; CHUNK_SIZE];
-    let mut hasher = blake3::Hasher::new();
+    let mut hasher = PieceHasher::default();
     let mut chunks = Vec::new();
     let mut chunk_index: u32 = 0;
     let mut total_plaintext_bytes: u64 = 0;
@@ -508,7 +508,7 @@ fn cmd_upload(
         }
 
         let plaintext = &chunk_buf[..filled];
-        hasher.update(plaintext);
+        hasher.add(plaintext);
         total_plaintext_bytes += filled as u64;
 
         let blob_id = match resume_digest.as_ref() {
@@ -539,7 +539,11 @@ fn cmd_upload(
             .context("chunk count exceeded u32::MAX")?;
     }
 
-    let blake3_hash = hasher.finalize().to_hex().to_string();
+    // Pieces that an earlier attempt sent are only taken over by the name that this gave them.
+    if resume_digest.is_some_and(|digest| hasher.hash() != digest) {
+        bail!("the file was changed while it was being uploaded; try again");
+    }
+    let blake3_hash = hasher.hash().to_hex().to_string();
     let metadata = FileMetadata {
         name: file_name,
         size_bytes: total_plaintext_bytes,
@@ -552,6 +556,7 @@ fn cmd_upload(
         albums: Vec::new(),
         dated_by_owner: false,
         earlier: Vec::new(),
+        piece_hashes: hasher.finish(),
         other: Default::default(),
     };
 
@@ -670,6 +675,12 @@ fn cmd_share(
     let node_version =
         u64::try_from(node.version).context("invalid negative node version")?;
     let metadata = open_file_metadata(&vault, &node, false)?;
+    if !metadata.earlier.is_empty() {
+        eprintln!(
+            "note: this file was changed in part, and the link also opens the parts that stayed the same in its \
+             earlier contents. Links made in the apps do not."
+        );
+    }
     let sealed = drive_core::seal_share(&metadata, node_version)?;
     let created = api.create_share(&crate::shares::CreateShareRequest {
         node_id,
@@ -1427,6 +1438,7 @@ mod tests {
             albums: Vec::new(),
             dated_by_owner: false,
             earlier: Vec::new(),
+            piece_hashes: Default::default(),
             other: Default::default(),
         };
         let aad = node_metadata_aad(id, 1, NodeKind::File.as_u8());

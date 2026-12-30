@@ -192,7 +192,10 @@ class PhotoBackup(private val context: Context) {
     private fun settings() = runCatching { JSONObject(config.readText()) }.getOrNull()
 
     /** [stuck] if it does not go on by itself, which the person has to hear even without opening the app. */
-    private fun report(text: String, at: Int = 0, all: Int = 0, trouble: Boolean = false, stuck: Boolean = false) {
+    private fun report(
+        text: String, at: Int = 0, all: Int = 0, trouble: Boolean = false, stuck: Boolean = false,
+        title: String = "Photo backup has stopped",
+    ) {
         if (!on) return
         val before = state.text
         runCatching {
@@ -200,7 +203,9 @@ class PhotoBackup(private val context: Context) {
                 JSONObject().put("text", text).put("at", at).put("all", all).put("trouble", trouble || stuck).toString()
             )
         }
-        if (stuck && text != before) Background.tellOfBackup(context, text) else if (!stuck) Background.forgetBackup(context)
+        if (stuck && text != before) Background.tellOfBackup(context, title, text)
+        // What it is busy with says nothing about what went wrong before.
+        else if (!stuck && !trouble && all == 0) Background.forgetBackup(context)
     }
 
     private fun readRecords(): JSONObject? {
@@ -275,6 +280,8 @@ class PhotoBackup(private val context: Context) {
         var folder: String? = null
         var count = 0
         val failed = HashMap<String, String>()
+        var failingForLong = false
+        val earlier = finished.keys().asSequence().groupBy({ it.substringBefore(':') }, { finished.optString(it) })
         try {
             // Once more at the end, for what was taken meanwhile.
             while (true) {
@@ -288,20 +295,21 @@ class PhotoBackup(private val context: Context) {
                     report("Backing up ${at + 1} of ${waiting.size}", at + 1, waiting.size)
                     tell(BackupState("", at + 1, waiting.size))
                     try {
+                        // Changed since, but perhaps only its date or its folder.
+                        earlier[item.id]?.let { known -> hashOf(item.uri).takeIf { it in known } }?.let { same ->
+                            finished.put(item.key, same)
+                            note(item.key, same)
+                            continue
+                        }
                         copy(item.uri, copy)
                         val into = folder ?: folderIn(drive, done.optString("folder_id")).also {
                             folder = it
                             done.put("folder_id", it)
                         }
-                        val hash = try {
-                            val small = previews.ofPhone(item.uri)
-                            val origin = PhotoOrigin(item.takenAt, item.changedAt, listOfNotNull(item.album), small)
-                            val stored = drive.uploadPhoto(copy.path, item.name, item.mime, into, origin)
-                            small?.let { previews.keep(stored.blake3Hash, it) }
-                            stored.blake3Hash
-                        } catch (e: DriveException) {
-                            if (alreadyStored(e)) "" else throw e
-                        }
+                        val small = previews.ofPhone(item.uri)
+                        val origin = PhotoOrigin(item.takenAt, item.changedAt, listOfNotNull(item.album), small)
+                        val hash = drive.uploadPhoto(copy.path, item.name, item.mime, into, origin).blake3Hash
+                        small?.let { previews.keep(hash, it) }
                         finished.put(item.key, hash)
                         note(item.key, hash)
                         count++
@@ -315,6 +323,7 @@ class PhotoBackup(private val context: Context) {
                     }
                 }
             }
+            failingForLong = stillFailing(done, failed.keys)
             // What earlier versions of the app left undone.
             if (!stopped()) runCatching { completeOlder(drive, done, stopped) }
         } finally {
@@ -326,7 +335,7 @@ class PhotoBackup(private val context: Context) {
         }
         val older = if (settings.optBoolean("everything")) 0 else {
             val skipped = leftOut
-            find(0).count { it.folderId !in skipped && !finished.has(it.key) && it.key !in failed }
+            find(0).count { it.folderId !in skipped && finished.hashOf(it) == null && it.key !in failed }
         }
         report(
             when {
@@ -336,14 +345,36 @@ class PhotoBackup(private val context: Context) {
                     "are not included."
                 else -> "Photos are backed up."
             },
-            trouble = failed.isNotEmpty(),
+            trouble = failed.isNotEmpty(), stuck = failingForLong, title = "Some photos are not backed up",
         )
+    }
+
+    /**
+     * Whether some of these have failed for hours, in run after run, and the person should hear of it now.
+     * Every few days is enough.
+     */
+    private fun stillFailing(done: JSONObject, failed: Set<String>): Boolean {
+        val now = System.currentTimeMillis()
+        val before = done.optJSONObject("failing") ?: JSONObject()
+        val since = failed.associateWith { before.optLong(it, now) }
+        done.put("failing", JSONObject(since))
+        val tell = since.values.any { now - it > DAY / 4 } && now - done.optLong("told") > 3 * DAY
+        if (tell) done.put("told", now)
+        return tell
+    }
+
+    /** What was noted about it, or null if it was not backed up as it is now. */
+    private fun JSONObject.hashOf(item: Item): String? = when {
+        has(item.key) -> optString(item.key)
+        // Versions before 1.0.1 did not note when it was changed.
+        item.modified <= item.addedAt + 60 && has(item.olderKey) -> optString(item.olderKey)
+        else -> null
     }
 
     private fun waiting(settings: JSONObject, finished: JSONObject): List<Item> {
         val skipped = leftOut
         return find(if (settings.optBoolean("everything")) 0 else settings.getLong("since"))
-            .filter { it.folderId !in skipped && !finished.has(it.key) }
+            .filter { it.folderId !in skipped && finished.hashOf(it) == null }
     }
 
     /** How many are waiting, for doing it now while the app is open. */
@@ -356,7 +387,7 @@ class PhotoBackup(private val context: Context) {
     private fun completeOlder(drive: DriveClient, done: JSONObject, stopped: () -> Boolean) {
         val hashes = done.getJSONObject("done")
         val here = find(0).mapNotNull { item ->
-            hashes.optString(item.key).ifEmpty { null }?.let { it to item }
+            hashes.hashOf(item)?.ifEmpty { null }?.let { it to item }
         }.toMap()
         val end = { stopped() || !on || wifiOnly && !onWifi() }
         if (!done.optBoolean("dated")) {
@@ -392,7 +423,7 @@ class PhotoBackup(private val context: Context) {
         // Without it, Android leaves the place out of what is read, and the photo here would be the only one with it.
         if (!mayReadPlaces(context)) return Freeable(emptyList())
         val known = readRecords()?.optJSONObject("done") ?: JSONObject()
-        val old = find(0).filter { it.addedAt < until && known.has(it.key) }
+        val old = find(0).filter { it.addedAt < until && known.hashOf(it) != null }
         val byHash = HashMap<String, MutableList<Item>>()
         for ((at, item) in old.withIndex()) {
             if (!progress(at, old.size)) return Freeable(emptyList())
@@ -441,11 +472,7 @@ class PhotoBackup(private val context: Context) {
     /** Where photos that were backed up are on this phone, by the hash of their contents. */
     fun originals(): Map<String, Uri> {
         val done = readRecords()?.optJSONObject("done") ?: return emptyMap()
-        return done.keys().asSequence().mapNotNull { key ->
-            val hash = done.optString(key).ifEmpty { return@mapNotNull null }
-            val id = key.substringBefore(':').toLongOrNull() ?: return@mapNotNull null
-            hash to MediaStore.Files.getContentUri("external", id)
-        }.toMap()
+        return find(0).mapNotNull { item -> done.hashOf(item)?.ifEmpty { null }?.let { it to item.uri } }.toMap()
     }
 
     private fun folderIn(drive: DriveClient, remembered: String): String {
@@ -455,16 +482,14 @@ class PhotoBackup(private val context: Context) {
         return found?.nodeId ?: drive.createFolder(FOLDER, null)
     }
 
-    private fun alreadyStored(e: DriveException) = when (e) {
-        is DriveException.InvalidArgument -> e.`detail`.startsWith("identical content is already stored as")
-        is DriveException.Server -> e.`status`.toInt() == 409 && "version conflict" in e.`detail`
-        else -> false
-    }
-
     private class Item(
-        val uri: Uri, val key: String, val name: String, val mime: String, val takenAt: Long?, val changedAt: Long?,
-        val addedAt: Long, val size: Long, val folderId: String, val folder: String,
+        val uri: Uri, val id: String, val name: String, val mime: String, val takenAt: Long?, val changedAt: Long?,
+        val addedAt: Long, val modified: Long, val size: Long, val folderId: String, val folder: String,
     ) {
+        val olderKey = "$id:$addedAt:$size"
+        /** With when it was changed, as an edit can leave the size as it was. */
+        val key = "$olderKey:$modified"
+
         /** Those of the camera are the photos themselves, and those the apps know by name need no album. */
         val album get() = folder.takeIf {
             it.isNotEmpty() && it != "Camera" && it != "0" && !it.startsWith("Screenshot") && !it.startsWith("WhatsApp")
@@ -489,16 +514,16 @@ class PhotoBackup(private val context: Context) {
             null,
         )?.use {
             while (it.moveToNext()) {
-                val id = it.getLong(0)
+                val id = it.getString(0)
                 val size = it.getLong(3)
                 // What this app saved here came from the drive.
                 if (size <= 0 || it.getString(8) == SAVED) continue
                 items += Item(
-                    Uri.withAppendedPath(collection, id.toString()), "$id:${it.getLong(4)}:$size",
+                    Uri.withAppendedPath(collection, id), id,
                     it.getString(1) ?: "media-$id", it.getString(2).orEmpty(),
                     it.getLong(5).takeIf { taken -> taken > 0 }?.let(::onTheClock),
                     it.getLong(6).takeIf { changed -> changed > 0 }?.let { changed -> onTheClock(changed * 1000) },
-                    it.getLong(4), size, it.getString(7).orEmpty(), it.getString(8).orEmpty(),
+                    it.getLong(4), it.getLong(6), size, it.getString(7).orEmpty(), it.getString(8).orEmpty(),
                 )
             }
         }

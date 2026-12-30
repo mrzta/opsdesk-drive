@@ -16,7 +16,7 @@ use drive_core::{
     authenticate_metadata, decode_b64, decrypt_bytes_with_aad, decrypt_chunk, decrypt_metadata, decrypt_metadata_pq,
     decrypt_node_metadata, decrypt_node_metadata_pq, decrypt_pq_secret_key, derive_kek, encode_b64,
     encrypt_bytes_with_aad, encrypt_chunk, encrypt_metadata, encrypt_metadata_pq, encrypt_node_metadata,
-    encrypt_node_metadata_pq, generate_key, mime_type_of, node_metadata_aad, older_keys_for, open_older_keys, read_chunk_into, taken_at, Marks,
+    encrypt_node_metadata_pq, generate_key, mime_type_of, node_metadata_aad, older_keys_for, open_older_keys, read_chunk_into, taken_at, Marks, PieceHasher,
     unwrap_master_key_with_kek, validate_server_url, vault_fingerprint, verify_metadata, CoreError,
     DirectoryMetadata, EarlierPieces, EncryptedMasterKey, FileMetadata, NodeBinding, NodeKind, NodeMetadata,
     PqKeyPair, PqPublicKey, SealedMetadata, SecretKey, OlderKeys, CHUNK_SIZE, KEY_LEN, NONCE_LEN,
@@ -36,6 +36,8 @@ use crate::{
     transfer::{Limits, map_parallel, map_parallel_each, send_with_retry, window},
 };
 
+/// Larger ones keep the keys that they have. Somebody waits for the link.
+const MOST_TO_STORE_ANEW: u64 = 256 * 1024 * 1024;
 const NODE_REQUEST_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 /// The server answers a wait within 25 seconds.
 const WAIT_REQUEST_TIMEOUT: Duration = Duration::from_secs(40);
@@ -416,6 +418,13 @@ impl Vault {
     /// Create a public link to the stored version of a file. The key after the `#` stays with
     /// whoever has the link; the server never sees it.
     pub fn share(&self, node: &Node) -> Result<String> {
+        let anew;
+        let mut node = node;
+        // It would hand out the keys of its earlier contents too, see `DriveClient::share_file`.
+        if node.file.as_ref().is_some_and(|file| !file.earlier.is_empty() && file.size_bytes <= MOST_TO_STORE_ANEW) {
+            anew = self.store_anew(node)?;
+            node = &anew;
+        }
         let file = node.file.as_ref().context("folders cannot be shared yet")?;
         let sealed = seal_share(file, node.version)?;
         let req = self.request(self.http.post(self.url("shares"))).json(&serde_json::json!({
@@ -424,6 +433,20 @@ impl Vault {
         }));
         let created: ShareCreated = check(req.send()?)?.json()?;
         Ok(format!("{}/s/{}#{}", self.base_url, created.id, sealed.link_key))
+    }
+
+    /// The same contents as a new version, all of it with one key.
+    fn store_anew(&self, node: &Node) -> Result<Node> {
+        let mut contents = Zeroizing::new(Vec::with_capacity(usize::try_from(node.size())?));
+        self.read(node, 0..node.size(), |_, piece| {
+            contents.extend_from_slice(piece);
+            Ok(())
+        })?;
+        // Without it, no piece is taken over from before.
+        if let Some(path) = self.pieces_path(node.id) {
+            let _ = fs::remove_file(path);
+        }
+        self.put_file(node.id, node.parent, node.version + 1, &node.name, &contents[..], || true)
     }
 
     /// Open a vault protected by a password alone, using the server's API token.
@@ -617,10 +640,24 @@ impl Vault {
             "the server returned an incomplete file"
         );
         let end = range.end.min(file.size_bytes);
-        let mut offset = range.start;
+        if range.start >= end {
+            return Ok(());
+        }
         let mut piece_offset = range.start;
-        // Each piece is bound to its place. Only the whole shows that all come from one version.
-        let mut whole = (range.start == 0 && end == file.size_bytes).then(blake3::Hasher::new);
+        // Each piece is bound to its place. Whether it is what was stored there is only certain once it is
+        // compared with the file's hashes, for others have the key of a file too, such as from a link. Of one
+        // from before 1.0.1, only the whole can be compared.
+        let checker = file.piece_checker();
+        let whole = checker.is_none() && range.start == 0 && end == file.size_bytes;
+        let mut whole = whole.then(blake3::Hasher::new);
+        let together = |offset: u64| {
+            let index = u32::try_from(offset / chunk_len).unwrap_or(u32::MAX);
+            checker.as_ref().map_or(index..index + 1, |checker| checker.together_with(index))
+        };
+        // Those that are only needed to check others are fetched as well.
+        let mut offset = u64::from(together(range.start).start) * chunk_len;
+        let last = file.size_bytes.min(u64::from(together(end - 1).end) * chunk_len);
+        let mut unchecked: Vec<(u64, Zeroizing<Vec<u8>>)> = Vec::new();
         // A limited download already has to wait for its data, so one chunk at a time keeps
         // the first piece from waiting behind the whole batch.
         let batch = if self.limits.download_limited() {
@@ -628,9 +665,9 @@ impl Vault {
         } else {
             window()
         };
-        while offset < end {
+        while offset < last {
             let mut jobs = Vec::new();
-            while offset < end && jobs.len() < batch {
+            while offset < last && jobs.len() < batch {
                 let index = offset / chunk_len;
                 let start = index * chunk_len;
                 let chunk = &node.chunks[index as usize];
@@ -639,7 +676,7 @@ impl Vault {
                     "the server returned chunks out of order"
                 );
                 jobs.push((index, start, chunk.clone()));
-                offset = end.min(start + chunk_len);
+                offset = last.min(start + chunk_len);
             }
 
             let plains = map_parallel(&jobs, &|job| {
@@ -664,23 +701,36 @@ impl Vault {
                 Ok(plain)
             })?;
 
-            for (job, plain) in jobs.iter().zip(plains.iter()) {
-                let (_, start, _) = *job;
-                let stop = end.min(start + chunk_len);
-                if let Some(hasher) = &mut whole {
-                    hasher.update(plain);
-                    // Before the last piece is handed out, so that nobody takes it for complete.
-                    ensure!(
-                        stop < end || hasher.finalize().to_hex().as_str() == file.blake3_hash,
-                        "the contents are not what was stored"
-                    );
+            for ((_, start, _), plain) in jobs.iter().zip(plains) {
+                unchecked.push((*start, plain));
+                let group = together(*start);
+                if start / chunk_len + 1 < u64::from(group.end) {
+                    continue;
                 }
-                let piece_start = piece_offset.max(start);
-                sink(
-                    piece_start,
-                    &plain[(piece_start - start) as usize..(stop - start) as usize],
-                )?;
-                piece_offset = stop;
+                if let Some(checker) = &checker {
+                    let pieces: Vec<&[u8]> = unchecked.iter().map(|(_, plain)| plain.as_slice()).collect();
+                    checker.check(group.start, &pieces)?;
+                }
+                for (start, plain) in unchecked.drain(..) {
+                    let stop = end.min(start + chunk_len);
+                    if stop <= piece_offset || start >= end {
+                        continue;
+                    }
+                    if let Some(hasher) = &mut whole {
+                        hasher.update(&plain);
+                        // Before the last piece is handed out, so that nobody takes it for complete.
+                        ensure!(
+                            stop < end || hasher.finalize().to_hex().as_str() == file.blake3_hash,
+                            "the contents are not what was stored"
+                        );
+                    }
+                    let piece_start = piece_offset.max(start);
+                    sink(
+                        piece_start,
+                        &plain[(piece_start - start) as usize..(stop - start) as usize],
+                    )?;
+                    piece_offset = stop;
+                }
             }
         }
         Ok(())
@@ -763,7 +813,7 @@ impl Vault {
         let mut reuse = self.reuse_for(node_id, version, Vec::new());
         let mut hashes = Vec::new();
         let mut buf = Zeroizing::new(vec![0u8; CHUNK_SIZE]);
-        let mut hasher = blake3::Hasher::new();
+        let mut hasher = PieceHasher::default();
         let (mut size_bytes, mut chunks) = (0u64, Vec::new());
         let mut taken_at = None;
         let mut mismatched = false;
@@ -778,7 +828,7 @@ impl Vault {
                 if size_bytes == 0 {
                     taken_at = taken_at_of(name, plain);
                 }
-                hasher.update(plain);
+                hasher.add(plain);
                 size_bytes += filled as u64;
                 let index = u32::try_from(chunks.len() + batch.len())?;
                 let hash = blake3::hash(plain);
@@ -862,7 +912,8 @@ impl Vault {
             size_bytes,
             mime_type: mime_type_of(name).to_string(),
             file_key,
-            blake3_hash: hasher.finalize().to_hex().to_string(),
+            blake3_hash: hasher.hash().to_hex().to_string(),
+            piece_hashes: hasher.finish(),
             content_version: None,
             starred: marks.starred,
             taken_at: marks.date(taken_at, name),
@@ -910,7 +961,7 @@ impl Vault {
         let mut reuse = self.reuse_for(id, version, std::mem::take(&mut upload.earlier));
         let mut hashes = Vec::new();
         let mut buf = Zeroizing::new(vec![0u8; CHUNK_SIZE]);
-        let mut hasher = blake3::Hasher::new();
+        let mut hasher = PieceHasher::default();
         let mut size_bytes = 0u64;
         let mut taken_at = None;
         for _ in 0..upload.chunks.len() {
@@ -918,11 +969,11 @@ impl Vault {
             if size_bytes == 0 {
                 taken_at = taken_at_of(name, &buf[..filled]);
             }
-            hasher.update(&buf[..filled]);
+            hasher.add(&buf[..filled]);
             hashes.push(*blake3::hash(&buf[..filled]).as_bytes());
             size_bytes += filled as u64;
         }
-        if !upload.chunks.is_empty() && hasher.finalize().to_hex().as_str() != upload.blake3_hash {
+        if !upload.chunks.is_empty() && hasher.hash().to_hex().as_str() != upload.blake3_hash {
             return Err(ChangedDuringUpload.into());
         }
         loop {
@@ -935,7 +986,7 @@ impl Vault {
                 if size_bytes == 0 {
                     taken_at = taken_at_of(name, &buf[..filled]);
                 }
-                hasher.update(&buf[..filled]);
+                hasher.add(&buf[..filled]);
                 size_bytes += filled as u64;
                 let index = u32::try_from(upload.chunks.len() + batch.len())?;
                 let hash = blake3::hash(&buf[..filled]);
@@ -962,7 +1013,7 @@ impl Vault {
                 None => Ok(()),
             })?;
             upload.chunks.extend(batch.into_iter().map(|(chunk, _)| chunk));
-            upload.blake3_hash = hasher.finalize().to_hex().to_string();
+            upload.blake3_hash = hasher.hash().to_hex().to_string();
             upload.earlier.clone_from(&reuse.earlier);
             sent(&upload);
         }
@@ -974,7 +1025,8 @@ impl Vault {
             size_bytes,
             mime_type: mime_type_of(name).to_string(),
             file_key: upload.file_key,
-            blake3_hash: hasher.finalize().to_hex().to_string(),
+            blake3_hash: hasher.hash().to_hex().to_string(),
+            piece_hashes: hasher.finish(),
             content_version: None,
             starred: marks.starred,
             taken_at: marks.date(taken_at, name),
@@ -1003,12 +1055,23 @@ impl Vault {
         let plain = decrypt_bytes_with_aad(&self.pieces_key(), &sealed, id.as_bytes()).ok()?;
         let (contents, hashes) = plain.split_first_chunk::<32>()?;
         let hashes = hashes.as_chunks::<32>().0.to_vec();
+        // A name that an early release changed can leave the version of the contents unclear. What could not
+        // be opened again must not become a part of something new.
+        let opens = || {
+            let first = node.chunks.iter().find(|chunk| chunk.chunk_index == 0)?;
+            let req = self.request(self.http.get(self.url(&format!("blobs/{}", first.blob_id))));
+            let sealed = self.limits.read_download(check(req.send().ok()?).ok()?).ok()?;
+            let (key, version) = file.piece_key(node.version, 0);
+            let plain = Zeroizing::new(decrypt_chunk(key, node.id, 0, version, &sealed).ok()?);
+            Some(hashes.first()? == blake3::hash(&plain).as_bytes())
+        };
         let fits = node.version + 1 == version
             && blake3::Hash::from_bytes(*contents).to_hex().as_str() == file.blake3_hash
             && hashes.len() == node.chunks.len()
             // Someone with a device lost since could swap these for others they made.
             && !self.older.iter().any(|older| older.knew(id, node.content_version()))
-            && node.chunks.iter().enumerate().all(|(at, chunk)| i64::from(chunk.chunk_index) == at as i64);
+            && node.chunks.iter().enumerate().all(|(at, chunk)| i64::from(chunk.chunk_index) == at as i64)
+            && opens() == Some(true);
         fits.then_some(Before { node, hashes })
     }
 
@@ -1147,6 +1210,7 @@ impl Vault {
                     albums: upload.marks.albums.clone(),
                     dated_by_owner: upload.marks.dated_by_owner,
                     earlier: Vec::new(),
+                    piece_hashes: Default::default(),
                     other: upload.marks.other.clone(),
                 };
                 self.commit(
@@ -1217,10 +1281,18 @@ impl Vault {
     }
 
     /// Delete one item. Deleting something already gone succeeds.
+    /// Move an item to the trash if it is still as `node` says. [`Conflict`] if another device has
+    /// changed it since. Servers before 1.0.1 do not look.
+    pub fn delete_seen(&self, node: &Node) -> Result<()> {
+        self.delete_at(&format!("nodes/{}?version={}", node.id, node.version))
+    }
+
     pub fn delete(&self, id: Uuid) -> Result<()> {
-        let resp = self
-            .request(self.http.delete(self.url(&format!("nodes/{id}"))))
-            .send()?;
+        self.delete_at(&format!("nodes/{id}"))
+    }
+
+    fn delete_at(&self, path: &str) -> Result<()> {
+        let resp = self.request(self.http.delete(self.url(path))).send()?;
         if resp.status() != StatusCode::NOT_FOUND {
             check(resp)?;
         }
@@ -1703,6 +1775,7 @@ mod tests {
             albums: Vec::new(),
             dated_by_owner: false,
             other: Default::default(),
+            piece_hashes: Default::default(),
             earlier: keys
                 .iter()
                 .enumerate()

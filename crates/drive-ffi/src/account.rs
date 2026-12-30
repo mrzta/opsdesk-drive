@@ -8,14 +8,17 @@ use drive_core::{
     decode_b64, derive_account_id, derive_split_auth_keys, encode_b64, encrypt_pq_secret_key,
     format_recovery_key, generate_key, generate_pq_keypair, generate_recovery_key, generate_salt, older_keys_for, parse_recovery_key,
     recovery_key_proof, seal_older_keys, unwrap_recovery_bundle, wrap_master_key_with_kek, wrap_recovery_bundle,
-    EncryptedMasterKey, PqSecretKey, RecoveryBundle, SecretKey, SplitAuthKeys, NodeBinding, OlderKeys,
+    EncryptedMasterKey, PqSecretKey, RecoveryBundle, SecretKey, SplitAuthKeys, NodeBinding, NodeKind, OlderKeys,
     PQ_CIPHER_SUITE, SALT_LEN,
 };
 use reqwest::blocking::Client;
 use serde::{Deserialize, Serialize};
 
+use uuid::Uuid;
+
 use crate::{
-    check_response, node_binding, ChangesResponse, NodeResponse, TrashItemDto, NODE_REQUEST_TIMEOUT,
+    check_response, node_binding, parallel, ChangesResponse, NodeResponse, NodeVersionDto, TrashItemDto,
+    NODE_REQUEST_TIMEOUT,
     unlock_vault_legacy, unlock_vault_with_kek, validate_email,
     validate_server_url, AuthResponseDto, AuthSessionInfo, ChallengeRequestDto,
     ChallengeResponseDto, DriveError, KeyStoreDto, RegisterRequestDto, UnlockedVault,
@@ -238,12 +241,24 @@ const TRIES: u32 = 5;
 /// An item, and its details as the server has them.
 type StoredItem = (NodeBinding, Vec<u8>);
 
-/// All items, also those in the trash, and the newest change that was there before.
-fn everything(
-    http: &Client,
-    base: &ValidatedServerUrl,
-    token: &str,
-) -> Result<(i64, Vec<StoredItem>), DriveError> {
+struct Everything {
+    /// The newest change that was there before.
+    latest: i64,
+    /// Also those in the trash.
+    items: Vec<StoredItem>,
+    /// What replaced contents and names can still be restored.
+    earlier: Vec<StoredItem>,
+}
+
+#[derive(Deserialize)]
+struct KeptVersionDto {
+    node_id: Uuid,
+    version: i64,
+    parent_id: Option<Uuid>,
+    encrypted_meta_b64: String,
+}
+
+fn everything(http: &Client, base: &ValidatedServerUrl, token: &str) -> Result<Everything, DriveError> {
     let get = |path: &str| {
         let req = http.get(format!("{base}/api/v1/{path}")).bearer_auth(token);
         check_response(req.timeout(NODE_REQUEST_TIMEOUT).send()?)
@@ -255,8 +270,46 @@ fn everything(
         .into_iter()
         .chain(trash.iter().map(TrashItemDto::to_node))
         .map(|node| Ok((node_binding(&node)?, decode_b64(&node.encrypted_meta_b64)?)))
-        .collect::<Result<_, DriveError>>()?;
-    Ok((latest.latest_seq, items))
+        .collect::<Result<Vec<_>, DriveError>>()?;
+
+    let binding = |node_id, version: i64, parent_id| NodeBinding {
+        node_id,
+        parent_id,
+        version: u64::try_from(version).unwrap_or(0),
+        // Only files have versions.
+        kind: NodeKind::File,
+    };
+    let earlier = match get("versions") {
+        Ok(kept) => kept
+            .json::<Vec<KeptVersionDto>>()?
+            .into_iter()
+            .map(|kept| Ok((binding(kept.node_id, kept.version, kept.parent_id), decode_b64(&kept.encrypted_meta_b64)?)))
+            .collect::<Result<_, DriveError>>()?,
+        // A server from before 1.0.1, which has to be asked about each file.
+        Err(DriveError::NotFound { .. }) => {
+            let mut files = items.iter().map(|(of, _)| of).filter(|of| of.kind == NodeKind::File && of.version > 1);
+            let mut earlier = Vec::new();
+            parallel::in_order(
+                parallel::CHUNKS,
+                || Ok::<_, DriveError>(files.next().map(|of| of.node_id)),
+                |id| match get(&format!("nodes/{id}/versions")) {
+                    Ok(kept) => Ok((id, kept.json::<Vec<NodeVersionDto>>()?)),
+                    Err(DriveError::NotFound { .. }) => Ok((id, Vec::new())),
+                    Err(err) => Err(err),
+                },
+                |(id, kept)| {
+                    for kept in kept {
+                        let raw = decode_b64(&kept.encrypted_meta_b64)?;
+                        earlier.push((binding(id, kept.version, kept.parent_id), raw));
+                    }
+                    Ok(())
+                },
+            )?;
+            earlier
+        }
+        Err(err) => return Err(err),
+    };
+    Ok(Everything { latest: latest.latest_seq, items, earlier })
 }
 
 /// For when a device was lost. Gives the vault new keys and a new password and signs out every
@@ -291,11 +344,16 @@ pub fn replace_vault_keys(
     let (split, rewrapped) = rewrap(&email, &new_password, &master_key, Some(&pq.secret))?;
     let mut tries = 0;
     let resp = loop {
-        let (seen_change, items) = everything(&http, &base, &session_token)?;
+        let Everything { latest: seen_change, items, earlier } = everything(&http, &base, &session_token)?;
+        fn details(items: &[StoredItem]) -> impl Iterator<Item = (&NodeBinding, &[u8])> {
+            items.iter().map(|(of, raw)| (of, &raw[..]))
+        }
+        for older in &mut older {
+            older.complete(details(&earlier));
+        }
         // What even older keys vouch for stays with those.
-        let items = items.iter().filter(|(binding, raw)| older_keys_for(&older, binding, raw).is_none());
-        let replaced =
-            OlderKeys::new(keys, items.map(|(item, raw)| (item.node_id, item.version, &raw[..])));
+        let newer = |(of, raw): &(&NodeBinding, &[u8])| older_keys_for(&older, of, raw).is_none();
+        let replaced = OlderKeys::new(keys, details(&items).filter(newer), details(&earlier).filter(newer));
         older.insert(0, replaced);
         let resp = http
             .post(format!("{base}/api/v1/auth/new-keys"))

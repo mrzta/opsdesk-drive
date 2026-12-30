@@ -5,7 +5,10 @@ use std::{
     collections::{HashMap, HashSet},
     fs::{self, File, OpenOptions},
     io::{self, Read},
-    os::windows::fs::{MetadataExt, OpenOptionsExt},
+    os::windows::{
+        fs::{MetadataExt, OpenOptionsExt},
+        io::AsRawHandle,
+    },
     path::{Path, PathBuf},
     sync::{mpsc::Sender, Arc, Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
@@ -29,9 +32,17 @@ use nt_time::FileTime;
 use uuid::Uuid;
 use windows::{
     core::PCWSTR,
-    Win32::Storage::FileSystem::{
-        MoveFileW, FILE_ATTRIBUTE_PINNED, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
-        FILE_ATTRIBUTE_UNPINNED, FILE_FLAG_BACKUP_SEMANTICS, FILE_READ_ATTRIBUTES, WRITE_DAC,
+    Win32::{
+        Foundation::HANDLE,
+        Storage::FileSystem::{
+            MoveFileW, FILE_ATTRIBUTE_PINNED, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
+            FILE_ATTRIBUTE_UNPINNED, FILE_FLAG_BACKUP_SEMANTICS, FILE_READ_ATTRIBUTES, WRITE_DAC,
+        },
+        System::{Ioctl::FSCTL_READ_FILE_USN_DATA, IO::DeviceIoControl},
+        UI::Shell::{
+            SHFileOperationW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FO_DELETE,
+            SHFILEOPSTRUCTW,
+        },
     },
 };
 
@@ -55,6 +66,8 @@ pub struct Seen {
     /// Where each synced item was last seen, by [`known_key`]. Windows says nothing about a
     /// deletion made while this program has the item open, so then its disappearance has to do.
     known: HashMap<String, Tag>,
+    /// The version of the contents that a deleted file had. Another device may have stored a newer one.
+    deleted_contents: HashMap<Uuid, u64>,
     /// Items moved into the folder, such as from the Recycle Bin. Their tags are out of date.
     restored: HashSet<PathBuf>,
 }
@@ -71,6 +84,54 @@ fn known_key(relative: &Path) -> String {
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// How often a file was written to, as the disk itself counts. 0 if it does not.
+fn writes(path: &Path) -> u64 {
+    let read = || -> Option<u64> {
+        let file = OpenOptions::new()
+            .access_mode(FILE_READ_ATTRIBUTES.0)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS.0)
+            .open(path)
+            .ok()?;
+        // Aligned as the record in it has to be.
+        let mut record = [0u64; 128];
+        let mut length = 0;
+        unsafe {
+            DeviceIoControl(
+                HANDLE(file.as_raw_handle()),
+                FSCTL_READ_FILE_USN_DATA,
+                None,
+                0,
+                Some(record.as_mut_ptr().cast()),
+                size_of_val(&record) as u32,
+                Some(&mut length),
+                None,
+            )
+        }
+        .ok()?;
+        // USN_RECORD_V2: the length, the version, two file numbers and then the count.
+        let is_v2 = (record[0] >> 32) as u16 == 2;
+        (is_v2 && length >= 32).then_some(record[3])
+    };
+    read().unwrap_or(0)
+}
+
+/// Move a file to the Recycle Bin, or fail.
+fn to_recycle_bin(path: &Path) -> Result<()> {
+    // The list of files ends with an empty one.
+    let mut from = wide(path);
+    from.push(0);
+    let mut action = SHFILEOPSTRUCTW {
+        wFunc: FO_DELETE,
+        pFrom: PCWSTR(from.as_ptr()),
+        fFlags: (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT).0 as u16,
+        ..Default::default()
+    };
+    let failed = unsafe { SHFileOperationW(&mut action) };
+    ensure!(failed == 0 && !action.fAnyOperationsAborted.as_bool(), "Windows answered {failed:#x}");
+    ensure!(fs::symlink_metadata(path).is_err(), "it is still there");
+    Ok(())
 }
 
 fn root_id(fingerprint: &str) -> Result<SyncRootId> {
@@ -306,11 +367,11 @@ impl LocalFolder for ExplorerFolder {
     }
 
     fn stamp(&self, path: &Path) -> Result<Stamp> {
-        let metadata = fs::metadata(self.full(path))?;
-        Ok(Stamp {
-            size: metadata.file_size(),
-            modified: metadata.last_write_time(),
-        })
+        let full = self.full(path);
+        // First, so that a write in between shows the next time.
+        let writes = writes(&full);
+        let metadata = fs::metadata(full)?;
+        Ok(Stamp { size: metadata.file_size(), modified: metadata.last_write_time(), writes })
     }
 
     fn open(&self, path: &Path) -> Result<Box<dyn Read>> {
@@ -368,6 +429,11 @@ impl LocalFolder for ExplorerFolder {
 
     fn mark_synced(&self, path: &Path, tag: &Tag, stamp: Option<Stamp>) -> Result<()> {
         let full = self.full(path);
+        // Before the tag, which counts as a write too.
+        let stamp = match stamp {
+            Some(stamp) if self.stamp(path)? == stamp => Some(stamp),
+            _ => None,
+        };
         let is_dir = fs::metadata(&full)?.is_dir();
         let mut item = open_for(&full, FILE_READ_ATTRIBUTES.0 | WRITE_DAC.0)?;
         let blob = serde_json::to_vec(tag)?;
@@ -382,7 +448,7 @@ impl LocalFolder for ExplorerFolder {
         if is_dir {
             item.mark_in_sync(true, None)?;
         } else if let Some(stamp) = stamp
-            && self.stamp(path)? == stamp
+            && self.stamp(path)?.is_like(&stamp)
         {
             item.mark_in_sync(true, &mut usn)?;
         }
@@ -403,7 +469,9 @@ impl LocalFolder for ExplorerFolder {
         // Windows takes the rename for a change by the user, and the file would no longer accept
         // new contents from the vault.
         if let Some((tag, unchanged)) = before {
-            self.mark_synced(to, &tag, unchanged.then_some(stamp))?;
+            // The new name counts as a write.
+            let now = self.stamp(to)?;
+            self.mark_synced(to, &tag, (unchanged && now.is_like(&stamp)).then_some(now))?;
         }
         Ok(())
     }
@@ -427,6 +495,36 @@ impl LocalFolder for ExplorerFolder {
             bail!("it was edited just now");
         }
         Ok(())
+    }
+
+    fn recycle(&self, path: &Path, tag: &Tag) -> Result<()> {
+        // Without its contents there is nothing to get back.
+        if fs::metadata(self.full(path))?.is_dir() || !self.is_here(path) {
+            return self.remove(path, tag);
+        }
+        let (now, unchanged) = synced_state(&self.full(path))?.context("not a synced item")?;
+        ensure!(now.id == tag.id, "it was replaced just now");
+        ensure!(unchanged, "it was edited just now");
+        // Not a deletion by the user.
+        lock(&self.seen).known.retain(|_, other| other.id != tag.id);
+        // The shell knows no names in the form that reaches everything.
+        match to_recycle_bin(&self.root.join(path)) {
+            Ok(()) => Ok(()),
+            // Such as on a disk without one. The file is in the trash of the drive.
+            Err(err) => {
+                super::account::log(&format!("no Recycle Bin for {path:?}: {err:#}"));
+                self.remove(path, tag)
+            }
+        }
+    }
+
+    fn is_here(&self, path: &Path) -> bool {
+        fs::metadata(self.full(path))
+            .is_ok_and(|metadata| metadata.file_attributes() & FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS.0 == 0)
+    }
+
+    fn deleted_contents(&self, id: Uuid) -> Option<u64> {
+        lock(&self.seen).deleted_contents.get(&id).copied()
     }
 
     fn removed_by_user(&self, id: Uuid) -> bool {
@@ -494,6 +592,7 @@ impl Callbacks {
             };
             let mut seen = lock(&self.seen);
             if let Some(tag) = seen.known.remove(&known_key(&relative)) {
+                seen.deleted_contents.insert(tag.id, tag.content_version);
                 seen.deleted.insert(tag.id);
             }
         }
@@ -598,9 +697,10 @@ impl SyncFilter for Callbacks {
         if let Some(tag) = parse_tag(request.file_blob())
             && !info.is_undelete()
         {
-            lock(&self.seen)
-                .deleting
-                .insert(request.path(), (tag.id, Instant::now()));
+            let mut seen = lock(&self.seen);
+            seen.deleted_contents.insert(tag.id, tag.content_version);
+            seen.deleting.insert(request.path(), (tag.id, Instant::now()));
+            drop(seen);
             self.wake();
         }
         ticket.pass().map_err(refused)
@@ -631,7 +731,9 @@ impl SyncFilter for Callbacks {
         match (from, to) {
             (Some(_), None) => {
                 if let Some(tag) = parse_tag(request.file_blob()) {
-                    lock(&self.seen).deleted.insert(tag.id);
+                    let mut seen = lock(&self.seen);
+                    seen.deleted_contents.insert(tag.id, tag.content_version);
+                    seen.deleted.insert(tag.id);
                 }
             }
             (None, Some(to)) => {
@@ -653,5 +755,47 @@ impl SyncFilter for Callbacks {
                 self.wake();
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch(name: &str) -> PathBuf {
+        let path = std::env::temp_dir().join(format!("opsdesk-{}-{name}", Uuid::new_v4()));
+        fs::write(&path, b"before").unwrap();
+        path
+    }
+
+    #[test]
+    fn a_write_shows_although_size_and_time_stay() {
+        let path = scratch("writes.txt");
+        let (count, time) = (writes(&path), fs::metadata(&path).unwrap().modified().unwrap());
+        assert_eq!(writes(&path), count);
+        if count == 0 {
+            // This disk does not count.
+            return;
+        }
+        let mut file = OpenOptions::new().write(true).open(&path).unwrap();
+        io::Write::write_all(&mut file, b"after!").unwrap();
+        file.set_modified(time).unwrap();
+        drop(file);
+        let metadata = fs::metadata(&path).unwrap();
+        assert_eq!((metadata.len(), metadata.modified().unwrap()), (6, time));
+        assert!(writes(&path) > count);
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn a_file_goes_to_the_recycle_bin() {
+        // Not on somebody's own PC.
+        if std::env::var_os("CI").is_none() {
+            return;
+        }
+        let path = scratch("bin.txt");
+        to_recycle_bin(&path).unwrap();
+        assert!(!path.exists());
+        assert!(to_recycle_bin(&path).is_err());
     }
 }

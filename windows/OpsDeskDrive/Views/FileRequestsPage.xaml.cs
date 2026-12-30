@@ -182,7 +182,12 @@ public sealed partial class FileRequestsPage : UserControl
         var rows = new List<FileRequestRowViewModel>();
         foreach (var request in requests)
         {
-            if (_turnedOff.ContainsKey(request.RequestId))
+            // The server knows about it from version 1.0.1 on.
+            if (request.Ended)
+            {
+                _turnedOff.Remove(request.RequestId);
+            }
+            else if (_turnedOff.ContainsKey(request.RequestId))
             {
                 continue;
             }
@@ -191,7 +196,11 @@ public sealed partial class FileRequestsPage : UserControl
                 ? name
                 : "Folder unavailable";
             string? link = null;
-            if (_knownLinks.TryGetValue(request.RequestId, out var known))
+            if (request.Ended)
+            {
+                // Nobody can use it any more.
+            }
+            else if (_knownLinks.TryGetValue(request.RequestId, out var known))
             {
                 link = known;
             }
@@ -215,11 +224,11 @@ public sealed partial class FileRequestsPage : UserControl
                 request.UploadsReceived,
                 request.UploadsPending,
                 link,
-                TurnedOff: false));
+                request.Ended));
         }
 
-        // A turned-off link disappears from the server's active list, but files already sent
-        // can still be collected by its id while this page holds it.
+        // Servers before version 1.0.1 leave out a link that was turned off, but files already sent can
+        // still be collected by its id while this page holds it.
         rows.AddRange(_turnedOff.Values);
 
         _requests.Clear();
@@ -329,12 +338,14 @@ public sealed partial class FileRequestsPage : UserControl
                 else
                 {
                     AppEventLog.Current.LogFileRequestChanged(FileRequestAction.Collected, received.Count);
+                    string Place(ReceivedFileViewModel file) =>
+                        file.FolderId.Length > 0 ? row.FolderLabel : "My files, as its folder is gone";
                     _collected.Clear();
                     foreach (var file in received)
                     {
                         _collected.Add(new CollectedFileRowViewModel(
                             file.Name,
-                            row.FolderLabel,
+                            Place(file),
                             file.SizeBytes));
                     }
                     CollectedHeader.Text = received.Count == 1
@@ -349,7 +360,7 @@ public sealed partial class FileRequestsPage : UserControl
                     SetStatus(
                         InfoBarSeverity.Success,
                         "Files collected",
-                        $"{names} saved in {row.FolderLabel}.");
+                        $"{names} saved in {Place(received[0])}.");
                 }
 
                 if (row.TurnedOff)
@@ -386,8 +397,8 @@ public sealed partial class FileRequestsPage : UserControl
 
         var message = row.HasPending
             ? row.UploadsPending == 1
-                ? "The link will stop accepting new files. 1 file is already waiting; you can still collect it while this page is open."
-                : $"The link will stop accepting new files. {row.UploadsPending:N0} files are already waiting; you can still collect them while this page is open."
+                ? "The link will stop accepting new files. 1 file is already waiting; you can still collect it here."
+                : $"The link will stop accepting new files. {row.UploadsPending:N0} files are already waiting; you can still collect them here."
             : "The link will stop accepting new files. Files already sent can still be collected.";
         var confirm = new ContentDialog
         {

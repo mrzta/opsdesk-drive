@@ -200,6 +200,7 @@ impl LocalFolder for Device {
         Ok(Stamp {
             size: entry.size,
             modified: entry.modified,
+            writes: 0,
         })
     }
 
@@ -300,6 +301,10 @@ impl LocalFolder for Device {
         }
         items.remove(path).context("missing")?;
         Ok(())
+    }
+
+    fn is_here(&self, path: &Path) -> bool {
+        self.items.borrow().get(path).is_some_and(|entry| entry.data.is_some())
     }
 
     fn removed_by_user(&self, id: Uuid) -> bool {

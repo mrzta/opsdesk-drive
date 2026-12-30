@@ -282,6 +282,7 @@ impl FileRecord {
     fn stamp(&self) -> Stamp {
         Stamp {
             size: self.size,
+            writes: 0,
             modified: self.modified,
         }
     }

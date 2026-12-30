@@ -248,6 +248,7 @@ mod tests {
             albums: Vec::new(),
             dated_by_owner: false,
             earlier: Vec::new(),
+            piece_hashes: Default::default(),
             other: Default::default(),
         };
         let public = &vault.pq_keypair.as_ref().unwrap().public;

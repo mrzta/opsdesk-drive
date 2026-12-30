@@ -418,6 +418,7 @@ impl Disk for WindowsDisk {
 fn stamp_of(metadata: &fs::Metadata) -> Stamp {
     Stamp {
         size: metadata.file_size(),
+        writes: 0,
         modified: metadata.last_write_time(),
     }
 }

@@ -46,7 +46,7 @@ public class TransferServiceTests
         var active = 0;
         var maxActive = 0;
 
-        async Task Upload(
+        async Task<bool> Upload(
             TransferUploadRequest request,
             Action<ulong, ulong> progress,
             CancellationToken cancellationToken)
@@ -71,6 +71,7 @@ public class TransferServiceTests
                     active--;
                 }
             }
+            return false;
         }
 
         var service = CreateService(Upload);
@@ -123,7 +124,7 @@ public class TransferServiceTests
     {
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        async Task Upload(
+        async Task<bool> Upload(
             TransferUploadRequest request,
             Action<ulong, ulong> progress,
             CancellationToken cancellationToken)
@@ -131,6 +132,7 @@ public class TransferServiceTests
             progress(0, 100);
             started.TrySetResult();
             await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            return false;
         }
 
         var service = CreateService(Upload);
@@ -150,7 +152,7 @@ public class TransferServiceTests
     {
         var attempts = 0;
 
-        Task Upload(
+        Task<bool> Upload(
             TransferUploadRequest request,
             Action<ulong, ulong> progress,
             CancellationToken cancellationToken)
@@ -162,7 +164,7 @@ public class TransferServiceTests
             }
             progress(50, 100);
             progress(100, 100);
-            return Task.CompletedTask;
+            return Task.FromResult(true);
         }
 
         var service = CreateService(Upload);
@@ -177,12 +179,14 @@ public class TransferServiceTests
         Assert.Equal(2, attempts);
         Assert.Equal(100.0, item.Progress);
         Assert.False(item.CanRetry);
+        // Whoever uploads a second invoice.pdf hears what became of the first.
+        Assert.Contains("replaced the file of that name", item.DetailText);
     }
 
     [Fact]
     public async Task ClearFinishedKeepsActiveAndStopAllCancelsEverything()
     {
-        async Task Upload(
+        async Task<bool> Upload(
             TransferUploadRequest request,
             Action<ulong, ulong> progress,
             CancellationToken cancellationToken)
@@ -190,10 +194,11 @@ public class TransferServiceTests
             if (request.FileName == "done.bin")
             {
                 progress(100, 100);
-                return;
+                return false;
             }
             progress(0, 100);
             await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            return false;
         }
 
         var service = CreateService(Upload);

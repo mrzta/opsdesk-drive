@@ -21,7 +21,7 @@ Self-hosted, zero-knowledge, post-quantum end-to-end encrypted cloud drive built
   - Post-quantum hybrid encryption by default (**NIST FIPS 203 ML-KEM-1024 + X25519 + SHA3-256 + AES-256-GCM**) with `PQ01` envelopes and 256-byte metadata bucket padding. File request pages seal uploads the same way in the sender's browser; update the server before the apps, because new apps only make request links on servers that support this.
   - Authenticated file details: an `AU01` envelope adds a BLAKE3 tag keyed from the master key over the node ID, parent folder, version, kind, and sealed metadata, so the server cannot forge files or move them between folders.
   - Bounded-memory `1 MiB` streaming chunker with plaintext BLAKE3 integrity verification, encrypted file manifests, blind virtual filesystem tree, Lamport conflict reconciliation, Filen-style keyring rotation, and pure mark-and-sweep GC.
-- **`crates/drive-server`** — Async Axum + Tokio + SQLx (PostgreSQL) blind storage server with `<DATA_DIR>/blobs/<xx>/<uuid>` disk sharding, atomic `tmp/` staging, mandatory constant-time Bearer `API_TOKEN` auth, no cross-origin (CORS) access, graceful shutdown, and an opt-in background blob garbage collector (`GC_INTERVAL_SECS` / `GC_GRACE_SECS`).
+- **`crates/drive-server`** — Async Axum + Tokio + SQLx (PostgreSQL) blind storage server with `<DATA_DIR>/blobs/<xx>/<uuid>` disk sharding, atomic `tmp/` staging, mandatory constant-time Bearer `API_TOKEN` auth, no cross-origin (CORS) access, graceful shutdown, and a background blob garbage collector, which is on unless you turn it off (`GC_INTERVAL_SECS` / `GC_GRACE_SECS`).
 - **`crates/drive-cli`** — End-to-end CLI test harness and zero-knowledge auditor (`init-key`, `backup-key`, `restore-key`, `upload [--resume]`, `ls`, `download`, `trash`, `restore`, `purge`, `versions`, `restore-version`, `changes`, `verify`, `verify-zk`).
 - **`crates/drive-ffi`** — UniFFI (`v0.32.2`, proc-macro mode) `cdylib` + `lib` bridge exposing `DriveClient` to Windows (C# / WinUI 3 via `uniffi-bindgen-cs v0.12.1+v0.32.2`) and Android (Kotlin) — keeping all crypto, 1 MiB chunking, `v2` resume, and HTTP inside Rust.
 - **`windows/OpsDeskDrive`** — Native Windows 10/11 **WinUI 3** (.NET 11 / Windows App SDK 2.7.2) desktop client backed by `drive_ffi.dll` (`OpsDesk.Drive.Ffi`).
@@ -247,15 +247,17 @@ scripts/upgrade-postgres.sh   # for ./docker-compose.yml
 
 ### Background Garbage Collection
 
-`drive-server` runs a background sweep every `GC_INTERVAL_SECS` (default `3600` seconds; set `0` to disable). It first drops trash and replaced file versions older than the account's chosen retention (30 days by default). It then queries PostgreSQL for all `blob_id`s referenced by files (including those in the trash) and kept versions, protects any blob or staging `.tmp` file newer than `GC_GRACE_SECS` (default `604800` seconds, 7 days), and deletes only confirmed orphans while logging reclaimed bytes. References are re-checked under a PostgreSQL advisory lock shared with commits, so a sweep cannot delete a chunk that is being committed.
+`drive-server` runs a background sweep every `GC_INTERVAL_SECS` (default `3600` seconds; set `0` to disable). It first drops trash and replaced file versions older than the account's chosen retention (30 days by default). It then queries PostgreSQL for all `blob_id`s referenced by files (including those in the trash) and kept versions, protects any blob or staging `.tmp` file newer than `GC_GRACE_SECS` (default `604800` seconds, 7 days), and deletes only confirmed orphans while logging reclaimed bytes. `GC_GRACE_SECS` is at least an hour, whatever is set. References are re-checked under a PostgreSQL advisory lock shared with commits, so a sweep cannot delete a chunk that is being committed.
 
 Chunks are unreferenced until their upload completes, so keep `GC_GRACE_SECS` longer than your slowest upload. If chunks do expire, the commit is rejected with `409` and nothing is saved; upload again with `--resume` to send only the missing chunks.
+
+`database.txt` in the data folder notes which database the files belong to. If the server is started with another one, such as a new and empty one after the old one was lost, it cleans up nothing, so that a backup of the database can still be put back. If nobody needs the old files any more, delete `database.txt`.
 
 ### Trash and Versions
 
 Deleted items and replaced versions of files stay restorable for the account's chosen period, and use disk space until then. Old versions can be kept 30, 90 or 365 days or always, and the trash 30 or 90 days or always (`GET`/`PUT /api/v1/retention`, or Settings in the app). They expire during the garbage collection sweep, so with `GC_INTERVAL_SECS=0` they are kept forever.
 
-A file changed on two devices at once stays one file: the newest save is shown and the other becomes a kept version. Uploading a name that is already in the folder also makes a new version.
+A file changed on two devices at once stays one file: the newest save is shown and the other becomes a kept version. Uploading a name that is already in the folder also makes a new version, and the app says so. Files of the same name that are uploaded together get a number each instead.
 
 - **Restoring from the trash** (`POST /api/v1/trash/{id}/restore`) keeps the node's ID and version, and also restores any folders above it that are in the trash. `?contents=true` restores everything in the trash below a folder. Each restored node gets an `UPSERT` sync event: a client that saw it deleted must treat it as live again.
 - **Deleting for good** (`DELETE /api/v1/trash/{id}`) includes everything below a folder, and is refused with `409` while something in it is not in the trash. The server keeps only the fact that the node was deleted, so `GET /api/v1/nodes/{id}` still returns `deleted_at` to devices that were offline.
@@ -269,6 +271,8 @@ The server can see which pieces a new version shares with the one before, and so
 
 Apps from before this feature show such files as unreadable until they are updated. They never change or damage them.
 
+The sealed details of a file hold the hashes of its pieces from version 1.0.1 on, up to 1 GiB one for each piece and above that one for each group of pieces. So a part that is read by itself, as a video or File Explorer does, is checked as strictly as a whole download. Files that were stored before get them when they next change.
+
 ### The Photo Gallery
 
 Both apps show the pictures and videos of the drive by month and day, with albums, memories of the same day in earlier years, stars and a viewer. All of it is worked out on the device:
@@ -278,7 +282,7 @@ Both apps show the pictures and videos of the drive by month and day, with album
 - **What the server learns:** which files have a small picture, so which are photos or videos, and its size rounded up to 4 KiB. It also sees which small pictures a device asks for together, such as one screen or one album, and which files change at the same moment, such as when an album is made. So it can guess which photos belong together, and roughly when those were taken that a phone backs up right away. It cannot see dates, places or what an album is called.
 - **Update all devices together.** An app from before the gallery shows these photos as usual, but if it renames, moves, stars or changes one, the photo leaves its albums. From this version on, apps keep what a newer one noted.
 - **Backups leave the small pictures out.** The devices make them again.
-- **Free up space** on Android reads each original again and offers only those whose BLAKE3 hash is in the drive, and not in its trash. Android itself asks before it removes them, and keeps them in its own trash for 30 days.
+- **Free up space** on Android reads each original again and offers only those whose BLAKE3 hash is in the drive, and not in its trash, and of which the server still has every piece. Android itself asks before it removes them, and keeps them in its own trash for 30 days.
 
 ### Searching Photos by What They Show
 
@@ -310,7 +314,7 @@ sudo docker exec opsdesk-drive-drive-server-1 drive-server backup-check   # read
 
 To put it back, run the installer on the new machine with `--restore-from /mnt/backup/opsdesk`. It only fills an empty server and never overwrites one that is in use.
 
-Everybody then signs in again, and the apps say that the server went back in time: they have seen something newer. Nothing is synced, changed or backed up until you choose **Go on with the older copy**. After that, photo backup and the backup of PC folders send again what the restored server lacks.
+Everybody then signs in again, and the apps say that the server went back in time: they have seen something newer. Nothing is synced, changed or backed up until you choose **Go on with the older copy**. After that, photo backup and the backup of PC folders send again what the restored server lacks. Files in the synced folder of a PC that are newer than the restored ones stay and go back to the server, and files that are kept on a phone stay as they are.
 
 ### Backing Up Your Keys
 
@@ -336,13 +340,20 @@ docker compose exec -T postgres psql -U drive -d opsdesk_drive -Atc "
 
 Signing a device out stops it from asking the server for anything, but it still knows the vault's keys. **I lost a device** in the apps goes further: it makes a new master key, a new post-quantum key pair and a new password, and ends every session. The replaced keys are sealed under the new master key, because what was stored before still needs them; everything stored or changed from then on uses the new ones only.
 
-A list of what existed at that moment is sealed with them: every item with its version and a digest of its details. The replaced keys count for exactly that and nothing else. So even someone who has the lost device and controls the server cannot pass off new or changed files as yours; the apps show those as unreadable. They could still show you an older state of something that existed before, which the warning about older copies is for.
+A list of what existed at that moment is sealed with them: every item with its version and a digest of its details, and the same for each earlier version that is kept. The replaced keys count for exactly that and nothing else. So even someone who has the lost device and controls the server cannot pass off new or changed files as yours; the apps show those as unreadable. They could still show you an older state of something that existed before, which the warning about older copies is for.
 
 - The recovery key and any file made with `drive-cli backup-key` hold the replaced keys, so make both again.
 - Links of file requests carry a fingerprint of the old key and have to be shared again. What was already sent through them still opens.
 - Apps and command lines from before this feature are told to update instead of showing older files as damaged.
 - The server's own `API_TOKEN` keeps working. If a lost machine had it, for example in a script, change it in the server's settings too.
 - After restoring the server from a backup that was made before the lock-out, lock the device out again.
+- A device that is switched off hears of the lock-out when it next reaches the server. Until then it knows only the replaced keys.
+
+### Links and File Requests
+
+A link opens in any browser, so its page has to come from your server. The key is in the part of the link after `#`, which browsers do not send, and the page opens the file itself. So the server sees neither the key nor the contents, as long as it hands out the page as it is. Somebody who has taken over the server could hand out another page to whoever opens a link then. This concerns only what is opened or sent through links and file requests, not the apps.
+
+A request that was turned off or has run out stays in the list while files that were sent through it wait to be collected.
 
 ### Deleting the Account
 

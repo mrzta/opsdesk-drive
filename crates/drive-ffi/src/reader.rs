@@ -6,7 +6,7 @@ use std::{
     sync::{Arc, Mutex, PoisonError},
 };
 
-use drive_core::{FileMetadata, CHUNK_SIZE};
+use drive_core::{FileMetadata, PieceChecker, CHUNK_SIZE};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
@@ -25,13 +25,16 @@ const MAX_READ: u32 = 4 * 1024 * 1024;
 type Piece = Arc<Zeroizing<Vec<u8>>>;
 
 /// A file that is open for reading. Each piece is bound to its file, version and place, so the server
-/// cannot change or swap one. The hash of the whole file is only checked by a download.
+/// cannot change or swap one. Each is also compared with the hashes in the file's details, for nobody else
+/// who has the key of this file, such as from a link, can do that either. Files from before 1.0.1 lack
+/// those hashes, and only a download checks them, as a whole.
 #[derive(uniffi::Object)]
 pub struct OpenFile {
     client: Arc<DriveClient>,
     node_id: Uuid,
     version: u64,
     metadata: FileMetadata,
+    checker: Option<PieceChecker>,
     blobs: Vec<Uuid>,
     pieces: Mutex<VecDeque<(u32, Piece)>>,
 }
@@ -56,6 +59,7 @@ impl DriveClient {
             client: self,
             node_id: parsed_id,
             version,
+            checker: metadata.piece_checker(),
             metadata,
             blobs,
             pieces: Mutex::default(),
@@ -106,30 +110,98 @@ impl OpenFile {
         // Someone who jumps around only needs the one piece, and soon.
         let reading_on = index > 0 && self.kept(index - 1).is_some();
         let last = self.blobs.len() as u32;
-        let mut wanted = index..last.min(index + if reading_on { AHEAD } else { 1 });
+        let ahead = last.min(index + if reading_on { AHEAD } else { 1 });
+        // In a very large file, some can only be checked together.
+        let together = |at: u32| self.checker.as_ref().map_or(at..at + 1, |checker| checker.together_with(at));
+        let (from, to) = (together(index).start, together(ahead - 1).end);
+        let mut wanted = from..to;
         let mut first = None;
+        let mut unchecked: Vec<(u32, Piece)> = Vec::new();
         parallel::in_order(
             AHEAD as usize,
-            || Ok(wanted.find(|at| self.kept(*at).is_none())),
+            || Ok(wanted.find(|at| together(*at).any(|at| self.kept(at).is_none()))),
             |at| {
                 let sealed = self.client.get_blob(self.blobs[at as usize])?;
                 open_piece(&self.metadata, self.node_id, self.version, at, &sealed).map(|piece| (at, piece))
             },
             |(at, piece)| {
-                let piece = Arc::new(piece);
-                if at == index {
-                    first = Some(Arc::clone(&piece));
+                unchecked.push((at, Arc::new(piece)));
+                let group = together(at);
+                if at + 1 < group.end {
+                    return Ok::<(), DriveError>(());
+                }
+                if let Some(checker) = &self.checker {
+                    let all: Vec<&[u8]> = unchecked.iter().map(|(_, piece)| piece.as_slice()).collect();
+                    checker
+                        .check(group.start, &all)
+                        .map_err(|_| damaged("a part of the file is not what was stored"))?;
                 }
                 let mut pieces = self.pieces.lock().unwrap_or_else(PoisonError::into_inner);
-                if pieces.len() >= KEPT {
-                    pieces.pop_front();
+                for (at, piece) in unchecked.drain(..) {
+                    if at == index {
+                        first = Some(Arc::clone(&piece));
+                    }
+                    if pieces.len() >= KEPT.max(2 * group.len()) {
+                        pieces.pop_front();
+                    }
+                    pieces.push_back((at, piece));
                 }
-                pieces.push_back((at, piece));
-                Ok::<(), DriveError>(())
+                Ok(())
             },
         )?;
         // Another thread may have fetched it in the meantime.
         first.or_else(|| self.kept(index)).ok_or_else(|| damaged("a piece of the file is missing"))
+    }
+}
+
+/// All of a file, one piece after the other. Reading it to its end fails if it is not what was stored.
+pub(crate) struct Contents<'a> {
+    client: &'a DriveClient,
+    metadata: &'a FileMetadata,
+    node_id: Uuid,
+    version: u64,
+    blobs: Option<std::vec::IntoIter<Uuid>>,
+    index: u32,
+    piece: Zeroizing<Vec<u8>>,
+    read: usize,
+    hasher: blake3::Hasher,
+}
+
+impl<'a> Contents<'a> {
+    pub fn new(client: &'a DriveClient, node: &NodeResponse, metadata: &'a FileMetadata, version: u64) -> Self {
+        Self {
+            client,
+            metadata,
+            node_id: node.id,
+            version,
+            blobs: pieces_of(metadata, node.chunks.clone()).ok().map(Vec::into_iter),
+            index: 0,
+            piece: Zeroizing::default(),
+            read: 0,
+            hasher: blake3::Hasher::new(),
+        }
+    }
+}
+
+impl std::io::Read for Contents<'_> {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        if self.read == self.piece.len() {
+            let blobs = self.blobs.as_mut().ok_or_else(|| std::io::Error::other("the server lacks a part of the file"))?;
+            let Some(blob) = blobs.next() else {
+                let whole = self.hasher.finalize().to_hex().as_str() == self.metadata.blake3_hash;
+                return if whole { Ok(0) } else { Err(std::io::Error::other("the contents are not what was stored")) };
+            };
+            let sealed = self.client.get_blob(blob).map_err(std::io::Error::other)?;
+            self.piece = open_piece(self.metadata, self.node_id, self.version, self.index, &sealed)
+                .map_err(std::io::Error::other)?;
+            self.hasher.update(&self.piece);
+            self.index += 1;
+            self.read = 0;
+        }
+        let count = buffer.len().min(self.piece.len() - self.read);
+        buffer[..count].copy_from_slice(&self.piece[self.read..self.read + count]);
+        self.read += count;
+        Ok(count)
     }
 }
 
@@ -188,6 +260,7 @@ mod tests {
             albums: Vec::new(),
             dated_by_owner: false,
             earlier: Vec::new(),
+            piece_hashes: Default::default(),
             other: Default::default(),
         }
     }
@@ -223,10 +296,12 @@ mod tests {
     }
 
     fn open(contents: &[u8]) -> (OpenFile, Arc<Mutex<Vec<String>>>) {
-        let (metadata, node_id) = (metadata(contents.len()), Uuid::new_v4());
+        let (mut metadata, node_id) = (metadata(contents.len()), Uuid::new_v4());
         let mut stored = HashMap::new();
         let mut blobs = Vec::new();
+        let mut hasher = drive_core::PieceHasher::default();
         for (at, part) in contents.chunks(CHUNK_SIZE).enumerate() {
+            hasher.add(part);
             let id = Uuid::new_v4();
             let sealed = encrypt_chunk(&metadata.file_key, node_id, at as u32, 3, part).unwrap();
             stored.insert(id.to_string(), sealed);
@@ -234,7 +309,11 @@ mod tests {
         }
         let (address, asked) = serve(stored);
         let client = DriveClient::new(address, None, "password".into()).unwrap();
-        (OpenFile { client, node_id, version: 3, metadata, blobs, pieces: Mutex::default() }, asked)
+        metadata.blake3_hash = hasher.hash().to_hex().to_string();
+        metadata.piece_hashes = hasher.finish();
+        let checker = metadata.piece_checker();
+        assert!(checker.is_some());
+        (OpenFile { client, node_id, version: 3, metadata, checker, blobs, pieces: Mutex::default() }, asked)
     }
 
     #[test]
@@ -262,6 +341,26 @@ mod tests {
         assert!(file.pieces.lock().unwrap().len() <= KEPT);
         assert!(asked.lock().unwrap().len() <= 15);
         assert!(file.read(contents.len() as u64 + 5, 10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn refuses_a_piece_made_by_somebody_else_with_the_key() {
+        let contents = vec![7; 2 * CHUNK_SIZE + 5];
+        let (mut file, _) = open(&contents);
+        // As if somebody with a link had sealed other contents for the server.
+        let forged = encrypt_chunk(&file.metadata.file_key, file.node_id, 1, 3, &vec![8; CHUNK_SIZE]).unwrap();
+        let id = Uuid::new_v4();
+        let mut stored: HashMap<String, Vec<u8>> =
+            file.blobs.iter().map(|id| (id.to_string(), file.client.get_blob(*id).unwrap())).collect();
+        stored.insert(id.to_string(), forged);
+        let (address, _) = serve(stored);
+        file.client = DriveClient::new(address, None, "password".into()).unwrap();
+        file.blobs[1] = id;
+        assert_eq!(file.read(0, 4).unwrap(), [7; 4]);
+        assert!(matches!(file.read(CHUNK_SIZE as u64, 4), Err(DriveError::Integrity { .. })));
+        // Of a file from before there were hashes of its pieces, only a download notices.
+        file.checker = None;
+        assert_eq!(file.read(CHUNK_SIZE as u64, 4).unwrap(), [8; 4]);
     }
 
     #[test]

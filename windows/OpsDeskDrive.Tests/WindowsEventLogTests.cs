@@ -267,7 +267,7 @@ public sealed class WindowsEventLogTests
                     throw new IOException(CombinedCanaryPayload);
                 }
                 progress(100, 100);
-                return Task.CompletedTask;
+                return Task.FromResult(false);
             },
             download: (_, _, _) => Task.CompletedTask,
             formatError: ErrorText.FormatError,

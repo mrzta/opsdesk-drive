@@ -17,7 +17,7 @@ impl Drop for TempDir {
 }
 
 #[allow(dead_code)]
-pub async fn with_server(pool: PgPool, scenario: fn(&str, &Path)) {
+pub async fn with_server(pool: PgPool, scenario: impl FnOnce(&str, &Path) + Send + 'static) {
     serve(pool, Access::default(), scenario).await;
 }
 

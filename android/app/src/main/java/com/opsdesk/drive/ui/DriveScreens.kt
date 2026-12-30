@@ -152,6 +152,7 @@ import com.opsdesk.drive.Gate
 import com.opsdesk.drive.Page
 import com.opsdesk.drive.Sort
 import com.opsdesk.drive.Tab
+import com.opsdesk.drive.WaitingDocument
 import com.opsdesk.drive.Transfer
 import com.opsdesk.drive.Updates
 import com.opsdesk.drive.ffi.NodeSummary
@@ -498,9 +499,16 @@ private fun Drive(model: DriveModel) {
         is Dialog.DeleteAlbum -> ConfirmDialog(
             "Delete this album?", "The photos in \"${now.name}\" stay in your drive.", "Delete", close,
         ) { model.deleteAlbum(now.name) }
-        Dialog.SignOut -> ConfirmDialog(
-            "Sign out?", "You need your password to sign in again.", "Sign out", close, model::signOut,
-        )
+        Dialog.SignOut -> {
+            val lost = when (val count = model.waiting.count { !it.broken }) {
+                0 -> ""
+                1 -> " \"${model.waiting.first { !it.broken }.name}\" from another app is not in your drive yet, and will be lost."
+                else -> " $count files from other apps are not in your drive yet, and will be lost."
+            }
+            ConfirmDialog(
+                "Sign out?", "You need your password to sign in again.$lost", "Sign out", close, model::signOut,
+            )
+        }
     }
 }
 
@@ -675,6 +683,38 @@ private fun PhotoSelectionBar(
 
 @Composable
 private fun Files(
+    model: DriveModel, query: String, selected: Set<String>,
+    open: (NodeSummary) -> Unit, select: (NodeSummary) -> Unit, more: (NodeSummary) -> Unit,
+) {
+    Column(Modifier.fillMaxSize()) {
+        if (model.tab == Tab.Files && query.isBlank()) WaitingFiles(model)
+        FileList(model, query, selected, open, select, more)
+    }
+}
+
+/** What other apps saved here and the server does not have yet. Otherwise nobody would know. */
+@Composable
+private fun WaitingFiles(model: DriveModel) {
+    val (broken, whole) = model.waiting.partition { it.broken }
+    val names = { files: List<WaitingDocument> ->
+        files.take(3).joinToString { it.name } + if (files.size > 3) " and ${files.size - 3} more" else ""
+    }
+    if (whole.isNotEmpty()) ListItem(
+        headlineContent = { Text("Not in your drive yet") },
+        supportingContent = { Text("Saved from another app, and only on this phone until now: ${names(whole)}") },
+        leadingContent = { Icon(Icons.Outlined.CloudOff, null) },
+        trailingContent = { TextButton(model::refresh) { Text("Try now") } },
+    )
+    if (broken.isNotEmpty()) ListItem(
+        headlineContent = { Text("Not saved completely") },
+        supportingContent = { Text("Another app stopped halfway. Save it again there: ${names(broken)}") },
+        leadingContent = { Icon(Icons.Outlined.CloudOff, null) },
+        trailingContent = { TextButton(model::forgetBroken) { Text("Dismiss") } },
+    )
+}
+
+@Composable
+private fun FileList(
     model: DriveModel, query: String, selected: Set<String>,
     open: (NodeSummary) -> Unit, select: (NodeSummary) -> Unit, more: (NodeSummary) -> Unit,
 ) {
@@ -952,7 +992,8 @@ private fun OlderCopy(model: DriveModel) {
     Empty(
         Icons.Outlined.History, "The server went back in time",
         "It is showing an older copy of your drive than this phone has seen, so newer files may be missing. " +
-            "Nothing was changed. If you restored the server from a backup, you can go on with the older copy. " +
+            "Nothing was changed. If you restored the server from a backup, you can go on with the older copy: " +
+            "photos on this phone are backed up again, and files kept on this phone stay as they are. " +
             "If you did not, don't, and find out what happened to the server first.",
     ) {
         OutlinedButton(model::refresh) { Text("Check again") }

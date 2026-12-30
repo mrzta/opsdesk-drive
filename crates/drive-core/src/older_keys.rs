@@ -36,23 +36,49 @@ pub struct OlderKeys {
     pub keys: VaultKeys,
     /// The version each item was at, and what its details were.
     items: BTreeMap<Uuid, (u64, [u8; DIGEST_LEN])>,
+    /// The details of each earlier version that was still there. None in a list from before 1.0.1, which
+    /// lacks them. Such a list has to trust anything that says it is earlier.
+    earlier: Option<BTreeMap<(Uuid, u64), [u8; DIGEST_LEN]>>,
 }
 
 impl OlderKeys {
-    /// `items` are all items there are now, with their details as the server has them.
+    /// `items` are all items there are now, and `earlier` all versions that can still be restored, with
+    /// their details as the server has them. What was not sealed with these keys is left out, whatever the
+    /// server says.
     pub fn new<'a>(
         keys: VaultKeys,
-        items: impl IntoIterator<Item = (Uuid, u64, &'a [u8])>,
+        items: impl IntoIterator<Item = (&'a NodeBinding, &'a [u8])>,
+        earlier: impl IntoIterator<Item = (&'a NodeBinding, &'a [u8])>,
     ) -> Self {
-        let items = items.into_iter().map(|(id, version, raw)| (id, (version, digest(raw))));
-        Self { keys, items: items.collect() }
+        let own = |(binding, raw): &(&NodeBinding, &[u8])| verify_metadata(&keys.master_key, binding, raw).is_ok();
+        let items = items.into_iter().filter(own).map(|(of, raw)| (of.node_id, (of.version, digest(raw)))).collect();
+        let earlier =
+            earlier.into_iter().filter(own).map(|(of, raw)| ((of.node_id, of.version), digest(raw))).collect();
+        Self { keys, items, earlier: Some(earlier) }
+    }
+
+    /// Give a list from before 1.0.1 the earlier versions that it lacks, of those that the server has.
+    pub fn complete<'a>(&mut self, earlier: impl IntoIterator<Item = (&'a NodeBinding, &'a [u8])>) {
+        if self.earlier.is_some() {
+            return;
+        }
+        let there = earlier
+            .into_iter()
+            .filter(|(of, raw)| self.existed(of, raw) && verify_metadata(&self.keys.master_key, of, raw).is_ok())
+            .map(|(of, raw)| ((of.node_id, of.version), digest(raw)))
+            .collect();
+        self.earlier = Some(there);
     }
 
     /// Whether this item was there like this before the keys were replaced: at the version it was
-    /// at then with the same details, or at an earlier version.
+    /// at then or at an earlier one, with the same details.
     fn existed(&self, binding: &NodeBinding, raw: &[u8]) -> bool {
         self.items.get(&binding.node_id).is_some_and(|(version, details)| {
-            binding.version < *version || (binding.version == *version && digest(raw) == *details)
+            (binding.version == *version && digest(raw) == *details)
+                || binding.version < *version
+                    && self.earlier.as_ref().is_none_or(|earlier| {
+                        earlier.get(&(binding.node_id, binding.version)) == Some(&digest(raw))
+                    })
         })
     }
 
@@ -73,6 +99,10 @@ struct Stored {
     pq_secret_key_b64: Option<Zeroizing<String>>,
     /// How many of the entries that follow belong to these keys.
     items: usize,
+    /// How many of those behind the entries of all keys, which hold earlier versions. Apps from before 1.0.1
+    /// do not look there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    earlier: Option<usize>,
 }
 
 /// Seal `older`, newest first, under the current master key.
@@ -87,14 +117,21 @@ pub fn seal_older_keys(current: &SecretKey, older: &[OlderKeys]) -> Result<Vec<u
                 .as_ref()
                 .map(|pair| Zeroizing::new(encode_b64(pair.secret.to_bytes().as_ref()))),
             items: older.items.len(),
+            earlier: older.earlier.as_ref().map(BTreeMap::len),
         })
         .collect();
     let json = Zeroizing::new(serde_json::to_vec(&stored)?);
-    let entries: usize = stored.iter().map(|stored| stored.items).sum();
+    let entries: usize = stored.iter().map(|stored| stored.items + stored.earlier.unwrap_or(0)).sum();
     let mut plain = Zeroizing::new(Vec::with_capacity(4 + json.len() + entries * ENTRY_LEN));
     plain.extend_from_slice(&(json.len() as u32).to_be_bytes());
     plain.extend_from_slice(&json);
-    for (id, (version, digest)) in older.iter().flat_map(|older| &older.items) {
+    let items = older.iter().flat_map(|older| &older.items).map(|(id, (version, digest))| (id, version, digest));
+    let earlier = older
+        .iter()
+        .filter_map(|older| older.earlier.as_ref())
+        .flatten()
+        .map(|((id, version), digest)| (id, version, digest));
+    for (id, version, digest) in items.chain(earlier) {
         plain.extend_from_slice(id.as_bytes());
         plain.extend_from_slice(&version.to_be_bytes());
         plain.extend_from_slice(digest);
@@ -110,8 +147,14 @@ pub fn open_older_keys(current: &SecretKey, sealed: &[u8]) -> Result<Vec<OlderKe
     let (json, entries) =
         rest.split_at_checked(u32::from_be_bytes(*length) as usize).ok_or_else(damaged)?;
     let stored: Vec<Stored> = serde_json::from_slice(json)?;
-    let mut entries = entries.as_chunks::<ENTRY_LEN>().0.iter();
-    stored
+    let mut entries = entries.as_chunks::<ENTRY_LEN>().0.iter().map(|entry| {
+        let (id, rest) = entry.split_first_chunk().expect("long enough");
+        let (version, digest) = rest.split_first_chunk().expect("long enough");
+        let digest: [u8; DIGEST_LEN] = *digest.first_chunk().expect("long enough");
+        (Uuid::from_bytes(*id), u64::from_be_bytes(*version), digest)
+    });
+    let earlier: Vec<Option<usize>> = stored.iter().map(|stored| stored.earlier).collect();
+    let mut opened = stored
         .into_iter()
         .map(|stored| {
             let pq_keypair = match stored.pq_secret_key_b64 {
@@ -124,19 +167,25 @@ pub fn open_older_keys(current: &SecretKey, sealed: &[u8]) -> Result<Vec<OlderKe
             let items: BTreeMap<_, _> = entries
                 .by_ref()
                 .take(stored.items)
-                .map(|entry| {
-                    let (id, rest) = entry.split_first_chunk().expect("long enough");
-                    let (version, digest) = rest.split_first_chunk().expect("long enough");
-                    let digest = *digest.first_chunk().expect("long enough");
-                    (Uuid::from_bytes(*id), (u64::from_be_bytes(*version), digest))
-                })
+                .map(|(id, version, digest)| (id, (version, digest)))
                 .collect();
             if items.len() != stored.items {
                 return Err(damaged());
             }
-            Ok(OlderKeys { keys: VaultKeys { master_key: stored.master_key, pq_keypair }, items })
+            let keys = VaultKeys { master_key: stored.master_key, pq_keypair };
+            Ok(OlderKeys { keys, items, earlier: None })
         })
-        .collect()
+        .collect::<Result<Vec<_>, CoreError>>()?;
+    for (older, count) in opened.iter_mut().zip(earlier) {
+        let Some(count) = count else { continue };
+        let versions: BTreeMap<_, _> =
+            entries.by_ref().take(count).map(|(id, version, digest)| ((id, version), digest)).collect();
+        if versions.len() != count {
+            return Err(damaged());
+        }
+        older.earlier = Some(versions);
+    }
+    Ok(opened)
 }
 
 /// The ones of `older` that `raw` was sealed with, if it is something that they still count for.
@@ -181,10 +230,18 @@ mod tests {
     fn older_keys_come_back_only_with_the_current_key() {
         let current = generate_key();
         let ids: Vec<Uuid> = (0..5).map(|_| Uuid::new_v4()).collect();
-        let items = |range: std::ops::Range<usize>| {
-            ids[range].iter().map(|id| (*id, 7, &b"details"[..])).collect::<Vec<_>>()
+        let at = |id: Uuid, version| NodeBinding { node_id: id, parent_id: None, version, kind: NodeKind::File };
+        let made = |keys: VaultKeys, range: std::ops::Range<usize>| {
+            let all: Vec<_> = ids[range]
+                .iter()
+                .flat_map(|id| [at(*id, 7), at(*id, 6)])
+                .map(|of| (of, authenticate_metadata(&keys.master_key, &of, b"details")))
+                .collect();
+            let of = |version| all.iter().filter(move |(of, _)| of.version == version).map(|(of, raw)| (of, &raw[..]));
+            OlderKeys::new(keys, of(7), of(6))
         };
-        let older = [OlderKeys::new(keys(true), items(0..5)), OlderKeys::new(keys(false), items(1..3))];
+        let older = [made(keys(true), 0..5), made(keys(false), 1..3)];
+        assert_eq!((older[0].items.len(), older[1].earlier.as_ref().unwrap().len()), (5, 2));
         let sealed = seal_older_keys(&current, &older).unwrap();
         assert!(matches!(
             open_older_keys(&older[0].keys.master_key, &sealed),
@@ -195,6 +252,7 @@ mod tests {
         for (opened, older) in opened.iter().zip(&older) {
             assert_eq!(opened.keys.master_key, older.keys.master_key);
             assert_eq!(opened.items, older.items);
+            assert_eq!(opened.earlier, older.earlier);
             assert_eq!(
                 opened.keys.pq_keypair.as_ref().map(|pair| &pair.public),
                 older.keys.pq_keypair.as_ref().map(|pair| &pair.public)
@@ -214,6 +272,9 @@ mod tests {
         let (before, now) = (made(&at(2), b"before"), made(&at(3), b"now"));
         let forged = [
             (at(3), made(&at(3), b"other contents")),
+            // Whoever has the lost device can say that it was there before.
+            (at(2), made(&at(2), b"never there")),
+            (at(1), made(&at(1), b"never there")),
             (at(4), made(&at(4), b"newer")),
             {
                 let new = NodeBinding { node_id: Uuid::new_v4(), ..at(1) };
@@ -221,7 +282,12 @@ mod tests {
             },
             (at(3), authenticate_metadata(&generate_key(), &at(3), b"now")),
         ];
-        let older = [OlderKeys::new(old, [(id, 3, &now[..])])];
+        // What the server adds on its own is left out.
+        let invented = NodeBinding { node_id: Uuid::new_v4(), ..at(9) };
+        let not_ours = authenticate_metadata(&generate_key(), &invented, b"invented");
+        let mut older =
+            [OlderKeys::new(old, [(&at(3), &now[..]), (&invented, &not_ours[..])], [(&at(2), &before[..])])];
+        assert_eq!(older[0].items.len(), 1);
         assert!(older_keys_for(&older, &at(3), &now).is_some());
         assert!(older_keys_for(&older, &at(2), &before).is_some());
         for (binding, raw) in &forged {
@@ -229,8 +295,15 @@ mod tests {
         }
         assert!(older[0].knew(id, 3) && !older[0].knew(id, 4));
 
+        // A list from an earlier release does not know better, until the next lost device.
+        older[0].earlier = None;
+        assert!(older_keys_for(&older, &at(1), &forged[2].1).is_some());
+        older[0].complete([(&at(2), &before[..])]);
+        assert!(older_keys_for(&older, &at(2), &before).is_some());
+        assert!(older_keys_for(&older, &at(1), &forged[2].1).is_none());
+
         // Without a tag, it still opens with the keys of the time, for the caller to doubt.
-        let untagged = [OlderKeys::new(keys(false), [(id, 3, &b"sealed"[..])])];
+        let untagged = [OlderKeys::new(keys(false), [(&at(3), &b"sealed"[..])], [])];
         assert!(older_keys_for(&untagged, &at(3), b"sealed").is_some());
         assert!(older_keys_for(&untagged, &at(3), b"other").is_none());
     }

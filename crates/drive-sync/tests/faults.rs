@@ -325,7 +325,7 @@ fn classify(method: &str, raw_path: &str) -> VaultOp {
 }
 
 fn id_from_path(path: &str) -> Option<Uuid> {
-    path.rsplit('/').next().and_then(|part| Uuid::parse_str(part).ok())
+    path.split('?').next()?.rsplit('/').next().and_then(|part| Uuid::parse_str(part).ok())
 }
 
 fn handle_request(
@@ -398,11 +398,15 @@ fn handle_request(
             let Some(id) = id_from_path(&request.path) else {
                 return not_found();
             };
+            let seen = request.path.split_once("?version=").map(|(_, version)| version.parse::<i64>().unwrap());
             let mut server = state.lock().unwrap();
             let now = server.next_time();
             if let Some(node) = server.nodes.get_mut(&id)
                 && node.deleted_at.is_none()
             {
+                if seen.is_some_and(|seen| seen != node.version) {
+                    return conflict("version conflict");
+                }
                 node.deleted_at = Some(now);
                 node.updated_at = now;
                 return HttpResponse {
@@ -770,6 +774,10 @@ impl LocalFolder for FaultyFolder<'_> {
 
     fn remove(&self, path: &Path, tag: &Tag) -> Result<()> {
         self.run(LocalOp::Remove, || self.inner.remove(path, tag))
+    }
+
+    fn is_here(&self, path: &Path) -> bool {
+        self.inner.is_here(path)
     }
 
     fn removed_by_user(&self, id: Uuid) -> bool {

@@ -40,7 +40,7 @@ use uuid::Uuid;
 
 use crate::{
     admin_login::random_password,
-    backup::last_backup,
+    backup::last_backup_of_everybody,
     dto::{AdminLoginRequest, RegisterRequest},
     error::AppError,
     gc, mail,
@@ -204,13 +204,51 @@ struct Inner {
 pub struct People(Arc<Inner>);
 
 /// Looks through all files, which can take minutes and must not keep anybody waiting.
-fn measure_soon(blobs: &BlobStore) {
-    let blobs = blobs.clone();
-    tokio::spawn(async move {
-        if let Err(err) = blobs.measure().await {
-            tracing::error!(error = %err, "the stored files could not be measured");
-        }
-    });
+fn measure_soon(state: &AppState) {
+    let state = state.clone();
+    tokio::spawn(async move { measure(&state).await });
+}
+
+async fn measure(state: &AppState) {
+    if let Err(err) = state.blobs.measure().await {
+        tracing::error!(error = %err, "the stored files could not be measured");
+    }
+    match details_in_database(&state.pool).await {
+        Ok(size) => state.blobs.room().set_details(size.unsigned_abs()),
+        Err(err) => tracing::error!(error = %err, "the database of a drive could not be measured"),
+    }
+}
+
+/// Bytes of everything somebody can add to the tables of their drive as often as they like.
+async fn details_in_database(pool: &PgPool) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar(
+        r#"
+        SELECT COALESCE(SUM(size), 0)::BIGINT FROM (
+            SELECT SUM(OCTET_LENGTH(encrypted_meta) + 200) AS size FROM nodes
+            UNION ALL SELECT SUM(OCTET_LENGTH(encrypted_meta) + 200) FROM node_versions
+            UNION ALL SELECT SUM(OCTET_LENGTH(encrypted_payload) + 200) FROM shares
+            UNION ALL SELECT SUM(OCTET_LENGTH(encrypted_page) + 200) FROM share_pages
+            UNION ALL SELECT SUM(OCTET_LENGTH(encrypted_meta) + 200) FROM file_request_uploads
+            UNION ALL SELECT SUM(OCTET_LENGTH(wrapped_master_key)
+                + COALESCE(OCTET_LENGTH(wrapped_older_keys), 0) + 5000) FROM key_store_archive
+        ) AS sizes
+        "#,
+    )
+    .fetch_one(pool)
+    .await
+}
+
+/// Refuses what would fill the database of everybody. What goes into files counts where it is stored.
+fn take_details(home: &Home, req: &Request) -> Result<(), AppError> {
+    const FILES: [&str; 3] = ["/api/v1/blobs/", "/api/v1/photo-", "/api/v1/request/"];
+    let path = req.uri().path();
+    let into_files = FILES.iter().any(|files| path.starts_with(files)) && !path.ends_with("/uploads");
+    if into_files || [Method::GET, Method::HEAD, Method::DELETE].contains(req.method()) {
+        return Ok(());
+    }
+    // One that does not say how long it is counts as the longest there can be.
+    let size = req.body().size_hint().exact().map_or(MAX_JSON_BODY_BYTES, |size| size as usize);
+    Ok(home.state.blobs.room().take_details(size)?)
 }
 
 impl People {
@@ -249,7 +287,7 @@ impl People {
                 tracing::error!(error = %err, person = %id, "a drive could not be opened");
             }
         }
-        measure_soon(&inner.main.blobs);
+        measure_soon(&inner.main);
         Ok(people)
     }
 
@@ -283,11 +321,12 @@ impl People {
             .for_guest(&inner.data_dir);
         blobs.init().await?;
         blobs.room().set_limit(limit.map(i64::unsigned_abs));
-        measure_soon(&blobs);
+        crate::settle_data_folder(&pool, &blobs).await;
         // Nobody knows it: the token for scripts only opens the admin's drive.
         let mut unknown = [0u8; 32];
         fill_random(&mut unknown);
         let state = AppState { pool, blobs, api_token: B64.encode(unknown) };
+        measure_soon(&state);
         let live = Live::default();
         let access = Access {
             needs_admin_login: false,
@@ -394,7 +433,7 @@ impl People {
                 }
                 if interval_secs > 0 && cleaned.elapsed().as_secs() >= interval_secs {
                     cleaned = Instant::now();
-                    people.clean_up(Duration::from_secs(grace_secs), unfinished_upload_hours).await;
+                    people.clean_up(gc::grace_period(grace_secs), unfinished_upload_hours).await;
                 }
                 people.save_counts().await;
             }
@@ -414,9 +453,7 @@ impl People {
         }
         let everybody = self.homes().into_iter().map(|(_, home)| home.state);
         for state in everybody.chain([self.0.main.clone()]) {
-            if let Err(err) = state.blobs.measure().await {
-                tracing::error!(error = %err, "the stored files could not be measured");
-            }
+            measure(&state).await;
         }
     }
 
@@ -523,6 +560,7 @@ async fn pass_on(State(door): State<Door>, req: Request) -> Result<Response, App
         if home.paused.load(Relaxed) {
             return Err(AppError::Forbidden(PAUSED.to_string()));
         }
+        take_details(&home, &req)?;
         let response = ask(home.router, req).await;
         if leaving && response.status() == StatusCode::NO_CONTENT {
             people.remove(id).await?;
@@ -537,7 +575,10 @@ async fn pass_on(State(door): State<Door>, req: Request) -> Result<Response, App
             Some(home) if home.paused.load(Relaxed) => {
                 return Err(AppError::NotFound("this link does not work right now".to_string()));
             }
-            Some(home) => ask(home.router, req).await,
+            Some(home) => {
+                take_details(&home, &req)?;
+                ask(home.router, req).await
+            }
             None => ask(main, req).await,
         });
     }
@@ -1075,7 +1116,7 @@ async fn server_stats(State(people): State<People>) -> Result<Json<ServerStats>,
         processors: std::thread::available_parallelism().map_or(1, |n| n.get() as u64),
         backups_on: backups.is_some(),
         last_backup_at: match backups {
-            Some(dir) => last_backup(dir).await.map(|at| at.timestamp_millis()),
+            Some(dir) => last_backup_of_everybody(&main.pool, dir).await.map(|at| at.timestamp_millis()),
             None => None,
         },
         mail_ready,

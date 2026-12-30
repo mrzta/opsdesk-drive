@@ -9,6 +9,8 @@
 //!   missing locally.
 //! - A local item is deleted only when the server confirms its deletion and it has no edits.
 //! - If both sides edited a file, both versions are kept.
+//! - Many deletions at once, on this device or elsewhere, wait for the user's answer.
+//! - After the server was put back from a backup, what only this device still has is stored again.
 
 use std::{
     collections::{hash_map::Entry, HashMap, HashSet},
@@ -64,6 +66,16 @@ impl Tag {
 pub struct Stamp {
     pub size: u64,
     pub modified: u64,
+    /// Goes up with each write, also with one that leaves the size and the time as they were. 0 if the
+    /// disk does not count them.
+    pub writes: u64,
+}
+
+impl Stamp {
+    /// Whether only the count differs, which tagging or renaming a file raises as well.
+    pub fn is_like(&self, other: &Self) -> bool {
+        (self.size, self.modified) == (other.size, other.modified)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -93,6 +105,16 @@ pub trait LocalFolder {
     fn rename(&self, from: &Path, to: &Path) -> Result<()>;
     /// Remove a file, or a folder if it is empty.
     fn remove(&self, path: &Path, tag: &Tag) -> Result<()>;
+    /// Like [`Self::remove`], but a file that is here goes where the user can get it back from.
+    fn recycle(&self, path: &Path, tag: &Tag) -> Result<()> {
+        self.remove(path, tag)
+    }
+    /// Whether all of a file's contents are on this device.
+    fn is_here(&self, path: &Path) -> bool;
+    /// The version of the contents that a file had when the user deleted it, if that is known.
+    fn deleted_contents(&self, _id: Uuid) -> Option<u64> {
+        None
+    }
     /// Whether the user took this item out of the folder without that being part of this run yet.
     /// Asked before adding an item, which would otherwise undo a deletion made during the run.
     fn removed_by_user(&self, id: Uuid) -> bool;
@@ -124,7 +146,7 @@ pub struct Report {
     pub problems: Vec<String>,
     /// Something was left for the next run.
     pub again: bool,
-    /// Local deletions held back because too many were made at once.
+    /// Deletions held back because too many were made at once, here or elsewhere.
     pub held_deletions: Option<Held>,
     /// Safe numeric counters for Event Viewer reporting.
     pub stats: SyncStats,
@@ -199,11 +221,26 @@ impl<F: LocalFolder> Engine<'_, F> {
     /// Like [`Self::sync_with_rules`], with what [`Vault::list`] just returned.
     pub fn sync_listed(
         &self,
+        listed: (HashMap<Uuid, Node>, usize),
+        deleted: &mut HashSet<Uuid>,
+        guard: &DeleteGuard,
+        hidden: &HashSet<Uuid>,
+        rules: &Rules,
+    ) -> Result<Report> {
+        self.sync_restored(listed, deleted, guard, hidden, rules, false)
+    }
+
+    /// Like [`Self::sync_listed`]. After the server `went_back`, because it was put back from a
+    /// backup, neither its version numbers nor what it does not know say anything about what is
+    /// newer. Then nothing that is on this device gives way to something older.
+    pub fn sync_restored(
+        &self,
         (remote, skipped): (HashMap<Uuid, Node>, usize),
         deleted: &mut HashSet<Uuid>,
         guard: &DeleteGuard,
         hidden: &HashSet<Uuid>,
         rules: &Rules,
+        went_back: bool,
     ) -> Result<Report> {
         let items = self.folder.scan()?;
         let mut run = Run {
@@ -299,7 +336,12 @@ impl<F: LocalFolder> Engine<'_, F> {
         for item in known {
             let tag = item.tag.clone().expect("only tagged items are known");
             match run.remote.get(&tag.id).cloned() {
+                Some(node) if went_back => run.compare(&item, &tag, &node),
                 Some(node) => run.push_changes(&item, &tag, &node),
+                None if went_back && (item.is_dir || run.folder.is_here(&item.path)) => {
+                    run.local.remove(&tag.id);
+                    run.add_to_vault(&LocalItem { tag: None, ..item });
+                }
                 None => gone.push((item, tag)),
             }
         }
@@ -326,9 +368,7 @@ impl<F: LocalFolder> Engine<'_, F> {
         run.flush_uploads();
         // Deepest first, so that folders are empty by the time they are removed.
         gone.sort_by_key(|(item, _)| std::cmp::Reverse(item.path.components().count()));
-        for (item, tag) in gone {
-            run.remove_locally(&item, &tag);
-        }
+        run.remove_guarded(gone, guard);
         run.pull_changes(deleted);
         Ok(run.report)
     }
@@ -358,6 +398,17 @@ impl<F: LocalFolder> Run<'_, F> {
             .collect();
         // Stable order, so the same held batch is counted and shown on every run.
         candidates.sort();
+        // Another device has stored something else in a file since it was deleted here.
+        candidates.retain(|id| {
+            let seen = self.folder.deleted_contents(*id);
+            let changed = seen.is_some_and(|seen| {
+                self.remote.get(id).is_some_and(|node| !node.is_dir() && node.content_version() != seen)
+            });
+            if changed {
+                deleted.remove(id);
+            }
+            !changed
+        });
 
         let (approved, unapproved): (Vec<Uuid>, Vec<Uuid>) = candidates
             .into_iter()
@@ -386,13 +437,16 @@ impl<F: LocalFolder> Run<'_, F> {
             let deleted_count = unapproved_affected
                 .difference(&approved_affected)
                 .count();
-            if delete_guard::needs_attention(deleted_count, total) {
+            let lately = guard.lately();
+            if delete_guard::needs_attention(deleted_count + lately, total + lately) {
                 self.report.held_deletions = Some(Held {
                     ids: unapproved,
                     deleted: deleted_count,
                     total,
+                    elsewhere: false,
                 });
             } else {
+                guard.note(deleted_count);
                 allowed.extend(unapproved);
             }
         }
@@ -717,6 +771,44 @@ impl<F: LocalFolder> Run<'_, F> {
         self.local.insert(tag.id, item);
     }
 
+    /// After the server was put back from a backup: what is on this device can be newer, whatever the
+    /// versions say.
+    fn compare(&mut self, item: &LocalItem, tag: &Tag, node: &Node) {
+        let gone_there = tag.version > node.version;
+        let settled = item.is_dir && !gone_there || !item.is_dir && !self.folder.is_here(&item.path);
+        if item.edited || settled {
+            return self.push_changes(item, tag, node);
+        }
+        let name = file_name(&item.path);
+        let Some(parent) = self.parent_of(&item.path) else {
+            self.report.again = true;
+            return;
+        };
+        // The backup is older than the last name and place that this device knows.
+        let same_name = safe_name(&node.name) == name;
+        let moved = gone_there && (parent != node.parent || !same_name);
+        let stored_name = if same_name { node.name.clone() } else { name.clone() };
+        if item.is_dir || self.has_contents_of(&item.path, node) {
+            if !gone_there {
+                return self.push_changes(item, tag, node);
+            }
+            self.flush_uploads();
+            let now = if moved { self.vault.relocate(node, parent, &stored_name) } else { Ok(node.clone()) };
+            let result = now.and_then(|node| {
+                let known = Tag::new(&node, &name);
+                self.folder.mark_synced(&item.path, &known, None)?;
+                Ok((node, known))
+            });
+            if let Some((node, tag)) = self.attempt("restore", &item.path, result) {
+                self.remote.insert(node.id, node);
+                self.remember(item, tag);
+            }
+            return;
+        }
+        self.flush_uploads();
+        self.newest_wins(item, tag, node, moved.then_some((parent, stored_name)));
+    }
+
     /// Send an edit, rename or move of an already stored item to the vault.
     fn push_changes(&mut self, item: &LocalItem, tag: &Tag, node: &Node) {
         let name = file_name(&item.path);
@@ -993,7 +1085,16 @@ impl<F: LocalFolder> Run<'_, F> {
         }
         let name = self.remote.get(&id).map_or(String::new(), |n| n.name.clone());
         for id in doomed.into_iter().rev() {
-            let result = self.vault.delete(id);
+            let result = match self.remote.get(&id) {
+                Some(node) => self.vault.delete_seen(node),
+                None => self.vault.delete(id),
+            };
+            if result.as_ref().is_err_and(|err| err.is::<Conflict>()) {
+                // Another device has just changed it, so it stays, and the folder that it is in.
+                self.report.stats.conflicts_retry = self.report.stats.conflicts_retry.saturating_add(1);
+                self.report.again = true;
+                return true;
+            }
             if self.attempt("delete", Path::new(&name), result).is_none() {
                 return false;
             }
@@ -1066,12 +1167,53 @@ impl<F: LocalFolder> Run<'_, F> {
         }
     }
 
-    /// Remove a local item that was deleted from the vault.
-    fn remove_locally(&mut self, item: &LocalItem, tag: &Tag) {
-        if !self.is_deleted(item, tag) {
+    /// Remove what was deleted elsewhere, except a large batch no one approved yet. Only the server
+    /// says so, and this device may have the last copies.
+    fn remove_guarded(&mut self, gone: Vec<(LocalItem, Tag)>, guard: &DeleteGuard) {
+        let mut confirmed = Vec::new();
+        for (item, tag) in gone {
+            if self.is_deleted(&item, &tag) {
+                confirmed.push((item, tag));
+            }
+        }
+        let (kept, mut confirmed): (Vec<_>, Vec<_>) =
+            confirmed.into_iter().partition(|(_, tag)| guard.keeps(tag.id));
+        // Folders before what is in them.
+        for (item, tag) in kept.into_iter().rev() {
+            self.local.remove(&tag.id);
+            if item.is_dir || self.folder.is_here(&item.path) {
+                self.add_to_vault(&LocalItem { tag: None, ..item });
+            } else {
+                confirmed.push((item, tag));
+            }
+        }
+        self.flush_uploads();
+
+        let here = |item: &LocalItem| !item.is_dir && self.folder.is_here(&item.path);
+        let waiting: Vec<&(LocalItem, Tag)> =
+            confirmed.iter().filter(|(item, tag)| !guard.is_approved(tag.id) && here(item)).collect();
+        let lately = guard.lately();
+        if delete_guard::needs_attention(waiting.len() + lately, self.local.len() + lately) {
+            // One question at a time.
+            if self.report.held_deletions.is_none() {
+                self.report.held_deletions = Some(Held {
+                    ids: confirmed.iter().map(|(_, tag)| tag.id).collect(),
+                    deleted: waiting.len(),
+                    total: self.local.len(),
+                    elsewhere: true,
+                });
+            }
             return;
         }
-        let result = self.folder.remove(&item.path, tag);
+        guard.note(waiting.len());
+        for (item, tag) in confirmed {
+            self.remove_locally(&item, &tag);
+        }
+    }
+
+    /// Remove a local item that was deleted from the vault.
+    fn remove_locally(&mut self, item: &LocalItem, tag: &Tag) {
+        let result = self.folder.recycle(&item.path, tag);
         if item.is_dir && result.is_err() {
             // Something in it was moved elsewhere, which `pull_changes` has yet to do.
             self.report.again = true;
@@ -1163,7 +1305,9 @@ impl<F: LocalFolder> Run<'_, F> {
             if path != item.path {
                 self.folder.rename(&item.path, &path)?;
             }
-            if node.content_version() != tag.content_version {
+            // The same contents can be stored anew, such as for a link. Those here then stay.
+            let same = || !item.edited && self.folder.is_here(&path) && self.has_contents_of(&path, node);
+            if node.content_version() != tag.content_version && !same() {
                 self.folder.replace(&path, node, &new_tag)
             } else {
                 self.folder.mark_synced(&path, &new_tag, None)

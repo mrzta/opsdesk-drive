@@ -43,11 +43,13 @@ pub(crate) struct Room {
     /// `u64::MAX` for no limit.
     limit: AtomicU64,
     used: AtomicU64,
+    /// Of the names and other details, which are in the database.
+    details: AtomicU64,
 }
 
 impl Default for Room {
     fn default() -> Self {
-        Self { limit: AtomicU64::new(u64::MAX), used: AtomicU64::new(0) }
+        Self { limit: AtomicU64::new(u64::MAX), used: AtomicU64::new(0), details: AtomicU64::new(0) }
     }
 }
 
@@ -62,6 +64,26 @@ impl Room {
 
     pub(crate) fn used(&self) -> u64 {
         self.used.load(Relaxed)
+    }
+
+    /// Far more than the details of the files that fit into the limit need. Nobody may fill the disk of the
+    /// database, which is that of everybody.
+    fn most_details(&self) -> u64 {
+        self.limit().map_or(u64::MAX, |limit| (limit / 10).saturating_add(256 * 1024 * 1024))
+    }
+
+    pub(crate) fn set_details(&self, size: u64) {
+        self.details.store(size, Relaxed);
+    }
+
+    /// Before details of this size go into the database.
+    pub(crate) fn take_details(&self, size: usize) -> Result<(), StorageError> {
+        let before = self.details.fetch_add(size as u64, Relaxed);
+        if before.saturating_add(size as u64) <= self.most_details() {
+            return Ok(());
+        }
+        self.details.fetch_sub(size as u64, Relaxed);
+        Err(StorageError::NoRoom)
     }
 
     fn take(&self, size: u64) -> bool {
@@ -89,6 +111,12 @@ pub struct PutOutcome {
 pub struct Staged {
     path: PathBuf,
     size_bytes: u64,
+}
+
+impl Staged {
+    pub fn size_bytes(&self) -> u64 {
+        self.size_bytes
+    }
 }
 
 impl Drop for Staged {
@@ -247,6 +275,8 @@ impl BlobStore {
     /// A blob of the same size counts as this one: a repeated upload of the same chunk is sealed
     /// anew, under the same key, so either copy will do. The one that is kept gets a full garbage
     /// collection grace period again.
+    ///
+    /// [`BlobStore::exists`] tells whether one that something refers to has got lost.
     pub async fn place(&self, staged: Staged, blob_id: Uuid) -> Result<PutOutcome, StorageError> {
         let (shard_dir, final_path) = self.paths_for(blob_id);
         let size_bytes = staged.size_bytes;
@@ -543,5 +573,20 @@ mod tests {
         ));
 
         let _ = fs::remove_dir_all(&tmp_root).await;
+    }
+
+    #[test]
+    fn details_have_a_limit_where_files_have_one() {
+        let room = Room::default();
+        assert!(room.take_details(usize::MAX / 2).is_ok());
+        let room = Room::default();
+        room.set_limit(Some(1000));
+        let most = 256 * 1024 * 1024 + 100;
+        assert!(room.take_details(most).is_ok());
+        assert!(matches!(room.take_details(1), Err(StorageError::NoRoom)));
+        // Counted again after something was deleted.
+        room.set_details(0);
+        assert!(room.take_details(1).is_ok());
+        assert_eq!(room.used(), 0);
     }
 }

@@ -6,7 +6,7 @@ use super::{
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
-fn name_key(name: &str) -> String {
+pub(crate) fn name_key(name: &str) -> String {
     name.trim().to_lowercase()
 }
 

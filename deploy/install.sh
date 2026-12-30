@@ -1046,7 +1046,7 @@ move_files() {
     sync -f "$MOVE_TO"
     MOVED_FROM="$from"
     if [[ "$old" == */* ]]; then
-      MOVED_DELETE="rm -rf ${from:?}/blobs ${from:?}/photo-model ${from:?}/people"
+      MOVED_DELETE="rm -rf ${from:?}/blobs ${from:?}/photo-model ${from:?}/people ${from:?}/database.txt"
     else
       MOVED_DELETE="docker volume rm opsdesk-drive_${old:-drive_blobs}"
     fi
@@ -1114,8 +1114,12 @@ restore_backup() {
   compose --progress quiet up -d --wait --quiet-pull postgres > /dev/null 2>&1 || fail "The database did not start."
   compose --progress quiet run --rm --no-deps -T drive-server restore && return 0
   # It may be a server that is in use, which was right to refuse.
-  compose --progress quiet up -d --quiet-pull > /dev/null 2>&1 || true
-  fail "The backup was not put back. Nothing in the database was changed."
+  if [ "$(compose --progress quiet run --rm --no-deps -T drive-server in-use 2> /dev/null | tail -n 1 | tr -d '\r')" = yes ]; then
+    compose --progress quiet up -d --quiet-pull > /dev/null 2>&1 || true
+    fail "The backup was not put back. Nothing was changed, and the server runs as before."
+  fi
+  fail "The backup was not put back, and the server is not running. Your files in the data folder and the backup are as they were." \
+    "See above for what is wrong, and run this again. Do not start with a new account: the files from before would not open with it."
 }
 
 compose() {

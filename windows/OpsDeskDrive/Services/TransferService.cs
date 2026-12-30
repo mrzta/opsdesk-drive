@@ -30,7 +30,8 @@ public sealed record TransferDownloadRequest(
     string FileName,
     string DestinationPath);
 
-public delegate Task UploadTransferOperation(
+/// <returns>Whether there was a file of this name, which is an earlier version now.</returns>
+public delegate Task<bool> UploadTransferOperation(
     TransferUploadRequest request,
     Action<ulong, ulong> reportProgress,
     CancellationToken cancellationToken);
@@ -76,6 +77,9 @@ public sealed class TransferItem : INotifyPropertyChanged
 
     public string ErrorMessage { get; private set; }
 
+    /// <summary>There was a file of this name, which is an earlier version now.</summary>
+    public bool Replaced { get; internal set; }
+
     internal TransferUploadRequest? Upload => _upload;
 
     internal TransferDownloadRequest? Download => _download;
@@ -103,6 +107,8 @@ public sealed class TransferItem : INotifyPropertyChanged
                     bytes.Length > 0 ? $"Uploading - {bytes}" : "Uploading",
                 TransferState.Running =>
                     bytes.Length > 0 ? $"Downloading - {bytes}" : "Downloading",
+                TransferState.Completed when Replaced =>
+                    "Uploaded. It replaced the file of that name, which is in its version history",
                 TransferState.Completed => Direction == TransferDirection.Upload ? "Uploaded" : "Downloaded",
                 TransferState.Canceled => "Canceled",
                 TransferState.Failed => ErrorMessage.Length > 0 ? ErrorMessage : "Could not finish",
@@ -453,7 +459,7 @@ public sealed class TransferService
 
             if (item.Upload is { } upload)
             {
-                await _upload(upload, Report, cancellationToken).ConfigureAwait(false);
+                item.Replaced = await _upload(upload, Report, cancellationToken).ConfigureAwait(false);
             }
             else if (item.Download is { } download)
             {

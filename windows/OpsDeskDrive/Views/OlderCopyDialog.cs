@@ -15,7 +15,8 @@ internal static class OlderCopyDialog
             {
                 Text = "It is showing an older copy of your drive than this PC has seen, so newer files may be " +
                     "missing. Nothing was changed.\n\nGo on only if you know that the server was restored from a " +
-                    "backup. If you locked out a lost device since that backup was made, do that again afterwards.",
+                    "backup. What is newer in the synced folder of this PC is then stored again, if it is not only " +
+                    "online. If you locked out a lost device since that backup was made, do that again afterwards.",
                 TextWrapping = TextWrapping.Wrap,
             },
             PrimaryButtonText = "Go on with the older copy",

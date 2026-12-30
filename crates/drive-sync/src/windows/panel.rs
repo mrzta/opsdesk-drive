@@ -1142,7 +1142,7 @@ fn status_words(status: &Status) -> (String, String) {
         State::UpToDate if status.files_left > 0 => "Waiting to upload",
         State::UpToDate => "Up to date",
         State::Paused => "Paused",
-        State::NeedsAttention => "Many files were deleted",
+        State::NeedsAttention | State::DeletedElsewhere => "Many files were deleted",
         State::OlderCopy => "The server went back in time",
         State::Problem => "Could not update",
     };
@@ -1157,6 +1157,9 @@ fn status_words(status: &Status) -> (String, String) {
         State::Problem => sync_status::plain(&status.message),
         State::NeedsAttention => {
             "Right-click the icon to delete them everywhere or put them back.".to_string()
+        }
+        State::DeletedElsewhere => {
+            "On another device. Right-click the icon to keep them or to remove them here too.".to_string()
         }
         State::OlderCopy => status.message.clone(),
         State::Starting => "Getting your drive ready.".to_string(),
@@ -1178,7 +1181,7 @@ fn state_colour(state: State) -> COLORREF {
         State::UpToDate => colour(22, 163, 74),
         State::Starting | State::Syncing => colour(14, 165, 233),
         State::Paused => colour(120, 120, 120),
-        State::NeedsAttention | State::OlderCopy => colour(217, 119, 6),
+        State::NeedsAttention | State::DeletedElsewhere | State::OlderCopy => colour(217, 119, 6),
         State::Problem => colour(220, 38, 38),
     }
 }

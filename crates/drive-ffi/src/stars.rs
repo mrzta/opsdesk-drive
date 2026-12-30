@@ -294,6 +294,7 @@ impl DriveClient {
                 message: "this item was changed at the same time; try again".to_string(),
             });
         }
+        self.note_stored(&vault, id, new_version);
         Ok(new_version)
     }
 }
@@ -341,6 +342,7 @@ mod tests {
             albums: Vec::new(),
             dated_by_owner: false,
             earlier: Vec::new(),
+            piece_hashes: Default::default(),
             other: Default::default(),
         };
         let file = NodeMetadata::File(file_meta.clone());

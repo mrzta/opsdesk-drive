@@ -4,7 +4,7 @@ use std::sync::LazyLock;
 
 use axum::{extract::State, Json};
 
-use crate::{backup::last_backup, dto::UsageResponse, error::AppError, routes::AppState, storage::run_blocking};
+use crate::{backup::{last_backup, last_backup_of_everybody}, dto::UsageResponse, error::AppError, routes::AppState, storage::run_blocking};
 
 /// The release this server was installed from, such as `v0.1.26`, so that the apps can say when there is
 /// a newer one. install.sh fills it in.
@@ -53,7 +53,8 @@ pub(crate) async fn get_usage(
     let guest = state.blobs.is_guest();
     let backup_dir = state.blobs.backup_dir();
     let last_backup_at = match backup_dir {
-        Some(dir) => last_backup(dir).await.map(|at| at.timestamp_millis()),
+        Some(dir) if guest => last_backup(dir).await.map(|at| at.timestamp_millis()),
+        Some(dir) => last_backup_of_everybody(&state.pool, dir).await.map(|at| at.timestamp_millis()),
         None => None,
     };
     Ok(Json(UsageResponse {

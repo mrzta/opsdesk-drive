@@ -14,7 +14,8 @@ use drive_ffi::DriveClient;
 use drive_server::{build_router, AppState, BlobStore};
 use drive_sync::{
     delete_guard::DeleteGuard,
-    engine::Engine,
+    engine::{Engine, Report},
+    ignore::Rules,
     vault::Vault,
 };
 use sqlx::PgPool;
@@ -31,13 +32,32 @@ struct Setup {
     a: Device,
     b: Device,
     _data: tempfile::TempDir,
+    pool: PgPool,
+    rt: tokio::runtime::Handle,
+}
+
+impl Setup {
+    /// Something that only the server's owner can do.
+    fn sql(&self, statements: &'static str) {
+        self.rt.block_on(sqlx::raw_sql(statements).execute(&self.pool)).unwrap();
+    }
+
+    /// One run of `device`, with the answers in `guard`.
+    fn run(&self, device: &Device, guard: &DeleteGuard, went_back: bool) -> Report {
+        device.take_deleted_meanwhile();
+        let engine = Engine { vault: &self.vault, folder: device };
+        let mut deleted = device.deleted.borrow_mut();
+        let listed = self.vault.list().unwrap();
+        engine.sync_restored(listed, &mut deleted, guard, &HashSet::new(), &Rules::default(), went_back).unwrap()
+    }
 }
 
 /// Run `test` against a fresh vault, with a server on a real port.
 async fn with_server(pool: PgPool, test: impl FnOnce(Setup) + Send + 'static) {
     let data = tempfile::tempdir().unwrap();
+    let rt = tokio::runtime::Handle::current();
     let router = build_router(AppState {
-        pool,
+        pool: pool.clone(),
         blobs: BlobStore::new(data.path(), 2 * MIB as u64),
         api_token: "token".to_string(),
     });
@@ -55,6 +75,8 @@ async fn with_server(pool: PgPool, test: impl FnOnce(Setup) + Send + 'static) {
             vault,
             app,
             _data: data,
+            pool,
+            rt,
         });
     })
     .await
@@ -656,6 +678,168 @@ async fn random_changes_on_three_devices_lose_nothing(pool: PgPool) {
         for data in &expected {
             assert!(stored.contains(data), "seed {seed}: lost {}", String::from_utf8_lossy(data));
         }
+    })
+    .await;
+}
+
+const REMEMBER: &str = "CREATE TABLE then_nodes AS SELECT * FROM nodes;
+    CREATE TABLE then_chunks AS SELECT * FROM file_chunks;";
+/// As if a backup from the time of [`REMEMBER`] was put back.
+const PUT_BACK: &str = "DELETE FROM node_versions; DELETE FROM file_chunks;
+    DELETE FROM nodes WHERE id NOT IN (SELECT id FROM then_nodes);
+    UPDATE nodes n SET parent_id = t.parent_id, version = t.version, encrypted_meta = t.encrypted_meta,
+        updated_at = t.updated_at, contents_at = t.contents_at, deleted_at = t.deleted_at
+        FROM then_nodes t WHERE t.id = n.id;
+    INSERT INTO file_chunks SELECT * FROM then_chunks;";
+
+#[sqlx::test(migrations = "../drive-server/migrations")]
+#[ignore = "needs PostgreSQL (set DATABASE_URL)"]
+async fn what_only_this_pc_has_survives_a_restored_server(pool: PgPool) {
+    with_server(pool, |s| {
+        let (a, b) = (&s.a, &s.b);
+        a.mkdir("Work");
+        for (path, contents) in [("Work/report.docx", "old"), ("same.txt", "same"), ("moved.txt", "moved")] {
+            a.write(path, contents.as_bytes());
+        }
+        a.settle();
+        s.sql(REMEMBER);
+
+        // The day after the backup.
+        a.write("Work/report.docx", b"new work");
+        a.mv("moved.txt", "Work/moved.txt");
+        a.mkdir("New");
+        a.write("New/photo.jpg", b"made yesterday");
+        a.settle();
+        // The other PC only knows of the new photo, but does not have it.
+        b.settle();
+        assert_eq!(b.read("Work/report.docx"), b"new work");
+        let before = a.paths();
+        assert!(!b.is_downloaded("New/photo.jpg"));
+        s.sql(PUT_BACK);
+
+        let guard = DeleteGuard::memory();
+        let go_on = |device: &Device| {
+            for _ in 0..6 {
+                let report = s.run(device, &guard, true);
+                assert!(report.held_deletions.is_none());
+                if !report.again && report.activity.is_empty() {
+                    return;
+                }
+            }
+            panic!("still not settled");
+        };
+        go_on(a);
+        assert_eq!(a.paths(), before);
+        assert_eq!(a.read("Work/report.docx"), b"new work");
+        assert_eq!(a.read("New/photo.jpg"), b"made yesterday");
+        // Stored again, so that every other device gets them.
+        let fresh = Device::new(&s.vault);
+        fresh.settle();
+        assert_eq!(fresh.paths(), before);
+        assert_eq!(fresh.read("Work/report.docx"), b"new work");
+        assert_eq!(fresh.read("New/photo.jpg"), b"made yesterday");
+        assert_eq!(fresh.read("Work/moved.txt"), b"moved");
+
+        // The other PC comes later, when the numbers have caught up. Nothing is stored twice.
+        let stored = || {
+            let nodes = s.vault.list().unwrap().0;
+            let mut all: Vec<_> = nodes.into_values().map(|node| (node.name.clone(), node.version)).collect();
+            all.sort();
+            all
+        };
+        let there = stored();
+        go_on(b);
+        assert_eq!(stored(), there);
+        assert_eq!(b.read("Work/report.docx"), b"new work");
+        assert_eq!(b.read("Work/moved.txt"), b"moved");
+        a.settle();
+        assert_eq!(a.paths(), before);
+    })
+    .await;
+}
+
+#[sqlx::test(migrations = "../drive-server/migrations")]
+#[ignore = "needs PostgreSQL (set DATABASE_URL)"]
+async fn many_deletions_elsewhere_wait_for_an_answer(pool: PgPool) {
+    with_server(pool, |s| {
+        let a = &s.a;
+        a.mkdir("Docs");
+        for n in 0..25 {
+            a.write(&format!("Docs/{n:02}.txt"), format!("contents {n}").as_bytes());
+        }
+        a.settle();
+        let before = a.paths();
+        s.sql("UPDATE nodes SET deleted_at = NOW()");
+
+        let mut guard = DeleteGuard::memory();
+        let held = s.run(a, &guard, false).held_deletions.unwrap();
+        assert!(held.elsewhere);
+        assert_eq!(held.deleted, 25);
+        assert_eq!(a.paths(), before);
+        // Kept: everything is stored again, in its folder.
+        guard.keep(held.ids).unwrap();
+        for _ in 0..4 {
+            assert!(s.run(a, &guard, false).problems.is_empty());
+        }
+        guard.clear_keep().unwrap();
+        assert_eq!(a.paths(), before);
+        let fresh = Device::new(&s.vault);
+        fresh.settle();
+        assert_eq!(fresh.paths(), before);
+        assert_eq!(fresh.read("Docs/07.txt"), b"contents 7");
+
+        // Removed here as well.
+        s.sql("UPDATE nodes SET deleted_at = NOW() WHERE deleted_at IS NULL");
+        let held = s.run(a, &guard, false).held_deletions.unwrap();
+        guard.approve(held.ids).unwrap();
+        assert!(s.run(a, &guard, false).held_deletions.is_none());
+        assert_eq!(a.paths(), Vec::<String>::new());
+        // What was never downloaded is no loss for this device, so it asks nothing.
+        s.sql("UPDATE nodes SET deleted_at = NULL");
+        let guard = DeleteGuard::memory();
+        s.run(a, &guard, false);
+        s.sql("UPDATE nodes SET deleted_at = NOW()");
+        assert!(s.run(a, &guard, false).held_deletions.is_none());
+        assert_eq!(a.paths(), Vec::<String>::new());
+    })
+    .await;
+}
+
+#[sqlx::test(migrations = "../drive-server/migrations")]
+#[ignore = "needs PostgreSQL (set DATABASE_URL)"]
+async fn a_change_wins_over_a_deletion_that_did_not_see_it(pool: PgPool) {
+    with_server(pool, |s| {
+        s.a.write("plan.txt", b"one");
+        s.a.settle();
+        let seen = s.vault.list().unwrap();
+        let node = seen.0.values().next().unwrap().clone();
+        s.vault.put_file(node.id, None, 2, "plan.txt", &b"two"[..], || true).unwrap();
+
+        // The list was read just before the other device stored its change.
+        s.a.delete("plan.txt");
+        let engine = Engine { vault: &s.vault, folder: &s.a };
+        let mut deleted = s.a.deleted.borrow_mut();
+        let guard = DeleteGuard::memory();
+        let report = engine.sync_listed(seen, &mut deleted, &guard, &HashSet::new(), &Rules::default()).unwrap();
+        assert!(report.again && deleted.is_empty());
+        drop(deleted);
+        s.a.settle();
+        assert_eq!(s.a.read("plan.txt"), b"two");
+
+        // Deletions one after the other count together.
+        for n in 0..30 {
+            s.a.write(&format!("{n:02}.txt"), b"x");
+        }
+        s.a.settle();
+        let guard = DeleteGuard::memory();
+        for n in 0..30 {
+            s.a.delete(&format!("{n:02}.txt"));
+            if let Some(held) = s.run(&s.a, &guard, false).held_deletions {
+                assert!(!held.elsewhere && n > 10, "after {n}");
+                return;
+            }
+        }
+        panic!("nobody was asked");
     })
     .await;
 }

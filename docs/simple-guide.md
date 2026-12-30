@@ -140,7 +140,11 @@ A share link opens for anyone who has it. Send it only to people you trust, and 
 
 **The app can't reach the server.** Check your internet first. Then check that the server is on. Files that are already on the PC still open.
 
-**The app says that the server went back in time.** The server shows an older copy than your device has seen. If you just restored a backup, go on. If not, choose nothing and find out first what happened to the server.
+**The app says that the server went back in time.** The server shows an older copy than your device has seen. If you just restored a backup, go on: files that are newer on your PC, or kept on your phone, stay. If not, choose nothing and find out first what happened to the server.
+
+**I uploaded a file and the old one is gone.** A file with the same name in the same folder takes the place of the old one, and the app tells you. The old one is under **Earlier versions**, for 30 days unless you chose otherwise.
+
+**The phone says "Not in your drive yet".** You saved a file from another app while the server could not be reached. The phone keeps it encrypted and sends it by itself.
 
 **I want to update.** The first screen on your phone tells you when there is a new version, for the phone and for the server. Always do the server first: run the line from step 1 again and press Enter. Then tap **Update** on the phone. On the PC, the Microsoft Store does it by itself.
 

@@ -8,10 +8,13 @@ import java.io.OutputStream
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** A file kept on this phone. [missing] means that it is no longer in the drive. */
+/**
+ * A file kept on this phone. [missing] means that it is no longer in the drive, and [ahead] that the drive went
+ * back to an older one, so that this may be the only copy.
+ */
 data class Kept(
     val id: String, val version: Long, val name: String, val path: String, val mime: String,
-    val missing: Boolean = false,
+    val missing: Boolean = false, val content: String = "", val ahead: Boolean = false,
 ) {
     val file get() = "$id-$version.sealed"
     val label get() = "$id:$version"
@@ -32,13 +35,16 @@ class OfflineFiles(context: Context) {
             Kept(
                 one.getString("node_id"), one.getLong("version"), one.getString("name"),
                 one.getString("path"), one.getString("mime"), one.optBoolean("missing"),
+                one.optString("content"), one.optBoolean("ahead"),
             )
         }
     }
 
     @Synchronized
     fun keep(node: NodeSummary, plain: File) {
-        val kept = Kept(node.nodeId, node.version.toLong(), node.name, node.path, node.mimeType)
+        val kept = Kept(
+            node.nodeId, node.version.toLong(), node.name, node.path, node.mimeType, content = node.contentId,
+        )
         val before = all()
         plain.inputStream().use { SealedFile.seal(it, plain.length(), File(dir, kept.file), kept.label) }
         save(before.filter { it.id != kept.id } + kept)
@@ -58,10 +64,17 @@ class OfflineFiles(context: Context) {
         val before = all()
         val after = before.map {
             val node = nodes[it.id] ?: return@map it.copy(missing = true)
-            it.copy(name = node.name, path = node.path, mime = node.mimeType, missing = false)
+            // The person went on with an older copy of the drive. What is newer here stays as it is.
+            val version = node.version.toLong()
+            val other = version == it.version && it.content.isNotEmpty() && it.content != node.contentId
+            it.copy(
+                name = node.name, path = node.path, mime = node.mimeType, missing = false,
+                ahead = it.ahead || version < it.version || other,
+            )
         }
         if (after != before) save(after)
-        return after.mapNotNull { kept -> nodes[kept.id]?.takeIf { it.version.toLong() > kept.version } }
+        return after.filter { !it.ahead }
+            .mapNotNull { kept -> nodes[kept.id]?.takeIf { it.version.toLong() > kept.version } }
     }
 
     @Synchronized
@@ -78,6 +91,7 @@ class OfflineFiles(context: Context) {
             list.put(
                 JSONObject().put("node_id", it.id).put("version", it.version).put("name", it.name)
                     .put("path", it.path).put("mime", it.mime).put("missing", it.missing)
+                    .put("content", it.content).put("ahead", it.ahead)
             )
         }
         val text = list.toString().toByteArray()

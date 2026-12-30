@@ -145,10 +145,10 @@ impl Index {
         self.by_id.iter().map(|(id, item)| (*id, version(item))).collect()
     }
 
-    /// Which of these contents a file in the drive has.
-    fn having(&self, contents: HashSet<[u8; 32]>) -> Vec<[u8; 32]> {
-        let there: HashSet<_> = self.by_id.values().filter_map(|item| item.details.content).collect();
-        contents.intersection(&there).copied().collect()
+    /// The files in the drive that have one of these contents.
+    fn having(&self, contents: &HashSet<[u8; 32]>) -> Vec<(Uuid, [u8; 32])> {
+        let content = |item: &Item| item.details.content.filter(|content| contents.contains(content));
+        self.by_id.iter().filter_map(|(id, item)| Some((*id, content(item)?))).collect()
     }
 
     /// The files with one of these contents that do not say when they were taken.
@@ -363,6 +363,17 @@ impl DriveClient {
         known.before.check(shown).map_or(Ok(()), |_| Err(DriveError::OlderCopy))
     }
 
+    /// So that a server which goes back to what was there before it is noticed right away, and not only after
+    /// the next look at everything. New items show by themselves.
+    pub(crate) fn note_stored(&self, vault: &UnlockedVault, id: Uuid, version: u64) {
+        // It is stored, whatever becomes of the note. The next look at the server makes up for it.
+        if version > 1
+            && let Ok(Some(known)) = self.known(vault)
+        {
+            let _ = known.change(|history| history.stored(id, version));
+        }
+    }
+
     fn latest_change(&self) -> Result<ChangesResponse, DriveError> {
         self.get_json(&format!("sync/changes?since={}&limit=1", i64::MAX))
     }
@@ -480,7 +491,7 @@ impl DriveClient {
     }
 
     /// Which of these contents are in the drive right now. Asks the server first.
-    pub(crate) fn known_contents(&self, contents: HashSet<[u8; 32]>) -> Result<Vec<[u8; 32]>, DriveError> {
+    pub(crate) fn known_contents(&self, contents: &HashSet<[u8; 32]>) -> Result<Vec<(Uuid, [u8; 32])>, DriveError> {
         self.list_known()?;
         Ok(lock(&self.names.index).as_ref().map(|index| index.having(contents)).unwrap_or_default())
     }

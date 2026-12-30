@@ -13,7 +13,7 @@ use sqlx::{FromRow, PgConnection, PgPool};
 use uuid::Uuid;
 
 use crate::{
-    dto::{NodeResponse, NodeVersionDto, PurgeResponse, RestoreResponse, TrashItemDto},
+    dto::{KeptVersionDto, NodeResponse, NodeVersionDto, PurgeResponse, RestoreResponse, TrashItemDto},
     error::AppError,
     gc::GC_LOCK_KEY,
     routes::{build_node_response, fetch_chunks_of, hash_session_token, AppState, ChunkRow, NodeRow},
@@ -339,6 +339,10 @@ pub(crate) async fn purge_node(
         .await?;
     lock_trash(&mut tx).await?;
 
+    // A device may just be storing something in one of these folders. It either ends before this goes on,
+    // or finds the folder gone.
+    let ids: Vec<Uuid> = subtree(&mut tx, node_id).await?.iter().map(|n| n.id).collect();
+    lock_nodes(&mut tx, &ids).await?;
     let nodes = subtree(&mut tx, node_id).await?;
     if !nodes.iter().any(|n| n.id == node_id && n.in_trash) {
         return Err(not_in_trash(node_id));
@@ -423,18 +427,11 @@ pub(crate) async fn expire(
     let mut purged = 0;
     if let Some(days) = retention.trash_days {
         loop {
-            let ids: Vec<Uuid> = sqlx::query_scalar(
-                r#"
-                SELECT id FROM nodes n
-                WHERE deleted_at < NOW() - make_interval(days => $1) AND purged_at IS NULL
-                  AND NOT EXISTS (
-                      SELECT 1 FROM nodes c WHERE c.parent_id = n.id AND c.purged_at IS NULL
-                  )
-                "#,
-            )
-            .bind(days)
-            .fetch_all(&mut *tx)
-            .await?;
+            let mut old: Vec<Uuid> = expired(&mut tx, days, None).await?;
+            lock_nodes(&mut tx, &old).await?;
+            // Without those that just got something new in them.
+            old = expired(&mut tx, days, Some(&old)).await?;
+            let ids = old;
             if ids.is_empty() {
                 break;
             }
@@ -471,6 +468,30 @@ pub(crate) async fn expire(
         tracing::info!(abandoned, "forgot unfinished file request uploads");
     }
     Ok((purged, versions))
+}
+
+/// Empty items that have been in the trash for longer than `days`, or which of `among` still are.
+async fn expired(conn: &mut PgConnection, days: i32, among: Option<&[Uuid]>) -> Result<Vec<Uuid>, sqlx::Error> {
+    sqlx::query_scalar(
+        r#"
+        SELECT id FROM nodes n
+        WHERE deleted_at < NOW() - make_interval(days => $1) AND purged_at IS NULL
+          AND ($2::UUID[] IS NULL OR id = ANY($2))
+          AND NOT EXISTS (
+              SELECT 1 FROM nodes c WHERE c.parent_id = n.id AND c.purged_at IS NULL
+          )
+        "#,
+    )
+    .bind(days)
+    .bind(among)
+    .fetch_all(conn)
+    .await
+}
+
+/// In the same order everywhere, so that two of these never wait for each other.
+async fn lock_nodes(conn: &mut PgConnection, ids: &[Uuid]) -> Result<(), sqlx::Error> {
+    sqlx::query("SELECT 1 FROM nodes WHERE id = ANY($1) ORDER BY id FOR UPDATE").bind(ids).execute(conn).await?;
+    Ok(())
 }
 
 /// Keep what `node` is now, before a commit replaces it.
@@ -534,6 +555,11 @@ pub(crate) async fn latest_change<'a>(
 }
 
 /// Whether `version` of a file has exactly the chunks of the version it replaced, as after a rename.
+pub(crate) async fn changed_details_only(conn: &mut PgConnection, node_id: Uuid) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar("SELECT contents_at < updated_at FROM nodes WHERE id = $1").bind(node_id).fetch_one(conn).await
+}
+
+/// Whether version `version` of a file has the chunks of the one before it.
 pub(crate) async fn reuses_previous_chunks(
     conn: &mut PgConnection,
     node_id: Uuid,
@@ -607,6 +633,28 @@ pub(crate) async fn list_versions(
         })
         .collect();
     Ok(Json(versions))
+}
+
+/// `GET /api/v1/versions` — all kept versions of all files, for the list that an app seals when it replaces the
+/// vault's keys.
+pub(crate) async fn list_all_versions(State(state): State<AppState>) -> Result<Json<Vec<KeptVersionDto>>, AppError> {
+    let rows: Vec<(Uuid, i64, Option<Uuid>, Vec<u8>)> = sqlx::query_as(
+        r#"
+        SELECT v.node_id, v.version, v.parent_id, v.encrypted_meta
+        FROM node_versions v JOIN nodes n ON n.id = v.node_id
+        WHERE n.purged_at IS NULL
+        ORDER BY v.node_id, v.version
+        "#,
+    )
+    .fetch_all(&state.pool)
+    .await?;
+    let kept = |(node_id, version, parent_id, meta): (Uuid, i64, Option<Uuid>, Vec<u8>)| KeptVersionDto {
+        node_id,
+        version,
+        parent_id,
+        encrypted_meta_b64: B64_STANDARD.encode(meta),
+    };
+    Ok(Json(rows.into_iter().map(kept).collect()))
 }
 
 /// `GET /api/v1/nodes/{node_id}/versions/{version}` — the node as it was at a kept version, with

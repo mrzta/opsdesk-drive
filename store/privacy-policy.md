@@ -94,7 +94,7 @@ Whoever runs the server sees how much you store, how many files and devices you 
 and when you were last active, and can pause or remove your account. They cannot read
 your files, their names or your password. The name and email address that they typed for
 you are encrypted with their own key. If they let their server send you the invitation,
-their email provider sees your address.
+that server and their email provider see your address.
 
 ## Sharing and file requests
 
@@ -114,7 +114,7 @@ it. The app does not send it anywhere; you decide whether to share it.
 ## Network connections
 
 - **Your server**, at the address you enter, over HTTPS (plain HTTP is only
-  allowed for localhost or private development addresses). If the server has a
+  allowed for a server on this same computer). If the server has a
   self-signed certificate, the app shows its fingerprint once for you to
   compare, then trusts only that certificate.
 - **GitHub** (GitHub-installer build only): to check for a new release and

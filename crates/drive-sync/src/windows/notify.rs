@@ -17,6 +17,7 @@ pub enum Kind {
     SignIn,
     ManyDeleted,
     NeedsAttention,
+    DeletedElsewhere,
     BackupQuestion,
 }
 
@@ -27,6 +28,7 @@ impl Kind {
             Self::SignIn => "sign-in",
             Self::ManyDeleted => "many-deleted",
             Self::NeedsAttention => "needs-attention",
+            Self::DeletedElsewhere => "deleted-elsewhere",
             Self::BackupQuestion => "backup-question",
         }
     }
@@ -37,6 +39,7 @@ impl Kind {
             "sign-in" => Some(Self::SignIn),
             "many-deleted" => Some(Self::ManyDeleted),
             "needs-attention" => Some(Self::NeedsAttention),
+            "deleted-elsewhere" => Some(Self::DeletedElsewhere),
             "backup-question" => Some(Self::BackupQuestion),
             _ => None,
         }
@@ -72,6 +75,11 @@ impl Notification {
                 kind,
                 title: "Deleted items need attention",
                 message: "Many files were deleted on this device. In the tray menu, choose Delete them everywhere or Put them back.",
+            },
+            Kind::DeletedElsewhere => Self {
+                kind,
+                title: "Deleted on another device",
+                message: "Many files that are on this PC were deleted elsewhere. In the tray menu, choose to keep them or to remove them here too.",
             },
             Kind::BackupQuestion => Self {
                 kind,

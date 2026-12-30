@@ -1,6 +1,6 @@
 use axum::serve::ListenerExt;
 use drive_server::{
-    admin_login, backup, build_server, limits::SignInLimiter, live::Live, run_migrations,
+    admin_login, backup, build_server, limits::SignInLimiter, live::Live, run_migrations, settle_data_folder,
     spawn_gc_worker, Access, AppState, BlobStore, Config, People,
 };
 use sqlx::postgres::PgPoolOptions;
@@ -36,6 +36,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let blobs = BlobStore::new(&cfg.data_dir, cfg.max_blob_bytes)
         .with_backups(cfg.backup_dir.clone());
     blobs.init().await?;
+
+    // Before anybody can upload something, which would make a new database look like an old one.
+    settle_data_folder(&pool, &blobs).await;
 
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
     let gc_handle = spawn_gc_worker(
@@ -114,7 +117,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// A little under a day, so that it does not get later every day.
 const BACKUP_EVERY: std::time::Duration = std::time::Duration::from_secs(23 * 60 * 60 + 45 * 60);
 
-/// `drive-server new-admin-login`, which prints a starting password for the first sign-in, or
+/// `drive-server new-admin-login`, which prints a starting password for the first sign-in,
+/// `drive-server in-use`, which says whether anybody uses this server, or
 /// `drive-server backup-prepare | backup | backup-check [NAME] | restore [NAME]`
 async fn run_command(
     command: &str,
@@ -128,6 +132,12 @@ async fn run_command(
             Some(password) => println!("{password}"),
             None => println!("This server has its account already."),
         }
+        return Ok(());
+    }
+    if command == "in-use" {
+        // Also before the first start, which makes the tables.
+        run_migrations(pool).await?;
+        println!("{}", if backup::in_use(&mut *pool.acquire().await?).await? { "yes" } else { "no" });
         return Ok(());
     }
     let dir = cfg.backup_dir.as_deref().ok_or("BACKUP_DIR is not set.")?;

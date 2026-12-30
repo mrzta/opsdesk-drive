@@ -135,4 +135,5 @@ public sealed record UploadSummaryViewModel(
     uint ChunkCount,
     uint ResumedSkippedChunks,
     ulong SizeBytes,
-    string Blake3Hash);
+    string Blake3Hash,
+    bool Replaced);

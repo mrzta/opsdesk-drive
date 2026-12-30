@@ -163,6 +163,18 @@ impl Freshness {
         Ok(())
     }
 
+    /// Remember what this device has just stored, without waiting for the next look at the server.
+    pub fn stored(&mut self, id: Uuid, version: u64) -> Result<()> {
+        if self.state.versions.get(&id).is_some_and(|seen| *seen >= version) {
+            return Ok(());
+        }
+        let mut next = self.state.clone();
+        next.versions.insert(id, version);
+        self.write(&next)?;
+        self.state = next;
+        Ok(())
+    }
+
     /// Explicitly accept the server's current snapshot, even if it is older, for example after
     /// restoring the server from a backup. This replaces the remembered baseline.
     pub fn accept(&mut self, shown: Shown<'_>) -> Result<()> {

@@ -450,7 +450,8 @@ public sealed partial class DriveVaultService : IDisposable
                 res.ChunkCount,
                 res.ResumedSkippedChunks,
                 res.SizeBytes,
-                res.Blake3Hash);
+                res.Blake3Hash,
+                res.Replaced);
         });
     }
 

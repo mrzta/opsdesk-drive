@@ -24,7 +24,10 @@ import org.json.JSONObject
 
 /**
  * Seals the session with a key that Android only hands out after a fingerprint, face or screen lock.
- * While the lock is on, this is the only copy of the session.
+ * While the lock is on, this is the only copy of the session, except that photo backup and finding photos keep
+ * their own while they are turned on: they work without anybody there. Those are sealed too, but open without a
+ * fingerprint. So the lock keeps people out of the app, and is no protection against somebody who takes the
+ * phone itself apart.
  */
 class AppLock(private val context: Context) {
     private val file = File(context.filesDir, "lock.json")

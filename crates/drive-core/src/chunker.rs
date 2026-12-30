@@ -6,6 +6,7 @@ use zeroize::Zeroizing;
 use crate::{
     crypto::{chunk_aad, decrypt_bytes_with_aad, encrypt_bytes_with_aad, SecretKey},
     error::CoreError,
+    piece_hashes::{PieceHasher, PieceHashes},
 };
 
 /// Fixed plaintext chunk size: 1 MiB.
@@ -25,6 +26,7 @@ pub struct ChunkStreamSummary {
     pub size_bytes: u64,
     pub chunk_count: u32,
     pub blake3_hash: String,
+    pub piece_hashes: PieceHashes,
 }
 
 /// Output of [`encrypt_stream`]: ordered `(chunk_index, encrypted_bytes)` pairs plus
@@ -117,7 +119,7 @@ pub struct ChunkEncryptor<R: Read> {
     node_id: Uuid,
     file_version: u64,
     buf: Zeroizing<Vec<u8>>,
-    hasher: blake3::Hasher,
+    hasher: PieceHasher,
     next_index: u32,
     size_bytes: u64,
 }
@@ -130,7 +132,7 @@ impl<R: Read> ChunkEncryptor<R> {
             node_id,
             file_version,
             buf: Zeroizing::new(vec![0u8; CHUNK_SIZE]),
-            hasher: blake3::Hasher::new(),
+            hasher: PieceHasher::default(),
             next_index: 0,
             size_bytes: 0,
         }
@@ -145,7 +147,7 @@ impl<R: Read> ChunkEncryptor<R> {
         }
 
         let plaintext = &self.buf[..filled];
-        self.hasher.update(plaintext);
+        self.hasher.add(plaintext);
         self.size_bytes += filled as u64;
 
         let chunk_index = self.next_index;
@@ -174,7 +176,8 @@ impl<R: Read> ChunkEncryptor<R> {
         ChunkStreamSummary {
             size_bytes: self.size_bytes,
             chunk_count: self.next_index,
-            blake3_hash: self.hasher.finalize().to_hex().to_string(),
+            blake3_hash: self.hasher.hash().to_hex().to_string(),
+            piece_hashes: self.hasher.finish(),
         }
     }
 }

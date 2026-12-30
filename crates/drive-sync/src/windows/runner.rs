@@ -67,6 +67,9 @@ pub enum Event {
     SetPaused(bool),
     DeleteEverywhere,
     PutBack,
+    /// About what was deleted elsewhere: remove it here too, or store it again.
+    RemoveHere,
+    KeepHere,
     /// The user accepted the server's older state, for example after restoring a backup.
     AcceptOlderState,
     Reconnect,
@@ -80,6 +83,8 @@ pub enum State {
     UpToDate,
     Paused,
     NeedsAttention,
+    /// Many files that are on this PC were deleted on another device, or the server says so.
+    DeletedElsewhere,
     /// The server shows an older copy than this PC has seen. Nothing happens until the user decides.
     OlderCopy,
     Problem,
@@ -93,6 +98,7 @@ impl State {
             Self::UpToDate => "up_to_date",
             Self::Paused => "paused",
             Self::NeedsAttention => "needs_attention",
+            Self::DeletedElsewhere => "deleted_elsewhere",
             Self::OlderCopy => "older_copy",
             Self::Problem => "problem",
         }
@@ -211,6 +217,11 @@ impl Shared {
 
     pub(super) fn is_paused(&self) -> bool {
         [&self.paused, &self.waiting, &self.unchecked].iter().any(|on| on.load(Ordering::Acquire))
+    }
+
+    /// Whether the server may be showing an older copy.
+    fn is_unchecked(&self) -> bool {
+        self.unchecked.load(Ordering::Acquire)
     }
 
     fn set_unchecked(&self, on: bool) {
@@ -481,6 +492,8 @@ fn session<'s>(
         None
     };
     let mut accept_older = false;
+    // There until everything that only this PC has is stored again, also after a restart.
+    let went_back = data.join(format!("went-back-{fingerprint}"));
     loop {
         shared.publish();
         let settings = Settings::load();
@@ -551,6 +564,8 @@ fn session<'s>(
                 let shown =
                     Shown { change, history, older_keys: vault.older_keys(), items: &seen };
                 if accept_older {
+                    // First, or a crash after this could let the older files replace the newer ones.
+                    std::fs::write(&went_back, b"").context("could not note that the server went back")?;
                     freshness.accept(shown)?;
                     accepted_now = true;
                     shared.tell_backup(backup::Message::Afresh);
@@ -582,10 +597,18 @@ fn session<'s>(
                     folder: &counted,
                 };
                 let choice = Selection::load(&choice_path);
+                let after = went_back.exists();
                 let report =
-                    engine.sync_listed(listed, &mut deleted, &guard, choice.hidden(), &rules);
+                    engine.sync_restored(listed, &mut deleted, &guard, choice.hidden(), &rules, after);
                 pending.save(&deleted)?;
-                Ok((change, report?))
+                let report = report?;
+                if !report.again {
+                    if after {
+                        std::fs::remove_file(&went_back).context("could not finish after the restore")?;
+                    }
+                    guard.clear_keep()?;
+                }
+                Ok((change, report))
             });
             if let Err(err) = guard.retain_pending(&deleted) {
                 log(&format!("could not save delete choices: {err:#}"));
@@ -603,8 +626,12 @@ fn session<'s>(
                         trigger = SyncTrigger::Retry;
                     }
                     last_held = report.held_deletions.clone();
-                    if last_held.is_some() {
-                        shared.offer(super::notify::Kind::NeedsAttention);
+                    if let Some(held) = &last_held {
+                        shared.offer(if held.elsewhere {
+                            super::notify::Kind::DeletedElsewhere
+                        } else {
+                            super::notify::Kind::NeedsAttention
+                        });
                     }
                     let stats = report.stats;
                     let logger = event_log::global();
@@ -676,6 +703,13 @@ fn session<'s>(
                     shared.observe_activity(&report.activity);
                     shared.observe_problem(!report.problems.is_empty());
                     let state = match (&last_held, report.problems.first()) {
+                        (Some(held), _) if held.elsewhere => (
+                            State::DeletedElsewhere,
+                            format!(
+                                "{} of the {} items on this PC were deleted on another device. Choose in the tray menu.",
+                                held.deleted, held.total
+                            ),
+                        ),
                         (Some(held), _) => (
                             State::NeedsAttention,
                             format!(
@@ -693,8 +727,11 @@ fn session<'s>(
                         (None, None) => (State::UpToDate, "Up to date".to_string()),
                     };
                     shared.add_activity(report.activity);
+                    // Until somebody has decided, what is on this PC may be the only copy.
+                    if state.0 != State::OlderCopy {
+                        keep_pins(&folder, &pinning);
+                    }
                     shared.set(state.0, state.1);
-                    keep_pins(&folder, &pinning);
                 }
                 Err(err) => {
                     log(&format!("{err:#}"));
@@ -732,6 +769,8 @@ fn session<'s>(
 
         let space_policy = Policy::from_settings(&settings);
         if space_policy.enabled
+            && !shared.is_unchecked()
+            && !went_back.exists()
             && last_free_space.is_none_or(|at| at.elapsed() >= FREE_SPACE_EVERY)
         {
             last_free_space = Some(Instant::now());
@@ -774,7 +813,7 @@ fn session<'s>(
                 }
             }
             Ok(Event::DeleteEverywhere) => {
-                if let Some(held) = last_held.clone() {
+                if let Some(held) = last_held.clone().filter(|held| !held.elsewhere) {
                     match guard.approve(held.ids.iter().copied()) {
                         Ok(()) => {
                             last_held = None;
@@ -790,8 +829,21 @@ fn session<'s>(
                     }
                 }
             }
+            Ok(choice @ (Event::RemoveHere | Event::KeepHere)) => {
+                if let Some(held) = last_held.take_if(|held| held.elsewhere) {
+                    let ids = held.ids.iter().copied();
+                    let keep = matches!(choice, Event::KeepHere);
+                    if let Err(err) = if keep { guard.keep(ids) } else { guard.approve(ids) } {
+                        log(&format!("could not save delete choice: {err:#}"));
+                        event_log::global().log_action_failed(SyncAction::Delete, Some(&err));
+                        shared.set(State::Problem, format!("Could not save that choice: {err:#}"));
+                    }
+                    due = true;
+                    trigger = SyncTrigger::Manual;
+                }
+            }
             Ok(Event::PutBack) => {
-                if let Some(held) = last_held.clone() {
+                if let Some(held) = last_held.clone().filter(|held| !held.elsewhere) {
                     let count = u32::try_from(held.ids.len()).unwrap_or(u32::MAX);
                     let result = guard
                         .put_back(held.ids.iter().copied())

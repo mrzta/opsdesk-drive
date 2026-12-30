@@ -121,6 +121,15 @@ pub struct NodeVersionDto {
     pub expires_at: i64,
 }
 
+/// A kept version of any file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeptVersionDto {
+    pub node_id: Uuid,
+    pub version: i64,
+    pub parent_id: Option<Uuid>,
+    pub encrypted_meta_b64: String,
+}
+
 /// Single event entry returned by `GET /api/v1/sync/changes`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SyncEventDto {

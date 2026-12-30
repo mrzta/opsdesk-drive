@@ -59,14 +59,14 @@ namespace OpsDeskDrive.Views
             _transferFinished = transferFinished;
             _service = new TransferService(
                 Post,
-                (request, progress, token) => vault.UploadFileWithProgressAsync(
+                async (request, progress, token) => (await vault.UploadFileWithProgressAsync(
                     request.LocalPath,
                     request.FileName,
                     request.MimeType,
                     request.ParentId,
                     request.Resume,
                     progress,
-                    token),
+                    token).ConfigureAwait(false)).Replaced,
                 (request, progress, token) => vault.DownloadFileWithProgressAsync(
                     request.NodeId,
                     request.DestinationPath,
@@ -86,7 +86,8 @@ namespace OpsDeskDrive.Views
             UpdateSummary();
         }
 
-        public void EnqueueUploadPaths(IReadOnlyList<string> paths, string? parentId)
+        /// <param name="there">The names that the folder in the drive holds already.</param>
+        public void EnqueueUploadPaths(IReadOnlyList<string> paths, string? parentId, IEnumerable<string> there)
         {
             if (!_accepting || _vault is not { IsConnected: true } || _service is null)
             {
@@ -94,6 +95,7 @@ namespace OpsDeskDrive.Views
             }
 
             _folderCts ??= new CancellationTokenSource();
+            var files = new List<string>();
             foreach (var path in paths)
             {
                 if (Directory.Exists(path))
@@ -102,9 +104,21 @@ namespace OpsDeskDrive.Views
                 }
                 else
                 {
-                    EnqueueUploadFile(path, parentId);
+                    files.Add(path);
                 }
             }
+            // From several folders, as search results are, some can have the same name.
+            var names = UploadNames.Distinct(files.Select(NameOf).ToList(), there);
+            for (var index = 0; index < files.Count; index++)
+            {
+                EnqueueUploadFile(files[index], names[index], parentId);
+            }
+        }
+
+        private static string NameOf(string path)
+        {
+            var name = Path.GetFileName(path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+            return string.IsNullOrEmpty(name) ? path : name;
         }
 
         public void EnqueueDownload(string nodeId, string fileName, string destinationPath)
@@ -162,16 +176,11 @@ namespace OpsDeskDrive.Views
             _accepting = true;
         }
 
-        private void EnqueueUploadFile(string path, string? parentId)
+        private void EnqueueUploadFile(string path, string name, string? parentId)
         {
             if (!_accepting || _vault is not { IsConnected: true } || _service is null)
             {
                 return;
-            }
-            var name = Path.GetFileName(path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
-            if (string.IsNullOrEmpty(name))
-            {
-                name = path;
             }
             _service.EnqueueUpload(new TransferUploadRequest(path, name, string.Empty, parentId, Resume: true));
         }
@@ -202,11 +211,7 @@ namespace OpsDeskDrive.Views
                 return;
             }
 
-            var name = Path.GetFileName(path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
-            if (string.IsNullOrEmpty(name))
-            {
-                name = path;
-            }
+            var name = NameOf(path);
 
             try
             {
@@ -237,7 +242,7 @@ namespace OpsDeskDrive.Views
                     else
                     {
                         cancellationToken.ThrowIfCancellationRequested();
-                        EnqueueUploadFile(entry, folderId);
+                        EnqueueUploadFile(entry, NameOf(entry), folderId);
                     }
                 }
             }
@@ -370,20 +375,32 @@ namespace OpsDeskDrive.Services
                     var watch = new TransferProgressWatch(onProgress, cancellationToken);
                     try
                     {
-                        var res = client.UploadFileWithProgress(
+                        UploadResult Send(bool resume) => client.UploadFileWithProgress(
                             localPath,
                             fileName,
                             mimeType,
                             parentId,
                             resume,
                             watch);
+                        UploadResult res;
+                        try
+                        {
+                            res = Send(resume);
+                        }
+                        catch (DriveException.InvalidArgument) when (resume)
+                        {
+                            // The same contents are somewhere else in the drive. The person chose this place,
+                            // so they are stored once more.
+                            res = Send(false);
+                        }
                         return new UploadSummaryViewModel(
                             res.NodeId,
                             res.Version,
                             res.ChunkCount,
                             res.ResumedSkippedChunks,
                             res.SizeBytes,
-                            res.Blake3Hash);
+                            res.Blake3Hash,
+                            res.Replaced);
                     }
                     catch (DriveException.Cancelled)
                     {

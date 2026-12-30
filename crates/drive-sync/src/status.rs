@@ -25,7 +25,8 @@ pub const FILE_NAME: &str = "status.json";
 
 #[derive(Serialize)]
 pub struct StatusFile<'a> {
-    /// `starting`, `syncing`, `up_to_date`, `paused`, `needs_attention` or `problem`.
+    /// `starting`, `syncing`, `up_to_date`, `paused`, `needs_attention`, `deleted_elsewhere`,
+    /// `older_copy` or `problem`.
     pub state: &'a str,
     pub message: &'a str,
     /// Paused by the settings, so that resuming has no effect.
@@ -226,6 +227,20 @@ impl<F: LocalFolder, R: Fn(usize)> LocalFolder for Progress<'_, F, R> {
         Ok(())
     }
 
+    fn recycle(&self, path: &Path, tag: &Tag) -> Result<()> {
+        self.folder.recycle(path, tag)?;
+        self.change(|waiting| waiting.retain(|waiting| !waiting.starts_with(path)));
+        Ok(())
+    }
+
+    fn is_here(&self, path: &Path) -> bool {
+        self.folder.is_here(path)
+    }
+
+    fn deleted_contents(&self, id: uuid::Uuid) -> Option<u64> {
+        self.folder.deleted_contents(id)
+    }
+
     fn removed_by_user(&self, id: uuid::Uuid) -> bool {
         self.folder.removed_by_user(id)
     }
@@ -326,6 +341,9 @@ mod tests {
         }
         fn remove(&self, _: &Path, _: &Tag) -> Result<()> {
             Ok(())
+        }
+        fn is_here(&self, _: &Path) -> bool {
+            true
         }
         fn removed_by_user(&self, _: uuid::Uuid) -> bool {
             false

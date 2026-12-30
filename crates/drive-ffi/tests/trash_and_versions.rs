@@ -149,6 +149,7 @@ fn commit_version_2(server: &str, id: Uuid, name: &str, contents: &[u8]) {
         albums: Vec::new(),
         dated_by_owner: false,
         earlier: Vec::new(),
+        piece_hashes: Default::default(),
         other: Default::default(),
     };
     let (blob, chunk) = (

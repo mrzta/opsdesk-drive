@@ -79,11 +79,11 @@ object Background {
 
     private fun scheduler(context: Context) = context.getSystemService(JobScheduler::class.java)
 
-    /** Photo backup has stopped, and only the person can change that. Without this, nobody would notice. */
-    fun tellOfBackup(context: Context, problem: String) {
+    /** Something is wrong with photo backup that only the person can change. Without this, nobody would notice. */
+    fun tellOfBackup(context: Context, title: String, problem: String) {
         val notifications = context.getSystemService(NotificationManager::class.java)
         notifications.createNotificationChannel(
-            NotificationChannel(BACKUP_CHANNEL, "Photo backup has stopped", NotificationManager.IMPORTANCE_DEFAULT)
+            NotificationChannel(BACKUP_CHANNEL, "Problems with photo backup", NotificationManager.IMPORTANCE_DEFAULT)
         )
         val open = PendingIntent.getActivity(
             context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
@@ -92,7 +92,7 @@ object Background {
         notifications.notify(
             BACKUP_NOTIFICATION,
             Notification.Builder(context, BACKUP_CHANNEL).setSmallIcon(R.drawable.ic_cloud_small)
-                .setContentTitle("Photo backup has stopped").setContentText(problem)
+                .setContentTitle(title).setContentText(problem)
                 .setStyle(Notification.BigTextStyle().bigText(problem)).setContentIntent(open).setAutoCancel(true).build(),
         )
     }

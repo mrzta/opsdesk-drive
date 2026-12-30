@@ -723,7 +723,7 @@ public sealed partial class MainWindow
                 return;
             }
         }
-        TransfersPanelControl.EnqueueUploadPaths(paths, into);
+        TransfersPanelControl.EnqueueUploadPaths(paths, into, _index.ChildrenOf(into).Select(item => item.Name));
     }
 
     private async void OnTransferFinished(TransferItem item)

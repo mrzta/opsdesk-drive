@@ -2,7 +2,7 @@
 //! ever gets sealed details.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     io::{self, Read, Seek, SeekFrom},
     sync::{Arc, Mutex},
 };
@@ -168,14 +168,16 @@ impl DriveClient {
     }
 
     /// Which of these files, by the BLAKE3 hash of their contents, are in the drive and not in its
-    /// trash. For removing copies from a phone.
+    /// trash, with every piece of them on the server's disk. For removing copies from a phone.
     pub fn stored_contents(&self, hashes: Vec<String>) -> Result<Vec<String>, DriveError> {
         let wanted: HashMap<[u8; 32], String> = hashes
             .into_iter()
             .filter_map(|hash| Some((*blake3::Hash::from_hex(&hash).ok()?.as_bytes(), hash)))
             .collect();
-        let known = self.known_contents(wanted.keys().copied().collect())?;
-        Ok(known.iter().filter_map(|hash| wanted.get(hash).cloned()).collect())
+        let known = self.known_contents(&wanted.keys().copied().collect())?;
+        let whole = self.whole_files(known.iter().map(|(id, _)| *id).collect())?;
+        let there: HashSet<_> = known.into_iter().filter(|(id, _)| whole.contains(id)).map(|(_, hash)| hash).collect();
+        Ok(there.iter().filter_map(|hash| wanted.get(hash).cloned()).collect())
     }
 
     /// Note when a photo or video was taken, as its owner says. Nothing found later changes it.
@@ -342,6 +344,7 @@ mod tests {
             albums: Vec::new(),
             dated_by_owner: false,
             earlier: Vec::new(),
+            piece_hashes: Default::default(),
             other: Default::default(),
         };
         let names = |names: &[&str]| names.iter().map(|name| name.to_string()).collect::<Vec<_>>();

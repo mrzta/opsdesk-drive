@@ -12,8 +12,10 @@ public sealed record FileRequestViewModel(
     long? ExpiresAt,
     long Created,
     ulong UploadsReceived,
-    ulong UploadsPending);
+    ulong UploadsPending,
+    bool Ended);
 
+/// <param name="FolderId">Empty if it was saved at the top, because the folder is gone or in the trash.</param>
 public sealed record ReceivedFileViewModel(
     string UploadId,
     string NodeId,
@@ -51,7 +53,8 @@ public sealed partial class DriveVaultService
                     request.ExpiresAt,
                     request.Created,
                     request.UploadsReceived,
-                    request.UploadsPending))
+                    request.UploadsPending,
+                    request.Ended))
                 .ToList());
     }
 

@@ -57,6 +57,8 @@ const QUIT: usize = 5;
 const RESUME: usize = 6;
 const DELETE_EVERYWHERE: usize = 7;
 const PUT_BACK: usize = 8;
+const REMOVE_HERE: usize = 10;
+const KEEP_HERE: usize = 11;
 const ACCEPT_OLDER: usize = 9;
 
 /// What `WM_COPYDATA` asks for, with a path as its data. The number shown is in the higher bits.
@@ -179,7 +181,7 @@ impl Window {
                     State::UpToDate => [22, 163, 74],
                     State::Starting | State::Syncing => [14, 165, 233],
                     State::Paused => [120, 120, 120],
-                    State::NeedsAttention | State::OlderCopy => [217, 119, 6],
+                    State::NeedsAttention | State::DeletedElsewhere | State::OlderCopy => [217, 119, 6],
                     State::Problem => [220, 38, 38],
                 };
                 tray.icon = icon::load(colour).ok().map(|icon| (state, icon));
@@ -239,6 +241,11 @@ impl Window {
                 add(DELETE_EVERYWHERE, "Delete them everywhere")?;
                 add(PUT_BACK, "Put them back")?;
             }
+            if status.state == State::DeletedElsewhere {
+                line()?;
+                add(KEEP_HERE, "Keep them and store them again")?;
+                add(REMOVE_HERE, "Remove them from this PC too")?;
+            }
             add(SYNC, "Update now")?;
             // The settings pause it, and would do so again.
             let pause = if status.waiting { 0 } else { PAUSE };
@@ -268,6 +275,8 @@ impl Window {
             PAUSE => self.request(if paused { RESUME } else { PAUSE }),
             DELETE_EVERYWHERE => events.send(Event::DeleteEverywhere)?,
             PUT_BACK => events.send(Event::PutBack)?,
+            REMOVE_HERE => events.send(Event::RemoveHere)?,
+            KEEP_HERE => events.send(Event::KeepHere)?,
             SETTINGS => open_app(),
             QUIT => unsafe { DestroyWindow(self.hwnd()) }?,
             _ => {}

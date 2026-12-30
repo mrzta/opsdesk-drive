@@ -26,6 +26,8 @@
              Link="Services\PeopleFormat.cs" />
     <Compile Include="..\OpsDeskDrive\Services\FileRequestRules.cs"
              Link="Linked\FileRequestRules.cs" />
+    <Compile Include="..\OpsDeskDrive\Services\UploadNames.cs"
+             Link="Linked\UploadNames.cs" />
     <Compile Include="..\OpsDeskDrive\Services\TransferService.cs"
              Link="Linked\TransferService.cs" />
     <Compile Include="..\OpsDeskDrive\Services\AutoUpdateService.cs"

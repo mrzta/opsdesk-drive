@@ -533,3 +533,29 @@ async fn a_chunk_sent_twice_at_once_is_stored_once(pool: PgPool) {
     let stats = run_gc_once(&s.pool, &s.data_dir, Duration::ZERO).await.unwrap();
     assert_eq!((stats.blobs_scanned, stats.blobs_deleted), (1, 0));
 }
+
+#[sqlx::test]
+#[ignore = "needs PostgreSQL (set DATABASE_URL)"]
+async fn what_was_sent_can_still_be_fetched_after_the_end(pool: PgPool) {
+    let s = Server::new(pool);
+    s.set_vault_key().await;
+    let folder = s.create_node(None, true).await;
+    let (_, created) = s.create_request(folder, 100, 5, None).await;
+    let request_id = Uuid::parse_str(created["id"].as_str().unwrap()).unwrap();
+    let list = async || s.owner(Method::GET, "/api/v1/file-requests", Body::empty()).await.1;
+    assert_eq!(list().await[0]["ended"], json!(false));
+    let upload = Uuid::new_v4();
+    assert_eq!(s.start_upload(request_id, upload, 10, 1).await, StatusCode::CREATED);
+    assert_eq!(s.put_chunk(request_id, upload, 0, chunk_body(10, 7)).await, StatusCode::CREATED);
+    assert!(complete(&s, request_id, upload).await.is_success());
+
+    let end = format!("/api/v1/file-requests/{request_id}");
+    assert_eq!(s.owner(Method::DELETE, &end, Body::empty()).await.0, StatusCode::NO_CONTENT);
+    let left = list().await;
+    assert_eq!((&left[0]["ended"], &left[0]["uploads_pending"]), (&json!(true), &json!(1)));
+    assert_eq!(s.start_upload(request_id, Uuid::new_v4(), 10, 1).await, StatusCode::NOT_FOUND);
+
+    let fetched = format!("{end}/uploads/{upload}");
+    assert_eq!(s.owner(Method::DELETE, &fetched, Body::empty()).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(list().await, json!([]));
+}

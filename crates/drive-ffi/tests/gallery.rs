@@ -97,6 +97,52 @@ async fn albums_and_dates_stay_with_a_photo(pool: PgPool) {
         open().trash_with_contents(photo).unwrap();
         assert!(drive.stored_contents(asked).unwrap().is_empty());
 
+        // The server's disk loses a photo. It is then no reason to delete the one on the phone, and comes back
+        // when the phone sends it again, although it has another name in the drive.
+        let pieces = || {
+            let mut found = std::collections::HashSet::new();
+            let mut folders = vec![dir.join("data").join("blobs")];
+            while let Some(folder) = folders.pop() {
+                for entry in std::fs::read_dir(folder).unwrap().map(|entry| entry.unwrap().path()) {
+                    if entry.is_dir() {
+                        folders.push(entry);
+                    } else {
+                        found.insert(entry);
+                    }
+                }
+            }
+            found
+        };
+        let before = pieces();
+        let picture = vec![9; (4 << 20) + 100];
+        let send = |name: &str, contents: &[u8]| {
+            let path = dir.join("lost");
+            std::fs::write(&path, contents).unwrap();
+            let path = path.to_string_lossy().into_owned();
+            drive.upload_photo(path, name.into(), String::new(), None, PhotoOrigin::default()).unwrap()
+        };
+        let lost = send("lost.jpg", &picture);
+        assert!(!lost.replaced);
+        drive.rename_node(lost.node_id.clone(), "found.jpg".into(), None).unwrap();
+        let asked = || drive.stored_contents(vec![hash(&picture)]).unwrap();
+        assert_eq!(asked().len(), 1);
+        let its = pieces().difference(&before).cloned().collect::<Vec<_>>();
+        assert!(its.len() > 1);
+        std::fs::remove_file(&its[0]).unwrap();
+        std::fs::OpenOptions::new().write(true).open(&its[1]).unwrap().set_len(5).unwrap();
+        assert!(asked().is_empty());
+        assert_eq!(send("lost.jpg", &picture).node_id, lost.node_id);
+        assert_eq!(asked().len(), 1);
+        drive.download_file(lost.node_id.clone(), back.to_string_lossy().into_owned()).unwrap();
+        assert_eq!(std::fs::read(&back).unwrap(), picture);
+        // Once the file in the drive has other contents, those of the phone are not in the drive any more.
+        assert!(upload(&drive, dir, "found.jpg", b"painted over") == lost.node_id);
+        let again = send("lost.jpg", &picture);
+        assert!(again.node_id != lost.node_id);
+        assert_eq!(send("lost.jpg", &picture).node_id, again.node_id);
+        // Two files of one name in a folder would be taken for one by the next upload.
+        assert!(drive.rename_node(again.node_id, "FOUND.jpg".into(), None).is_err());
+
         // From a phone, with the album and the date that only the phone knows.
         let sent = dir.join("sent");
         std::fs::write(&sent, b"three").unwrap();

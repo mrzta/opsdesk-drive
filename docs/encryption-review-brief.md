@@ -24,7 +24,8 @@ The server, its database, its backups and the network are not trusted.
 
 Known and accepted: the server sees sizes, times, the folder structure without names, and which
 1 MiB pieces of a file stay the same between versions. With the lost device's keys it could show an
-older state of something that existed before the lock-out.
+older state of something that existed before the lock-out. The pages of links and file requests come
+from the server, so whoever opens one trusts it at that moment.
 
 ## Where to look
 
@@ -34,6 +35,7 @@ older state of something that existed before the lock-out.
 | Proof that details are the owner's | `crates/drive-core/src/node_auth.rs` |
 | Replaced keys and what they still count for | `crates/drive-core/src/older_keys.rs`, `crates/drive-ffi/src/account.rs`, `crates/drive-server/src/recovery.rs` |
 | Sending only changed pieces | `crates/drive-sync/src/vault.rs` (`Reuse`, `pieces_before`), `metadata.rs` (`EarlierPieces`) |
+| Checking a part by itself | `crates/drive-core/src/piece_hashes.rs` |
 | Noticing an older copy | `crates/drive-core/src/freshness.rs`, `crates/drive-ffi/src/names.rs`, `crates/drive-sync/src/windows/runner.rs` |
 | Links and file requests | `crates/drive-core/src/share.rs`, `request.rs`, `crates/drive-server/static/` |
 | Photo search results | `crates/drive-core/src/photo_index.rs`, `crates/drive-ffi/src/photo_index.rs`, `crates/drive-server/src/photo_search.rs` |

@@ -111,8 +111,8 @@ fun PageContents(model: DriveModel, page: Page, activity: Activity) {
                 Page.Finder -> FinderPage(model)
                 Page.Lock -> LockPage(model, activity)
                 Page.TwoStep -> TwoStepPage(model)
-                Page.Password -> PasswordPage(model)
-                Page.LostDevice -> LostDevicePage(model)
+                Page.Password -> PasswordPage(model, activity)
+                Page.LostDevice -> LostDevicePage(model, activity)
                 Page.DeleteAccount -> DeleteAccountPage(model)
                 Page.RecoveryKey -> RecoveryKeyPage(model)
                 Page.Devices -> DevicesPage(model)
@@ -295,6 +295,7 @@ private fun LinksPage(model: DriveModel) {
                 Line(
                     "Into ${nameOf(model, request.folderId)}",
                     "${request.uploadsPending} waiting, ${request.uploadsReceived} of ${request.maxFiles} received" + when {
+                        request.ended -> ", ended"
                         until == null -> ""
                         until <= now -> ", ended"
                         else -> ", until ${day(context, until)}"
@@ -303,21 +304,24 @@ private fun LinksPage(model: DriveModel) {
                 Row(Modifier.padding(start = 4.dp, bottom = 4.dp)) {
                     TextButton({
                         doing.start({ it.fetchFileRequestUploads(request.requestId) }) { files ->
+                            val into = files.firstOrNull()?.folderId?.ifEmpty { null }
+                                ?.let { id -> model.nodes.find { it.nodeId == id }?.name ?: "their folder" }
+                                ?: "the top of your files, as their folder is gone"
                             model.say(
                                 when (files.size) {
                                     0 -> "No new files yet"
-                                    1 -> "Collected 1 file into its folder"
-                                    else -> "Collected ${files.size} files into their folder"
+                                    1 -> "Collected 1 file into $into"
+                                    else -> "Collected ${files.size} files into $into"
                                 }
                             )
                             requests.again()
                             model.refresh()
                         }
                     }) { Text("Collect files") }
-                    TextButton({
+                    if (!request.ended) TextButton({
                         doing.start({ it.fileRequestLink(request.requestId) }) { model.shareText(it) }
                     }) { Text("Share link") }
-                    TextButton({
+                    if (!request.ended) TextButton({
                         doing.start({ it.disableFileRequest(request.requestId) }) {
                             model.say("Request turned off")
                             requests.again()
@@ -333,7 +337,12 @@ private fun LinksPage(model: DriveModel) {
 private fun OfflinePage(model: DriveModel) {
     Explain("These files open without a connection. They are encrypted on this phone.")
     Rows(model.kept.sortedBy { it.path }, "Nothing yet. Tap the dots next to a file and choose \"Keep on this phone\".") {
-        Line(it.name, if (it.missing) "No longer in the drive" else it.path) {
+        val where = when {
+            it.missing -> "No longer in the drive"
+            it.ahead -> "Newer than the one in the drive"
+            else -> it.path
+        }
+        Line(it.name, where) {
             Row {
                 TextButton({ model.openKept(it) }) { Text("Open") }
                 TextButton({ model.dropOffline(it.id) }) { Text("Remove") }
@@ -695,7 +704,7 @@ private fun TwoStepPage(model: DriveModel) {
 }
 
 @Composable
-private fun PasswordPage(model: DriveModel) {
+private fun PasswordPage(model: DriveModel, activity: Activity) {
     val session = model.session ?: return
     val doing = doing(model)
     var old by remember { mutableStateOf("") }
@@ -709,7 +718,7 @@ private fun PasswordPage(model: DriveModel) {
     Button(
         {
             doing.start({ changePassword(session.server, session.token, model.email, old, new) }) {
-                model.renew(it)
+                model.renew(it, activity)
                 model.page = null
             }
         },
@@ -718,7 +727,7 @@ private fun PasswordPage(model: DriveModel) {
 }
 
 @Composable
-private fun LostDevicePage(model: DriveModel) {
+private fun LostDevicePage(model: DriveModel, activity: Activity) {
     val session = model.session ?: return
     val doing = doing(model)
     var old by remember { mutableStateOf("") }
@@ -739,7 +748,7 @@ private fun LostDevicePage(model: DriveModel) {
     Button(
         {
             doing.start({ replaceVaultKeys(session.server, session.token, model.email, old, new) }) {
-                model.renew(it)
+                model.renew(it, activity)
                 model.page = Page.RecoveryKey
             }
         },

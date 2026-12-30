@@ -96,7 +96,7 @@ async fn add_account(pool: &PgPool) {
 /// Every row of every table.
 async fn contents(pool: &PgPool) -> BTreeMap<String, Vec<String>> {
     let tables: Vec<String> = sqlx::query_scalar(
-        "SELECT tablename::text FROM pg_tables WHERE schemaname = 'public' AND tablename NOT IN ('_sqlx_migrations', 'server_history')",
+        "SELECT tablename::text FROM pg_tables WHERE schemaname = 'public' AND tablename NOT IN ('_sqlx_migrations', 'server_history', 'data_folder')",
     )
     .fetch_all(pool)
     .await
@@ -264,4 +264,38 @@ async fn clean_up_waits_for_a_running_backup(pool: PgPool) {
     sqlx::query("SELECT pg_advisory_unlock($1)").bind(key).execute(&mut *backup).await.unwrap();
     assert_eq!(run_gc_once(&pool, &data, hour).await.unwrap().blobs_deleted, 1);
     assert!(!path.exists());
+}
+
+#[sqlx::test]
+#[ignore = "needs PostgreSQL (set DATABASE_URL)"]
+async fn a_server_that_was_only_started_can_be_filled_and_makes_no_backup(pool: PgPool) {
+    let place = Place::new();
+    let (data, dir) = (place.data(), place.backups());
+    backup::prepare(&dir).await.unwrap();
+    let piece = put_blob(&data, b"piece").await;
+    add_file(&pool, None, &[(piece, 5)]).await;
+    backup::make_all(&pool, &data, &dir, 30).await.unwrap();
+
+    // The database is lost, the server was started again since, and the copy of the piece is damaged.
+    sqlx::raw_sql("DROP SCHEMA public CASCADE; CREATE SCHEMA public").execute(&pool).await.unwrap();
+    run_migrations(&pool).await.unwrap();
+    sqlx::query("INSERT INTO server_days (day) VALUES (CURRENT_DATE)").execute(&pool).await.unwrap();
+    let hour = Duration::from_secs(3600);
+    let whole = BlobStore::new(&data, 1 << 20).paths_for(piece).1;
+    let file = std::fs::File::options().write(true).open(&whole).unwrap();
+    file.set_modified(SystemTime::now() - 2 * hour).unwrap();
+    drop(file);
+    assert_eq!(drive_server::run_gc(&pool, &data, hour, 48).await.unwrap().blobs_deleted, 0);
+    // An empty server must not take the place of the good backup with one of nothing.
+    let refused = backup::make_all(&pool, &data, &dir, 30).await.unwrap_err();
+    assert!(refused.to_string().contains("nothing to back up"), "{refused}");
+    let copy = BlobStore::new(&dir, 1 << 20).paths_for(piece).1;
+    std::fs::write(&copy, b"pieSe").unwrap();
+
+    let back = backup::restore(&pool, &data, &dir, None).await.unwrap();
+    assert_eq!((back.blobs, back.damaged), (1, 0));
+    assert_eq!(std::fs::read(&whole).unwrap(), b"piece");
+    assert_eq!(drive_server::run_gc(&pool, &data, hour, 48).await.unwrap().blobs_deleted, 0);
+    let rows = contents(&pool).await["nodes"].len();
+    assert_eq!(rows, 1);
 }

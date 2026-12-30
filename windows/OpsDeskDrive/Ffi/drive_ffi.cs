@@ -4675,8 +4675,8 @@ static class _UniFFILib {
         }
         {
             var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_stored_contents();
-            if (checksum != 16831) {
-                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_stored_contents` checksum `16831`, library returned `{checksum}`");
+            if (checksum != 24712) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_stored_contents` checksum `24712`, library returned `{checksum}`");
             }
         }
         {
@@ -5623,7 +5623,7 @@ internal interface IDriveClient {
     ulong SetTakenAt(string @nodeId, long? @takenAt);
     /// <summary>
     /// Which of these files, by the BLAKE3 hash of their contents, are in the drive and not in its
-    /// trash. For removing copies from a phone.
+    /// trash, with every piece of them on the server's disk. For removing copies from a phone.
     /// </summary>
     /// <exception cref="DriveException"></exception>
     string[] StoredContents(string[] @hashes);
@@ -6327,7 +6327,7 @@ internal class DriveClient : IDriveClient, IDisposable {
     
     /// <summary>
     /// Which of these files, by the BLAKE3 hash of their contents, are in the drive and not in its
-    /// trash. For removing copies from a phone.
+    /// trash, with every piece of them on the server's disk. For removing copies from a phone.
     /// </summary>
     /// <exception cref="DriveException"></exception>
     public string[] StoredContents(string[] @hashes) {
@@ -6806,7 +6806,9 @@ class FfiConverterTypeDriveClient: FfiConverter<DriveClient, ulong> {
 
 /// <summary>
 /// A file that is open for reading. Each piece is bound to its file, version and place, so the server
-/// cannot change or swap one. The hash of the whole file is only checked by a download.
+/// cannot change or swap one. Each is also compared with the hashes in the file's details, for nobody else
+/// who has the key of this file, such as from a link, can do that either. Files from before 1.0.1 lack
+/// those hashes, and only a download checks them, as a whole.
 /// </summary>
 internal interface IOpenFile {
     /// <summary>
@@ -6818,7 +6820,9 @@ internal interface IOpenFile {
 }
 /// <summary>
 /// A file that is open for reading. Each piece is bound to its file, version and place, so the server
-/// cannot change or swap one. The hash of the whole file is only checked by a download.
+/// cannot change or swap one. Each is also compared with the hashes in the file's details, for nobody else
+/// who has the key of this file, such as from a link, can do that either. Files from before 1.0.1 lack
+/// those hashes, and only a download checks them, as a whole.
 /// </summary>
 internal class OpenFile : IOpenFile, IDisposable {
     protected ulong pointer;
@@ -7970,6 +7974,9 @@ class FfiConverterTypeFileRequestResult: FfiConverterRustBuffer<FileRequestResul
 
 
 
+/// <param name="Ended">
+/// It accepts no more files. Some that were sent before are still waiting.
+/// </param>
 internal record FileRequestSummary (
     string RequestId, 
     string FolderId, 
@@ -7978,7 +7985,11 @@ internal record FileRequestSummary (
     long? ExpiresAt, 
     long Created, 
     ulong UploadsReceived, 
-    ulong UploadsPending
+    ulong UploadsPending, 
+    /// <summary>
+    /// It accepts no more files. Some that were sent before are still waiting.
+    /// </summary>
+    bool Ended
 ) {
 }
 
@@ -7994,7 +8005,8 @@ class FfiConverterTypeFileRequestSummary: FfiConverterRustBuffer<FileRequestSumm
             ExpiresAt: FfiConverterOptionalInt64.INSTANCE.Read(stream),
             Created: FfiConverterInt64.INSTANCE.Read(stream),
             UploadsReceived: FfiConverterUInt64.INSTANCE.Read(stream),
-            UploadsPending: FfiConverterUInt64.INSTANCE.Read(stream)
+            UploadsPending: FfiConverterUInt64.INSTANCE.Read(stream),
+            Ended: FfiConverterBoolean.INSTANCE.Read(stream)
         );
     }
 
@@ -8007,7 +8019,8 @@ class FfiConverterTypeFileRequestSummary: FfiConverterRustBuffer<FileRequestSumm
             + FfiConverterOptionalInt64.INSTANCE.AllocationSize(value.ExpiresAt)
             + FfiConverterInt64.INSTANCE.AllocationSize(value.Created)
             + FfiConverterUInt64.INSTANCE.AllocationSize(value.UploadsReceived)
-            + FfiConverterUInt64.INSTANCE.AllocationSize(value.UploadsPending);
+            + FfiConverterUInt64.INSTANCE.AllocationSize(value.UploadsPending)
+            + FfiConverterBoolean.INSTANCE.AllocationSize(value.Ended);
     }
 
     public override void Write(FileRequestSummary value, BigEndianStream stream) {
@@ -8019,6 +8032,7 @@ class FfiConverterTypeFileRequestSummary: FfiConverterRustBuffer<FileRequestSumm
             FfiConverterInt64.INSTANCE.Write(value.Created, stream);
             FfiConverterUInt64.INSTANCE.Write(value.UploadsReceived, stream);
             FfiConverterUInt64.INSTANCE.Write(value.UploadsPending, stream);
+            FfiConverterBoolean.INSTANCE.Write(value.Ended, stream);
     }
 }
 
@@ -9551,13 +9565,20 @@ class FfiConverterTypeUnknownCertificate: FfiConverterRustBuffer<UnknownCertific
 /// <summary>
 /// Summary returned after uploading an encrypted file.
 /// </summary>
+/// <param name="Replaced">
+/// There was a file of this name with other contents, which are an earlier version of it now.
+/// </param>
 internal record UploadResult (
     string NodeId, 
     ulong Version, 
     uint ChunkCount, 
     uint ResumedSkippedChunks, 
     ulong SizeBytes, 
-    string Blake3Hash
+    string Blake3Hash, 
+    /// <summary>
+    /// There was a file of this name with other contents, which are an earlier version of it now.
+    /// </summary>
+    bool Replaced
 ) {
 }
 
@@ -9571,7 +9592,8 @@ class FfiConverterTypeUploadResult: FfiConverterRustBuffer<UploadResult> {
             ChunkCount: FfiConverterUInt32.INSTANCE.Read(stream),
             ResumedSkippedChunks: FfiConverterUInt32.INSTANCE.Read(stream),
             SizeBytes: FfiConverterUInt64.INSTANCE.Read(stream),
-            Blake3Hash: FfiConverterString.INSTANCE.Read(stream)
+            Blake3Hash: FfiConverterString.INSTANCE.Read(stream),
+            Replaced: FfiConverterBoolean.INSTANCE.Read(stream)
         );
     }
 
@@ -9582,7 +9604,8 @@ class FfiConverterTypeUploadResult: FfiConverterRustBuffer<UploadResult> {
             + FfiConverterUInt32.INSTANCE.AllocationSize(value.ChunkCount)
             + FfiConverterUInt32.INSTANCE.AllocationSize(value.ResumedSkippedChunks)
             + FfiConverterUInt64.INSTANCE.AllocationSize(value.SizeBytes)
-            + FfiConverterString.INSTANCE.AllocationSize(value.Blake3Hash);
+            + FfiConverterString.INSTANCE.AllocationSize(value.Blake3Hash)
+            + FfiConverterBoolean.INSTANCE.AllocationSize(value.Replaced);
     }
 
     public override void Write(UploadResult value, BigEndianStream stream) {
@@ -9592,6 +9615,7 @@ class FfiConverterTypeUploadResult: FfiConverterRustBuffer<UploadResult> {
             FfiConverterUInt32.INSTANCE.Write(value.ResumedSkippedChunks, stream);
             FfiConverterUInt64.INSTANCE.Write(value.SizeBytes, stream);
             FfiConverterString.INSTANCE.Write(value.Blake3Hash, stream);
+            FfiConverterBoolean.INSTANCE.Write(value.Replaced, stream);
     }
 }
 

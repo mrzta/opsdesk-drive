@@ -147,7 +147,10 @@ async fn only_changed_pieces_are_sent_again(pool: PgPool) {
         assert_eq!(put(10, &contents).1, 1);
 
         // Another client reads it too, and so does the page behind a link.
+        let before = stored(&blobs);
         let link = vault.share(&vault.node(id).unwrap()).unwrap();
+        // With a single key, as the link would hand out those of the earlier contents too.
+        assert_eq!((stored(&blobs) - before, vault.node(id).unwrap().version), (6, 11));
         let url = link.split_once("/s/").unwrap().0.to_string();
         let app = DriveClient::new(url, Some("token".into()), "pw".into()).unwrap();
         let out = state.path().join("out");
@@ -168,7 +171,7 @@ async fn only_changed_pieces_are_sent_again(pool: PgPool) {
             .filter(|path| path.file_name().unwrap().to_string_lossy().starts_with("pieces-"))
             .for_each(|path| std::fs::remove_file(path).unwrap());
         contents[PIECE] ^= 4;
-        assert_eq!(put(11, &contents).1, 6);
+        assert_eq!(put(12, &contents).1, 6);
 
         // The backup of folders stops and goes on, also between pieces that are kept.
         contents[0] ^= 1;
@@ -176,7 +179,7 @@ async fn only_changed_pieces_are_sent_again(pool: PgPool) {
         let before = stored(&blobs);
         let mut saved = Vec::new();
         let stopped = vault.finish_file(
-            Unfinished::new(id, 12), None, "disk.img", Default::default(), &contents[..], || false,
+            Unfinished::new(id, 13), None, "disk.img", Default::default(), &contents[..], || false,
             |upload| saved.push(serde_json::to_vec(upload).unwrap()),
         );
         assert!(stopped.err().unwrap().is::<ChangedDuringUpload>());

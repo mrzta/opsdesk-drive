@@ -94,7 +94,7 @@
                                                 FontWeight="SemiBold"
                                                 TextTrimming="CharacterEllipsis" />
                                             <TextBlock
-                                                Text="Turned off"
+                                                Text="Ended"
                                                 Visibility="{x:Bind TurnedOffVisibility}"
                                                 Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                                 VerticalAlignment="Center" />

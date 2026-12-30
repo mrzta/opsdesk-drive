@@ -10,10 +10,15 @@ use thiserror::Error;
 use tokio::{fs, sync::watch, task::JoinHandle};
 use uuid::Uuid;
 
-use crate::{backup::BACKUP_LOCK_KEY, config::DEFAULT_UNFINISHED_UPLOAD_HOURS, history, storage::BlobStore};
+use crate::{
+    backup::BACKUP_LOCK_KEY, config::DEFAULT_UNFINISHED_UPLOAD_HOURS, data_folder, history, storage::BlobStore,
+};
 
 /// PostgreSQL advisory lock key coordinating blob deletion (exclusive) with node commits (shared).
 pub const GC_LOCK_KEY: i64 = 0x6f70_7364_6763;
+
+/// Less than this, and an upload could lose its first pieces before it ends, whatever somebody has set.
+const MIN_GRACE_SECS: u64 = 60 * 60;
 
 /// Blobs re-checked and deleted per exclusive lock, so commits are never blocked for long.
 const GC_BATCH_SIZE: usize = 100;
@@ -36,6 +41,10 @@ pub enum GcError {
     Io(#[from] std::io::Error),
 }
 
+pub(crate) fn grace_period(set: u64) -> Duration {
+    Duration::from_secs(set.max(MIN_GRACE_SECS))
+}
+
 /// Metrics returned by a single garbage-collection sweep.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct GcStats {
@@ -47,7 +56,7 @@ pub struct GcStats {
     pub bytes_reclaimed: u64,
 }
 
-/// Spawn an opt-in background garbage-collection task that periodically sweeps orphaned blobs and
+/// Spawn the background garbage-collection task that periodically sweeps orphaned blobs and
 /// stale staging `.tmp` files older than `grace_secs`.
 ///
 /// Returns `None` when `interval_secs == 0` (GC disabled).
@@ -73,7 +82,7 @@ pub fn spawn_gc_worker(
     }
 
     let interval = Duration::from_secs(interval_secs);
-    let grace_period = Duration::from_secs(grace_secs);
+    let grace_period = grace_period(grace_secs);
 
     tracing::info!(
         interval_secs,
@@ -128,6 +137,9 @@ pub(crate) async fn delete_stored_before(
 ) -> Result<GcStats, GcError> {
     let age = || cutoff.elapsed().unwrap_or_default();
     let mut stats = GcStats::default();
+    if !data_folder::is_ours(pool, blobs_dir).await? {
+        return Ok(stats);
+    }
     for folder in blob_folders(blobs_dir).await? {
         let mut entries = fs::read_dir(&folder).await?;
         loop {
@@ -160,10 +172,24 @@ pub async fn run_gc_once(
     data_dir: &Path,
     grace_period: Duration,
 ) -> Result<GcStats, GcError> {
-    run_gc(pool, data_dir, grace_period, DEFAULT_UNFINISHED_UPLOAD_HOURS).await
+    sweep(pool, data_dir, grace_period, DEFAULT_UNFINISHED_UPLOAD_HOURS).await
 }
 
-pub(crate) async fn run_gc(
+/// Like [`run_gc_once`], but deletes nothing in a folder with the files of another database.
+pub async fn run_gc(
+    pool: &PgPool,
+    data_dir: &Path,
+    grace_period: Duration,
+    unfinished_upload_hours: u32,
+) -> Result<GcStats, GcError> {
+    if !data_folder::is_ours(pool, &data_dir.join("blobs")).await? {
+        tracing::warn!(data_dir = %data_dir.display(), "not cleaned up: the files belong to another database");
+        return Ok(GcStats::default());
+    }
+    sweep(pool, data_dir, grace_period, unfinished_upload_hours).await
+}
+
+async fn sweep(
     pool: &PgPool,
     data_dir: &Path,
     grace_period: Duration,
@@ -277,7 +303,7 @@ async fn referenced(conn: &mut PgConnection, ids: &[Uuid]) -> Result<HashSet<Uui
 }
 
 /// The folders `<data_dir>/blobs/<xx>/`.
-async fn blob_folders(blobs_dir: &Path) -> io::Result<Vec<PathBuf>> {
+pub(crate) async fn blob_folders(blobs_dir: &Path) -> io::Result<Vec<PathBuf>> {
     let mut folders = Vec::new();
     let mut entries = match fs::read_dir(blobs_dir).await {
         Ok(entries) => entries,

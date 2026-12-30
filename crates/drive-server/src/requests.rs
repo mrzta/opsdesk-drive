@@ -51,6 +51,8 @@ struct FileRequestSummary {
     created_at: i64,
     uploads_received: i64,
     uploads_pending: i64,
+    /// Accepts no more files, but has some that were not fetched yet.
+    ended: bool,
 }
 
 #[derive(FromRow)]
@@ -63,6 +65,8 @@ struct SummaryRow {
     created_at: DateTime<Utc>,
     uploads_received: i64,
     uploads_pending: i64,
+    /// Accepts no more files, but has some that were not fetched yet.
+    ended: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -747,6 +751,7 @@ async fn create_file_request(
             created_at: created_at.timestamp(),
             uploads_received: 0,
             uploads_pending: 0,
+            ended: false,
         }),
     ))
 }
@@ -762,8 +767,13 @@ async fn list_file_requests(
                (SELECT COUNT(*) FROM file_request_uploads u
                 WHERE u.request_id = r.id
                   AND u.completed_at IS NOT NULL
-                  AND u.acknowledged_at IS NULL) AS uploads_pending
-        FROM active_file_requests r
+                  AND u.acknowledged_at IS NULL) AS uploads_pending,
+               r.id NOT IN (SELECT id FROM active_file_requests) AS ended
+        FROM file_requests r
+        WHERE r.id IN (SELECT id FROM active_file_requests)
+           -- Somebody has sent something that the owner has not fetched yet.
+           OR EXISTS (SELECT 1 FROM file_request_uploads u
+                      WHERE u.request_id = r.id AND u.completed_at IS NOT NULL AND u.acknowledged_at IS NULL)
         ORDER BY r.created_at DESC
         "#,
     )
@@ -780,6 +790,7 @@ async fn list_file_requests(
                 expires_at: row.expires_at.map(|dt| dt.timestamp()),
                 created_at: row.created_at.timestamp(),
                 uploads_received: row.uploads_received,
+                ended: row.ended,
                 uploads_pending: row.uploads_pending,
             })
             .collect(),

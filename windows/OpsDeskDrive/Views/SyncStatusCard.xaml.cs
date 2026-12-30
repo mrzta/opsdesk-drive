@@ -50,7 +50,7 @@ public sealed partial class SyncStatusCard : UserControl
         HeadlineText.Text = !running ? "Syncing is not running"
             : status is null ? "Checking"
             : status.State == "problem" ? "Sync problem"
-            : status.State == "needs_attention" ? "Needs attention"
+            : status.State is "needs_attention" or "deleted_elsewhere" ? "Needs attention"
             : status.State == "older_copy" ? "The server went back in time"
             : status.State == "up_to_date" && status.FilesLeft > 0 ? "Waiting to upload"
             : status.Message;
@@ -74,11 +74,17 @@ public sealed partial class SyncStatusCard : UserControl
             details.Add(status.Message);
             details.Add("Open the tray menu to choose Delete them everywhere or Put them back.");
         }
+        if (status?.State == "deleted_elsewhere")
+        {
+            details.Add(status.Message);
+            details.Add("Open the tray menu to keep them, which stores them again, or to remove them from this PC too.");
+        }
         if (status?.State == "older_copy")
         {
             details.Add(
                 "It is showing an older copy of your drive than this PC has seen, so newer files may be missing. " +
-                "Nothing on this PC was changed. Go on only if the server was restored from a backup.");
+                "Nothing on this PC was changed. Go on only if the server was restored from a backup. What is newer " +
+                "on this PC is then stored again.");
         }
         OlderCopyButton.Visibility = status?.State == "older_copy" ? Visibility.Visible : Visibility.Collapsed;
         if (status is { FilesLeft: > 0 })

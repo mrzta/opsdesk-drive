@@ -391,9 +391,13 @@ static NEW_HISTORY: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>> = std::sync
 #[sqlx::test(migrations = "../drive-server/migrations")]
 #[ignore = "needs PostgreSQL (set DATABASE_URL)"]
 async fn forgeries_with_a_lost_devices_keys_are_noticed(pool: PgPool) {
-    with_server(pool.clone(), |server, dir| {
+    with_server(pool.clone(), move |server, dir| {
         let owner = register_account(server.into(), EMAIL.into(), "first password".into()).unwrap();
         let old = upload(&client(server, &owner), dir);
+        // With two earlier versions.
+        for name in ["second.txt", "note.txt"] {
+            client(server, &owner).rename_node(old.clone(), name.into(), None).unwrap();
+        }
         let get = |path: &str, token: &str| -> serde_json::Value {
             let http = reqwest::blocking::Client::new();
             let url = format!("{server}/api/v1/{path}");
@@ -418,7 +422,7 @@ async fn forgeries_with_a_lost_devices_keys_are_noticed(pool: PgPool) {
         let drive = client(server, &owner);
         let new = upload_as(&drive, dir, "after.txt", b"made after");
 
-        let forge = |id: &str, version: u64| {
+        let forged = |id: &str, version: u64| {
             let node_id: uuid::Uuid = id.parse().unwrap();
             let file = FileMetadata {
                 name: "forged.txt".into(),
@@ -432,12 +436,41 @@ async fn forgeries_with_a_lost_devices_keys_are_noticed(pool: PgPool) {
                 albums: Vec::new(),
                 dated_by_owner: false,
                 earlier: Vec::new(),
+                piece_hashes: Default::default(),
                 other: Default::default(),
             };
             let binding = NodeBinding { node_id, parent_id: None, version, kind: NodeKind::File };
             let aad = node_metadata_aad(node_id, version, NodeKind::File.as_u8());
             let sealed = encrypt_metadata(&lost, &file, &aad).unwrap();
-            let raw = authenticate_metadata(&lost, &binding, &sealed);
+            authenticate_metadata(&lost, &binding, &sealed)
+        };
+
+        // Earlier versions from before still open, and nothing else that claims to be one does: not even to a
+        // device that knows nothing of the newer one yet, when the server shows it as the current one.
+        let versions = drive.list_versions(old.clone()).unwrap();
+        assert_eq!(versions.iter().map(|v| v.name.as_str()).collect::<Vec<_>>(), ["second.txt", "note.txt"]);
+        let sql = |statement: &'static str, raw: Vec<u8>| {
+            let id: uuid::Uuid = old.parse().unwrap();
+            let query = sqlx::query(statement).bind(id).bind(raw).execute(&pool);
+            tokio::runtime::Handle::current().block_on(query).unwrap();
+        };
+        let real = text(&get(&format!("nodes/{old}"), TOKEN)["encrypted_meta_b64"]);
+        for (set, id) in [
+            ("UPDATE nodes SET version = 2, encrypted_meta = $2 WHERE id = $1", 2),
+            ("UPDATE nodes SET version = 1, encrypted_meta = $2 WHERE id = $1", 1),
+        ] {
+            sql(set, forged(&old, id));
+            let fresh = client(server, &sign_in(server, "second password").unwrap());
+            let listed = fresh.list_nodes().unwrap();
+            let item = listed.iter().find(|node| node.node_id == old).unwrap();
+            assert!(item.name.starts_with("[UNREADABLE]"), "{}", item.name);
+        }
+        sql("UPDATE nodes SET version = 3, encrypted_meta = $2 WHERE id = $1", real);
+        assert_eq!(drive.restore_version(old.clone(), 1).unwrap(), 4);
+        assert_eq!(read(&drive, dir, &old), CONTENTS);
+
+        let forge = |id: &str, version: u64| {
+            let raw = forged(id, version);
             let answer = reqwest::blocking::Client::new()
                 .post(format!("{server}/api/v1/nodes"))
                 .bearer_auth(TOKEN)
@@ -451,7 +484,7 @@ async fn forgeries_with_a_lost_devices_keys_are_noticed(pool: PgPool) {
         let added = uuid::Uuid::new_v4().to_string();
         forge(&added, 1);
         forge(&new, 2);
-        forge(&old, 2);
+        forge(&old, 5);
         let listed = drive.list_nodes().unwrap();
         assert_eq!(listed.len(), 3);
         for node in &listed {

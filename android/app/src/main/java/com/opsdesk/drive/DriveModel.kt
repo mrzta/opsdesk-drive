@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Activity
 import android.app.Application
 import android.content.ClipData
+import android.content.ContentResolver
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -35,6 +36,7 @@ import com.opsdesk.drive.ffi.PhotoSearch
 import com.opsdesk.drive.ffi.TransferProgress
 import com.opsdesk.drive.ffi.TrashItem
 import com.opsdesk.drive.ffi.UnknownCertificate
+import com.opsdesk.drive.ffi.UploadResult
 import com.opsdesk.drive.ffi.UsageSummary
 import com.opsdesk.drive.ffi.beginTwoStepSignIn
 import com.opsdesk.drive.ffi.checkServerAuthStatus
@@ -50,9 +52,12 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.net.InetAddress
+import java.text.SimpleDateFormat
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneOffset
+import java.util.Date
+import java.util.Locale
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -215,6 +220,9 @@ class DriveModel(private val app: Application) {
 
     var kept by mutableStateOf<List<Kept>>(emptyList())
         private set
+    /** Saved from other apps and not in the drive yet. */
+    var waiting by mutableStateOf<List<WaitingDocument>>(emptyList())
+        private set
     var received by mutableStateOf<List<Received>>(emptyList())
         private set
     var preview by mutableStateOf<TextPreview?>(null)
@@ -341,6 +349,8 @@ class DriveModel(private val app: Application) {
     private fun lockNow() {
         forgetDrive()
         gate = Gate.Locked
+        // Plain copies for other apps, but not one that is being written.
+        if (transfers.isEmpty()) scope.launch { io { File(app.cacheDir, "open").deleteRecursively() } }
     }
 
     fun unlock(activity: Activity) = withPrompt {
@@ -716,6 +726,8 @@ class DriveModel(private val app: Application) {
         backup.turnOff()
         finder.turnOffAndTidy()
         finder.forgetHere()
+        DocumentsJob.forget(app)
+        scope.launch { io { DriveDocuments.signedOut() } }
     }
 
     private fun leave(stopWork: () -> Unit) {
@@ -724,6 +736,7 @@ class DriveModel(private val app: Application) {
         forgetDrive()
         go(emptyList())
         kept = emptyList()
+        waiting = emptyList()
         received = emptyList()
         gate = Gate.SignIn
         lock.forget()
@@ -772,21 +785,40 @@ class DriveModel(private val app: Application) {
     }
 
     /** After changing the password, which changes what opens the vault, and perhaps the session too. */
-    suspend fun renew(made: AuthSessionInfo) {
+    suspend fun renew(made: AuthSessionInfo, activity: Activity?) {
         val new = Session(session?.server ?: server, made.sessionToken, made.kekB64)
         val drive = ask { new.connect(app) }
         val locked = lock.on
+        val timeout = lock.timeout
         ask {
             store.save(new)
             if (backup.on) backup.turnOn(new, backup.wifiOnly, backup.everything)
             if (finder.on) finder.turnOn(new, finder.anyNetwork)
         }
         if (new.token != session?.token) scope.launch { io { drive.registerDevice(Build.MODEL, "Android") } }
-        // It holds the old session, and Android would ask for a fingerprint to change it.
-        lock.forget()
         session = new
         client = drive
-        say(if (locked) "Password changed. Turn the app lock on again." else "Password changed")
+        // The lock holds the old session, and Android asks for a fingerprint to put the new one into it.
+        val again = locked && activity != null && relock(activity, new, timeout)
+        if (!again) lock.forget()
+        say(if (locked && !again) "Password changed. The app lock is off now. Turn it on again." else "Password changed")
+    }
+
+    private suspend fun relock(activity: Activity, new: Session, timeout: Long): Boolean {
+        unlocking = true
+        return try {
+            lock.turnOn(activity, new)
+            lock.timeout = timeout
+            store.forget()
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        } finally {
+            unlocking = false
+            left = null
+        }
     }
 
     /** For the pages with settings, which ask the server for what they show. */
@@ -1019,10 +1051,29 @@ class DriveModel(private val app: Application) {
                     io { keptPhotos.store(account, photos) { client === drive } }
                 }
                 followOffline()
+                sendWaiting(drive)
                 val all = nodes
                 io { previews.tidy(all) }
             }
         }
+    }
+
+    private suspend fun sendWaiting(drive: DriveClient) {
+        val now = session ?: return
+        io { DriveDocuments.send(now, drive) }.onSuccess { (sent, left) ->
+            if (client !== drive) return
+            // One that was sent by itself meanwhile is not in the list on screen either.
+            val fewer = left.size < waiting.size
+            waiting = left
+            if (sent || fewer) refresh()
+        }
+    }
+
+    fun forgetBroken() {
+        val drive = client ?: return
+        val now = session ?: return
+        waiting = waiting.filter { !it.broken }
+        scope.launch { io { DriveDocuments.forgetBroken(now, drive) } }
     }
 
     fun acceptOlderCopy() {
@@ -1302,22 +1353,26 @@ class DriveModel(private val app: Application) {
         val drive = client ?: return
         val files = received
         received = emptyList()
-        files.forEach { file ->
+        distinctNames(files.map { it.name }, namesIn(into)).zip(files).forEach { (name, file) ->
             scope.launch {
-                transfer(file.name, true) {
+                transfer(name, true) {
                     try {
-                        drive.upload(file.copy, file.name, file.mime, into, it)
+                        drive.upload(file.copy, name, file.mime, into, it)
                     } finally {
                         file.copy.delete()
                     }
-                }?.let { uploaded(file.name) }
+                }?.let { uploaded(name, it) }
                 file.copy.delete()
             }
         }
     }
 
-    private fun uploaded(name: String) {
-        say("$name uploaded")
+    private fun namesIn(folder: String?) =
+        nodes.filter { it.parentId == folder }.mapTo(HashSet()) { nameKey(it.name) }
+
+    private fun uploaded(name: String, result: UploadResult) {
+        if (result.replaced) say("$name replaced the file of that name, which is under \"Earlier versions\" now")
+        else say("$name uploaded")
         refresh()
     }
 
@@ -1325,29 +1380,36 @@ class DriveModel(private val app: Application) {
         val name = app.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
             if (it.moveToFirst()) it.getString(0) else null
         }
-        return name?.replace(Regex("[/\\\\\\p{Cntrl}]"), "_")?.trim()?.takeIf { it.isNotEmpty() } ?: "File"
+        return name?.replace(Regex("[/\\\\\\p{Cntrl}]"), "_")?.trim()?.takeIf { it.isNotEmpty() } ?: unnamed()
     }
+
+    /** Not the same one each time, as the next file would replace this one. */
+    private fun unnamed() = "File " + SimpleDateFormat("yyyy-MM-dd HH.mm.ss", Locale.ROOT).format(Date())
 
     fun upload(files: List<Uri>) {
         val drive = client ?: return
         val into = folder
         val resolver = app.contentResolver
-        files.forEach { uri ->
-            scope.launch {
-                val name = io { nameOf(uri) }.getOrDefault("File")
-                transfer(name, true) { progress ->
-                    val copy = File(cache("picked"), UUID.randomUUID().toString())
-                    try {
-                        val input = resolver.openInputStream(uri) ?: throw IOException("no such file")
-                        input.use { from -> copy.outputStream().use { from.copyTo(it) } }
-                        val type = resolver.getType(uri) ?: "application/octet-stream"
-                        drive.upload(copy, name, type, into, progress)
-                    } finally {
-                        copy.delete()
-                    }
-                }?.let { uploaded(name) }
+        scope.launch {
+            val names = io { files.map { uri -> runCatching { nameOf(uri) }.getOrElse { unnamed() } } }.getOrNull() ?: return@launch
+            distinctNames(names, namesIn(into)).zip(files).forEach { (name, uri) ->
+                launch { uploadOne(drive, uri, name, into, resolver) }
             }
         }
+    }
+
+    private suspend fun uploadOne(drive: DriveClient, uri: Uri, name: String, into: String?, resolver: ContentResolver) {
+        transfer(name, true) { progress ->
+            val copy = File(cache("picked"), UUID.randomUUID().toString())
+            try {
+                val input = resolver.openInputStream(uri) ?: throw IOException("no such file")
+                input.use { from -> copy.outputStream().use { from.copyTo(it) } }
+                val type = resolver.getType(uri) ?: "application/octet-stream"
+                drive.upload(copy, name, type, into, progress)
+            } finally {
+                copy.delete()
+            }
+        }?.let { uploaded(name, it) }
     }
 
     fun openElsewhere(node: NodeSummary) = openFile(node)
@@ -1543,7 +1605,9 @@ fun showsHere(node: NodeSummary) =
  * Goes on where an earlier try stopped. That is refused when the same contents are already somewhere
  * else in the drive, and then they are stored once more, as the person chose this place.
  */
-private fun DriveClient.upload(file: File, name: String, mime: String, into: String?, progress: TransferProgress) =
+internal fun DriveClient.upload(
+    file: File, name: String, mime: String, into: String?, progress: TransferProgress? = null,
+): UploadResult =
     try {
         uploadFileWithProgress(file.path, name, mime, into, true, progress)
     } catch (e: DriveException) {

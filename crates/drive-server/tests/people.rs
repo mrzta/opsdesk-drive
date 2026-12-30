@@ -546,3 +546,28 @@ async fn everybody_comes_back_from_a_backup(pool: PgPool) {
     }
     assert_eq!(restored.get("/api/v1/nodes", &anna).await.0, StatusCode::UNAUTHORIZED);
 }
+
+#[sqlx::test]
+#[ignore = "needs PostgreSQL"]
+async fn trouble_with_one_backup_does_not_stop_the_others(pool: PgPool) {
+    let server = new_server(&pool).await;
+    let admin = server.admin().await;
+    let (anna_id, anna) = server.join(&admin, "anna", None).await;
+    let (ben_id, ben) = server.join(&admin, "ben", None).await;
+    server.file(&anna, b"of anna").await;
+    server.file(&ben, b"of ben").await;
+    let disk = server.dir.join("other-disk");
+    backup::prepare(&disk).await.unwrap();
+    // Something is in the way of Anna's.
+    let of = |id: Uuid| disk.join("people").join(id.simple().to_string());
+    std::fs::create_dir_all(disk.join("people")).unwrap();
+    std::fs::write(of(anna_id), b"not a folder").unwrap();
+    let failed = backup::make_all(&pool, &server.dir, &disk, 30).await.unwrap_err();
+    assert!(failed.to_string().contains(&anna_id.to_string()), "{failed}");
+    assert!(backup::last_backup(&of(ben_id)).await.is_some());
+    assert!(backup::last_backup(&disk).await.is_some());
+    std::fs::remove_file(of(anna_id)).unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    backup::make_all(&pool, &server.dir, &disk, 30).await.unwrap();
+    assert!(backup::last_backup(&of(anna_id)).await.is_some());
+}

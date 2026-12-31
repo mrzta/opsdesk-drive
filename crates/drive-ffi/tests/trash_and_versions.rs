@@ -57,7 +57,7 @@ async fn serve(pool: PgPool, older: bool, scenario: fn(&str, &Path)) {
     let blobs = BlobStore::new(dir.0.join("data"), 2 * CHUNK_SIZE as u64);
     blobs.init().await.unwrap();
     let mut app = build_router(AppState {
-        pool,
+        pool: pool.into(),
         blobs,
         api_token: TOKEN.to_string(),
     });

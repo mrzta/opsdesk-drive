@@ -15,7 +15,7 @@ const TOKEN: &str = "test-token";
 
 fn app() -> Router {
     build_router(AppState {
-        pool: PgPool::connect_lazy("postgres://unused:unused@127.0.0.1:1/unused").unwrap(),
+        pool: PgPool::connect_lazy("postgres://unused:unused@127.0.0.1:1/unused").unwrap().into(),
         blobs: BlobStore::new(std::env::temp_dir().join(Uuid::new_v4().to_string()), 1024),
         api_token: TOKEN.to_string(),
     })

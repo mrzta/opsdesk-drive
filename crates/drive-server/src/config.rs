@@ -2,6 +2,8 @@ use std::{env, fmt, net::SocketAddr, path::PathBuf};
 
 use thiserror::Error;
 
+use crate::s3::S3Settings;
+
 pub const DEFAULT_DATA_DIR: &str = "./data";
 pub const DEFAULT_BIND_ADDR: &str = "127.0.0.1:8080";
 pub const DEFAULT_MAX_BLOB_BYTES: u64 = 2 * 1024 * 1024; // 2 MiB
@@ -42,10 +44,12 @@ pub struct Config {
     pub gc_grace_secs: u64,
     pub unfinished_upload_hours: u32,
     /// Take the client's address from `X-Forwarded-For`, which only a reverse proxy may set.
-    pub trust_proxy: bool,
+    pub trust_proxy: usize,
     /// Where a copy of everything goes once a day. None without it.
     pub backup_dir: Option<PathBuf>,
     pub backup_keep_days: u32,
+    /// Where the encrypted pieces go instead of the data folder, see [`crate::store`].
+    pub s3: Option<S3Settings>,
 }
 
 impl fmt::Debug for Config {
@@ -62,6 +66,7 @@ impl fmt::Debug for Config {
             .field("trust_proxy", &self.trust_proxy)
             .field("backup_dir", &self.backup_dir)
             .field("backup_keep_days", &self.backup_keep_days)
+            .field("s3", &self.s3)
             .finish()
     }
 }
@@ -140,7 +145,7 @@ impl Config {
             gc_interval_secs,
             gc_grace_secs,
             unfinished_upload_hours,
-            trust_proxy: parse_bool_env(&lookup, "TRUST_PROXY")?,
+            trust_proxy: parse_proxies(&lookup, "TRUST_PROXY")?,
             backup_dir: lookup("BACKUP_DIR").filter(|v| !v.trim().is_empty()).map(PathBuf::from),
             backup_keep_days: u32::try_from(parse_u64_env(
                 &lookup,
@@ -153,8 +158,39 @@ impl Config {
                 var: "BACKUP_KEEP_DAYS",
                 message: "must be a number of days from 1 to 3650".to_string(),
             })?,
+            s3: s3_settings(&lookup)?,
         })
     }
+}
+
+/// None without `S3_BUCKET`. The others have to be there with it.
+fn s3_settings<F>(lookup: &F) -> Result<Option<S3Settings>, ConfigError>
+where
+    F: Fn(&str) -> Option<String>,
+{
+    let value = |var| lookup(var).map(|value| value.trim().to_string()).filter(|value| !value.is_empty());
+    let needed = |var| value(var).ok_or(ConfigError::MissingEnv(var));
+    let invalid = |var, message: &str| Err(ConfigError::InvalidEnv { var, message: message.to_string() });
+    let Some(bucket) = value("S3_BUCKET") else { return Ok(None) };
+    if !bucket.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-._".contains(&byte)) || bucket.contains("..") {
+        return invalid("S3_BUCKET", "must only have letters, digits, dots and dashes");
+    }
+    let endpoint = needed("S3_ENDPOINT")?;
+    if !endpoint.starts_with("https://") && !endpoint.starts_with("http://") {
+        return invalid("S3_ENDPOINT", "must be an address that starts with https:// or http://");
+    }
+    let limit_bytes = match parse_u64_env(lookup, "S3_LIMIT_GB", 0)? {
+        0 => None,
+        gb => Some(gb.saturating_mul(1 << 30)),
+    };
+    Ok(Some(S3Settings {
+        endpoint,
+        bucket,
+        region: value("S3_REGION").unwrap_or_else(|| "us-east-1".to_string()),
+        access_key: needed("S3_ACCESS_KEY")?,
+        secret_key: needed("S3_SECRET_KEY")?,
+        limit_bytes,
+    }))
 }
 
 fn parse_u64_env<F>(lookup: &F, var: &'static str, default: u64) -> Result<u64, ConfigError>
@@ -170,16 +206,17 @@ where
     }
 }
 
-fn parse_bool_env(
+/// `true` for one reverse proxy, or how many there are one behind the other.
+fn parse_proxies(
     lookup: impl Fn(&str) -> Option<String>,
     var: &'static str,
-) -> Result<bool, ConfigError> {
+) -> Result<usize, ConfigError> {
     match lookup(var).unwrap_or_default().trim().to_ascii_lowercase().as_str() {
-        "" | "false" | "0" => Ok(false),
-        "true" | "1" => Ok(true),
-        _ => Err(ConfigError::InvalidEnv {
+        "" | "false" => Ok(0),
+        "true" => Ok(1),
+        number => number.parse().ok().filter(|proxies| *proxies <= 10).ok_or_else(|| ConfigError::InvalidEnv {
             var,
-            message: "must be true or false".to_string(),
+            message: "must be true, false or a number of proxies up to 10".to_string(),
         }),
     }
 }
@@ -234,7 +271,12 @@ mod tests {
         assert_eq!(custom.max_blob_bytes, 4_194_304);
         assert_eq!(custom.gc_interval_secs, 0);
         assert_eq!(custom.gc_grace_secs, 1800);
-        assert!(custom.trust_proxy && !cfg.trust_proxy);
+        assert_eq!((custom.trust_proxy, cfg.trust_proxy), (1, 0));
+        for (typed, proxies) in [("2", Some(2)), ("0", Some(0)), ("False", Some(0)), ("-1", None), ("yes", None)] {
+            map.insert("TRUST_PROXY", typed.to_string());
+            let cfg = Config::from_lookup(|k| map.get(k).cloned());
+            assert_eq!(cfg.ok().map(|cfg| cfg.trust_proxy), proxies, "{typed}");
+        }
 
         let dbg = format!("{custom:?}");
         assert!(!dbg.contains("super-secret-token"));

@@ -24,7 +24,7 @@ use crate::{
     error::AppError,
     gc::GC_LOCK_KEY,
     routes::AppState,
-    storage::BlobCheck,
+    storage::{BlobCheck, StorageError},
 };
 
 /// Taken for every change, so that two devices that join the same packs do not both succeed.
@@ -32,8 +32,8 @@ const PACKS_LOCK_KEY: i64 = 0x6f70_7364_7073;
 /// Room for more than ten million photos in full packs.
 const MAX_PACKS: i64 = 10_000;
 
-/// In `<data_dir>/photo-model`.
-const MODEL_FILES: [&str; 5] =
+/// In `<data_dir>/photo-model`, or under the same name in S3 storage.
+pub(crate) const MODEL_FILES: [&str; 5] =
     ["pictures.onnx", "pictures.data", "words.onnx", "words.data", "pieces.bin"];
 
 #[derive(Serialize, Deserialize, FromRow)]
@@ -78,19 +78,35 @@ async fn get_model_file(
     let name = MODEL_FILES.iter().find(|known| **known == name).ok_or_else(missing)?;
     let dir = state.blobs.model_dir();
     let mut file = match tokio::fs::File::open(dir.join(name)).await {
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Err(missing()),
-        file => file.map_err(crate::storage::StorageError::Io)?,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            let pieces = state.blobs.s3().ok_or_else(missing)?;
+            let key = pieces.key_of(&format!("photo-model/{name}"));
+            let size = pieces.bucket().size(&key).await.map_err(StorageError::from)?.ok_or_else(missing)?;
+            check_start(from, size)?;
+            if from == size {
+                return Ok(().into_response());
+            }
+            let (left, contents) = pieces.bucket().get(&key, from).await.map_err(StorageError::from)?;
+            return Ok(file_response(left, Body::from_stream(contents)));
+        }
+        file => file.map_err(StorageError::Io)?,
     };
-    let size = file.metadata().await.map_err(crate::storage::StorageError::Io)?.len();
-    if from > size {
-        return Err(AppError::BadRequest("the file is not that long".to_string()));
-    }
-    file.seek(SeekFrom::Start(from)).await.map_err(crate::storage::StorageError::Io)?;
+    let size = file.metadata().await.map_err(StorageError::Io)?.len();
+    check_start(from, size)?;
+    file.seek(SeekFrom::Start(from)).await.map_err(StorageError::Io)?;
+    Ok(file_response(size - from, Body::from_stream(ReaderStream::new(file))))
+}
+
+fn check_start(from: u64, size: u64) -> Result<(), AppError> {
+    if from > size { Err(AppError::BadRequest("the file is not that long".to_string())) } else { Ok(()) }
+}
+
+fn file_response(size: u64, body: Body) -> Response {
     let headers = [
         (header::CONTENT_TYPE, "application/octet-stream".to_string()),
-        (header::CONTENT_LENGTH, (size - from).to_string()),
+        (header::CONTENT_LENGTH, size.to_string()),
     ];
-    Ok((headers, Body::from_stream(ReaderStream::new(file))).into_response())
+    (headers, body).into_response()
 }
 
 /// `GET /api/v1/photo-search/packs`
@@ -135,7 +151,7 @@ async fn change_packs(
         ));
     }
     let blobs = add_ids.iter().copied().zip(sizes.iter().copied()).collect();
-    if state.blobs.check_blobs(blobs).await? != BlobCheck::default() {
+    if state.blobs.check_blobs(&mut tx, blobs).await? != BlobCheck::default() {
         return Err(AppError::Conflict(
             "the contents of a pack are missing or have another size; send them again".to_string(),
         ));

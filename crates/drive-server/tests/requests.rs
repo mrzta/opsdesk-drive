@@ -40,7 +40,7 @@ impl Server {
         let data_dir = std::env::temp_dir().join(format!("opsdesk-requests-{}", Uuid::new_v4()));
         let blobs = BlobStore::new(&data_dir, 4 << 20);
         let app = build_router(AppState {
-            pool: pool.clone(),
+            pool: pool.clone().into(),
             blobs: blobs.clone(),
             api_token: TOKEN.to_string(),
         });
@@ -445,7 +445,7 @@ async fn gc_keeps_pending_request_uploads_until_acknowledged(pool: PgPool) {
     let file = std::fs::File::options().write(true).open(&path).unwrap();
     file.set_modified(SystemTime::now() - 2 * HOUR).unwrap();
 
-    let stats = run_gc_once(&s.pool, &s.data_dir, HOUR).await.unwrap();
+    let stats = run_gc_once(&s.pool, &s.blobs, HOUR).await.unwrap();
     assert_eq!(stats.blobs_deleted, 0);
     assert!(path.exists());
 
@@ -470,7 +470,7 @@ async fn gc_keeps_pending_request_uploads_until_acknowledged(pool: PgPool) {
     // Windows only changes the time of a file that is open for writing.
     let file = std::fs::File::options().write(true).open(&path).unwrap();
     file.set_modified(SystemTime::now() - 2 * HOUR).unwrap();
-    let stats = run_gc_once(&s.pool, &s.data_dir, HOUR).await.unwrap();
+    let stats = run_gc_once(&s.pool, &s.blobs, HOUR).await.unwrap();
     assert_eq!(stats.blobs_deleted, 1);
     assert!(!path.exists());
 }
@@ -497,7 +497,7 @@ async fn unfinished_uploads_are_forgotten_but_received_ones_are_not(pool: PgPool
         .execute(&s.pool)
         .await
         .unwrap();
-    run_gc_once(&s.pool, &s.data_dir, HOUR).await.unwrap();
+    run_gc_once(&s.pool, &s.blobs, HOUR).await.unwrap();
     let left: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM file_request_uploads")
         .fetch_all(&s.pool)
         .await
@@ -508,7 +508,7 @@ async fn unfinished_uploads_are_forgotten_but_received_ones_are_not(pool: PgPool
     // Nothing more can arrive through a link that is off.
     let link = format!("/api/v1/file-requests/{request_id}");
     s.owner(Method::DELETE, &link, Body::empty()).await;
-    run_gc_once(&s.pool, &s.data_dir, HOUR).await.unwrap();
+    run_gc_once(&s.pool, &s.blobs, HOUR).await.unwrap();
     let chunks: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM file_request_upload_chunks")
         .fetch_one(&s.pool)
         .await
@@ -530,7 +530,7 @@ async fn a_chunk_sent_twice_at_once_is_stored_once(pool: PgPool) {
     let (a, b, c, d) = tokio::join!(send(), send(), send(), send());
     let stored = [a, b, c, d].iter().filter(|s| **s == StatusCode::CREATED).count();
     assert_eq!(stored, 1);
-    let stats = run_gc_once(&s.pool, &s.data_dir, Duration::ZERO).await.unwrap();
+    let stats = run_gc_once(&s.pool, &s.blobs, Duration::ZERO).await.unwrap();
     assert_eq!((stats.blobs_scanned, stats.blobs_deleted), (1, 0));
 }
 

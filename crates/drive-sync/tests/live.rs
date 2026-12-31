@@ -33,7 +33,7 @@ async fn with_vault(router: Router, test: impl FnOnce(Vault) + Send + 'static) {
 
 fn router(pool: PgPool, data: &tempfile::TempDir) -> Router {
     build_router(AppState {
-        pool,
+        pool: pool.into(),
         blobs: BlobStore::new(data.path(), 4 << 20),
         api_token: "token".to_string(),
     })

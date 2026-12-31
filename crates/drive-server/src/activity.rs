@@ -11,10 +11,10 @@ use axum::{
 use base64::{engine::general_purpose::STANDARD as B64_STANDARD, Engine};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use sqlx::{FromRow, PgPool};
+use sqlx::FromRow;
 use uuid::Uuid;
 
-use crate::{error::AppError, routes::AppState};
+use crate::{error::AppError, routes::AppState, tables::Tables};
 
 const DEFAULT_LIMIT: i64 = 50;
 const MAX_LIMIT: i64 = 200;
@@ -120,7 +120,7 @@ fn snapshot_at(
 }
 
 async fn load_nodes(
-    pool: &PgPool,
+    pool: &Tables,
     ids: &[Uuid],
 ) -> Result<(HashMap<Uuid, NodeStateRow>, HashMap<Uuid, Vec<VersionRow>>), sqlx::Error> {
     let nodes: Vec<NodeStateRow> = sqlx::query_as(
@@ -256,6 +256,8 @@ async fn list_activity(
 
 #[cfg(test)]
 mod tests {
+    use sqlx::PgPool;
+
     use super::*;
 
     use axum::{
@@ -317,7 +319,7 @@ mod tests {
     #[tokio::test]
     async fn activity_requires_a_token_before_touching_the_database() {
         let app = crate::build_router(AppState {
-            pool: PgPool::connect_lazy("postgres://unused:unused@127.0.0.1:1/unused").unwrap(),
+            pool: PgPool::connect_lazy("postgres://unused:unused@127.0.0.1:1/unused").unwrap().into(),
             blobs: crate::BlobStore::new(
                 std::env::temp_dir().join(format!("opsdesk-activity-{}", Uuid::new_v4())),
                 1024,
@@ -361,6 +363,7 @@ mod tests {
     #[sqlx::test]
     #[ignore = "needs PostgreSQL (set DATABASE_URL)"]
     async fn lists_newest_first_with_paging_and_previous_snapshots(pool: PgPool) {
+        let pool = Tables::from(pool);
         let dir = TempDir(std::env::temp_dir().join(format!("opsdesk-activity-{}", Uuid::new_v4())));
         let blobs = crate::BlobStore::new(&dir.0, 1024);
         blobs.init().await.unwrap();
@@ -450,6 +453,7 @@ mod tests {
     #[sqlx::test]
     #[ignore = "needs PostgreSQL (set DATABASE_URL)"]
     async fn purged_nodes_have_no_snapshot(pool: PgPool) {
+        let pool = Tables::from(pool);
         let dir = TempDir(std::env::temp_dir().join(format!("opsdesk-activity-{}", Uuid::new_v4())));
         let blobs = crate::BlobStore::new(&dir.0, 1024);
         blobs.init().await.unwrap();
@@ -490,6 +494,7 @@ mod tests {
     #[sqlx::test]
     #[ignore = "needs PostgreSQL (set DATABASE_URL)"]
     async fn a_page_does_not_read_the_whole_history(pool: PgPool) {
+        let pool = Tables::from(pool);
         for sql in [
             "INSERT INTO nodes (id, is_dir, encrypted_meta) \
              SELECT gen_random_uuid(), TRUE, 'x' FROM generate_series(1, 300)",

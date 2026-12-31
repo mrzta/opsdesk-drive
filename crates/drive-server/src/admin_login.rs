@@ -5,13 +5,14 @@
 //! that the starting password is gone.
 
 use axum::{extract::State, http::StatusCode, Extension, Json};
-use sqlx::{PgConnection, PgPool};
+use sqlx::PgConnection;
 use subtle::ConstantTimeEq;
 
 use crate::{
     dto::AdminLoginRequest,
     error::AppError,
     routes::{fill_random, AppState, AUTH_REGISTER_LOCK_KEY},
+    tables::Tables,
 };
 
 const CONTEXT: &str = "opsdesk-drive 2026-12-29 admin starting password v1";
@@ -26,7 +27,8 @@ const DAYS: i32 = 7;
 pub(crate) struct Needed(pub bool);
 
 /// Make a new starting password, which replaces an earlier one. None if the server has its account.
-pub async fn make(pool: &PgPool) -> Result<Option<String>, sqlx::Error> {
+pub async fn make(pool: impl Into<Tables>) -> Result<Option<String>, sqlx::Error> {
+    let pool = pool.into();
     let password = random_password();
     let mut salt = [0u8; 16];
     fill_random(&mut salt);

@@ -1,0 +1,16 @@
+<UserControl
+    x:Class="OpsDeskDrive.Views.StateIcon"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    IsTabStop="False">
+
+    <!-- One of these at a time. Each has a shape of its own, so that nobody has to tell them apart by colour. -->
+    <Grid>
+        <FontIcon x:Name="GoodIcon" Glyph="&#xEC61;" Foreground="{ThemeResource SystemFillColorSuccessBrush}" Visibility="Collapsed" />
+        <FontIcon x:Name="AttentionIcon" Glyph="&#xE7BA;" Foreground="{ThemeResource SystemFillColorCautionBrush}" Visibility="Collapsed" />
+        <FontIcon x:Name="TroubleIcon" Glyph="&#xEB90;" Foreground="{ThemeResource SystemFillColorCriticalBrush}" Visibility="Collapsed" />
+        <FontIcon x:Name="OffIcon" Glyph="&#xEA3A;" Foreground="{ThemeResource TextFillColorTertiaryBrush}" Visibility="Collapsed" />
+        <FontIcon x:Name="UnreachedIcon" Glyph="&#xF384;" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Visibility="Collapsed" />
+        <FontIcon x:Name="UnknownIcon" Glyph="&#xE946;" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+    </Grid>
+</UserControl>

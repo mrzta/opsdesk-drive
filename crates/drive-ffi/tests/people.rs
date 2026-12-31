@@ -99,6 +99,17 @@ async fn somebody_is_invited_joins_and_is_removed(pool: PgPool) {
         assert_eq!((stats.people, stats.invited), (1, 0));
         assert_eq!(stats.used_bytes, stats.admin_used_bytes + person.used_bytes);
         assert_eq!(stats.days.len(), 1);
+        // What the server says about its health, as the console reads it.
+        let health = admin.server_health().unwrap().expect("this server can tell");
+        let ids: Vec<&str> = health.checks.iter().map(|check| check.id.as_str()).collect();
+        assert_eq!(ids, ["copies", "database", "storage", "backup", "updates", "sign_ins", "requests", "mail"]);
+        let database = health.database.unwrap();
+        assert!(database.version.is_some() && database.answer_ms.unwrap() > 0.0 && !database.tables.is_empty());
+        assert_eq!(health.storage.unwrap().kind.as_deref(), Some("folder"));
+        assert_eq!(health.backup.unwrap().on, Some(false));
+        assert_eq!(health.sign_ins.unwrap().devices, Some(3));
+        assert!(health.traffic.unwrap().points[0].requests > 0);
+        assert!(health.state.is_some() && health.checked_at.is_some() && health.problems.is_empty());
         assert_eq!(admin.mail_settings().unwrap(), None);
         // Where warnings about the server go is kept with its email. Nothing is wrong so far.
         assert!(stats.warns && admin.get_usage().unwrap().warnings.is_empty());

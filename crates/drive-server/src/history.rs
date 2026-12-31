@@ -9,7 +9,7 @@ use axum::{
 use base64::{engine::general_purpose::STANDARD as B64_STANDARD, Engine};
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
-use sqlx::{FromRow, PgConnection, PgPool};
+use sqlx::{FromRow, PgConnection};
 use uuid::Uuid;
 
 use crate::{
@@ -17,6 +17,7 @@ use crate::{
     error::AppError,
     gc::GC_LOCK_KEY,
     routes::{build_node_response, fetch_chunks_of, hash_session_token, AppState, ChunkRow, NodeRow},
+    tables::Tables,
 };
 
 /// Default number of days deleted items and replaced versions stay restorable.
@@ -288,7 +289,7 @@ pub(crate) async fn restore_node(
     let (mut restored, mut incomplete) = (Vec::new(), Vec::new());
     let mut chunks = fetch_chunks_of(&mut tx, &wanted).await?;
     let expected = chunks.values().flatten().map(|c| (c.blob_id, c.size_bytes)).collect();
-    let unusable = state.blobs.unusable_blobs(expected).await?;
+    let unusable = state.blobs.unusable_blobs(&mut tx, expected).await?;
     for id in wanted {
         let chunks = chunks.remove(&id).unwrap_or_default();
         if !chunks.iter().any(|c| unusable.contains(&c.blob_id)) {
@@ -428,7 +429,7 @@ async fn purge(conn: &mut PgConnection, ids: &[Uuid]) -> Result<(), sqlx::Error>
 /// restore the folders above it. The shared GC lock keeps blob deletion out while references are
 /// removed, and the trash lock serializes with restores and manual purges.
 pub(crate) async fn expire(
-    pool: &PgPool,
+    pool: &Tables,
     unfinished_upload_hours: u32,
 ) -> Result<(u64, u64), sqlx::Error> {
     let mut tx = pool.begin().await?;
@@ -561,7 +562,7 @@ pub(crate) async fn lock_events(conn: &mut PgConnection) -> Result<(), sqlx::Err
         .bind(EVENTS_LOCK_KEY)
         .execute(&mut *conn)
         .await?;
-    sqlx::query("SELECT pg_notify($1, '')")
+    sqlx::query("SELECT pg_notify($1, COALESCE(current_schema()::TEXT, ''))")
         .bind(crate::live::CHANNEL)
         .execute(conn)
         .await

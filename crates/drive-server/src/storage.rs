@@ -1,17 +1,24 @@
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
-    sync::{
-        atomic::{AtomicU64, Ordering::Relaxed},
-        Arc,
-    },
 };
 
 use axum::body::Bytes;
-use futures_util::{Stream, StreamExt};
+use futures_util::{stream::BoxStream, Stream, StreamExt};
+use sqlx::PgConnection;
 use thiserror::Error;
 use tokio::{fs, io::AsyncWriteExt};
+use tokio_util::io::ReaderStream;
 use uuid::Uuid;
+
+use crate::{
+    pieces::{Object, Pieces},
+    s3::S3Error,
+    tables::Tables,
+};
+
+/// How much of a file is read at a time.
+const READ_AT_ONCE: usize = 64 * 1024;
 
 #[derive(Debug, Error)]
 pub enum StorageError {
@@ -30,73 +37,179 @@ pub enum StorageError {
     #[error("the space for this person is used up")]
     NoRoom,
 
+    /// The pieces were moved to S3 storage, and this server was not told yet.
+    #[error("the file pieces are not in this folder any more")]
+    Moved,
+
+    /// It is worth trying again.
+    #[error("{0}")]
+    Away(String),
+
+    #[error("{0}")]
+    S3(String),
+
     #[error("stream read error: {0}")]
     Stream(String),
 
     #[error("filesystem I/O error: {0}")]
     Io(#[from] std::io::Error),
+
+    #[error("database error: {0}")]
+    Database(#[from] sqlx::Error),
 }
 
-/// How much a drive holds, and how much it may hold.
-#[derive(Debug)]
-pub(crate) struct Room {
-    /// `u64::MAX` for no limit.
-    limit: AtomicU64,
-    used: AtomicU64,
-    /// Of the names and other details, which are in the database.
-    details: AtomicU64,
-}
-
-impl Default for Room {
-    fn default() -> Self {
-        Self { limit: AtomicU64::new(u64::MAX), used: AtomicU64::new(0), details: AtomicU64::new(0) }
+impl From<S3Error> for StorageError {
+    fn from(err: S3Error) -> Self {
+        match err {
+            S3Error::NotFound => Self::NotFound,
+            S3Error::Away(_) => Self::Away(err.to_string()),
+            S3Error::Refused(_) => Self::S3(err.to_string()),
+        }
     }
+}
+
+/// The admin's drive is counted under this id, those of the others under theirs.
+const ADMIN: Uuid = Uuid::nil();
+
+/// How much a drive holds, and how much it may hold. That is in the database and nowhere else, as all
+/// copies of the server have to count together.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Room {
+    /// Nobody counts without one, as for a store that is not part of a server.
+    drive: Option<Uuid>,
+    /// Where this server keeps the pieces.
+    in_s3: bool,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Size {
+    pub used: u64,
+    pub limit: Option<u64>,
 }
 
 impl Room {
-    pub(crate) fn set_limit(&self, limit: Option<u64>) {
-        self.limit.store(limit.unwrap_or(u64::MAX), Relaxed);
-    }
-
-    pub(crate) fn limit(&self) -> Option<u64> {
-        Some(self.limit.load(Relaxed)).filter(|limit| *limit != u64::MAX)
-    }
-
-    pub(crate) fn used(&self) -> u64 {
-        self.used.load(Relaxed)
-    }
-
-    /// Far more than the details of the files that fit into the limit need. Nobody may fill the disk of the
-    /// database, which is that of everybody.
-    fn most_details(&self) -> u64 {
-        self.limit().map_or(u64::MAX, |limit| (limit / 10).saturating_add(256 * 1024 * 1024))
-    }
-
-    pub(crate) fn set_details(&self, size: u64) {
-        self.details.store(size, Relaxed);
-    }
-
-    /// Before details of this size go into the database.
-    pub(crate) fn take_details(&self, size: usize) -> Result<(), StorageError> {
-        let before = self.details.fetch_add(size as u64, Relaxed);
-        if before.saturating_add(size as u64) <= self.most_details() {
+    /// Makes room for something, in the transaction that stores it: the room comes back by itself if that
+    /// does not work out.
+    async fn take(self, conn: &mut PgConnection, size: u64) -> Result<(), StorageError> {
+        let Some(drive) = self.drive else { return Ok(()) };
+        // One statement, so that two uploads at once cannot both take the last of it.
+        let taken = sqlx::query(
+            r#"
+            WITH most AS (
+                SELECT COALESCE((SELECT limit_bytes FROM public.people WHERE id = $1), $3) AS bytes
+            )
+            INSERT INTO public.drive_sizes AS size (id, used_bytes)
+            SELECT $1, $2 FROM most
+            WHERE $2 <= bytes AND $4 = (SELECT kind FROM public.piece_store)
+            ON CONFLICT (id) DO UPDATE SET used_bytes = size.used_bytes + $2
+            WHERE size.used_bytes + $2 <= (SELECT bytes FROM most)
+            "#,
+        )
+        .bind(drive)
+        .bind(whole(size))
+        .bind(i64::MAX)
+        .bind(self.kind())
+        .execute(&mut *conn)
+        .await?;
+        if taken.rows_affected() > 0 {
             return Ok(());
         }
-        self.details.fetch_sub(size as u64, Relaxed);
-        Err(StorageError::NoRoom)
+        // Nothing may go to a place that the server does not read from any more.
+        let kind = kind_in_use(conn).await?;
+        Err(if kind == self.kind() { StorageError::NoRoom } else { StorageError::Moved })
     }
 
-    fn take(&self, size: u64) -> bool {
-        self.used
-            .try_update(Relaxed, Relaxed, |used| {
-                used.checked_add(size).filter(|total| *total <= self.limit.load(Relaxed))
-            })
-            .is_ok()
+    pub(crate) fn kind(self) -> &'static str {
+        if self.in_s3 { S3 } else { FOLDER }
     }
 
-    fn give_back(&self, size: u64) {
-        let _ = self.used.try_update(Relaxed, Relaxed, |used| Some(used.saturating_sub(size)));
+    async fn give_back(self, conn: &mut PgConnection, size: u64) -> Result<(), StorageError> {
+        sqlx::query("UPDATE public.drive_sizes SET used_bytes = GREATEST(used_bytes - $2, 0) WHERE id = $1")
+            .bind(self.drive)
+            .bind(whole(size))
+            .execute(conn)
+            .await?;
+        Ok(())
     }
+
+    /// Before details of this size go into the database. They may be far more than the files that fit into
+    /// the limit need, but nobody may fill the disk of the database, which is that of everybody.
+    pub(crate) async fn take_details(self, pool: &Tables, size: usize) -> Result<(), StorageError> {
+        let Some(drive) = self.drive else { return Ok(()) };
+        let taken = sqlx::query(
+            r#"
+            INSERT INTO public.drive_sizes AS size (id, details_bytes)
+            -- Not worth waiting for the disk: what a power cut takes away is counted again.
+            SELECT $1, $2 FROM set_config('synchronous_commit', 'off', TRUE)
+            ON CONFLICT (id) DO UPDATE SET details_bytes = size.details_bytes + $2
+            WHERE size.details_bytes + $2 <=
+                COALESCE((SELECT limit_bytes / 10 + $3 FROM public.people WHERE id = $1), $4)
+            "#,
+        )
+        .bind(drive)
+        .bind(whole(size as u64))
+        .bind(MOST_DETAILS)
+        .bind(i64::MAX)
+        .execute(pool)
+        .await?;
+        if taken.rows_affected() == 0 { Err(StorageError::NoRoom) } else { Ok(()) }
+    }
+
+    pub(crate) async fn look(self, pool: &Tables) -> Result<Size, sqlx::Error> {
+        let Some(drive) = self.drive else { return Ok(Size::default()) };
+        let (used, limit): (Option<i64>, Option<i64>) = sqlx::query_as(
+            r#"
+            SELECT (SELECT used_bytes FROM public.drive_sizes WHERE id = $1),
+                   (SELECT limit_bytes FROM public.people WHERE id = $1)
+            "#,
+        )
+        .bind(drive)
+        .fetch_one(pool)
+        .await?;
+        Ok(Size { used: used.unwrap_or_default().unsigned_abs(), limit: limit.map(i64::unsigned_abs) })
+    }
+
+    /// Writes down what was `found`, by looking at everything that is there. What came in since there were
+    /// `before` bytes may count twice until the next time, but is never forgotten.
+    pub(crate) async fn measured(
+        self,
+        pool: &Tables,
+        before: u64,
+        found: u64,
+        details: u64,
+    ) -> Result<(), sqlx::Error> {
+        let Some(drive) = self.drive else { return Ok(()) };
+        sqlx::query(
+            r#"
+            INSERT INTO public.drive_sizes AS size (id, used_bytes, details_bytes) VALUES ($1, $3, $4)
+            ON CONFLICT (id) DO UPDATE SET
+                used_bytes = $3 + GREATEST(size.used_bytes - $2, 0),
+                details_bytes = $4
+            "#,
+        )
+        .bind(drive)
+        .bind(whole(before))
+        .bind(whole(found))
+        .bind(whole(details))
+        .execute(pool)
+        .await?;
+        Ok(())
+    }
+}
+
+pub(crate) const FOLDER: &str = "folder";
+pub(crate) const S3: &str = "s3";
+
+/// Where the database says that the pieces are.
+pub(crate) async fn kind_in_use(conn: &mut PgConnection) -> Result<String, sqlx::Error> {
+    sqlx::query_scalar("SELECT kind FROM public.piece_store").fetch_one(conn).await
+}
+
+/// What somebody with a limit may have in details, on top of a tenth of the limit.
+const MOST_DETAILS: i64 = 256 * 1024 * 1024;
+
+fn whole(bytes: u64) -> i64 {
+    i64::try_from(bytes).unwrap_or(i64::MAX)
 }
 
 /// Outcome returned by [`BlobStore::put`].
@@ -106,20 +219,35 @@ pub struct PutOutcome {
     pub existed_before: bool,
 }
 
+/// The contents of a blob, part by part.
+pub type Contents = BoxStream<'static, std::io::Result<Bytes>>;
+
 /// Bytes that are saved but not a blob yet. Dropping it removes them.
 #[derive(Debug)]
-pub struct Staged {
+pub struct Staged(Saved);
+
+#[derive(Debug)]
+enum Saved {
+    File(TmpFile),
+    Object(Object),
+}
+
+#[derive(Debug)]
+struct TmpFile {
     path: PathBuf,
     size_bytes: u64,
 }
 
 impl Staged {
     pub fn size_bytes(&self) -> u64 {
-        self.size_bytes
+        match &self.0 {
+            Saved::File(file) => file.size_bytes,
+            Saved::Object(object) => object.size,
+        }
     }
 }
 
-impl Drop for Staged {
+impl Drop for TmpFile {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.path);
     }
@@ -132,7 +260,7 @@ pub struct BlobCheck {
     pub wrong_size: usize,
 }
 
-/// Sharded, streaming blind blob store designed for a 2 TB Linux filesystem.
+/// Where the encrypted pieces of one drive are: in a folder, or in S3 storage, see [`crate::pieces`].
 ///
 /// - Final path: `<DATA_DIR>/blobs/<first-2-hex>/<32-char-hex-uuid>`
 /// - Staging path: `<DATA_DIR>/blobs/tmp/<uuid>.tmp` (flushed, synced, then linked into place)
@@ -144,40 +272,65 @@ pub struct BlobStore {
     backup_dir: Option<PathBuf>,
     /// The files with which the apps find photos by what they show, the same for everybody.
     model_dir: PathBuf,
-    room: Arc<Room>,
-    /// Of somebody whom the admin let in, not of the admin.
-    guest: bool,
+    room: Room,
+    /// Instead of the folder.
+    s3: Option<Pieces>,
 }
 
 impl BlobStore {
-    /// The store of somebody whom the admin let in. `shared` is the data folder of the server.
-    pub(crate) fn for_guest(mut self, shared: &Path) -> Self {
-        self.model_dir = shared.join("photo-model");
-        self.guest = true;
+    /// The store of the admin, who has no limit.
+    pub(crate) fn for_admin(mut self) -> Self {
+        self.room.drive = Some(ADMIN);
         self
     }
 
-    pub(crate) fn is_guest(&self) -> bool {
-        self.guest
+    /// The store of somebody whom the admin let in, beside that of the admin.
+    pub(crate) fn for_guest(&self, id: Uuid, tables: Tables) -> Self {
+        let blobs_dir = crate::people::folder(&self.data_dir(), id).join("blobs");
+        Self {
+            tmp_dir: blobs_dir.join("tmp"),
+            blobs_dir,
+            max_blob_bytes: self.max_blob_bytes,
+            backup_dir: self.backup_dir.as_deref().map(|dir| crate::people::folder(dir, id)),
+            model_dir: self.model_dir.clone(),
+            room: Room { drive: Some(id), ..self.room },
+            s3: self.s3.as_ref().map(|pieces| pieces.of(tables)),
+        }
     }
 
-    pub(crate) fn room(&self) -> &Room {
-        &self.room
+    /// The same drive in S3 storage.
+    pub(crate) fn in_s3(self, pieces: Pieces) -> Self {
+        Self { room: Room { in_s3: true, ..self.room }, s3: Some(pieces), ..self }
+    }
+
+    pub(crate) fn s3(&self) -> Option<&Pieces> {
+        self.s3.as_ref()
+    }
+
+    pub(crate) fn data_dir(&self) -> PathBuf {
+        self.blobs_dir.parent().map(Path::to_path_buf).unwrap_or_default()
+    }
+
+    pub(crate) fn is_guest(&self) -> bool {
+        self.room.drive.is_some_and(|drive| drive != ADMIN)
+    }
+
+    pub(crate) fn room(&self) -> Room {
+        self.room
     }
 
     pub(crate) fn model_dir(&self) -> &Path {
         &self.model_dir
     }
 
-    /// Look on the disk how much there is, after something was deleted.
-    pub(crate) async fn measure(&self) -> Result<u64, StorageError> {
-        let dir = self.blobs_dir.clone();
-        let before = self.room.used();
-        let found = run_blocking(move || folder_size(&dir)).await?;
-        // What came in meanwhile may count twice until the next time, but is never forgotten.
-        let used = found + self.room.used().saturating_sub(before);
-        self.room.used.store(used, Relaxed);
-        Ok(used)
+    /// Look how much there is, which can take minutes in a folder. What is still on its way in does not
+    /// count yet.
+    pub(crate) async fn size(&self) -> Result<u64, StorageError> {
+        if let Some(pieces) = &self.s3 {
+            return pieces.size().await;
+        }
+        let (dir, on_its_way) = (self.blobs_dir.clone(), self.tmp_dir.clone());
+        run_blocking(move || folder_size(&dir, &on_its_way)).await
     }
 
     /// Where copies of the blobs go, to tell people when the last one was made.
@@ -190,7 +343,7 @@ impl BlobStore {
         self.backup_dir.as_deref()
     }
 
-    /// The folder on disk that holds the blobs.
+    /// The folder on disk that holds the blobs, unless they are in S3 storage.
     pub(crate) fn dir(&self) -> &Path {
         &self.blobs_dir
     }
@@ -206,17 +359,16 @@ impl BlobStore {
             max_blob_bytes,
             backup_dir: None,
             model_dir,
-            room: Arc::default(),
-            guest: false,
+            room: Room::default(),
+            s3: None,
         }
-    }
-
-    pub(crate) fn blobs_dir(&self) -> &Path {
-        &self.blobs_dir
     }
 
     /// Ensure `<data_dir>/blobs` and `<data_dir>/blobs/tmp` exist on disk.
     pub async fn init(&self) -> Result<(), StorageError> {
+        if self.s3.is_some() {
+            return Ok(());
+        }
         fs::create_dir_all(&self.blobs_dir).await?;
         fs::create_dir_all(&self.tmp_dir).await?;
         Ok(())
@@ -242,15 +394,18 @@ impl BlobStore {
         (shard_dir, final_path)
     }
 
-    /// Stream encrypted bytes to `<DATA_DIR>/blobs/tmp/<uuid>.tmp`, enforcing `max_blob_bytes`, and
-    /// save them. [`BlobStore::place`] makes them a blob.
+    /// Save encrypted bytes, to `<DATA_DIR>/blobs/tmp/<uuid>.tmp` or in S3 storage, enforcing
+    /// `max_blob_bytes`. [`BlobStore::place`] makes them a blob.
     pub async fn stage<S, E>(&self, mut stream: S) -> Result<Staged, StorageError>
     where
         S: Stream<Item = Result<Bytes, E>> + Unpin,
         E: std::fmt::Display,
     {
+        if let Some(pieces) = &self.s3 {
+            return Ok(Staged(Saved::Object(pieces.stage(stream, self.max_blob_bytes).await?)));
+        }
         fs::create_dir_all(&self.tmp_dir).await?;
-        let mut staged = Staged {
+        let mut staged = TmpFile {
             path: self.tmp_dir.join(format!("{}.tmp", Uuid::new_v4().simple())),
             size_bytes: 0,
         };
@@ -267,22 +422,40 @@ impl BlobStore {
         }
         file.flush().await?;
         file.sync_data().await?;
-        Ok(staged)
+        Ok(Staged(Saved::File(staged)))
     }
 
-    /// Give staged bytes their final name, never replacing a blob that is already there.
+    /// Give staged bytes their final name, never replacing a blob that is already there. They count for the
+    /// limit of the drive once the transaction of `conn` commits.
     ///
     /// A blob of the same size counts as this one: a repeated upload of the same chunk is sealed
     /// anew, under the same key, so either copy will do. The one that is kept gets a full garbage
     /// collection grace period again.
     ///
     /// [`BlobStore::exists`] tells whether one that something refers to has got lost.
-    pub async fn place(&self, staged: Staged, blob_id: Uuid) -> Result<PutOutcome, StorageError> {
+    pub async fn place(
+        &self,
+        conn: &mut PgConnection,
+        staged: Staged,
+        blob_id: Uuid,
+    ) -> Result<PutOutcome, StorageError> {
+        let size_bytes = staged.size_bytes();
+        // Before it is there, so that nobody can store more than they may by breaking off.
+        self.room.take(conn, size_bytes).await?;
+        let outcome = match (staged.0, &self.s3) {
+            (Saved::Object(object), Some(pieces)) => pieces.place(conn, object, blob_id).await?,
+            (Saved::File(file), None) => self.name(file, blob_id).await?,
+            _ => return Err(StorageError::Moved),
+        };
+        if outcome.existed_before {
+            self.room.give_back(conn, size_bytes).await?;
+        }
+        Ok(outcome)
+    }
+
+    async fn name(&self, staged: TmpFile, blob_id: Uuid) -> Result<PutOutcome, StorageError> {
         let (shard_dir, final_path) = self.paths_for(blob_id);
         let size_bytes = staged.size_bytes;
-        if !self.room.take(size_bytes) {
-            return Err(StorageError::NoRoom);
-        }
         let placed = run_blocking(move || {
             std::fs::create_dir_all(&shard_dir)?;
             // Fails if the name is taken, unlike a rename.
@@ -295,11 +468,7 @@ impl BlobStore {
                 Ok(()) => Ok(true),
             }
         })
-        .await;
-        if !matches!(placed, Ok(true)) {
-            self.room.give_back(size_bytes);
-        }
-        let placed = placed?;
+        .await?;
         if !placed && self.touch(blob_id).await? != Some(size_bytes) {
             return Err(StorageError::AlreadyStored);
         }
@@ -311,6 +480,9 @@ impl BlobStore {
 
     /// Make sure that the name of a new blob survives a power cut.
     pub async fn sync_name(&self, blob_id: Uuid) -> Result<(), StorageError> {
+        if self.s3.is_some() {
+            return Ok(());
+        }
         // Windows cannot open folders this way.
         #[cfg(unix)]
         for dir in [&self.paths_for(blob_id).0, &self.blobs_dir] {
@@ -321,21 +493,25 @@ impl BlobStore {
         Ok(())
     }
 
-    /// [`BlobStore::stage`], [`BlobStore::place`] and [`BlobStore::sync_name`] in one, for an id
-    /// that nothing else can know yet.
+    /// [`BlobStore::stage`], [`BlobStore::place`] and [`BlobStore::sync_name`] in one, for a folder that is
+    /// not part of a server: it counts for nobody's limit.
     pub async fn put<S, E>(&self, blob_id: Uuid, stream: S) -> Result<PutOutcome, StorageError>
     where
         S: Stream<Item = Result<Bytes, E>> + Unpin,
         E: std::fmt::Display,
     {
-        let staged = self.stage(stream).await?;
-        let outcome = self.place(staged, blob_id).await?;
+        let Saved::File(staged) = self.stage(stream).await?.0 else { return Err(StorageError::Moved) };
+        let outcome = self.name(staged, blob_id).await?;
         self.sync_name(blob_id).await?;
         Ok(outcome)
     }
 
-    /// Open a blob for streaming reads, returning `(tokio::fs::File, byte_len)`.
-    pub async fn get(&self, blob_id: Uuid) -> Result<(fs::File, u64), StorageError> {
+    /// Open a blob, returning its contents and how long they are.
+    pub async fn get(&self, blob_id: Uuid) -> Result<(Contents, u64), StorageError> {
+        if let Some(pieces) = &self.s3 {
+            let (size, data) = pieces.get(blob_id).await?;
+            return Ok((data.boxed(), size));
+        }
         let (_, final_path) = self.paths_for(blob_id);
         let file = fs::File::open(&final_path).await.map_err(|e| {
             if e.kind() == std::io::ErrorKind::NotFound {
@@ -345,11 +521,29 @@ impl BlobStore {
             }
         })?;
         let meta = file.metadata().await?;
-        Ok((file, meta.len()))
+        Ok((ReaderStream::with_capacity(file, READ_AT_ONCE).boxed(), meta.len()))
     }
 
-    /// Check if `blob_id` exists on disk, returning `Ok(Some(size_bytes))` or `Ok(None)`.
-    pub async fn exists(&self, blob_id: Uuid) -> Result<Option<u64>, StorageError> {
+    /// All of a blob, or `None` if it is not there with this size.
+    pub(crate) async fn read(&self, blob_id: Uuid, size: u64) -> Result<Option<Bytes>, StorageError> {
+        if let Some(pieces) = &self.s3 {
+            return pieces.read(blob_id, size).await;
+        }
+        match fs::read(self.paths_for(blob_id).1).await {
+            Ok(data) => Ok(Some(Bytes::from(data)).filter(|data| data.len() as u64 == size)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    // What takes a connection of the caller uses that one, as nobody may wait for a second one while they
+    // have one.
+
+    /// Look where the blob is, returning `Ok(Some(size_bytes))` or `Ok(None)`.
+    pub async fn exists(&self, conn: &mut PgConnection, blob_id: Uuid) -> Result<Option<u64>, StorageError> {
+        if let Some(pieces) = &self.s3 {
+            return pieces.exists(conn, blob_id).await;
+        }
         let (_, final_path) = self.paths_for(blob_id);
         match fs::metadata(&final_path).await {
             Ok(meta) => Ok(Some(meta.len())),
@@ -358,9 +552,12 @@ impl BlobStore {
         }
     }
 
-    /// Like [`BlobStore::exists`], but also resets the blob's mtime so a resumed upload that skips
+    /// The size of a blob. Also resets how old it is, so a resumed upload that skips
     /// this chunk gets a full garbage-collection grace period to commit it.
     pub async fn touch(&self, blob_id: Uuid) -> Result<Option<u64>, StorageError> {
+        if let Some(pieces) = &self.s3 {
+            return pieces.touch(blob_id).await;
+        }
         let (_, final_path) = self.paths_for(blob_id);
         run_blocking(move || {
             // Windows only changes the time of a file that is open for writing.
@@ -380,8 +577,21 @@ impl BlobStore {
         .await
     }
 
-    /// Compare `(blob_id, expected_size)` pairs with what is on disk.
-    pub async fn check_blobs(&self, expected: Vec<(Uuid, i64)>) -> Result<BlobCheck, StorageError> {
+    /// Compare `(blob_id, expected_size)` pairs with what is stored, before something refers to them. The
+    /// caller holds [`crate::gc::GC_LOCK_KEY`], so that none of them goes in between, and that the answer is
+    /// still about the right place: what refers to a piece in a folder that everything has just been moved out
+    /// of would be lost.
+    pub async fn check_blobs(
+        &self,
+        conn: &mut PgConnection,
+        expected: Vec<(Uuid, i64)>,
+    ) -> Result<BlobCheck, StorageError> {
+        if let Some(pieces) = &self.s3 {
+            return pieces.check(conn, &expected).await;
+        }
+        if kind_in_use(conn).await? != self.room.kind() {
+            return Err(StorageError::Moved);
+        }
         let store = self.clone();
         run_blocking(move || {
             let mut check = BlobCheck::default();
@@ -398,11 +608,15 @@ impl BlobStore {
         .await
     }
 
-    /// Which of the `(blob_id, expected_size)` pairs are missing on disk or have another size.
+    /// Which of the `(blob_id, expected_size)` pairs are missing or have another size, by looking at each one.
     pub async fn unusable_blobs(
         &self,
+        conn: &mut PgConnection,
         expected: Vec<(Uuid, i64)>,
     ) -> Result<HashSet<Uuid>, StorageError> {
+        if let Some(pieces) = &self.s3 {
+            return pieces.unusable(conn, expected).await;
+        }
         let store = self.clone();
         run_blocking(move || {
             let mut unusable = HashSet::new();
@@ -418,8 +632,11 @@ impl BlobStore {
         .await
     }
 
-    /// Delete a blob from disk. Returns `Ok(true)` if removed or `Ok(false)` if absent.
-    pub async fn delete(&self, blob_id: Uuid) -> Result<bool, StorageError> {
+    /// Delete a blob. Returns `Ok(true)` if removed or `Ok(false)` if absent.
+    pub async fn delete(&self, conn: &mut PgConnection, blob_id: Uuid) -> Result<bool, StorageError> {
+        if let Some(pieces) = &self.s3 {
+            return pieces.delete(conn, blob_id).await;
+        }
         let (_, final_path) = self.paths_for(blob_id);
         match fs::remove_file(&final_path).await {
             Ok(()) => Ok(true),
@@ -440,7 +657,7 @@ where
     Ok(result?)
 }
 
-fn folder_size(dir: &Path) -> std::io::Result<u64> {
+fn folder_size(dir: &Path, but_not: &Path) -> std::io::Result<u64> {
     let entries = match std::fs::read_dir(dir) {
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(0),
         entries => entries?,
@@ -449,7 +666,8 @@ fn folder_size(dir: &Path) -> std::io::Result<u64> {
     for entry in entries {
         let entry = entry?;
         match entry.metadata() {
-            Ok(meta) if meta.is_dir() => sum += folder_size(&entry.path())?,
+            Ok(meta) if meta.is_dir() && entry.path() == but_not => {}
+            Ok(meta) if meta.is_dir() => sum += folder_size(&entry.path(), but_not)?,
             Ok(meta) => sum += meta.len(),
             // Gone in the meantime.
             Err(_) => {}
@@ -461,7 +679,7 @@ fn folder_size(dir: &Path) -> std::io::Result<u64> {
 #[cfg(test)]
 mod tests {
     use futures_util::stream;
-    use tokio::io::AsyncReadExt;
+    use sqlx::PgPool;
 
     use super::*;
 
@@ -500,7 +718,7 @@ mod tests {
             final_path.file_name().unwrap(),
             "a1f8c2d4e5f64789abcdef0123456789"
         );
-        assert_eq!(store.exists(blob_id).await.unwrap(), None);
+        assert_eq!(store.touch(blob_id).await.unwrap(), None);
 
         // Streamed write
         let chunks: Vec<Result<Bytes, std::io::Error>> = vec![
@@ -510,7 +728,7 @@ mod tests {
         let outcome = store.put(blob_id, stream::iter(chunks)).await.unwrap();
         assert_eq!(outcome.size_bytes, 22);
         assert!(!outcome.existed_before);
-        assert_eq!(store.exists(blob_id).await.unwrap(), Some(22));
+        assert_eq!(store.touch(blob_id).await.unwrap(), Some(22));
         assert!(final_path.exists());
 
         // Idempotent overwrite reports existed_before = true
@@ -527,11 +745,12 @@ mod tests {
         assert_eq!(std::fs::read_dir(tmp_root.join("blobs/tmp")).unwrap().count(), 0);
 
         // Streamed read matches exact bytes
-        let (mut file, len) = store.get(blob_id).await.unwrap();
+        let (contents, len) = store.get(blob_id).await.unwrap();
         assert_eq!(len, 22);
-        let mut buf = Vec::new();
-        file.read_to_end(&mut buf).await.unwrap();
-        assert_eq!(buf, b"chunk-alpha-chunk-beta");
+        let parts: Vec<Bytes> = contents.map(Result::unwrap).collect().await;
+        assert_eq!(parts.concat(), b"chunk-alpha-chunk-beta");
+        assert_eq!(store.read(blob_id, 22).await.unwrap().unwrap(), "chunk-alpha-chunk-beta");
+        assert_eq!(store.read(blob_id, 21).await.unwrap(), None);
 
         // Size limit enforcement & temp file cleanup
         let oversized: Vec<Result<Bytes, std::io::Error>> = vec![
@@ -564,9 +783,7 @@ mod tests {
         let mut tmp_entries = fs::read_dir(tmp_root.join("blobs/tmp")).await.unwrap();
         assert!(tmp_entries.next_entry().await.unwrap().is_none());
 
-        // Delete & verify NotFound
-        assert!(store.delete(blob_id).await.unwrap());
-        assert!(!store.delete(blob_id).await.unwrap());
+        fs::remove_file(final_path).await.unwrap();
         assert!(matches!(
             store.get(blob_id).await,
             Err(StorageError::NotFound)
@@ -575,18 +792,57 @@ mod tests {
         let _ = fs::remove_dir_all(&tmp_root).await;
     }
 
-    #[test]
-    fn details_have_a_limit_where_files_have_one() {
-        let room = Room::default();
-        assert!(room.take_details(usize::MAX / 2).is_ok());
-        let room = Room::default();
-        room.set_limit(Some(1000));
-        let most = 256 * 1024 * 1024 + 100;
-        assert!(room.take_details(most).is_ok());
-        assert!(matches!(room.take_details(1), Err(StorageError::NoRoom)));
-        // Counted again after something was deleted.
-        room.set_details(0);
-        assert!(room.take_details(1).is_ok());
-        assert_eq!(room.used(), 0);
+    /// Needs PostgreSQL, see the tests of the server.
+    #[sqlx::test]
+    #[ignore]
+    async fn nobody_gets_more_room_than_their_limit(pool: PgPool) {
+        let pool = Tables::from(pool);
+        let (id, free) = (Uuid::new_v4(), Uuid::new_v4());
+        for (id, limit) in [(id, Some(1000i64)), (free, None)] {
+            sqlx::query("INSERT INTO people (id, encrypted_label, limit_bytes) VALUES ($1, 'x', $2)")
+                .bind(id).bind(limit).execute(&pool).await.unwrap();
+        }
+        let room = Room { drive: Some(id), in_s3: false };
+        // Forty at once, of which only ten fit.
+        let tries = (0..40).map(|_| async {
+            let mut tx = pool.begin().await.unwrap();
+            let taken = room.take(&mut tx, 100).await.is_ok();
+            tx.commit().await.unwrap();
+            taken
+        });
+        let taken = futures_util::future::join_all(tries).await.into_iter().filter(|taken| *taken).count();
+        assert_eq!((taken, room.look(&pool).await.unwrap()), (10, Size { used: 1000, limit: Some(1000) }));
+
+        // What was not stored after all does not count.
+        let mut conn = pool.acquire().await.unwrap();
+        room.give_back(&mut conn, 300).await.unwrap();
+        let mut tx = pool.begin().await.unwrap();
+        room.take(&mut tx, 300).await.unwrap();
+        tx.rollback().await.unwrap();
+        assert_eq!(room.look(&pool).await.unwrap().used, 700);
+        assert!(matches!(room.take(&mut conn, 301).await, Err(StorageError::NoRoom)));
+
+        // Nothing fits into nothing, not even as the first.
+        sqlx::query("UPDATE people SET limit_bytes = 0 WHERE id = $1").bind(id).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM drive_sizes").execute(&pool).await.unwrap();
+        assert!(matches!(room.take(&mut conn, 1).await, Err(StorageError::NoRoom)));
+        sqlx::query("UPDATE people SET limit_bytes = 1000 WHERE id = $1").bind(id).execute(&pool).await.unwrap();
+
+        // Details have a limit where files have one.
+        let most = MOST_DETAILS as usize + 100;
+        room.take_details(&pool, most).await.unwrap();
+        assert!(matches!(room.take_details(&pool, 1).await, Err(StorageError::NoRoom)));
+        // Counted again after something was deleted. What came in meanwhile stays.
+        room.take(&mut conn, 50).await.unwrap();
+        room.measured(&pool, 0, 400, 0).await.unwrap();
+        room.take_details(&pool, 1).await.unwrap();
+        assert_eq!(room.look(&pool).await.unwrap().used, 450);
+
+        for id in [free, ADMIN] {
+            let room = Room { drive: Some(id), in_s3: false };
+            room.take(&mut conn, u64::MAX / 4).await.unwrap();
+            room.take_details(&pool, most * 2).await.unwrap();
+            assert_eq!(room.look(&pool).await.unwrap(), Size { used: u64::MAX / 4, limit: None });
+        }
     }
 }

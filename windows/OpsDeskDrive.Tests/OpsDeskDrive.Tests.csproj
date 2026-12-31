@@ -26,6 +26,10 @@
              Link="Linked\PresentationFormat.cs" />
     <Compile Include="..\OpsDeskDrive\Services\PeopleFormat.cs"
              Link="Services\PeopleFormat.cs" />
+    <Compile Include="..\OpsDeskDrive\Services\ServerConsole.cs"
+             Link="Services\ServerConsole.cs" />
+    <Compile Include="..\OpsDeskDrive\Services\ServerConsoleSamples.cs"
+             Link="Services\ServerConsoleSamples.cs" />
     <Compile Include="..\OpsDeskDrive\Services\FileRequestRules.cs"
              Link="Linked\FileRequestRules.cs" />
     <Compile Include="..\OpsDeskDrive\Services\UploadNames.cs"

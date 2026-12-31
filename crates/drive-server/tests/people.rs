@@ -1,166 +1,14 @@
 //! Several people on one server: nobody reaches anybody else's drive. Needs PostgreSQL:
 //! `DATABASE_URL=... cargo test -p drive-server --test people -- --ignored`
 
-use std::path::PathBuf;
-
-use axum::{
-    body::Body,
-    http::{Method, Request, StatusCode},
-    Router,
-};
-use base64::{engine::general_purpose::STANDARD as B64, Engine};
-use drive_server::{admin_login, backup, build_server, Access, AppState, BlobStore, People};
-use http_body_util::BodyExt;
+use axum::http::{Method, StatusCode};
+use drive_server::{backup, BlobStore};
 use serde_json::{json, Value};
 use sqlx::PgPool;
-use tower::ServiceExt;
 use uuid::Uuid;
 
-const SALT: &str = "AAAAAAAAAAAAAAAAAAAAAA==";
-
-struct Server {
-    app: Router,
-    people: People,
-    pool: PgPool,
-    dir: PathBuf,
-}
-
-impl Drop for Server {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
-    }
-}
-
-async fn open(pool: &PgPool, dir: PathBuf) -> Server {
-    let blobs = BlobStore::new(&dir, 1 << 20);
-    blobs.init().await.unwrap();
-    let state = AppState { pool: pool.clone(), blobs, api_token: "test-token".to_string() };
-    let access = Access { needs_admin_login: true, ..Access::default() };
-    let people = People::open(state, access, &dir, 1 << 20).await.unwrap();
-    Server { app: build_server(people.clone()), people, pool: pool.clone(), dir }
-}
-
-async fn new_server(pool: &PgPool) -> Server {
-    open(pool, std::env::temp_dir().join(format!("opsdesk-people-{}", Uuid::new_v4()))).await
-}
-
-impl Server {
-    async fn raw(&self, method: Method, path: &str, token: &str, body: Vec<u8>) -> (StatusCode, Vec<u8>) {
-        let mut request = Request::builder()
-            .method(method)
-            .uri(path)
-            .header("host", "drive.example.com")
-            .header("content-length", body.len());
-        if !token.is_empty() {
-            request = request.header("authorization", format!("Bearer {token}"));
-        }
-        if body.first() == Some(&b'{') || body.first() == Some(&b'[') {
-            request = request.header("content-type", "application/json");
-        }
-        let response = self.app.clone().oneshot(request.body(Body::from(body)).unwrap()).await.unwrap();
-        let status = response.status();
-        (status, response.into_body().collect().await.unwrap().to_bytes().to_vec())
-    }
-
-    async fn send(&self, method: Method, path: &str, token: &str, body: Value) -> (StatusCode, Value) {
-        let body = if body.is_null() { Vec::new() } else { body.to_string().into_bytes() };
-        let (status, bytes) = self.raw(method, path, token, body).await;
-        (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
-    }
-
-    async fn get(&self, path: &str, token: &str) -> (StatusCode, Value) {
-        self.send(Method::GET, path, token, Value::Null).await
-    }
-
-    async fn post(&self, path: &str, token: &str, body: Value) -> (StatusCode, Value) {
-        self.send(Method::POST, path, token, body).await
-    }
-
-    async fn admin(&self) -> String {
-        let password = admin_login::make(&self.pool).await.unwrap().unwrap();
-        let (status, made) =
-            self.post("/api/v1/auth/register", "", account("admin", Some(&password))).await;
-        assert_eq!(status, StatusCode::CREATED);
-        made["session_token"].as_str().unwrap().to_string()
-    }
-
-    /// The id and the starting password.
-    async fn invite(&self, admin: &str, limit: Option<u64>) -> (Uuid, String) {
-        let id = Uuid::new_v4();
-        let new = json!({ "id": id, "encrypted_label_b64": "bmFtZQ==", "limit_bytes": limit });
-        let (status, invitation) = self.post("/api/v1/people", admin, new).await;
-        assert_eq!(status, StatusCode::CREATED, "{invitation}");
-        (id, invitation["starting_password"].as_str().unwrap().to_string())
-    }
-
-    async fn join(&self, admin: &str, name: &str, limit: Option<u64>) -> (Uuid, String) {
-        let (id, code) = self.invite(admin, limit).await;
-        let (status, made) = self.post("/api/v1/auth/register", "", account(name, Some(&code))).await;
-        assert_eq!(status, StatusCode::CREATED, "{made}");
-        (id, made["session_token"].as_str().unwrap().to_string())
-    }
-
-    async fn upload(&self, token: &str, content: &[u8]) -> (StatusCode, Uuid) {
-        let id = Uuid::new_v4();
-        let path = format!("/api/v1/blobs/{id}");
-        (self.raw(Method::PUT, &path, token, content.to_vec()).await.0, id)
-    }
-
-    /// A file with one piece: its id and the id of the piece.
-    async fn file(&self, token: &str, content: &[u8]) -> (Uuid, Uuid) {
-        let (status, blob) = self.upload(token, content).await;
-        assert!(status.is_success(), "{status}");
-        let id = Uuid::new_v4();
-        let node = json!({
-            "id": id, "parent_id": null, "is_dir": false, "encrypted_meta_b64": "bWV0YQ==", "version": 1,
-            "chunks": [{ "chunk_index": 0, "blob_id": blob, "size_bytes": content.len() }]
-        });
-        let (status, answer) = self.post("/api/v1/nodes", token, node).await;
-        assert!(status.is_success(), "{status} {answer}");
-        (id, blob)
-    }
-
-    async fn folder(&self, token: &str) -> Uuid {
-        let id = Uuid::new_v4();
-        let node = json!({
-            "id": id, "parent_id": null, "is_dir": true, "encrypted_meta_b64": "bWV0YQ==", "version": 1,
-            "chunks": []
-        });
-        let (status, answer) = self.post("/api/v1/nodes", token, node).await;
-        assert!(status.is_success(), "{status} {answer}");
-        id
-    }
-}
-
-/// The app sends a hash of the username.
-fn account_id(name: &str) -> String {
-    let mut id: String = name.bytes().map(|b| format!("{b:02x}")).collect();
-    id.push_str(&"0".repeat(64 - id.len()));
-    id
-}
-
-fn auth_key(name: &str) -> String {
-    let mut key = [7u8; 32];
-    key[..name.len()].copy_from_slice(name.as_bytes());
-    B64.encode(key)
-}
-
-fn account(name: &str, starting_password: Option<&str>) -> Value {
-    // As long as a real one.
-    let public_key = B64.encode([1u8; 1600]);
-    json!({
-        "account_id": account_id(name), "salt_b64": SALT, "auth_key_b64": auth_key(name),
-        "keystore": {
-            "salt_b64": SALT, "wrapped_master_key_b64": "AAAA", "pq_public_key_b64": public_key,
-            "wrapped_pq_secret_key_b64": "CCCC"
-        },
-        "starting_password": starting_password
-    })
-}
-
-fn login(name: &str) -> Value {
-    json!({ "account_id": account_id(name), "auth_key_b64": auth_key(name) })
-}
+mod common;
+use common::{account, account_id, auth_key, login, new_server, open};
 
 #[sqlx::test]
 #[ignore = "needs PostgreSQL"]
@@ -479,14 +327,14 @@ async fn the_owner_hears_of_problems_and_nobody_else_does(pool: PgPool) {
             })
         }
     };
-    server.people.look_for_problems().await;
+    server.copies[0].1.look_for_problems().await;
     assert_eq!(told(admin.clone()).await, Some(Vec::new()));
     assert_eq!(told(anna.clone()).await, None);
     assert_eq!(server.get("/api/v1/server", &admin).await.1["warns"], json!(true));
 
     // Anna fills what she may store.
     server.file(&anna, &[1; 995]).await;
-    server.people.look_for_problems().await;
+    server.copies[0].1.look_for_problems().await;
     let reached = json!({ "kind": "limit_reached", "text": "Somebody has reached their storage limit." });
     assert_eq!(told(admin.clone()).await, Some(vec![reached]));
     assert_eq!(told(anna.clone()).await, None, "her own app shows how full her drive is");
@@ -498,7 +346,7 @@ async fn the_owner_hears_of_problems_and_nobody_else_does(pool: PgPool) {
     let more = json!({ "encrypted_label_b64": "bmFtZQ==", "limit_bytes": 5000, "paused": false });
     let path = format!("/api/v1/people/{anna_id}");
     assert_eq!(server.send(Method::PUT, &path, &admin, more).await.0, StatusCode::NO_CONTENT);
-    server.people.look_for_problems().await;
+    server.copies[0].1.look_for_problems().await;
     assert_eq!(told(admin.clone()).await, Some(Vec::new()));
 
     // Where the mail about it goes: to the sender, or to an address of its own.
@@ -528,6 +376,8 @@ async fn statistics_mail_and_the_invitation_page(pool: PgPool) {
     server.file(&admin, &[1; 100]).await;
     server.file(&anna, &[1; 50]).await;
     server.post("/api/v1/auth/login", "", json!({ "account_id": account_id("x"), "auth_key_b64": auth_key("x") })).await;
+    // Each copy writes down what it counted every minute, and when it is asked.
+    server.get("/api/v1/server", &admin).await;
     let (status, stats) = server.get("/api/v1/server", &admin).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!((&stats["people"], &stats["invited"]), (&json!(1), &json!(1)));
@@ -583,7 +433,7 @@ async fn everybody_comes_back_from_a_backup(pool: PgPool) {
     let (_, anna_blob) = server.file(&anna, b"of anna").await;
     let disk = server.dir.join("other-disk");
     backup::prepare(&disk).await.unwrap();
-    let made = backup::make_all(&pool, &server.dir, &disk, 30).await.unwrap();
+    let made = backup::make_all(&pool, &BlobStore::new(&server.dir, 1 << 20), &disk, 30).await.unwrap();
     assert_eq!((made.blobs, made.missing), (2, 0));
     assert_eq!(backup::check_all(&pool, &disk).await.unwrap().damaged, 0);
 
@@ -594,7 +444,7 @@ async fn everybody_comes_back_from_a_backup(pool: PgPool) {
     sqlx::raw_sql("CREATE SCHEMA public").execute(&pool).await.unwrap();
     drive_server::run_migrations(&pool).await.unwrap();
     let new_dir = server.dir.join("new-server");
-    let found = backup::restore_all(&pool, &new_dir, &disk, None).await.unwrap();
+    let found = backup::restore_all(&pool, &BlobStore::new(&new_dir, 1 << 20), &disk, None).await.unwrap();
     assert_eq!((found.blobs, found.damaged), (2, 0));
     let restored = open(&pool, new_dir).await;
     for (name, blob, content) in
@@ -625,12 +475,12 @@ async fn trouble_with_one_backup_does_not_stop_the_others(pool: PgPool) {
     let of = |id: Uuid| disk.join("people").join(id.simple().to_string());
     std::fs::create_dir_all(disk.join("people")).unwrap();
     std::fs::write(of(anna_id), b"not a folder").unwrap();
-    let failed = backup::make_all(&pool, &server.dir, &disk, 30).await.unwrap_err();
+    let failed = backup::make_all(&pool, &BlobStore::new(&server.dir, 1 << 20), &disk, 30).await.unwrap_err();
     assert!(failed.to_string().contains(&anna_id.to_string()), "{failed}");
     assert!(backup::last_backup(&of(ben_id)).await.is_some());
     assert!(backup::last_backup(&disk).await.is_some());
     std::fs::remove_file(of(anna_id)).unwrap();
     tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
-    backup::make_all(&pool, &server.dir, &disk, 30).await.unwrap();
+    backup::make_all(&pool, &BlobStore::new(&server.dir, 1 << 20), &disk, 30).await.unwrap();
     assert!(backup::last_backup(&of(anna_id)).await.is_some());
 }

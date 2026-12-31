@@ -13,10 +13,9 @@ use axum::{
 use chrono::{DateTime, Utc};
 use futures_util::{stream, StreamExt};
 use serde::Deserialize;
-use tokio::io::AsyncReadExt;
 use uuid::Uuid;
 
-use crate::{error::AppError, gc::GC_LOCK_KEY, routes::AppState, storage::StorageError};
+use crate::{error::AppError, gc::GC_LOCK_KEY, routes::AppState};
 
 const LARGEST: usize = 64 * 1024 + 256;
 /// So that an answer stays below 8 MiB.
@@ -51,38 +50,27 @@ async fn get_previews(
     if wanted.ids.len() > MOST_AT_ONCE {
         return Err(AppError::BadRequest(format!("at most {MOST_AT_ONCE} at once")));
     }
-    let found: Vec<(Uuid, Uuid)> =
-        sqlx::query_as("SELECT node_id, blob_id FROM photo_previews WHERE node_id = ANY($1)")
+    let found: Vec<(Uuid, Uuid, i64)> =
+        sqlx::query_as("SELECT node_id, blob_id, size_bytes FROM photo_previews WHERE node_id = ANY($1)")
             .bind(&wanted.ids)
             .fetch_all(&state.pool)
             .await?;
-    let read = |(node_id, blob_id): (Uuid, Uuid)| {
+    let read = |(node_id, blob_id, size): (Uuid, Uuid, i64)| {
         let blobs = &state.blobs;
-        async move {
-            let sealed = async {
-                let (mut file, size) = blobs.get(blob_id).await?;
-                let mut sealed = Vec::with_capacity(size as usize);
-                file.read_to_end(&mut sealed).await?;
-                Ok::<_, StorageError>(sealed)
-            };
-            (node_id, blob_id, sealed.await)
-        }
+        async move { (node_id, blob_id, blobs.read(blob_id, size.unsigned_abs()).await) }
     };
     let mut parts = stream::iter(found).map(read).buffered(FILES_AT_ONCE);
     let mut answer = Vec::new();
     while let Some((id, blob_id, sealed)) = parts.next().await {
-        let sealed = match sealed {
+        let Some(sealed) = sealed? else {
             // The disk lost it, or a newer one took its place just now. The devices can make it again, if
             // the list does not name it any more.
-            Err(StorageError::NotFound) => {
-                sqlx::query("DELETE FROM photo_previews WHERE node_id = $1 AND blob_id = $2")
-                    .bind(id)
-                    .bind(blob_id)
-                    .execute(&state.pool)
-                    .await?;
-                continue;
-            }
-            sealed => sealed?,
+            sqlx::query("DELETE FROM photo_previews WHERE node_id = $1 AND blob_id = $2")
+                .bind(id)
+                .bind(blob_id)
+                .execute(&state.pool)
+                .await?;
+            continue;
         };
         answer.extend_from_slice(id.as_bytes());
         answer.extend_from_slice(&(sealed.len() as u32).to_be_bytes());
@@ -126,7 +114,7 @@ async fn put_preview(
         return Err(AppError::Conflict("the file has other contents by now".to_string()));
     }
     let blob_id = Uuid::new_v4();
-    let stored = state.blobs.place(staged, blob_id).await?;
+    let stored = state.blobs.place(&mut tx, staged, blob_id).await?;
     sqlx::query(
         r#"
         INSERT INTO photo_previews (node_id, blob_id, size_bytes) VALUES ($1, $2, $3)

@@ -5,13 +5,17 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use sqlx::{PgConnection, PgPool};
+use sqlx::PgConnection;
 use thiserror::Error;
-use tokio::{fs, sync::watch, task::JoinHandle};
+use tokio::fs;
 use uuid::Uuid;
 
 use crate::{
-    backup::BACKUP_LOCK_KEY, config::DEFAULT_UNFINISHED_UPLOAD_HOURS, data_folder, history, storage::BlobStore,
+    backup::BACKUP_LOCK_KEY,
+    config::DEFAULT_UNFINISHED_UPLOAD_HOURS,
+    data_folder, history, pieces,
+    storage::{kind_in_use, BlobStore, StorageError},
+    tables::Tables,
 };
 
 /// PostgreSQL advisory lock key coordinating blob deletion (exclusive) with node commits (shared).
@@ -39,6 +43,9 @@ pub enum GcError {
 
     #[error("filesystem error during GC: {0}")]
     Io(#[from] std::io::Error),
+
+    #[error("storage error during GC: {0}")]
+    Storage(#[from] StorageError),
 }
 
 pub(crate) fn grace_period(set: u64) -> Duration {
@@ -56,23 +63,18 @@ pub struct GcStats {
     pub bytes_reclaimed: u64,
 }
 
-/// Spawn the background garbage-collection task that periodically sweeps orphaned blobs and
-/// stale staging `.tmp` files older than `grace_secs`.
-///
-/// Returns `None` when `interval_secs == 0` (GC disabled).
-pub fn spawn_gc_worker(
-    pool: PgPool,
-    data_dir: PathBuf,
-    interval_secs: u64,
-    grace_secs: u64,
-    unfinished_upload_hours: u32,
-    mut shutdown_rx: watch::Receiver<bool>,
-) -> Option<JoinHandle<()>> {
-    if interval_secs == 0 {
-        tracing::info!("background blob garbage collection disabled (GC_INTERVAL_SECS=0)");
-        return None;
+impl GcStats {
+    pub(crate) fn add(&mut self, other: Self) {
+        self.trash_expired += other.trash_expired;
+        self.versions_expired += other.versions_expired;
+        self.blobs_scanned += other.blobs_scanned;
+        self.blobs_deleted += other.blobs_deleted;
+        self.tmp_files_deleted += other.tmp_files_deleted;
+        self.bytes_reclaimed += other.bytes_reclaimed;
     }
+}
 
+pub(crate) fn say_how_often(every: Duration, grace_secs: u64) {
     if grace_secs < MIN_RECOMMENDED_GRACE_SECS {
         tracing::warn!(
             grace_secs,
@@ -80,66 +82,27 @@ pub fn spawn_gc_worker(
             "GC_GRACE_SECS is short: uploads that take longer than this will be rejected at commit"
         );
     }
-
-    let interval = Duration::from_secs(interval_secs);
-    let grace_period = grace_period(grace_secs);
-
-    tracing::info!(
-        interval_secs,
-        grace_secs,
-        data_dir = %data_dir.display(),
-        "starting background blob garbage collection worker"
-    );
-
-    Some(tokio::spawn(async move {
-        let mut ticker = tokio::time::interval(interval);
-        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        // Consume the immediate initial tick so startup waits one full interval.
-        ticker.tick().await;
-
-        loop {
-            tokio::select! {
-                _ = ticker.tick() => {
-                    match run_gc(&pool, &data_dir, grace_period, unfinished_upload_hours).await {
-                        Ok(stats) => {
-                            tracing::info!(
-                                trash_expired = stats.trash_expired,
-                                versions_expired = stats.versions_expired,
-                                blobs_scanned = stats.blobs_scanned,
-                                blobs_deleted = stats.blobs_deleted,
-                                tmp_files_deleted = stats.tmp_files_deleted,
-                                bytes_reclaimed = stats.bytes_reclaimed,
-                                "garbage collection sweep complete"
-                            );
-                        }
-                        Err(err) => {
-                            tracing::error!(error = %err, "garbage collection sweep failed");
-                        }
-                    }
-                }
-                changed = shutdown_rx.changed() => {
-                    if changed.is_err() || *shutdown_rx.borrow() {
-                        tracing::info!("stopping background blob garbage collection worker");
-                        break;
-                    }
-                }
-            }
-        }
-    }))
+    tracing::info!(interval_secs = every.as_secs(), grace_secs, "what nobody needs any more is cleaned up");
 }
 
 /// Delete every unreferenced blob that was there at `cutoff`, without the usual grace period. Waits
 /// for a running backup to end.
 pub(crate) async fn delete_stored_before(
-    pool: &PgPool,
-    blobs_dir: &Path,
+    pool: &Tables,
+    store: &BlobStore,
     cutoff: SystemTime,
 ) -> Result<GcStats, GcError> {
     let age = || cutoff.elapsed().unwrap_or_default();
     let mut stats = GcStats::default();
-    if !data_folder::is_ours(pool, blobs_dir).await? {
+    if !is_ours(pool, store).await? {
         return Ok(stats);
     }
+    if let Some(pieces) = store.s3() {
+        sweep_pieces(pool, age, true, &mut stats).await?;
+        pieces.delete_leftovers().await?;
+        return Ok(stats);
+    }
+    let blobs_dir = store.dir();
     for folder in blob_folders(blobs_dir).await? {
         let mut entries = fs::read_dir(&folder).await?;
         loop {
@@ -168,42 +131,65 @@ pub(crate) async fn delete_stored_before(
 ///    they commit, so a blob is either seen as referenced here or seen as missing by the commit.
 /// 4. Remove stale `.tmp` staging files.
 pub async fn run_gc_once(
-    pool: &PgPool,
-    data_dir: &Path,
+    pool: impl Into<Tables>,
+    store: &BlobStore,
     grace_period: Duration,
 ) -> Result<GcStats, GcError> {
-    sweep(pool, data_dir, grace_period, DEFAULT_UNFINISHED_UPLOAD_HOURS).await
+    let pool = &pool.into();
+    sweep(pool, store, grace_period, DEFAULT_UNFINISHED_UPLOAD_HOURS).await
 }
 
 /// Like [`run_gc_once`], but deletes nothing in a folder with the files of another database.
 pub async fn run_gc(
-    pool: &PgPool,
-    data_dir: &Path,
+    pool: impl Into<Tables>,
+    store: &BlobStore,
     grace_period: Duration,
     unfinished_upload_hours: u32,
 ) -> Result<GcStats, GcError> {
-    if !data_folder::is_ours(pool, &data_dir.join("blobs")).await? {
-        tracing::warn!(data_dir = %data_dir.display(), "not cleaned up: the files belong to another database");
+    let pool = &pool.into();
+    if !is_ours(pool, store).await? {
+        tracing::warn!(dir = %store.dir().display(), "not cleaned up: this database does not use these files");
         return Ok(GcStats::default());
     }
-    sweep(pool, data_dir, grace_period, unfinished_upload_hours).await
+    sweep(pool, store, grace_period, unfinished_upload_hours).await
+}
+
+/// Deletes the objects in S3 storage, of all drives, that have belonged to no piece for two days.
+pub async fn delete_leftovers(store: &BlobStore) -> Result<u64, GcError> {
+    match store.s3() {
+        Some(pieces) => Ok(pieces.delete_leftovers().await?),
+        None => Ok(0),
+    }
+}
+
+/// Whether the pieces in `store` are those that the database knows.
+async fn is_ours(pool: &Tables, store: &BlobStore) -> Result<bool, GcError> {
+    if kind_in_use(&mut *pool.acquire().await?).await? != store.room().kind() {
+        return Ok(false);
+    }
+    // In S3 storage nothing is deleted but what the database names.
+    if store.s3().is_some() { Ok(true) } else { data_folder::is_ours(pool, store.dir()).await }
 }
 
 async fn sweep(
-    pool: &PgPool,
-    data_dir: &Path,
+    pool: &Tables,
+    store: &BlobStore,
     grace_period: Duration,
     unfinished_upload_hours: u32,
 ) -> Result<GcStats, GcError> {
     let (trash_expired, versions_expired) = history::expire(pool, unfinished_upload_hours).await?;
 
-    let blobs_dir = data_dir.join("blobs");
     let mut stats = GcStats {
         trash_expired,
         versions_expired,
         ..GcStats::default()
     };
-    for folder in blob_folders(&blobs_dir).await? {
+    if store.s3().is_some() {
+        sweep_pieces(pool, || grace_period, false, &mut stats).await?;
+        return Ok(stats);
+    }
+    let blobs_dir = store.dir();
+    for folder in blob_folders(blobs_dir).await? {
         let mut entries = fs::read_dir(&folder).await?;
         loop {
             let blobs = next_blobs(&mut entries, &mut stats).await?;
@@ -229,26 +215,83 @@ async fn sweep(
     Ok(stats)
 }
 
+/// The same for pieces in S3 storage, of which the database has a list. Those that nothing needs and that are
+/// at least of the age `age` go off the list. With `now`, it waits for a running backup, and the objects do
+/// not stay for the usual time.
+async fn sweep_pieces(
+    pool: &Tables,
+    age: impl Fn() -> Duration,
+    now: bool,
+    stats: &mut GcStats,
+) -> Result<(), GcError> {
+    let mut last = Uuid::nil();
+    loop {
+        let mut conn = pool.acquire().await?;
+        let found: Vec<(Uuid, bool)> = sqlx::query_as(
+            r#"
+            SELECT blob_id, stored_at <= NOW() - make_interval(secs => $2) FROM pieces
+            WHERE blob_id > $1 ORDER BY blob_id LIMIT $3
+            "#,
+        )
+        .bind(last)
+        .bind(age().as_secs_f64())
+        .bind(LOOKUP_SIZE as i64)
+        .fetch_all(&mut *conn)
+        .await?;
+        let Some((end, _)) = found.last() else { return Ok(()) };
+        last = *end;
+        stats.blobs_scanned += found.len() as u64;
+        let old: Vec<Uuid> = found.into_iter().filter(|(_, old)| *old).map(|(id, _)| id).collect();
+        let needed = referenced(&mut conn, &old).await?;
+        drop(conn);
+        let orphans: Vec<Uuid> = old.into_iter().filter(|id| !needed.contains(id)).collect();
+        for batch in orphans.chunks(GC_BATCH_SIZE) {
+            while !let_go_of(pool, batch, age(), now, stats).await? && now {
+                tokio::time::sleep(AFTER_BACKUP).await;
+            }
+        }
+    }
+}
+
+/// [`reclaim_batch`] for pieces in S3 storage.
+async fn let_go_of(
+    pool: &Tables,
+    batch: &[Uuid],
+    age: Duration,
+    now: bool,
+    stats: &mut GcStats,
+) -> Result<bool, GcError> {
+    let mut tx = pool.begin().await?;
+    if !may_delete(&mut tx).await? {
+        return Ok(false);
+    }
+    let needed = referenced(&mut tx, batch).await?;
+    let orphans: Vec<Uuid> = batch.iter().copied().filter(|id| !needed.contains(id)).collect();
+    // Looks at the age again: a resumed upload may have refreshed it.
+    let sizes = pieces::let_go(&mut tx, &orphans, Some(age.as_secs_f64()), now).await?;
+    tx.commit().await?;
+    stats.blobs_deleted += sizes.len() as u64;
+    stats.bytes_reclaimed += sizes.iter().map(|size| size.unsigned_abs()).sum::<u64>();
+    Ok(true)
+}
+
+/// Keeps commits away until the transaction of `conn` ends. False while a backup runs, which may still have to
+/// copy what nobody needs any more. The next sweep finds it again.
+async fn may_delete(conn: &mut PgConnection) -> Result<bool, sqlx::Error> {
+    sqlx::query("SELECT pg_advisory_xact_lock($1)").bind(GC_LOCK_KEY).execute(&mut *conn).await?;
+    sqlx::query_scalar("SELECT pg_try_advisory_xact_lock_shared($1)").bind(BACKUP_LOCK_KEY).fetch_one(conn).await
+}
+
 /// Delete the blobs in `batch` that are still unreferenced and still past the grace period. False if
 /// nothing could be deleted because of a backup.
 async fn reclaim_batch(
-    pool: &PgPool,
+    pool: &Tables,
     batch: &[(Uuid, PathBuf)],
     grace_period: Duration,
     stats: &mut GcStats,
 ) -> Result<bool, GcError> {
     let mut tx = pool.begin().await?;
-    sqlx::query("SELECT pg_advisory_xact_lock($1)")
-        .bind(GC_LOCK_KEY)
-        .execute(&mut *tx)
-        .await?;
-
-    // A running backup may still have to copy these. The next sweep finds them again.
-    let no_backup: bool = sqlx::query_scalar("SELECT pg_try_advisory_xact_lock_shared($1)")
-        .bind(BACKUP_LOCK_KEY)
-        .fetch_one(&mut *tx)
-        .await?;
-    if !no_backup {
+    if !may_delete(&mut tx).await? {
         return Ok(false);
     }
 
@@ -282,7 +325,7 @@ async fn reclaim_batch(
 /// Everything that keeps a file piece, each with a column `blob_id`. A new kind of piece that is missing here
 /// is deleted by the clean-up, so a test compares this with the tables of the database. Of the links only those
 /// that have not ended keep something, which is what the view `kept_share_blobs` shows of `share_blobs`.
-const KEEPS_PIECES: [&str; 6] = [
+pub(crate) const KEEPS_PIECES: [&str; 6] = [
     "file_chunks",
     "node_version_chunks",
     "kept_share_blobs",
@@ -421,6 +464,8 @@ mod tests {
     use axum::body::Bytes;
     use futures_util::stream;
 
+    use sqlx::PgPool;
+
     use super::*;
 
     #[tokio::test]
@@ -483,6 +528,7 @@ mod tests {
     #[sqlx::test]
     #[ignore = "needs PostgreSQL (set DATABASE_URL)"]
     async fn every_table_with_file_pieces_is_known_to_the_clean_up(pool: PgPool) {
+        let pool = Tables::from(pool);
         // What the clean-up asks, and the tables that its views read.
         let mut known: HashSet<String> = KEEPS_PIECES.iter().map(|name| name.to_string()).collect();
         let behind_views: Vec<String> = sqlx::query_scalar(
@@ -497,7 +543,8 @@ mod tests {
         let tables: Vec<String> = sqlx::query_scalar(
             "SELECT c.table_name::text FROM information_schema.columns c
              JOIN information_schema.tables t USING (table_schema, table_name)
-             WHERE c.table_schema = current_schema() AND c.column_name = 'blob_id' AND t.table_type = 'BASE TABLE'
+             WHERE c.table_schema = current_schema() AND c.column_name = 'blob_id' AND c.table_name <> 'pieces'
+               AND t.table_type = 'BASE TABLE'
              ORDER BY 1",
         )
         .fetch_all(&pool)

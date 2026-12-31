@@ -73,7 +73,7 @@ impl Server {
 async fn previews_come_and_go_with_their_files(pool: PgPool) {
     let data = std::env::temp_dir().join(format!("opsdesk-previews-{}", Uuid::new_v4()));
     let server = Server(build_router(AppState {
-        pool: pool.clone(),
+        pool: pool.clone().into(),
         blobs: BlobStore::new(&data, 1024),
         api_token: "token".to_string(),
     }));
@@ -118,7 +118,7 @@ async fn previews_come_and_go_with_their_files(pool: PgPool) {
 async fn a_preview_goes_with_the_contents_and_is_cleaned_up(pool: PgPool) {
     let data = std::env::temp_dir().join(format!("opsdesk-previews-{}", Uuid::new_v4()));
     let server = Server(build_router(AppState {
-        pool: pool.clone(),
+        pool: pool.clone().into(),
         blobs: BlobStore::new(&data, 1024),
         api_token: "token".to_string(),
     }));
@@ -131,7 +131,7 @@ async fn a_preview_goes_with_the_contents_and_is_cleaned_up(pool: PgPool) {
     server.commit_with(photo, 2, false, &[first]).await;
     let clean_up = || async {
         tokio::time::sleep(Duration::from_millis(50)).await;
-        run_gc_once(&pool, &data, Duration::ZERO).await.unwrap().blobs_deleted
+        run_gc_once(&pool, &BlobStore::new(&data, 1024), Duration::ZERO).await.unwrap().blobs_deleted
     };
     // The replaced one and the piece that nothing uses yet.
     assert_eq!(clean_up().await, 2);
@@ -161,7 +161,7 @@ async fn a_preview_goes_with_the_contents_and_is_cleaned_up(pool: PgPool) {
 #[ignore = "needs PostgreSQL (set DATABASE_URL)"]
 async fn an_item_keeps_the_date_when_it_came(pool: PgPool) {
     let server = Server(build_router(AppState {
-        pool: pool.clone(),
+        pool: pool.clone().into(),
         blobs: BlobStore::new(std::env::temp_dir().join(format!("opsdesk-dates-{}", Uuid::new_v4())), 1024),
         api_token: "token".to_string(),
     }));

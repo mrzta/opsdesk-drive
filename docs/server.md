@@ -100,6 +100,35 @@ A clean-up runs every hour (`GC_INTERVAL_SECS`, `0` turns it off, and then nothi
 
 `database.txt` in the data folder notes which database the files belong to. If the server is started with another one, such as a new and empty one after the old one was lost, it cleans up nothing, so that a backup of the database can still be put back. If nobody needs the old files any more, delete `database.txt`.
 
+## Files in S3 storage
+
+The encrypted pieces of the files can be in S3 storage instead of a folder: bought, such as from Amazon, Cloudflare, Backblaze or Hetzner, or your own, such as RustFS, Garage, SeaweedFS or Ceph. This is an option. For a single server, a folder is simpler and quicker, and nothing changes unless you do all of this:
+
+1. Make an empty bucket and a key that may read, write and delete in it. Leave versioning off, or what is deleted goes on taking up space.
+2. Add these lines to `/opt/opsdesk-drive/.env`:
+
+   ```text
+   S3_ENDPOINT=https://s3.example.com
+   S3_BUCKET=my-drive
+   S3_REGION=us-east-1
+   S3_ACCESS_KEY='...'
+   S3_SECRET_KEY='...'
+   ```
+
+   With `S3_LIMIT_GB`, the server warns you before that much is stored. S3 itself does not say how much room is left.
+3. Start the server again, which goes on using the folder, and move the files:
+
+   ```bash
+   cd /opt/opsdesk-drive && sudo docker compose up -d
+   sudo docker compose exec drive-server drive-server move-to-s3
+   ```
+
+The server runs while the files are copied, and only takes no changes for the last few. Each piece is read back and compared. If the move breaks off, run it again: it goes on where it was. At the end the server starts itself again and uses S3. The folder stays as it was, so check first that everything opens, and then delete `blobs` and `people` in it yourself if you need the room.
+
+**Keep a backup.** S3 storage without the database is of no use, and the names in the bucket say nothing. `--backup-to` works as before, and a backup can be put back into a folder or into S3, so that is also the way back.
+
+Whatever the S3 storage gets is encrypted on the devices already. Whoever runs it sees how many pieces there are, how large each is, and when it is stored and read. What is deleted leaves the bucket after two more days.
+
 ## Without the installer
 
 The server is published ready built, for amd64 and arm64: `ghcr.io/mrzta/opsdesk-drive-server:latest`, or with a version, such as `:v1.1.2`. `docker compose exec drive-server drive-server new-admin-login` makes an admin login.

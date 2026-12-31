@@ -25,6 +25,11 @@ public partial class App : Application
             ?.Substring("--smoke-test-out=".Length);
 
         _sample = args.FirstOrDefault(a => a.StartsWith("--sample=", StringComparison.Ordinal))?["--sample=".Length..];
+        if (_sample is not null && args.FirstOrDefault(a => a.StartsWith("--sample-theme=", StringComparison.Ordinal)) is { } theme)
+        {
+            // For pictures of both, whatever this PC is set to.
+            RequestedTheme = theme.EndsWith("=dark", StringComparison.Ordinal) ? ApplicationTheme.Dark : ApplicationTheme.Light;
+        }
 
         UnhandledException += OnAppUnhandledException;
         AppDomain.CurrentDomain.UnhandledException += OnDomainUnhandledException;

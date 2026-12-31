@@ -29,7 +29,7 @@ struct Server {
 impl Server {
     fn new(pool: PgPool) -> Self {
         let app = build_router(AppState {
-            pool: pool.clone(),
+            pool: pool.clone().into(),
             blobs: BlobStore::new(std::env::temp_dir().join(Uuid::new_v4().to_string()), 1024),
             api_token: TOKEN.to_string(),
         });
@@ -329,7 +329,7 @@ async fn repeated_wrong_codes_are_limited(pool: PgPool) {
 #[tokio::test]
 async fn two_step_management_routes_require_a_token() {
     let app = build_router(AppState {
-        pool: PgPool::connect_lazy("postgres://unused:unused@127.0.0.1:1/unused").unwrap(),
+        pool: PgPool::connect_lazy("postgres://unused:unused@127.0.0.1:1/unused").unwrap().into(),
         blobs: BlobStore::new(std::env::temp_dir().join(Uuid::new_v4().to_string()), 1024),
         api_token: TOKEN.to_string(),
     });
@@ -357,9 +357,11 @@ async fn two_step_management_routes_require_a_token() {
 #[sqlx::test]
 #[ignore = "needs PostgreSQL (set DATABASE_URL)"]
 async fn signing_in_while_turning_it_off_never_deadlocks(pool: PgPool) {
-    let server = Server::new(pool);
+    let server = Server::new(pool.clone());
     let (account, auth_key, session) = server.register().await;
     for _ in 0..10 {
+        // Codes that come too late count as wrong ones, and there may be more of them than a guesser gets.
+        sqlx::query("DELETE FROM failed_sign_ins").execute(&pool).await.unwrap();
         let (_, codes) = server.setup_and_confirm(&session, &auth_key).await;
         let mut challenges = Vec::new();
         for _ in 0..4 {

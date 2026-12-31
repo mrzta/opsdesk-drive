@@ -1,7 +1,7 @@
 use axum::serve::ListenerExt;
 use drive_server::{
-    admin_login, backup, build_server, limits::SignInLimiter, live::Live, note_update, run_migrations, settle_data_folder,
-    spawn_gc_worker, Access, AppState, BlobStore, Config, People,
+    admin_login, backup, build_server, copies, limits::SignInLimiter, live::Live, machine, note_update, run_migrations,
+    settle_data_folder, store, Access, AppState, BlobStore, Config, People, Tables,
 };
 use sqlx::postgres::PgPoolOptions;
 use tokio::{net::TcpListener, signal, sync::watch};
@@ -22,9 +22,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     tracing::info!("connecting to PostgreSQL");
     let pool = PgPoolOptions::new()
-        .max_connections(16)
-        .connect(&cfg.database_url)
+        // For the admin's drive and for the server itself. The others share some of their own.
+        .max_connections(machine::connections())
+        .connect_with(copies::connect_options(&cfg.database_url)?)
         .await?;
+    let pool = Tables::from(pool);
 
     if let Some(command) = std::env::args().nth(1) {
         return run_command(&command, &pool, &cfg).await;
@@ -33,36 +35,28 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing::info!("running PostgreSQL migrations");
     run_migrations(&pool).await?;
 
-    let blobs = BlobStore::new(&cfg.data_dir, cfg.max_blob_bytes)
+    let folder = BlobStore::new(&cfg.data_dir, cfg.max_blob_bytes)
         .with_backups(cfg.backup_dir.clone());
+    let blobs = store::open(&pool, folder, cfg.s3.clone()).await.map_err(|err| err.to_string())?;
     blobs.init().await?;
 
     // Before anybody can upload something, which would make a new database look like an old one.
     settle_data_folder(&pool, &blobs).await;
 
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
-    let gc_handle = spawn_gc_worker(
-        pool.clone(),
-        cfg.data_dir.clone(),
-        cfg.gc_interval_secs,
-        cfg.gc_grace_secs,
-        cfg.unfinished_upload_hours,
-        shutdown_rx.clone(),
-    );
-    let backup_handle = cfg.backup_dir.clone().map(|dir| {
-        backup::spawn_backup_worker(
-            pool.clone(),
-            cfg.data_dir.clone(),
-            dir,
-            BACKUP_EVERY,
-            cfg.backup_keep_days,
-            shutdown_rx.clone(),
-        )
-    });
-
+    // Starting again is all it takes to use the other place. Without the settings for it, that would not work.
+    let moved_away = {
+        let (pool, blobs, ready) = (pool.clone(), blobs.clone(), cfg.s3.is_some());
+        async move {
+            if !ready {
+                std::future::pending::<()>().await;
+            }
+            store::moved_away(pool, &blobs).await;
+        }
+    };
     let state = AppState {
-        pool,
-        blobs,
+        pool: pool.clone(),
+        blobs: blobs.clone(),
         api_token: cfg.api_token.clone(),
     };
     let live = Live::default();
@@ -71,11 +65,24 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         limiter: SignInLimiter::new(cfg.trust_proxy),
         live: live.clone(),
     };
-    let people = People::open(state, access, cfg.data_dir.clone(), cfg.max_blob_bytes).await?;
+    let people = People::open(state, access).await?;
+    let (duty, duty_handle) = people.seek_duty(copies::LOOK_EVERY, shutdown_rx.clone());
+    let backup_handle = cfg.backup_dir.clone().map(|dir| {
+        backup::spawn_backup_worker(
+            pool,
+            blobs,
+            dir,
+            BACKUP_EVERY,
+            cfg.backup_keep_days,
+            duty.clone(),
+            shutdown_rx.clone(),
+        )
+    });
     let people_handle = people.spawn_workers(
         cfg.gc_interval_secs,
         cfg.gc_grace_secs,
         cfg.unfinished_upload_hours,
+        duty,
         shutdown_rx,
     );
     let app = build_server(people.clone());
@@ -99,14 +106,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let app = app.into_make_service_with_connect_info::<std::net::SocketAddr>();
     axum::serve(listener, app)
         .with_graceful_shutdown(async move {
-            shutdown_signal().await;
+            tokio::select! {
+                () = shutdown_signal() => {}
+                () = moved_away => tracing::info!("the files are in another place now, stopping to be started again"),
+            }
             live.stop();
             people.stop();
         })
         .await?;
 
     let _ = shutdown_tx.send(true);
-    for handle in [gc_handle, backup_handle, Some(people_handle)].into_iter().flatten() {
+    for handle in [Some(duty_handle), backup_handle, Some(people_handle)].into_iter().flatten() {
         let _ = handle.await;
     }
 
@@ -119,11 +129,12 @@ const BACKUP_EVERY: std::time::Duration = std::time::Duration::from_secs(23 * 60
 
 /// `drive-server new-admin-login`, which prints a starting password for the first sign-in,
 /// `drive-server in-use`, which says whether anybody uses this server,
+/// `drive-server move-to-s3`, which moves the files out of the data folder,
 /// `drive-server update-failed WHY | update-worked`, for the owner to be told, or
 /// `drive-server backup-prepare | backup | backup-check [NAME] | restore [NAME]`
 async fn run_command(
     command: &str,
-    pool: &sqlx::PgPool,
+    pool: &Tables,
     cfg: &Config,
 ) -> Result<(), Box<dyn std::error::Error>> {
     if command == "new-admin-login" {
@@ -146,7 +157,16 @@ async fn run_command(
         let failure = name.as_deref().unwrap_or_default();
         return Ok(note_update(pool, (command == "update-failed").then_some(failure)).await?);
     }
+    let folder = BlobStore::new(&cfg.data_dir, cfg.max_blob_bytes);
+    if command == "move-to-s3" {
+        return move_to_s3(pool, &folder, cfg).await;
+    }
     let dir = cfg.backup_dir.as_deref().ok_or("BACKUP_DIR is not set.")?;
+    let store = async || {
+        // A backup is also put back before the first start, which makes the tables.
+        run_migrations(pool).await.map_err(|err| err.to_string())?;
+        store::open(pool, folder.clone(), cfg.s3.clone()).await.map_err(|err| err.to_string())
+    };
     let checked = match command {
         "backup-prepare" => {
             backup::prepare(dir).await.map_err(|err| err.to_string())?;
@@ -154,7 +174,7 @@ async fn run_command(
             return Ok(());
         }
         "backup" => {
-            let made = backup::make_all(pool, &cfg.data_dir, dir, cfg.backup_keep_days)
+            let made = backup::make_all(pool, &store().await?, dir, cfg.backup_keep_days)
                 .await
                 .map_err(|err| err.to_string())?;
             println!("Backup {} made: {} new file pieces.", made.name, made.copied);
@@ -162,7 +182,7 @@ async fn run_command(
         }
         "backup-check" if name.is_none() => backup::check_all(pool, dir).await,
         "backup-check" => backup::check(dir, name.as_deref()).await,
-        "restore" => backup::restore_all(pool, &cfg.data_dir, dir, name.as_deref()).await,
+        "restore" => backup::restore_all(pool, &store().await?, dir, name.as_deref()).await,
         _ => return Err(format!("Unknown command {command}.").into()),
     }
     .map_err(|err| err.to_string())?;
@@ -177,6 +197,25 @@ async fn run_command(
         return Err(format!("{} file pieces are missing in the backup.", checked.damaged).into());
     }
     println!("{}", if command == "restore" { "Everything is back." } else { "It is complete." });
+    Ok(())
+}
+
+async fn move_to_s3(pool: &Tables, folder: &BlobStore, cfg: &Config) -> Result<(), Box<dyn std::error::Error>> {
+    let settings = cfg.s3.clone().ok_or("S3_BUCKET is not set.")?;
+    // The server that is running has to know that the files may go away.
+    let ready: bool =
+        sqlx::query_scalar("SELECT to_regclass('public.piece_store') IS NOT NULL").fetch_one(pool).await?;
+    if !ready {
+        return Err("Start this version of the server once before moving the files.".into());
+    }
+    let moved = store::move_to_s3(pool, folder, settings, |text| println!("{text}"))
+        .await
+        .map_err(|err| err.to_string())?;
+    println!("{} file pieces were copied, read back and compared.", moved.pieces);
+    if moved.missing > 0 {
+        println!("{} file pieces were already missing in the folder.", moved.missing);
+    }
+    println!("The server uses S3 storage from now on. The folder is as it was, and not used any more.");
     Ok(())
 }
 

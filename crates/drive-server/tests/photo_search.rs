@@ -34,7 +34,7 @@ impl Server {
     fn new(pool: PgPool) -> Self {
         let data = std::env::temp_dir().join(format!("opsdesk-packs-{}", Uuid::new_v4()));
         let app = build_router(AppState {
-            pool: pool.clone(),
+            pool: pool.clone().into(),
             blobs: BlobStore::new(data.join("data"), 1024),
             api_token: "token".to_string(),
         });
@@ -81,7 +81,7 @@ impl Server {
 
     /// Clean up as if everything was stored long ago.
     async fn clean_up(&self) -> u64 {
-        run_gc_once(&self.pool, &self.data.join("data"), Duration::ZERO).await.unwrap().blobs_deleted
+        run_gc_once(&self.pool, &BlobStore::new(self.data.join("data"), 1024), Duration::ZERO).await.unwrap().blobs_deleted
     }
 }
 
@@ -152,12 +152,12 @@ async fn packs_stay_as_long_as_they_are_listed(pool: PgPool) {
     // In a backup, with its contents.
     let dir = server.data.join("backup");
     backup::prepare(&dir).await.unwrap();
-    let made = backup::make(&server.pool, &server.data.join("data"), &dir, 30).await.unwrap();
+    let made = backup::make(&server.pool, &BlobStore::new(server.data.join("data"), 1024), &dir, 30).await.unwrap();
     assert_eq!((made.blobs, made.missing), (1, 0));
     sqlx::raw_sql("DROP SCHEMA public CASCADE; CREATE SCHEMA public").execute(&server.pool).await.unwrap();
     drive_server::run_migrations(&server.pool).await.unwrap();
     std::fs::remove_dir_all(server.data.join("data")).unwrap();
-    backup::restore(&server.pool, &server.data.join("data"), &dir, None).await.unwrap();
+    backup::restore(&server.pool, &BlobStore::new(server.data.join("data"), 1024), &dir, None).await.unwrap();
     assert_eq!(server.packs().await, [kept]);
     assert_eq!(server.send(Method::GET, &get(kept), "token", Body::empty()).await.0, StatusCode::OK);
 

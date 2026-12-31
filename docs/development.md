@@ -3,7 +3,7 @@
 ## What is where
 
 - **`crates/drive-core`**: the encryption, the pieces, and the rules for syncing. No network and no files. See [how it works](how-it-works.md).
-- **`crates/drive-server`**: the server, with Axum, SQLx and PostgreSQL. Encrypted pieces are in `<DATA_DIR>/blobs`, everything else in the database.
+- **`crates/drive-server`**: the server, with Axum, SQLx and PostgreSQL. Encrypted pieces are in `<DATA_DIR>/blobs` or in S3 storage, everything else in the database.
 - **`crates/drive-ffi`**: the client that all apps share, for C# and Kotlin through UniFFI.
 - **`crates/drive-sync`**: the synced folder on Windows and Ubuntu.
 - **`crates/drive-menu`**: the right-click menu in File Explorer.
@@ -36,6 +36,7 @@ DATABASE_URL="postgres://drive:drive@127.0.0.1:5432/opsdesk_drive" \
 |---|---|
 | `scripts/test-e2e.sh` | Starts a server of its own, uploads a file, looks for readable traces of it on the disk, and compares what comes back |
 | `scripts/soak-test.sh` | Uploads a large file (`SIZE_MB`), stops halfway and goes on, and measures the server's memory. Needs `SERVER_URL`, `API_TOKEN` and `DATA_DIR` |
+| `scripts/test-copies.sh` | Runs three copies of the server on one database and kills them while files are stored. Needs Docker, and `DRIVE_IMAGE`. With `STORAGE=s3` the pieces are in S3 storage, which is killed too, and `STORAGE=move` moves them there meanwhile |
 | `scripts/test-guide.sh` | Plays through the questions of the installer without installing anything |
 | `scripts/test-install.sh` | Installs for real. Only for a machine that you can throw away |
 | `scripts/test-update.sh` | Lets a server update itself to versions that work and that do not. The same kind of machine |

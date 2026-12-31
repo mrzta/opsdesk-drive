@@ -20,9 +20,8 @@ use chrono::{DateTime, Duration, Utc};
 use rand::{rngs::SysRng, TryRng};
 use serde::Deserialize;
 use serde_json::json;
-use sqlx::{FromRow, PgConnection, PgPool};
+use sqlx::{FromRow, PgConnection};
 use subtle::ConstantTimeEq;
-use tokio_util::io::ReaderStream;
 use tower_http::{
     limit::RequestBodyLimitLayer,
     timeout::{RequestBodyTimeoutLayer, TimeoutLayer},
@@ -46,6 +45,7 @@ use crate::{
     recovery,
     storage::{BlobCheck, BlobStore},
     upgrade,
+    tables::Tables,
 };
 
 const UNKNOWN_SALT_CONTEXT: &str = "opsdesk-drive 2026-12-29 salt for unknown accounts v1";
@@ -72,7 +72,8 @@ const MAX_COMMIT_BODY_BYTES: usize = 256 * 1024 * 1024;
 
 #[derive(Clone)]
 pub struct AppState {
-    pub pool: PgPool,
+    /// Of the one drive that this is about.
+    pub pool: Tables,
     pub blobs: BlobStore,
     pub api_token: String,
 }
@@ -102,6 +103,7 @@ pub struct Access {
 
 /// [`build_router`] with settings other than the defaults.
 pub fn build_router_with(state: AppState, access: Access) -> Router {
+    let access = Access { limiter: access.limiter.counted_by(&state), ..access };
     let blob_routes = Router::new()
         .route(
             "/api/v1/blobs/{blob_id}",
@@ -319,7 +321,7 @@ pub(crate) fn constant_time_str_eq(a: &str, b: &str) -> bool {
     a_bytes.len() == b_bytes.len() && bool::from(a_bytes.ct_eq(b_bytes))
 }
 
-/// `GET /healthz` — verify PostgreSQL connectivity via `SELECT 1`.
+/// `GET /healthz` — whether this server can be of use: it reaches PostgreSQL.
 async fn healthz(State(state): State<AppState>) -> Result<Json<serde_json::Value>, AppError> {
     sqlx::query_scalar::<_, i32>("SELECT 1")
         .fetch_one(&state.pool)
@@ -893,8 +895,9 @@ async fn put_blob(
     let blob_id = BlobStore::parse_blob_id(&raw_blob_id)?;
     let staged = state.blobs.stage(body.into_data_stream()).await?;
     let mut tx = state.pool.begin().await?;
-    // Keeps garbage collection away until the blob has its name and a fresh date.
-    sqlx::query("SELECT pg_advisory_xact_lock_shared($1)")
+    // Keeps garbage collection away until the blob has its name and a fresh date. All that is written here
+    // is how much there is, which is not worth waiting for the disk of the database.
+    sqlx::query("SELECT pg_advisory_xact_lock_shared($1), set_config('synchronous_commit', 'off', TRUE)")
         .bind(GC_LOCK_KEY)
         .execute(&mut *tx)
         .await?;
@@ -920,7 +923,7 @@ async fn put_blob(
     .await?;
     // One that the disk has lost, or cut short, may come back from a device that still has the file.
     let lost = match referenced.and_then(|size| u64::try_from(size).ok()) {
-        Some(size) => staged.size_bytes() == size && state.blobs.exists(blob_id).await? != Some(size),
+        Some(size) => staged.size_bytes() == size && state.blobs.exists(&mut tx, blob_id).await? != Some(size),
         None => false,
     };
     if referenced.is_some() && !lost {
@@ -930,9 +933,9 @@ async fn put_blob(
     }
     if lost {
         // Whatever is left of it would keep its name.
-        state.blobs.delete(blob_id).await?;
+        state.blobs.delete(&mut tx, blob_id).await?;
     }
-    let outcome = state.blobs.place(staged, blob_id).await?;
+    let outcome = state.blobs.place(&mut tx, staged, blob_id).await?;
     tx.commit().await?;
     state.blobs.sync_name(blob_id).await?;
 
@@ -980,9 +983,8 @@ async fn get_blob(
     Path(raw_blob_id): Path<String>,
 ) -> Result<Response, AppError> {
     let blob_id = BlobStore::parse_blob_id(&raw_blob_id)?;
-    let (file, len) = state.blobs.get(blob_id).await?;
-    let stream = ReaderStream::new(file);
-    let body = Body::from_stream(stream);
+    let (contents, len) = state.blobs.get(blob_id).await?;
+    let body = Body::from_stream(contents);
 
     let mut response = Response::new(body);
     let headers = response.headers_mut();
@@ -1139,7 +1141,7 @@ async fn commit_node(
         .iter()
         .map(|c| (c.blob_id, c.size_bytes))
         .collect();
-    let check = state.blobs.check_blobs(expected_blobs).await?;
+    let check = state.blobs.check_blobs(&mut tx, expected_blobs).await?;
     if check != BlobCheck::default() {
         return Err(AppError::Conflict(format!(
             "upload incomplete: of {} chunks, {} are missing and {} have the wrong size; \
@@ -1489,7 +1491,7 @@ async fn whole_files(
     .fetch_all(&state.pool)
     .await?;
     let expected = pieces.iter().filter_map(|(_, blob, size)| blob.zip(*size)).collect();
-    let unusable = state.blobs.unusable_blobs(expected).await?;
+    let unusable = state.blobs.unusable_blobs(&mut *state.pool.acquire().await?, expected).await?;
     let mut whole: HashSet<Uuid> = pieces.iter().map(|(id, ..)| *id).collect();
     for (id, blob, _) in &pieces {
         if blob.is_some_and(|blob| unusable.contains(&blob)) {

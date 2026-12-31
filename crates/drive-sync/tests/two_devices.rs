@@ -69,7 +69,7 @@ async fn with_server(pool: PgPool, test: impl FnOnce(Setup) + Send + 'static) {
     let data = tempfile::tempdir().unwrap();
     let rt = tokio::runtime::Handle::current();
     let router = build_router(AppState {
-        pool: pool.clone(),
+        pool: pool.clone().into(),
         blobs: BlobStore::new(data.path(), 2 * MIB as u64),
         api_token: "token".to_string(),
     });

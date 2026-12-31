@@ -9,7 +9,7 @@ use crate::{
     dto::UsageResponse,
     error::AppError,
     routes::AppState,
-    storage::run_blocking,
+    storage::{run_blocking, StorageError},
     warnings,
 };
 
@@ -19,7 +19,7 @@ pub(crate) static VERSION: LazyLock<Option<String>> =
     LazyLock::new(|| std::env::var("DRIVE_VERSION").ok().filter(|version| !version.is_empty()));
 
 /// Whether install.sh set up the timer that installs newer versions.
-static UPDATES_ITSELF: LazyLock<bool> =
+pub(crate) static UPDATES_ITSELF: LazyLock<bool> =
     LazyLock::new(|| std::env::var("UPDATES_ITSELF").is_ok_and(|value| value == "true"));
 
 /// `GET /api/v1/usage` — bytes in files, bytes that only the trash, older versions, share links and
@@ -55,11 +55,11 @@ pub(crate) async fn get_usage(
     )
     .fetch_one(&state.pool)
     .await?;
-    let dir = state.blobs.dir().to_path_buf();
-    let mut free_bytes = run_blocking(move || disk(&dir)).await?.0;
-    let room = state.blobs.room();
-    if let Some(limit) = room.limit() {
-        free_bytes = free_bytes.min(limit.saturating_sub(room.used()));
+    let (mut free_bytes, total) = space(&state).await?;
+    let room = state.blobs.room().look(&state.pool).await?;
+    if let Some(limit) = room.limit {
+        let left = limit.saturating_sub(room.used);
+        free_bytes = if total == 0 { left } else { free_bytes.min(left) };
     }
     let guest = state.blobs.is_guest();
     let backup_dir = state.blobs.backup_dir();
@@ -82,9 +82,23 @@ pub(crate) async fn get_usage(
         server_version: VERSION.clone().filter(|_| !guest),
         updates_itself: *UPDATES_ITSELF && warnings.as_deref().is_some_and(|all| !warnings::update_failed(all)),
         is_admin: !guest,
-        limit_bytes: room.limit(),
+        limit_bytes: room.limit,
         warnings,
     }))
+}
+
+/// Free bytes and all bytes where the files of everybody are. All are 0 if nobody can say, as with S3 storage
+/// that has no limit set.
+pub(crate) async fn space(state: &AppState) -> Result<(u64, u64), StorageError> {
+    let Some(pieces) = state.blobs.s3() else {
+        let dir = state.blobs.dir().to_path_buf();
+        return run_blocking(move || disk(&dir)).await;
+    };
+    let Some(limit) = pieces.bucket().limit() else { return Ok((0, 0)) };
+    let used: i64 = sqlx::query_scalar("SELECT COALESCE(SUM(used_bytes), 0)::BIGINT FROM public.drive_sizes")
+        .fetch_one(&state.pool)
+        .await?;
+    Ok((limit.saturating_sub(used.unsigned_abs()), limit))
 }
 
 /// Free bytes and all bytes of a disk.

@@ -47,7 +47,7 @@ pub(crate) async fn delete_account(
 
     let deleted_at = SystemTime::now();
     tokio::spawn(async move {
-        match delete_stored_before(&state.pool, state.blobs.blobs_dir(), deleted_at).await {
+        match delete_stored_before(&state.pool, &state.blobs, deleted_at).await {
             Ok(stats) => tracing::info!(blobs = stats.blobs_deleted, "stored contents deleted"),
             // The usual cleanup finds them later.
             Err(err) => tracing::error!(error = %err, "stored contents not all deleted yet"),

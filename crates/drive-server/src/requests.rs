@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, PgConnection};
 use uuid::Uuid;
 
-use crate::{error::AppError, routes::AppState};
+use crate::{error::AppError, gc::GC_LOCK_KEY, routes::AppState};
 
 const CSP_TEMPLATE: &str = "default-src 'none'; script-src 'nonce-{}'; style-src 'nonce-{}'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
 
@@ -464,35 +464,18 @@ async fn put_upload_chunk(
     // not kept waiting for the disk.
     check_chunk(&mut *state.pool.acquire().await?, (request_id, upload_id, chunk_index), &bytes)
         .await?;
-    let blob_id = Uuid::new_v4();
     let stream = futures_util::stream::iter([Ok::<Bytes, std::io::Error>(bytes.clone())]);
-    let stored = state.blobs.put(blob_id, stream).await?;
+    let staged = state.blobs.stage(stream).await?;
 
-    let recorded = record_chunk(
-        &state,
-        (request_id, upload_id, chunk_index),
-        &bytes,
-        (blob_id, stored.size_bytes),
-    )
-    .await;
-    // After a database error the chunk may be on record all the same. Garbage collection can tell.
-    if matches!(&recorded, Err(err) if !matches!(err, AppError::Database(_))) {
-        state.blobs.delete(blob_id).await?;
-    }
-    recorded?;
-
-    Ok(StatusCode::CREATED)
-}
-
-async fn record_chunk(
-    state: &AppState,
-    chunk: (Uuid, Uuid, i32),
-    bytes: &Bytes,
-    (blob_id, size_bytes): (Uuid, u64),
-) -> Result<(), AppError> {
     let mut tx = state.pool.begin().await?;
-    check_chunk(&mut tx, chunk, bytes).await?;
-    let size_bytes = i64::try_from(size_bytes)
+    // Nobody may decide in between that the pieces go somewhere else.
+    sqlx::query("SELECT pg_advisory_xact_lock_shared($1)").bind(GC_LOCK_KEY).execute(&mut *tx).await?;
+    check_chunk(&mut tx, (request_id, upload_id, chunk_index), &bytes).await?;
+    let blob_id = Uuid::new_v4();
+    let stored = state.blobs.place(&mut tx, staged, blob_id).await?;
+    // A chunk on record must not be gone after a power cut.
+    state.blobs.sync_name(blob_id).await?;
+    let size_bytes = i64::try_from(stored.size_bytes)
         .map_err(|_| AppError::ServiceUnavailable("chunk size overflow".to_string()))?;
     sqlx::query(
         r#"
@@ -500,14 +483,16 @@ async fn record_chunk(
         VALUES ($1, $2, $3, $4)
         "#,
     )
-    .bind(chunk.1)
-    .bind(chunk.2)
+    .bind(upload_id)
+    .bind(chunk_index)
     .bind(blob_id)
     .bind(size_bytes)
     .execute(&mut *tx)
     .await?;
+    // If this breaks off, garbage collection can tell whether the chunk is on record.
     tx.commit().await?;
-    Ok(())
+
+    Ok(StatusCode::CREATED)
 }
 
 /// Whether the upload still wants this chunk. Inside a transaction, the upload stays locked.

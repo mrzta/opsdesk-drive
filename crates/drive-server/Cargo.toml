@@ -11,11 +11,14 @@ base64.workspace = true
 blake3.workspace = true
 chrono = { version = "0.4", features = ["serde"] }
 futures-util = "0.3"
+hmac = "0.13"
 lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1", "tokio1-rustls", "ring", "webpki-roots"] }
 rand.workspace = true
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "stream"] }
 serde.workspace = true
 serde_json.workspace = true
-sqlx = { version = "0.9", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls", "uuid", "chrono", "migrate", "macros"] }
+sha2 = "0.11"
+sqlx = { version = "0.9", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls", "uuid", "chrono", "json", "migrate", "macros"] }
 subtle = "2.6"
 thiserror.workspace = true
 tokio = { version = "1", features = ["full"] }

@@ -8,11 +8,11 @@
 //! The admin's drive is the one that was there before anybody else came: the schema `public`.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     path::{Path as FsPath, PathBuf},
     sync::{
-        atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
-        Arc, RwLock,
+        atomic::{AtomicU64, Ordering::Relaxed},
+        Arc, OnceLock, RwLock,
     },
     time::{Duration, Instant},
 };
@@ -29,7 +29,7 @@ use axum::{
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
-use sqlx::{postgres::PgPoolOptions, FromRow, PgConnection, PgPool};
+use sqlx::{FromRow, PgConnection};
 use tokio::{
     sync::{watch, Mutex, Semaphore},
     task::JoinHandle,
@@ -41,11 +41,16 @@ use uuid::Uuid;
 use crate::{
     admin_login::random_password,
     backup::last_backup_of_everybody,
+    copies::{self, one_at_a_time, Duty},
     dto::{AdminLoginRequest, RegisterRequest},
     error::AppError,
-    gc, mail,
-    limits::{limit_at_once, limit_requests, limit_sign_in, RequestLimiter, SignInLimiter},
+    events, gc,
+    health::{self, Machine},
+    mail,
+    limits::{self, limit_at_once, limit_requests, limit_sign_in, RequestLimiter, SignInLimiter},
     live::Live,
+    machine::{self, Tested},
+    pieces,
     recovery::user_with_password,
     routes::{
         at_most, build_router_with, fill_random, protect_response, require_api_token,
@@ -55,18 +60,25 @@ use crate::{
     run_migrations,
     storage::run_blocking,
     two_step::CHALLENGE_PREFIX,
-    usage::{disk, VERSION},
-    warnings, BlobStore,
+    usage::{space, VERSION},
+    warnings,
+    tables::{Shared, Tables},
 };
 
 const SCHEMA: &str = "person_";
 const INVITE_CONTEXT: &str = "opsdesk-drive 2026-12-29 invitation v1";
 /// How long somebody has to join.
 const INVITE_DAYS: i32 = 7;
-/// Per drive in use. PostgreSQL allows a hundred by default.
-const CONNECTIONS: u32 = 4;
 const MAX_LABEL_BYTES: usize = 4096;
-const SAVE_COUNTS_EVERY: Duration = Duration::from_secs(5 * 60);
+const SAVE_COUNTS_EVERY: Duration = Duration::from_secs(60);
+const LOOK_FOR_PROBLEMS_EVERY: Duration = Duration::from_secs(5 * 60);
+/// About five minutes.
+const BEATS_COUNTED: usize = 20;
+/// PostgreSQL advisory lock key: one at a time joins.
+const JOIN_LOCK_KEY: i64 = 0x6f70_7364_6a6f;
+/// Somebody who was removed is only forgotten after this. Until then another copy of the server may still
+/// be busy with what they asked for last, and what it leaves behind is cleaned up too.
+const REMOVED_FOR: Duration = Duration::from_secs(5 * 60);
 const DAYS_SHOWN: i32 = 30;
 const PAUSED: &str = "the admin of this server has paused your account";
 const DELETE_ACCOUNT: &str = "/api/v1/auth/delete-account";
@@ -81,7 +93,7 @@ const NAMED_IN_BODY: [&str; 5] = [
 ];
 const JOINING: [&str; 2] = ["/api/v1/auth/register", "/api/v1/auth/admin-login"];
 
-fn schema(id: Uuid) -> String {
+pub(crate) fn schema(id: Uuid) -> String {
     format!("{SCHEMA}{}", id.simple())
 }
 
@@ -90,30 +102,21 @@ pub(crate) fn folder(data_dir: &FsPath, id: Uuid) -> PathBuf {
     data_dir.join("people").join(id.simple().to_string())
 }
 
-/// Connections that see the tables of one drive and no others.
-pub(crate) fn pool(main: &PgPool, id: Uuid) -> PgPool {
-    let options = (*main.connect_options()).clone().options([("search_path", schema(id))]);
-    PgPoolOptions::new()
-        .max_connections(CONNECTIONS)
-        .idle_timeout(Duration::from_secs(5 * 60))
-        .connect_lazy_with(options)
-}
-
-pub(crate) async fn create_schema(main: &PgPool, id: Uuid) -> Result<(), sqlx::Error> {
+pub(crate) async fn create_schema(main: &Tables, id: Uuid) -> Result<(), sqlx::Error> {
     run_sql(main, format!("CREATE SCHEMA {}", schema(id))).await
 }
 
-async fn drop_schema(main: &PgPool, id: Uuid) -> Result<(), sqlx::Error> {
+async fn drop_schema(main: &Tables, id: Uuid) -> Result<(), sqlx::Error> {
     run_sql(main, format!("DROP SCHEMA IF EXISTS {} CASCADE", schema(id))).await
 }
 
 /// Only for statements made here from an id, which has nothing but digits and letters.
-async fn run_sql(pool: &PgPool, statement: String) -> Result<(), sqlx::Error> {
+async fn run_sql(pool: &Tables, statement: String) -> Result<(), sqlx::Error> {
     sqlx::raw_sql(sqlx::AssertSqlSafe(statement)).execute(pool).await.map(drop)
 }
 
 /// Everybody who has joined.
-pub(crate) async fn joined(main: &PgPool) -> Result<Vec<Uuid>, sqlx::Error> {
+pub(crate) async fn joined(main: &Tables) -> Result<Vec<Uuid>, sqlx::Error> {
     sqlx::query_scalar(
         "SELECT id FROM people WHERE joined_at IS NOT NULL AND removed_at IS NULL ORDER BY joined_at",
     )
@@ -163,39 +166,56 @@ fn invite_hash(code: &str) -> [u8; 32] {
     blake3::derive_key(INVITE_CONTEXT, &typed)
 }
 
-/// What the server did since the last time it was written down.
+/// What this copy of the server did since the last time it was written down.
 #[derive(Default)]
 struct Counts {
     requests: AtomicU64,
+    failed: AtomicU64,
     uploaded: AtomicU64,
     downloaded: AtomicU64,
     failed_sign_ins: AtomicU64,
+    timed: AtomicU64,
+    busy_us: AtomicU64,
+    slowest_us: AtomicU64,
+    /// Not since the last time, but right now.
+    requests_now: AtomicU64,
+    /// Since the start.
+    all: AtomicU64,
 }
 
-/// A drive that is ready.
+/// A drive that is ready. What the admin decided about it is not here but in the database, as another copy
+/// of the server may have been told.
 #[derive(Clone)]
 struct Home {
     state: AppState,
     router: Router,
     live: Live,
-    paused: Arc<AtomicBool>,
 }
 
 struct Inner {
+    /// Which copy of the server this is.
+    id: Uuid,
     /// The admin's drive.
     main: AppState,
     main_router: Router,
+    live: Live,
     limiter: SignInLimiter,
     data_dir: PathBuf,
-    max_blob_bytes: u64,
     homes: RwLock<HashMap<Uuid, Home>>,
-    /// One at a time joins or leaves.
-    changing: Mutex<()>,
+    shared: Shared,
+    /// One at a time is opened.
+    opening: Mutex<()>,
+    /// One at a time joins here, so that those who wait for another copy do not use up the connections.
+    joining: Mutex<()>,
     bodies: Semaphore,
     /// For what is looked up here before anybody has signed in.
     links: RequestLimiter,
     names: RequestLimiter,
     counts: Counts,
+    /// How many requests there had been at each of the last beats.
+    beats: std::sync::Mutex<VecDeque<u64>>,
+    /// What this machine is good at.
+    machine: OnceLock<Tested>,
     started: Instant,
 }
 
@@ -203,24 +223,17 @@ struct Inner {
 #[derive(Clone)]
 pub struct People(Arc<Inner>);
 
-/// Looks through all files, which can take minutes and must not keep anybody waiting.
-fn measure_soon(state: &AppState) {
-    let state = state.clone();
-    tokio::spawn(async move { measure(&state).await });
-}
-
-async fn measure(state: &AppState) {
-    if let Err(err) = state.blobs.measure().await {
-        tracing::error!(error = %err, "the stored files could not be measured");
-    }
-    match details_in_database(&state.pool).await {
-        Ok(size) => state.blobs.room().set_details(size.unsigned_abs()),
-        Err(err) => tracing::error!(error = %err, "the database of a drive could not be measured"),
-    }
+/// Looks through all files of a drive, which can take minutes, and writes down how much it holds.
+async fn measure(state: &AppState) -> Result<(), AppError> {
+    let room = state.blobs.room();
+    let before = room.look(&state.pool).await?.used;
+    let found = state.blobs.size().await?;
+    let details = details_in_database(&state.pool).await?;
+    Ok(room.measured(&state.pool, before, found, details.unsigned_abs()).await?)
 }
 
 /// Bytes of everything somebody can add to the tables of their drive as often as they like.
-async fn details_in_database(pool: &PgPool) -> Result<i64, sqlx::Error> {
+async fn details_in_database(pool: &Tables) -> Result<i64, sqlx::Error> {
     sqlx::query_scalar(
         r#"
         SELECT COALESCE(SUM(size), 0)::BIGINT FROM (
@@ -238,114 +251,152 @@ async fn details_in_database(pool: &PgPool) -> Result<i64, sqlx::Error> {
     .await
 }
 
-/// Refuses what would fill the database of everybody. What goes into files counts where it is stored.
-fn take_details(home: &Home, req: &Request) -> Result<(), AppError> {
+/// Whether an error says that a drive is not there any more.
+fn is_gone(err: &sqlx::Error) -> bool {
+    // An unknown table, or an unknown schema.
+    err.as_database_error().and_then(|err| err.code()).is_some_and(|code| code == "42P01" || code == "3F000")
+}
+
+/// How much a request puts into the tables of a drive, at most. What goes into files counts where it is
+/// stored.
+fn details_in(req: &Request) -> Option<usize> {
     const FILES: [&str; 3] = ["/api/v1/blobs/", "/api/v1/photo-", "/api/v1/request/"];
     let path = req.uri().path();
     let into_files = FILES.iter().any(|files| path.starts_with(files)) && !path.ends_with("/uploads");
     if into_files || [Method::GET, Method::HEAD, Method::DELETE].contains(req.method()) {
-        return Ok(());
+        return None;
     }
     // One that does not say how long it is counts as the longest there can be.
-    let size = req.body().size_hint().exact().map_or(MAX_JSON_BODY_BYTES, |size| size as usize);
-    Ok(home.state.blobs.room().take_details(size)?)
+    Some(req.body().size_hint().exact().map_or(MAX_JSON_BODY_BYTES, |size| size as usize))
+}
+
+/// Refuses what would fill the database of everybody.
+async fn take_details(home: &Home, size: Option<usize>) -> Result<(), AppError> {
+    if let Some(size) = size {
+        home.state.blobs.room().take_details(&home.state.pool, size).await?;
+    }
+    Ok(())
 }
 
 impl People {
-    /// Opens the drives of everybody who has joined. `data_dir` is where `main` keeps its files too.
-    pub async fn open(
-        main: AppState,
-        access: Access,
-        data_dir: impl Into<PathBuf>,
-        max_blob_bytes: u64,
-    ) -> Result<Self, sqlx::Error> {
+    /// Opens the drives of everybody who has joined, which are kept beside the one of the admin, `main`.
+    pub async fn open(mut main: AppState, access: Access) -> Result<Self, sqlx::Error> {
+        main.blobs = main.blobs.for_admin();
+        let access = Access { limiter: access.limiter.counted_by(&main), ..access };
         let people = Self(Arc::new(Inner {
+            id: Uuid::new_v4(),
             main_router: build_router_with(main.clone(), access.clone()),
-            main,
             // As much as behind the door.
             links: RequestLimiter::new(access.limiter.clone(), 2000, 100),
             names: RequestLimiter::new(access.limiter.clone(), 120, 2),
             limiter: access.limiter,
-            data_dir: data_dir.into(),
-            max_blob_bytes,
+            live: access.live,
+            data_dir: main.blobs.data_dir(),
             homes: RwLock::default(),
-            changing: Mutex::default(),
+            shared: Shared::beside(&main.pool),
+            opening: Mutex::default(),
+            joining: Mutex::default(),
             bodies: Semaphore::new(MAX_PUBLIC_AT_ONCE),
             counts: Counts::default(),
+            beats: Default::default(),
+            machine: OnceLock::new(),
             started: Instant::now(),
+            main,
         }));
-        let inner = &people.0;
-        for id in sqlx::query_scalar("SELECT id FROM people WHERE removed_at IS NOT NULL")
-            .fetch_all(&inner.main.pool)
-            .await?
-        {
-            people.finish_removing(id).await;
-        }
-        for id in joined(&inner.main.pool).await? {
+        people.finish_removing().await?;
+        for id in joined(&people.0.main.pool).await? {
             // One that cannot be opened must not keep everybody else out.
-            if let Err(err) = people.open_home(id).await {
+            if let Err(err) = people.opened(id).await {
                 tracing::error!(error = %err, person = %id, "a drive could not be opened");
             }
         }
-        measure_soon(&inner.main);
         Ok(people)
     }
 
-    fn home(&self, id: Uuid) -> Option<Home> {
+    pub(crate) fn main(&self) -> &AppState {
+        &self.0.main
+    }
+
+    pub(crate) fn id(&self) -> Uuid {
+        self.0.id
+    }
+
+    /// Tries to get the duty for this copy of the server, see [`copies`].
+    pub fn seek_duty(&self, look_every: Duration, shutdown: watch::Receiver<bool>) -> (Duty, JoinHandle<()>) {
+        copies::seek_duty(&self.0.main.pool, self.0.id, look_every, shutdown)
+    }
+
+    fn known(&self, id: Uuid) -> Option<Home> {
         self.0.homes.read().unwrap().get(&id).cloned()
     }
 
-    fn homes(&self) -> Vec<(Uuid, Home)> {
-        self.0.homes.read().unwrap().iter().map(|(id, home)| (*id, home.clone())).collect()
+    /// Somebody's drive, and whether the admin has paused it. The database is asked each time, so that what
+    /// one copy of the server was told holds for all of them from that moment on.
+    async fn home(&self, id: Uuid) -> Result<Option<(Home, bool)>, AppError> {
+        let paused: Option<bool> = sqlx::query_scalar(
+            "SELECT paused FROM people WHERE id = $1 AND joined_at IS NOT NULL AND removed_at IS NULL",
+        )
+        .bind(id)
+        .fetch_optional(&self.0.main.pool)
+        .await?;
+        let Some(paused) = paused else {
+            self.close(id);
+            return Ok(None);
+        };
+        Ok(Some((self.opened(id).await?, paused)))
     }
 
-    /// Tell everybody who waits for changes that the server stops.
-    pub fn stop(&self) {
-        for (_, home) in self.homes() {
+    /// The drive of somebody who has joined, perhaps just now and through another copy of the server.
+    async fn opened(&self, id: Uuid) -> Result<Home, AppError> {
+        if let Some(home) = self.known(id) {
+            return Ok(home);
+        }
+        let _turn = self.0.opening.lock().await;
+        if let Some(home) = self.known(id) {
+            return Ok(home);
+        }
+        let home = self.make_home(id).await?;
+        self.0.homes.write().unwrap().insert(id, home.clone());
+        Ok(home)
+    }
+
+    /// Lets go of the drive of somebody who is gone.
+    fn close(&self, id: Uuid) {
+        let home = self.0.homes.write().unwrap().remove(&id);
+        if let Some(home) = home {
             home.live.stop();
         }
     }
 
-    async fn open_home(&self, id: Uuid) -> Result<Home, AppError> {
+    /// Tell everybody who waits for changes that the server stops.
+    pub fn stop(&self) {
+        for home in self.0.homes.read().unwrap().values() {
+            home.live.stop();
+        }
+    }
+
+    async fn make_home(&self, id: Uuid) -> Result<Home, AppError> {
         let inner = &self.0;
-        let (limit, paused): (Option<i64>, bool) =
-            sqlx::query_as("SELECT limit_bytes, paused FROM people WHERE id = $1")
-                .bind(id)
-                .fetch_one(&inner.main.pool)
-                .await?;
-        let pool = pool(&inner.main.pool, id);
+        let pool = inner.shared.tables(&schema(id));
         run_migrations(&pool).await.map_err(|err| AppError::Database(sqlx::Error::from(err)))?;
-        let backups = inner.main.blobs.backup_dir().map(|dir| folder(dir, id));
-        let blobs = BlobStore::new(folder(&inner.data_dir, id), inner.max_blob_bytes)
-            .with_backups(backups)
-            .for_guest(&inner.data_dir);
+        let blobs = inner.main.blobs.for_guest(id, pool.clone());
         blobs.init().await?;
-        blobs.room().set_limit(limit.map(i64::unsigned_abs));
         crate::settle_data_folder(&pool, &blobs).await;
         // Nobody knows it: the token for scripts only opens the admin's drive.
         let mut unknown = [0u8; 32];
         fill_random(&mut unknown);
         let state = AppState { pool, blobs, api_token: B64.encode(unknown) };
-        measure_soon(&state);
-        let live = Live::default();
+        let live = inner.live.for_another_drive(&inner.main.pool);
         let access = Access {
             needs_admin_login: false,
             limiter: inner.limiter.clone(),
             live: live.clone(),
         };
-        let home = Home {
-            router: build_router_with(state.clone(), access),
-            state,
-            live,
-            paused: Arc::new(AtomicBool::new(paused)),
-        };
-        inner.homes.write().unwrap().insert(id, home.clone());
-        Ok(home)
+        Ok(Home { router: build_router_with(state.clone(), access), state, live })
     }
 
     /// Takes somebody's drive away with everything in it.
     async fn remove(&self, id: Uuid) -> Result<(), AppError> {
-        let _turn = self.0.changing.lock().await;
         let found = sqlx::query("UPDATE people SET removed_at = NOW(), account_id = NULL WHERE id = $1")
             .bind(id)
             .execute(&self.0.main.pool)
@@ -353,30 +404,49 @@ impl People {
         if found.rows_affected() == 0 {
             return Err(AppError::NotFound("nobody like that is on this server".to_string()));
         }
-        let home = self.0.homes.write().unwrap().remove(&id);
-        if let Some(home) = home {
-            home.live.stop();
-            // Waits for what is still going on in it.
-            let _ = tokio::time::timeout(Duration::from_secs(20), home.state.pool.close()).await;
-        }
-        self.finish_removing(id).await;
+        self.close(id);
+        // Waits for what still goes on in the tables, here and at other copies of the server.
+        self.empty_removed(id).await;
         tracing::warn!(person = %id, "somebody and their drive were removed");
         Ok(())
     }
 
-    /// The row goes last, so that a restart finishes what was not.
-    async fn finish_removing(&self, id: Uuid) {
+    /// Deletes what is left of everybody who was removed. The rows go last and only after a while, so that
+    /// this is done again until nothing comes back.
+    async fn finish_removing(&self) -> Result<(), sqlx::Error> {
+        let removed: Vec<(Uuid, bool)> = sqlx::query_as(
+            r#"
+            SELECT id, removed_at < NOW() - make_interval(secs => $1) FROM people
+            WHERE removed_at IS NOT NULL
+            "#,
+        )
+        .bind(REMOVED_FOR.as_secs_f64())
+        .fetch_all(&self.0.main.pool)
+        .await?;
+        for (id, long_ago) in removed {
+            if self.empty_removed(id).await && long_ago {
+                sqlx::query("DELETE FROM people WHERE id = $1").bind(id).execute(&self.0.main.pool).await?;
+            }
+        }
+        Ok(())
+    }
+
+    async fn empty_removed(&self, id: Uuid) -> bool {
+        let main = &self.0.main.pool;
         let done = async {
-            drop_schema(&self.0.main.pool, id).await?;
+            pieces::let_go_of_all(main, &schema(id)).await?;
+            drop_schema(main, id).await?;
             match tokio::fs::remove_dir_all(folder(&self.0.data_dir, id)).await {
                 Err(err) if err.kind() != std::io::ErrorKind::NotFound => return Err(sqlx::Error::Io(err)),
                 _ => {}
             }
-            sqlx::query("DELETE FROM people WHERE id = $1").bind(id).execute(&self.0.main.pool).await
+            sqlx::query("DELETE FROM drive_sizes WHERE id = $1").bind(id).execute(main).await
         };
         if let Err(err) = done.await {
             tracing::error!(error = %err, person = %id, "a removed drive is not all gone yet");
+            return false;
         }
+        true
     }
 
     async fn admin_is_here(&self) -> Result<bool, sqlx::Error> {
@@ -391,118 +461,363 @@ impl People {
     }
 
     /// Whose link this is, if it is not the admin's.
-    async fn with_link(&self, link: Uuid) -> Result<Option<Home>, sqlx::Error> {
-        let homes = self.homes();
-        if homes.is_empty() {
-            return Ok(None);
-        }
-        let everywhere: Vec<String> = homes
-            .iter()
-            .map(|(id, _)| {
-                let (schema, id) = (schema(*id), id.simple());
-                format!(
-                    "SELECT '{id}'::uuid WHERE EXISTS (SELECT 1 FROM {schema}.shares WHERE id = $1)
-                     OR EXISTS (SELECT 1 FROM {schema}.file_requests WHERE id = $1)"
-                )
-            })
-            .collect();
-        let owner: Option<Uuid> =
-            sqlx::query_scalar(sqlx::AssertSqlSafe(everywhere.join(" UNION ALL ")))
+    async fn with_link(&self, link: Uuid) -> Result<Option<Uuid>, sqlx::Error> {
+        let main = &self.0.main.pool;
+        let mut again = true;
+        loop {
+            let everywhere: Vec<String> = joined(main)
+                .await?
+                .into_iter()
+                .map(|id| {
+                    let (schema, id) = (schema(id), id.simple());
+                    format!(
+                        "SELECT '{id}'::uuid WHERE EXISTS (SELECT 1 FROM {schema}.shares WHERE id = $1)
+                         OR EXISTS (SELECT 1 FROM {schema}.file_requests WHERE id = $1)"
+                    )
+                })
+                .collect();
+            if everywhere.is_empty() {
+                return Ok(None);
+            }
+            let found = sqlx::query_scalar(sqlx::AssertSqlSafe(everywhere.join(" UNION ALL ")))
                 .bind(link)
-                .fetch_optional(&self.0.main.pool)
-                .await?;
-        Ok(owner.and_then(|id| self.home(id)))
+                .fetch_optional(main)
+                .await;
+            match found {
+                // Somebody was removed between the two.
+                Err(err) if again && is_gone(&err) => again = false,
+                found => return found,
+            }
+        }
     }
 
-    /// Cleans up everybody's drive as the admin's is cleaned up, and writes down the counts.
+    /// What every copy of the server does in the background, and what only the one on duty does: cleaning up
+    /// everybody's drive, and looking for what the owner should hear of.
     pub fn spawn_workers(
         &self,
         interval_secs: u64,
         grace_secs: u64,
         unfinished_upload_hours: u32,
-        mut shutdown: watch::Receiver<bool>,
+        duty: Duty,
+        shutdown: watch::Receiver<bool>,
     ) -> JoinHandle<()> {
         let people = self.clone();
+        let every = Some(Duration::from_secs(interval_secs)).filter(|every| !every.is_zero());
+        match every {
+            Some(every) => gc::say_how_often(every, grace_secs),
+            None => tracing::info!("nothing is cleaned up (GC_INTERVAL_SECS=0)"),
+        }
         tokio::spawn(async move {
-            let mut counts = tokio::time::interval(SAVE_COUNTS_EVERY);
-            let mut cleaned = Instant::now();
-            loop {
-                tokio::select! {
-                    _ = counts.tick() => {}
-                    _ = shutdown.changed() => break,
-                }
-                if interval_secs > 0 && cleaned.elapsed().as_secs() >= interval_secs {
-                    cleaned = Instant::now();
-                    people.clean_up(gc::grace_period(grace_secs), unfinished_upload_hours).await;
-                }
-                people.save_counts().await;
-                people.look_for_problems().await;
-            }
+            let grace = gc::grace_period(grace_secs);
+            tokio::join!(
+                people.try_out_the_machine(),
+                people.keep_beating(duty.clone(), shutdown.clone()),
+                people.keep_house(duty.clone(), shutdown.clone()),
+                people.keep_clean(every, grace, unfinished_upload_hours, duty, shutdown),
+            );
             people.save_counts().await;
+            if let Err(err) = copies::leave(&people.0.main.pool, people.0.id).await {
+                tracing::warn!(error = %err, "the other copies of the server were not told that this one stops");
+            }
         })
+    }
+
+    async fn try_out_the_machine(&self) {
+        let blobs = &self.0.main.blobs;
+        let dir = blobs.s3().is_none().then(|| blobs.dir().join("tmp"));
+        let try_out = move || machine::try_out(dir.as_deref(), Machine::look().memory_total);
+        let tested = tokio::task::spawn_blocking(try_out).await;
+        let Ok(tested) = tested else { return };
+        tracing::info!(?tested, "this machine was tried out");
+        let _ = self.0.machine.set(tested);
+    }
+
+    /// Says every few seconds that this copy is there. Never waits for longer work.
+    async fn keep_beating(&self, duty: Duty, mut shutdown: watch::Receiver<bool>) {
+        let main = &self.0.main.pool;
+        if let Err(err) = copies::arrive(main, self.0.id).await {
+            tracing::warn!(error = %err, "the start was not written down");
+        }
+        let mut beats = tokio::time::interval(copies::BEAT_EVERY);
+        beats.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        while every(&mut beats, &mut shutdown).await {
+            {
+                let mut beats = self.0.beats.lock().unwrap();
+                beats.push_front(self.0.counts.all.load(Relaxed));
+                beats.truncate(BEATS_COUNTED);
+            }
+            let report = serde_json::to_value(self.report()).unwrap_or_default();
+            let rank = self.0.machine.get().map(Tested::rank);
+            if let Err(err) = copies::beat(main, self.0.id, duty.is_on(), rank, report).await {
+                tracing::warn!(error = %err, "this copy of the server could not say that it is there");
+            }
+        }
+    }
+
+    async fn keep_house(&self, mut duty: Duty, mut shutdown: watch::Receiver<bool>) {
+        let mut minutes = tokio::time::interval(SAVE_COUNTS_EVERY);
+        minutes.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let (mut looked, mut measured) = (None::<Instant>, false);
+        while every(&mut minutes, &mut shutdown).await {
+            self.save_counts().await;
+            self.close_the_removed().await;
+            // At once when it is this copy's turn, not only a minute later.
+            let on_duty = tokio::select! {
+                on_duty = duty.begin(&mut shutdown) => on_duty,
+                () = tokio::time::sleep(SAVE_COUNTS_EVERY) => None,
+            };
+            if on_duty.is_none() {
+                measured = false;
+                continue;
+            }
+            if !measured {
+                measured = true;
+                if let Err(err) = copies::take_over(&self.0.main.pool, self.0.id).await {
+                    tracing::warn!(error = %err, "the new duty was not written down");
+                }
+                // How it was counted before may not be right after a power cut, or not be there at all.
+                let people = self.clone();
+                tokio::spawn(async move { people.measure_all().await });
+            }
+            if looked.is_none_or(|looked| looked.elapsed() >= LOOK_FOR_PROBLEMS_EVERY) {
+                looked = Some(Instant::now());
+                self.look_for_problems().await;
+            }
+            self.tidy().await;
+        }
+    }
+
+    async fn tidy(&self) {
+        let main = &self.0.main.pool;
+        for (what, done) in [
+            ("removed drives", self.finish_removing().await),
+            ("lost copies", copies::miss_others(main).await),
+            ("old failures", limits::forget_old_failures(main).await),
+            ("old events", events::forget_old(main).await),
+            ("old counts", health::forget_old_traffic(main).await),
+        ] {
+            if let Err(err) = done {
+                tracing::warn!(error = %err, what, "this was not tidied up");
+            }
+        }
+    }
+
+    /// Another copy of the server may have removed somebody.
+    async fn close_the_removed(&self) {
+        // Looked up first, so that nobody who joins in between seems to be gone.
+        let open: Vec<Uuid> = self.0.homes.read().unwrap().keys().copied().collect();
+        let Ok(joined) = joined(&self.0.main.pool).await else { return };
+        for id in open.into_iter().filter(|id| !joined.contains(id)) {
+            self.close(id);
+        }
     }
 
     /// Finds what the owner should hear of, for the apps and the mail. Every few minutes is enough.
     pub async fn look_for_problems(&self) {
-        let at_limit = |(_, home): &(Uuid, Home)| {
-            let room = home.state.blobs.room();
-            warnings::at_limit(room.used(), room.limit())
-        };
+        let sizes: Vec<(i64, i64)> = sqlx::query_as(
+            r#"
+            SELECT size.used_bytes, person.limit_bytes FROM people person JOIN drive_sizes size USING (id)
+            WHERE person.limit_bytes IS NOT NULL AND person.removed_at IS NULL
+            "#,
+        )
+        .fetch_all(&self.0.main.pool)
+        .await
+        .inspect_err(|err| tracing::error!(error = %err, "could not tell who is at their limit"))
+        .unwrap_or_default();
+        let at_limit =
+            |(used, limit): &&(i64, i64)| warnings::at_limit(used.unsigned_abs(), Some(limit.unsigned_abs()));
         let seen = warnings::Seen {
             running_for: self.0.started.elapsed(),
-            at_limit: self.homes().iter().filter(|home| at_limit(home)).count(),
+            at_limit: sizes.iter().filter(at_limit).count(),
         };
         warnings::look(&self.0.main, seen).await;
     }
 
+    async fn keep_clean(
+        &self,
+        every: Option<Duration>,
+        grace: Duration,
+        unfinished_upload_hours: u32,
+        mut duty: Duty,
+        mut shutdown: watch::Receiver<bool>,
+    ) {
+        let Some(every) = every else { return };
+        loop {
+            tokio::select! {
+                () = tokio::time::sleep(every) => {}
+                _ = shutdown.wait_for(|stop| *stop) => return,
+            }
+            let Some(_on_duty) = duty.begin(&mut shutdown).await else { return };
+            self.clean_up(grace, unfinished_upload_hours).await;
+        }
+    }
+
+    /// Deletes what nobody needs any more in every drive, and measures what is left.
     async fn clean_up(&self, grace: Duration, unfinished_upload_hours: u32) {
-        for (id, home) in self.homes() {
-            let dir = folder(&self.0.data_dir, id);
-            match gc::run_gc(&home.state.pool, &dir, grace, unfinished_upload_hours).await {
+        let started = Instant::now();
+        let (mut all, mut failed) = (gc::GcStats::default(), None);
+        for (whose, state) in self.everybody().await {
+            match gc::run_gc(&state.pool, &state.blobs, grace, unfinished_upload_hours).await {
                 Ok(stats) => {
-                    tracing::info!(person = %id, blobs_deleted = stats.blobs_deleted, "drive cleaned up")
+                    all.add(stats);
+                    tracing::info!(
+                        whose,
+                        trash_expired = stats.trash_expired,
+                        versions_expired = stats.versions_expired,
+                        blobs_scanned = stats.blobs_scanned,
+                        blobs_deleted = stats.blobs_deleted,
+                        tmp_files_deleted = stats.tmp_files_deleted,
+                        bytes_reclaimed = stats.bytes_reclaimed,
+                        "drive cleaned up"
+                    );
                 }
-                Err(err) => tracing::error!(error = %err, person = %id, "a drive was not cleaned up"),
+                Err(err) => {
+                    tracing::error!(error = %err, whose, "a drive was not cleaned up");
+                    failed = Some(err.to_string());
+                }
             }
         }
-        let everybody = self.homes().into_iter().map(|(_, home)| home.state);
-        for state in everybody.chain([self.0.main.clone()]) {
-            measure(&state).await;
+        if let Err(err) = gc::delete_leftovers(&self.0.main.blobs).await {
+            tracing::error!(error = %err, "what nobody needs any more was not deleted from the S3 storage");
+            failed = Some(err.to_string());
+        }
+        let job = health::Job {
+            seconds: started.elapsed().as_secs_f64(),
+            amount: all.bytes_reclaimed,
+            missing: 0,
+            error: failed,
+        };
+        job.note_or_log(&self.0.main.pool, health::CLEAN_UP).await;
+        if all.blobs_deleted > 0 {
+            let detail = format!("{} deleted that nobody needed any more.", warnings::size(all.bytes_reclaimed));
+            events::note_or_log(&self.0.main.pool, "cleaned_up", &detail).await;
+        }
+        self.measure_all().await;
+    }
+
+    async fn measure_all(&self) {
+        for (whose, state) in self.everybody().await {
+            if let Err(err) = measure(&state).await {
+                tracing::error!(error = %err, whose, "a drive could not be measured");
+            }
         }
     }
 
-    fn used_by_all(&self) -> u64 {
-        self.homes().iter().map(|(_, home)| home.state.blobs.room().used()).sum::<u64>()
-            + self.0.main.blobs.room().used()
+    /// Every drive: the admin's, and those of everybody who has joined.
+    async fn everybody(&self) -> Vec<(String, AppState)> {
+        let mut all = vec![("the admin".to_string(), self.0.main.clone())];
+        let others = joined(&self.0.main.pool)
+            .await
+            .inspect_err(|err| tracing::error!(error = %err, "could not tell who has a drive here"))
+            .unwrap_or_default();
+        for id in others {
+            match self.opened(id).await {
+                Ok(home) => all.push((id.to_string(), home.state)),
+                Err(err) => tracing::error!(error = %err, person = %id, "a drive could not be opened"),
+            }
+        }
+        all
     }
 
-    async fn save_counts(&self) {
+    /// How this copy of the server is doing.
+    pub(crate) fn report(&self) -> health::Report {
+        let homes = self.0.homes.read().unwrap();
+        let live = homes.values().map(|home| &home.live).chain([&self.0.live]);
+        let lately = |all: u64| all - self.0.beats.lock().unwrap().back().copied().unwrap_or(0).min(all);
+        health::Report {
+            machine: self.0.machine.get().cloned(),
+            requests_lately: Some(lately(self.0.counts.all.load(Relaxed))),
+            requests_now: Some(self.0.counts.requests_now.load(Relaxed)),
+            devices_waiting: Some(live.map(|live| live.waiting() as u64).sum()),
+            database_connections: Some((self.0.main.pool.connections() + self.0.shared.size()).into()),
+            ..Machine::look().into()
+        }
+    }
+
+    /// How many devices are signed in, in all drives.
+    pub(crate) async fn devices(&self) -> Result<i64, sqlx::Error> {
+        let main = &self.0.main.pool;
+        let all = joined(main).await?.into_iter().map(schema).chain(["public".to_string()]);
+        let counts: Vec<String> = all
+            .map(|schema| {
+                format!("SELECT COUNT(*) FROM {schema}.sessions WHERE revoked_at IS NULL AND expires_at > NOW()")
+            })
+            .collect();
+        let counts: Vec<i64> = sqlx::query_scalar(sqlx::AssertSqlSafe(counts.join(" UNION ALL ")))
+            .fetch_all(main)
+            .await?;
+        Ok(counts.iter().sum())
+    }
+
+    /// Of everybody together.
+    pub(crate) async fn used_by_all(&self) -> Result<u64, sqlx::Error> {
+        let used: i64 = sqlx::query_scalar("SELECT COALESCE(SUM(used_bytes), 0)::BIGINT FROM drive_sizes")
+            .fetch_one(&self.0.main.pool)
+            .await?;
+        Ok(used.unsigned_abs())
+    }
+
+    pub(crate) async fn save_counts(&self) {
         let counts = &self.0.counts;
-        let taken = [&counts.requests, &counts.uploaded, &counts.downloaded, &counts.failed_sign_ins]
-            .map(|count| i64::try_from(count.swap(0, Relaxed)).unwrap_or(i64::MAX));
+        let [requests, failed, uploaded, downloaded, wrong, timed, busy, slowest] = [
+            &counts.requests,
+            &counts.failed,
+            &counts.uploaded,
+            &counts.downloaded,
+            &counts.failed_sign_ins,
+            &counts.timed,
+            &counts.busy_us,
+            &counts.slowest_us,
+        ]
+        .map(|count| i64::try_from(count.swap(0, Relaxed)).unwrap_or(i64::MAX));
         let saved = sqlx::query(
             r#"
-            INSERT INTO server_days
-                (day, requests, uploaded_bytes, downloaded_bytes, failed_sign_ins, used_bytes)
-            VALUES (CURRENT_DATE, $1, $2, $3, $4, $5)
-            ON CONFLICT (day) DO UPDATE SET
-                requests = server_days.requests + EXCLUDED.requests,
-                uploaded_bytes = server_days.uploaded_bytes + EXCLUDED.uploaded_bytes,
-                downloaded_bytes = server_days.downloaded_bytes + EXCLUDED.downloaded_bytes,
-                failed_sign_ins = server_days.failed_sign_ins + EXCLUDED.failed_sign_ins,
-                used_bytes = EXCLUDED.used_bytes
+            WITH day AS (
+                INSERT INTO server_days
+                    (day, requests, uploaded_bytes, downloaded_bytes, failed_sign_ins, used_bytes)
+                VALUES (CURRENT_DATE, $1, $3, $4, $5, (SELECT SUM(used_bytes)::BIGINT FROM drive_sizes))
+                ON CONFLICT (day) DO UPDATE SET
+                    requests = server_days.requests + EXCLUDED.requests,
+                    uploaded_bytes = server_days.uploaded_bytes + EXCLUDED.uploaded_bytes,
+                    downloaded_bytes = server_days.downloaded_bytes + EXCLUDED.downloaded_bytes,
+                    failed_sign_ins = server_days.failed_sign_ins + EXCLUDED.failed_sign_ins,
+                    used_bytes = EXCLUDED.used_bytes
+            )
+            INSERT INTO server_traffic AS now
+                (at, requests, failed, uploaded_bytes, downloaded_bytes, wrong_sign_ins, timed, busy_ms, slowest_ms)
+            SELECT date_bin('5 minutes', NOW(), 'epoch'), $1, $2, $3, $4, $5, $6, $7, $8 WHERE $1 > 0
+            ON CONFLICT (at) DO UPDATE SET
+                requests = now.requests + EXCLUDED.requests,
+                failed = now.failed + EXCLUDED.failed,
+                uploaded_bytes = now.uploaded_bytes + EXCLUDED.uploaded_bytes,
+                downloaded_bytes = now.downloaded_bytes + EXCLUDED.downloaded_bytes,
+                wrong_sign_ins = now.wrong_sign_ins + EXCLUDED.wrong_sign_ins,
+                timed = now.timed + EXCLUDED.timed,
+                busy_ms = now.busy_ms + EXCLUDED.busy_ms,
+                slowest_ms = GREATEST(now.slowest_ms, EXCLUDED.slowest_ms)
             "#,
         )
-        .bind(taken[0])
-        .bind(taken[1])
-        .bind(taken[2])
-        .bind(taken[3])
-        .bind(i64::try_from(self.used_by_all()).unwrap_or(i64::MAX))
+        .bind(requests)
+        .bind(failed)
+        .bind(uploaded)
+        .bind(downloaded)
+        .bind(wrong)
+        .bind(timed)
+        .bind(busy as f64 / 1000.0)
+        .bind(slowest as f64 / 1000.0)
         .execute(&self.0.main.pool)
         .await;
         if let Err(err) = saved {
             tracing::warn!(error = %err, "today's counts were not saved");
         }
+    }
+}
+
+/// Waits for the next time. False when the server stops first.
+async fn every(times: &mut tokio::time::Interval, shutdown: &mut watch::Receiver<bool>) -> bool {
+    tokio::select! {
+        _ = times.tick() => true,
+        _ = shutdown.wait_for(|stop| *stop) => false,
     }
 }
 
@@ -523,6 +838,7 @@ pub fn build_server(people: People) -> Router {
         .route("/api/v1/people/{id}/email", post(send_invite))
         .route("/api/v1/people/{id}/remove", post(remove_person))
         .route("/api/v1/server", get(server_stats))
+        .route("/api/v1/server/health", get(health::server_health))
         .route("/api/v1/mail", get(get_mail).put(put_mail).delete(delete_mail))
         .route("/api/v1/mail/test", post(test_mail))
         .layer(at_most(60))
@@ -535,6 +851,9 @@ pub fn build_server(people: People) -> Router {
         .layer(RequestBodyTimeoutLayer::new(BODY_STALL))
         .layer(middleware::from_fn_with_state(people.clone(), count))
         .layer(middleware::from_fn_with_state(Arc::new(Semaphore::new(MAX_AT_ONCE)), limit_at_once))
+        // Whether this copy is alive. It never waits for the database or a free place, as starting again
+        // would help with neither. Whether it can be of use is what /healthz says.
+        .route("/livez", get(async || Json(serde_json::json!({ "status": "ok" }))))
         .layer(middleware::map_response(protect_response))
         .with_state(Door { people, joining })
 }
@@ -570,11 +889,11 @@ async fn pass_on(State(door): State<Door>, req: Request) -> Result<Response, App
         return Ok(ask(router, req).await);
     }
     if let Some(id) = bearer(req.headers()).and_then(person_in_token) {
-        let home = people.home(id).ok_or(AppError::Unauthorized)?;
-        if home.paused.load(Relaxed) {
+        let (home, paused) = people.home(id).await?.ok_or(AppError::Unauthorized)?;
+        if paused {
             return Err(AppError::Forbidden(PAUSED.to_string()));
         }
-        take_details(&home, &req)?;
+        take_details(&home, details_in(&req)).await?;
         let response = ask(home.router, req).await;
         if leaving && response.status() == StatusCode::NO_CONTENT {
             people.remove(id).await?;
@@ -585,19 +904,23 @@ async fn pass_on(State(door): State<Door>, req: Request) -> Result<Response, App
         if !people.0.links.allows(&req) {
             return Err(AppError::TooManyRequests(1));
         }
-        return Ok(match people.with_link(link).await? {
-            Some(home) if home.paused.load(Relaxed) => {
+        let home = match people.with_link(link).await? {
+            Some(id) => people.home(id).await?,
+            None => None,
+        };
+        return Ok(match home {
+            Some((_, true)) => {
                 return Err(AppError::NotFound("this link does not work right now".to_string()));
             }
-            Some(home) => {
-                take_details(&home, &req)?;
+            Some((home, false)) => {
+                take_details(&home, details_in(&req)).await?;
                 ask(home.router, req).await
             }
             None => ask(main, req).await,
         });
     }
     if leaving {
-        let others: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM people)")
+        let others: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM people WHERE removed_at IS NULL)")
             .fetch_one(&people.0.main.pool)
             .await?;
         if others {
@@ -637,12 +960,16 @@ async fn pass_on(State(door): State<Door>, req: Request) -> Result<Response, App
         _ => None,
     };
     let req = Request::from_parts(parts, Body::from(body));
-    let Some(home) = person.and_then(|id| people.home(id)) else {
+    let home = match person {
+        Some(id) => people.home(id).await?,
+        None => None,
+    };
+    let Some((home, paused)) = home else {
         return Ok(ask(main, req).await);
     };
     let response = ask(home.router, req).await;
     // Only somebody with the right password learns this.
-    if home.paused.load(Relaxed) && response.status().is_success() && !path.ends_with("/challenge") {
+    if paused && response.status().is_success() && !path.ends_with("/challenge") {
         return Err(AppError::Forbidden(PAUSED.to_string()));
     }
     Ok(response)
@@ -650,13 +977,41 @@ async fn pass_on(State(door): State<Door>, req: Request) -> Result<Response, App
 
 /// Counts what goes in and out, for the admin.
 async fn count(State(people): State<People>, req: Request, next: Next) -> Response {
+    // Also when the request is broken off.
+    struct Now<'a>(&'a AtomicU64);
+    impl Drop for Now<'_> {
+        fn drop(&mut self) {
+            self.0.fetch_sub(1, Relaxed);
+        }
+    }
+
+    let path = req.uri().path();
+    // Asked by machines, day and night.
+    if path == "/healthz" {
+        return next.run(req).await;
+    }
     let counts = &people.0.counts;
     counts.requests.fetch_add(1, Relaxed);
-    let sign_in = req.uri().path().starts_with("/api/v1/auth/");
+    counts.all.fetch_add(1, Relaxed);
+    counts.requests_now.fetch_add(1, Relaxed);
+    let _now = Now(&counts.requests_now);
+    let sign_in = path.starts_with("/api/v1/auth/");
+    // An upload takes as long as the sender's network, and waiting for changes is meant to take long.
+    let timed = *req.method() != Method::PUT && path != "/api/v1/sync/wait";
     if *req.method() == Method::PUT {
         counts.uploaded.fetch_add(req.body().size_hint().lower(), Relaxed);
     }
+    let started = Instant::now();
     let response = next.run(req).await;
+    if timed {
+        let took = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX);
+        counts.timed.fetch_add(1, Relaxed);
+        counts.busy_us.fetch_add(took, Relaxed);
+        counts.slowest_us.fetch_max(took, Relaxed);
+    }
+    if response.status().is_server_error() {
+        counts.failed.fetch_add(1, Relaxed);
+    }
     if sign_in && response.status() == StatusCode::UNAUTHORIZED {
         counts.failed_sign_ins.fetch_add(1, Relaxed);
     }
@@ -699,7 +1054,7 @@ async fn join_page() -> Response {
     response
 }
 
-async fn invited(pool: &PgPool, code: &str) -> Result<Uuid, AppError> {
+async fn invited(pool: &Tables, code: &str) -> Result<Uuid, AppError> {
     sqlx::query_scalar(
         r#"
         SELECT id FROM people
@@ -736,7 +1091,9 @@ async fn join(
         ));
     };
     let main = &people.0.main.pool;
-    let _turn = people.0.changing.lock().await;
+    let _turn = people.0.joining.lock().await;
+    let mut turn = main.begin().await?;
+    one_at_a_time(&mut turn, JOIN_LOCK_KEY).await?;
     let id = invited(main, &code).await?;
     let taken: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM users WHERE account_id = $1)
@@ -752,7 +1109,7 @@ async fn join(
     // Whatever an attempt that broke off left behind. Nobody can have used it.
     drop_schema(main, id).await?;
     create_schema(main, id).await?;
-    let home = people.open_home(id).await?;
+    let home = people.make_home(id).await?;
     let body = serde_json::to_vec(&req).map_err(|err| AppError::BadRequest(err.to_string()))?;
     let made = Request::post(JOINING[0])
         .header(header::CONTENT_TYPE, "application/json")
@@ -774,11 +1131,10 @@ async fn join(
         .rows_affected()
             == 1;
     if joined {
+        people.0.homes.write().unwrap().insert(id, home);
         tracing::info!(person = %id, "somebody joined");
         return Ok(response);
     }
-    people.0.homes.write().unwrap().remove(&id);
-    home.state.pool.close().await;
     drop_schema(main, id).await?;
     if response.status() == StatusCode::CREATED {
         return Err(AppError::Unauthorized);
@@ -810,7 +1166,7 @@ struct Activity {
     last_active: Option<DateTime<Utc>>,
 }
 
-async fn activity(main: &PgPool, schema: &str) -> Result<Activity, sqlx::Error> {
+async fn activity(main: &Tables, schema: &str) -> Result<Activity, sqlx::Error> {
     sqlx::query_as(sqlx::AssertSqlSafe(format!(
         r#"
         SELECT (SELECT COUNT(*) FROM {schema}.nodes WHERE deleted_at IS NULL AND NOT is_dir) AS files,
@@ -830,6 +1186,7 @@ async fn list_people(State(people): State<People>) -> Result<Json<Vec<Person>>, 
         id: Uuid,
         encrypted_label: Vec<u8>,
         limit_bytes: Option<i64>,
+        used_bytes: Option<i64>,
         created_at: DateTime<Utc>,
         joined_at: Option<DateTime<Utc>>,
         invite_expires_at: Option<DateTime<Utc>>,
@@ -838,17 +1195,20 @@ async fn list_people(State(people): State<People>) -> Result<Json<Vec<Person>>, 
     let main = &people.0.main.pool;
     let rows: Vec<Row> = sqlx::query_as(
         r#"
-        SELECT id, encrypted_label, limit_bytes, created_at, joined_at, invite_expires_at, paused
-        FROM people WHERE removed_at IS NULL ORDER BY created_at, id
+        SELECT id, encrypted_label, limit_bytes, used_bytes, created_at, joined_at, invite_expires_at, paused
+        FROM people LEFT JOIN drive_sizes USING (id) WHERE removed_at IS NULL ORDER BY created_at, id
         "#,
     )
     .fetch_all(main)
     .await?;
     let mut list = Vec::with_capacity(rows.len());
     for row in rows {
-        let home = people.home(row.id);
-        let activity = match &home {
-            Some(_) => activity(main, &schema(row.id)).await?,
+        let activity = match row.joined_at {
+            Some(_) => match activity(main, &schema(row.id)).await {
+                // Removed in the meantime.
+                Err(err) if is_gone(&err) => continue,
+                activity => activity?,
+            },
             None => Activity::default(),
         };
         let time = |at: DateTime<Utc>| at.timestamp_millis();
@@ -856,7 +1216,7 @@ async fn list_people(State(people): State<People>) -> Result<Json<Vec<Person>>, 
             id: row.id,
             encrypted_label_b64: B64.encode(&row.encrypted_label),
             limit_bytes: row.limit_bytes.map(i64::unsigned_abs),
-            used_bytes: home.map_or(0, |home| home.state.blobs.room().used()),
+            used_bytes: row.used_bytes.unwrap_or_default().unsigned_abs(),
             file_count: activity.files.unsigned_abs(),
             devices: activity.devices.unsigned_abs(),
             last_active_at: activity.last_active.map(time),
@@ -922,7 +1282,7 @@ async fn add_person(
     Ok((StatusCode::CREATED, Json(new_invite(&people.0.main.pool, req.id).await?)))
 }
 
-async fn new_invite(main: &PgPool, id: Uuid) -> Result<Invitation, AppError> {
+async fn new_invite(main: &Tables, id: Uuid) -> Result<Invitation, AppError> {
     let starting_password = random_password();
     let expires_at: DateTime<Utc> = sqlx::query_scalar(
         r#"
@@ -963,7 +1323,7 @@ async fn change_person(
     Path(id): Path<Uuid>,
     Json(req): Json<ChangedPerson>,
 ) -> Result<StatusCode, AppError> {
-    let _turn = people.0.changing.lock().await;
+    // Holds for the next request, whichever copy of the server gets it.
     let changed = sqlx::query(
         r#"
         UPDATE people SET encrypted_label = $2, limit_bytes = $3, paused = $4
@@ -978,10 +1338,6 @@ async fn change_person(
     .await?;
     if changed.rows_affected() == 0 {
         return Err(AppError::NotFound("nobody like that is on this server".to_string()));
-    }
-    if let Some(home) = people.home(id) {
-        home.state.blobs.room().set_limit(req.limit_bytes);
-        home.paused.store(req.paused, Relaxed);
     }
     Ok(StatusCode::NO_CONTENT)
 }
@@ -1114,24 +1470,23 @@ async fn server_stats(State(people): State<People>) -> Result<Json<ServerStats>,
     .bind(DAYS_SHOWN)
     .fetch_all(&main.pool)
     .await?;
-    let dir = main.blobs.dir().to_path_buf();
-    let ((disk_free, disk_total), machine) =
-        run_blocking(move || Ok((disk(&dir)?, Machine::look()))).await?;
+    let (disk_free, disk_total) = space(main).await?;
+    let machine = run_blocking(|| Ok(Machine::look())).await?;
     let backups = main.blobs.backup_dir();
     Ok(Json(ServerStats {
         server_version: VERSION.clone(),
         uptime_seconds: people.0.started.elapsed().as_secs(),
         people: joined.unsigned_abs(),
         invited: invited.unsigned_abs(),
-        admin_used_bytes: main.blobs.room().used(),
-        used_bytes: people.used_by_all(),
+        admin_used_bytes: main.blobs.room().look(&main.pool).await?.used,
+        used_bytes: people.used_by_all().await?,
         database_bytes: database.unsigned_abs(),
         disk_free_bytes: disk_free,
         disk_total_bytes: disk_total,
         memory_free_bytes: machine.memory_free,
         memory_total_bytes: machine.memory_total,
         load: machine.load,
-        processors: std::thread::available_parallelism().map_or(1, |n| n.get() as u64),
+        processors: machine::processors(),
         backups_on: backups.is_some(),
         last_backup_at: match backups {
             Some(dir) => last_backup_of_everybody(&main.pool, dir).await.map(|at| at.timestamp_millis()),
@@ -1141,33 +1496,6 @@ async fn server_stats(State(people): State<People>) -> Result<Json<ServerStats>,
         warns: true,
         days,
     }))
-}
-
-/// What Linux says about the machine.
-#[derive(Default)]
-struct Machine {
-    memory_free: Option<u64>,
-    memory_total: Option<u64>,
-    load: Option<f64>,
-}
-
-impl Machine {
-    fn look() -> Self {
-        let read = |path| std::fs::read_to_string(path).unwrap_or_default();
-        Self::parse(&read("/proc/meminfo"), &read("/proc/loadavg"))
-    }
-
-    fn parse(memory: &str, load: &str) -> Self {
-        let value = |name: &str| -> Option<u64> {
-            let line = memory.lines().find_map(|line| line.strip_prefix(name))?;
-            Some(line.split_whitespace().next()?.parse::<u64>().ok()? * 1024)
-        };
-        Self {
-            memory_free: value("MemAvailable:"),
-            memory_total: value("MemTotal:"),
-            load: load.split_whitespace().nth(1).and_then(|load| load.parse().ok()),
-        }
-    }
 }
 
 async fn get_mail(State(people): State<People>) -> Result<Json<Option<mail::Settings>>, AppError> {
@@ -1233,17 +1561,5 @@ mod tests {
         for path in ["/s/", "/api/v1/shares/x", "/", "/s/../x"] {
             assert_eq!(link_in_path(path), None, "{path}");
         }
-    }
-
-    #[test]
-    fn the_machine_is_read() {
-        let machine = Machine::parse(
-            "MemTotal:        2021312 kB\nMemFree:  1 kB\nMemAvailable:    1000 kB\n",
-            "0.10 0.25 0.30 1/200 300\n",
-        );
-        assert_eq!(machine.memory_total, Some(2021312 * 1024));
-        assert_eq!(machine.memory_free, Some(1_024_000));
-        assert_eq!(machine.load, Some(0.25));
-        assert!(Machine::parse("", "").memory_total.is_none());
     }
 }

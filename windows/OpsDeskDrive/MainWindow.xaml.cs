@@ -98,6 +98,9 @@ public sealed partial class MainWindow : Window
         PhotoSearchCardControl.Initialize(_photoSearch, _settings);
         ActivityPageControl.Initialize(_vault, OnSessionEnded);
         PeoplePageControl.Initialize(_vault, () => _settings.ServerUrl);
+        // It asks the server only while somebody can see it.
+        VisibilityChanged += (_, _) => PeoplePageControl.SetWindowVisible(IsSeen());
+        AppWindow.Changed += (_, _) => PeoplePageControl.SetWindowVisible(IsSeen());
         StorageUsageFooter.AdminKnown += admin => PeopleNavItem.Visibility = VisibleIf(admin);
         ImportPageControl.Initialize(_vault, AppWindow.Id, OnSessionEnded);
         CleanUpPageControl.Initialize(_vault, OnSessionEnded);
@@ -199,6 +202,7 @@ public sealed partial class MainWindow : Window
         StarredPageControl.Clear();
         SharedLinksPage.Clear();
         ActivityPageControl.Clear();
+        PeoplePageControl.Clear();
         DevicesPageControl.Clear();
         CleanUpPageControl.Clear();
         TrashPageControl.Clear();
@@ -224,6 +228,11 @@ public sealed partial class MainWindow : Window
         AccountText.Text = email;
         PeopleNavItem.Visibility = Visibility.Collapsed;
         PeoplePageControl.Clear();
+        if (PeoplePageControl.Visibility == Visibility.Visible)
+        {
+            // It stayed open while somebody signed in again, who may not be the admin.
+            MainNavigation.SelectedItem = FilesNavItem;
+        }
         FolderLocationText.Text = GetFolderLocation();
         ShowView(VaultView);
         MainNavigation.SelectedItem ??= FilesNavItem;
@@ -439,7 +448,8 @@ public sealed partial class MainWindow : Window
         FileRequestsPageControl.Visibility = VisibleIf(page == "FileRequests");
         DevicesPageControl.Visibility = VisibleIf(page == "Devices");
         ActivityPageControl.Visibility = VisibleIf(page == "Activity");
-        PeoplePageControl.Visibility = VisibleIf(page == "People");
+        // Starts asking the server, and stops when another page is chosen.
+        PeoplePageControl.SetVisible(page == "People");
         ImportPageControl.Visibility = VisibleIf(page == "Import");
         CleanUpPageControl.Visibility = VisibleIf(page == "CleanUp");
         TrashPage.Visibility = VisibleIf(page == "Trash");
@@ -480,9 +490,6 @@ public sealed partial class MainWindow : Window
             case "Activity":
                 _ = ActivityPageControl.LoadAsync();
                 break;
-            case "People":
-                _ = PeoplePageControl.LoadAsync();
-                break;
             case "Trash":
                 _ = TrashPageControl.RefreshAsync();
                 break;
@@ -493,6 +500,10 @@ public sealed partial class MainWindow : Window
                 break;
         }
     }
+
+    /// <summary>Whether the window is on the screen, and not minimised or hidden.</summary>
+    private bool IsSeen() =>
+        AppWindow.IsVisible && AppWindow.Presenter is not OverlappedPresenter { State: OverlappedPresenterState.Minimized };
 
     private static Visibility VisibleIf(bool visible) => visible ? Visibility.Visible : Visibility.Collapsed;
 

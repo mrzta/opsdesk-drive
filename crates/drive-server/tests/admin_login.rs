@@ -15,7 +15,7 @@ use uuid::Uuid;
 
 fn server(pool: &PgPool) -> Router {
     let state = AppState {
-        pool: pool.clone(),
+        pool: pool.clone().into(),
         blobs: BlobStore::new(std::env::temp_dir().join(Uuid::new_v4().to_string()), 1024),
         api_token: "test-token".to_string(),
     };

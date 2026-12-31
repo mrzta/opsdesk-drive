@@ -36,6 +36,10 @@ impl Drop for Place {
     }
 }
 
+fn store(data: &Path) -> BlobStore {
+    BlobStore::new(data, 1 << 20)
+}
+
 async fn put_blob(data: &Path, content: &'static [u8]) -> Uuid {
     let id = Uuid::new_v4();
     put_blob_as(data, id, content).await;
@@ -96,7 +100,7 @@ async fn add_account(pool: &PgPool) {
 /// Every row of every table.
 async fn contents(pool: &PgPool) -> BTreeMap<String, Vec<String>> {
     let tables: Vec<String> = sqlx::query_scalar(
-        "SELECT tablename::text FROM pg_tables WHERE schemaname = 'public' AND tablename NOT IN ('_sqlx_migrations', 'server_history', 'data_folder')",
+        "SELECT tablename::text FROM pg_tables WHERE schemaname = 'public' AND tablename NOT IN ('_sqlx_migrations', 'server_history', 'data_folder', 'piece_store')",
     )
     .fetch_all(pool)
     .await
@@ -131,20 +135,20 @@ async fn everything_comes_back_except_sign_ins(pool: PgPool) {
     let history = "SELECT id FROM server_history";
     let first_history: Uuid = sqlx::query_scalar(history).fetch_one(&pool).await.unwrap();
 
-    let made = backup::make(&pool, &data, &dir, 30).await.unwrap();
+    let made = backup::make(&pool, &store(&data), &dir, 30).await.unwrap();
     assert_eq!((made.blobs, made.copied, made.copied_bytes, made.missing), (2, 2, 14, 0));
     // Nothing is copied twice.
     tokio::time::sleep(Duration::from_millis(1100)).await;
-    assert_eq!(backup::make(&pool, &data, &dir, 30).await.unwrap().copied, 0);
+    assert_eq!(backup::make(&pool, &store(&data), &dir, 30).await.unwrap().copied, 0);
     assert!(backup::last_backup(&dir).await.is_some());
 
     // A server with something in it is never overwritten.
-    let refused = backup::restore(&pool, &data, &dir, None).await.unwrap_err();
+    let refused = backup::restore(&pool, &store(&data), &dir, None).await.unwrap_err();
     assert!(refused.to_string().contains("not empty"), "{refused}");
     assert_eq!(contents(&pool).await, before);
 
     empty_server(&pool, &data).await;
-    let back = backup::restore(&pool, &data, &dir, Some(&made.name)).await.unwrap();
+    let back = backup::restore(&pool, &store(&data), &dir, Some(&made.name)).await.unwrap();
     assert_eq!(back.blobs, 2);
     // Devices notice, whatever happens on the server from now on.
     let now: Uuid = sqlx::query_scalar(history).fetch_one(&pool).await.unwrap();
@@ -171,11 +175,11 @@ async fn damage_and_a_missing_disk_are_noticed(pool: PgPool) {
     add_file(&pool, None, &[(piece, 5), (gone, 9)]).await;
 
     // Without the disk nothing is written in its place.
-    assert!(matches!(backup::make(&pool, &data, &dir, 30).await, Err(BackupError::Refused(_))));
+    assert!(matches!(backup::make(&pool, &store(&data), &dir, 30).await, Err(BackupError::Refused(_))));
     assert!(!dir.exists());
 
     backup::prepare(&dir).await.unwrap();
-    let made = backup::make(&pool, &data, &dir, 30).await.unwrap();
+    let made = backup::make(&pool, &store(&data), &dir, 30).await.unwrap();
     assert_eq!((made.blobs, made.missing), (1, 1));
     let copy = dir.join("databases").join(&made.name);
 
@@ -183,7 +187,7 @@ async fn damage_and_a_missing_disk_are_noticed(pool: PgPool) {
     std::fs::write(&blob, b"cut").unwrap();
     assert_eq!(backup::check(&dir, None).await.unwrap().damaged, 1);
     empty_server(&pool, &data).await;
-    assert!(backup::restore(&pool, &data, &dir, None).await.is_err());
+    assert!(backup::restore(&pool, &store(&data), &dir, None).await.is_err());
     // Of the right size, but not what was copied: found, and copied again by the next backup.
     std::fs::write(&blob, b"pieSe").unwrap();
     assert_eq!(backup::check(&dir, None).await.unwrap().damaged, 1);
@@ -192,7 +196,7 @@ async fn damage_and_a_missing_disk_are_noticed(pool: PgPool) {
     sqlx::raw_sql("DROP SCHEMA public CASCADE; CREATE SCHEMA public").execute(&pool).await.unwrap();
     run_migrations(&pool).await.unwrap();
     add_file(&pool, None, &[(piece, 5)]).await;
-    let again = backup::make(&pool, &data, &dir, 30).await.unwrap();
+    let again = backup::make(&pool, &store(&data), &dir, 30).await.unwrap();
     assert_eq!((again.copied, again.missing), (1, 0));
     assert_eq!(backup::check(&dir, None).await.unwrap().damaged, 0);
     std::fs::remove_dir_all(dir.join("databases").join(&again.name)).unwrap();
@@ -202,7 +206,7 @@ async fn damage_and_a_missing_disk_are_noticed(pool: PgPool) {
     let table = copy.join("nodes.copy");
     let good = std::fs::read(&table).unwrap();
     std::fs::write(&table, &good[1..]).unwrap();
-    assert!(backup::restore(&pool, &data, &dir, None).await.unwrap_err().to_string().contains("nodes"));
+    assert!(backup::restore(&pool, &store(&data), &dir, None).await.unwrap_err().to_string().contains("nodes"));
     assert!(contents(&pool).await.values().all(Vec::is_empty));
 
     // A copy without its last file does not count.
@@ -220,7 +224,7 @@ async fn old_copies_go_and_take_only_their_own_pieces_along(pool: PgPool) {
     let (old, kept) = (put_blob(&data, b"old").await, put_blob(&data, b"kept").await);
     let node = add_file(&pool, None, &[(old, 3)]).await;
     add_file(&pool, None, &[(kept, 4)]).await;
-    let first = backup::make(&pool, &data, &dir, 30).await.unwrap();
+    let first = backup::make(&pool, &store(&data), &dir, 30).await.unwrap();
     sqlx::query("DELETE FROM nodes WHERE id = $1").bind(node).execute(&pool).await.unwrap();
 
     // As if it was made 40 days ago.
@@ -234,7 +238,7 @@ async fn old_copies_go_and_take_only_their_own_pieces_along(pool: PgPool) {
     for removed in [0, 0, 1] {
         assert!(in_backup(old));
         tokio::time::sleep(Duration::from_millis(1100)).await;
-        let made = backup::make(&pool, &data, &dir, 30).await.unwrap();
+        let made = backup::make(&pool, &store(&data), &dir, 30).await.unwrap();
         assert_eq!((made.removed_copies, made.removed_blobs), (removed, removed));
     }
     assert!(!in_backup(old) && in_backup(kept));
@@ -256,13 +260,13 @@ async fn clean_up_waits_for_a_running_backup(pool: PgPool) {
     let key = backup::BACKUP_LOCK_KEY;
     sqlx::query("SELECT pg_advisory_lock($1)").bind(key).execute(&mut *backup).await.unwrap();
     let hour = Duration::from_secs(3600);
-    assert_eq!(run_gc_once(&pool, &data, hour).await.unwrap().blobs_deleted, 0);
+    assert_eq!(run_gc_once(&pool, &store(&data), hour).await.unwrap().blobs_deleted, 0);
     // Nor do two backups run at once.
     backup::prepare(&place.backups()).await.unwrap();
-    assert!(backup::make(&pool, &data, &place.backups(), 30).await.is_err());
+    assert!(backup::make(&pool, &store(&data), &place.backups(), 30).await.is_err());
 
     sqlx::query("SELECT pg_advisory_unlock($1)").bind(key).execute(&mut *backup).await.unwrap();
-    assert_eq!(run_gc_once(&pool, &data, hour).await.unwrap().blobs_deleted, 1);
+    assert_eq!(run_gc_once(&pool, &store(&data), hour).await.unwrap().blobs_deleted, 1);
     assert!(!path.exists());
 }
 
@@ -274,7 +278,7 @@ async fn a_server_that_was_only_started_can_be_filled_and_makes_no_backup(pool: 
     backup::prepare(&dir).await.unwrap();
     let piece = put_blob(&data, b"piece").await;
     add_file(&pool, None, &[(piece, 5)]).await;
-    backup::make_all(&pool, &data, &dir, 30).await.unwrap();
+    backup::make_all(&pool, &store(&data), &dir, 30).await.unwrap();
 
     // The database is lost, the server was started again since, and the copy of the piece is damaged.
     sqlx::raw_sql("DROP SCHEMA public CASCADE; CREATE SCHEMA public").execute(&pool).await.unwrap();
@@ -285,17 +289,17 @@ async fn a_server_that_was_only_started_can_be_filled_and_makes_no_backup(pool: 
     let file = std::fs::File::options().write(true).open(&whole).unwrap();
     file.set_modified(SystemTime::now() - 2 * hour).unwrap();
     drop(file);
-    assert_eq!(drive_server::run_gc(&pool, &data, hour, 48).await.unwrap().blobs_deleted, 0);
+    assert_eq!(drive_server::run_gc(&pool, &store(&data), hour, 48).await.unwrap().blobs_deleted, 0);
     // An empty server must not take the place of the good backup with one of nothing.
-    let refused = backup::make_all(&pool, &data, &dir, 30).await.unwrap_err();
+    let refused = backup::make_all(&pool, &store(&data), &dir, 30).await.unwrap_err();
     assert!(refused.to_string().contains("nothing to back up"), "{refused}");
     let copy = BlobStore::new(&dir, 1 << 20).paths_for(piece).1;
     std::fs::write(&copy, b"pieSe").unwrap();
 
-    let back = backup::restore(&pool, &data, &dir, None).await.unwrap();
+    let back = backup::restore(&pool, &store(&data), &dir, None).await.unwrap();
     assert_eq!((back.blobs, back.damaged), (1, 0));
     assert_eq!(std::fs::read(&whole).unwrap(), b"piece");
-    assert_eq!(drive_server::run_gc(&pool, &data, hour, 48).await.unwrap().blobs_deleted, 0);
+    assert_eq!(drive_server::run_gc(&pool, &store(&data), hour, 48).await.unwrap().blobs_deleted, 0);
     let rows = contents(&pool).await["nodes"].len();
     assert_eq!(rows, 1);
 }

@@ -13,7 +13,7 @@ use uuid::Uuid;
 #[tokio::test]
 async fn device_routes_require_a_token() {
     let app = build_router(AppState {
-        pool: PgPool::connect_lazy("postgres://unused:unused@127.0.0.1:1/unused").unwrap(),
+        pool: PgPool::connect_lazy("postgres://unused:unused@127.0.0.1:1/unused").unwrap().into(),
         blobs: BlobStore::new(std::env::temp_dir().join(Uuid::new_v4().to_string()), 1024),
         api_token: "test-token".to_string(),
     });

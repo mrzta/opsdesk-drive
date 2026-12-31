@@ -30,6 +30,9 @@ public sealed partial class DriveVaultService
 
     internal Task<ServerStats> GetServerStatsAsync() => AsAdmin(client => client.ServerStats());
 
+    /// <summary>Nothing from a server from before it could tell how it is doing.</summary>
+    internal Task<ServerHealth?> GetServerHealthAsync() => AsAdmin(client => client.ServerHealth());
+
     internal Task<MailSettings?> GetMailSettingsAsync() => AsAdmin(client => client.MailSettings());
 
     internal Task SaveMailSettingsAsync(MailSettings settings, string? password) =>

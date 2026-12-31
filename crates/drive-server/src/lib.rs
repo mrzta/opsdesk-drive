@@ -2,52 +2,65 @@ pub mod activity;
 pub mod admin_login;
 pub mod backup;
 pub mod config;
+pub mod copies;
 mod data_folder;
 pub mod delete_account;
 pub mod devices;
 pub mod dto;
 pub mod error;
+mod events;
 pub mod gc;
+mod health;
 pub mod history;
 pub mod limits;
 pub mod live;
+pub mod machine;
 pub mod mail;
 pub mod people;
 mod photo_previews;
 pub mod photo_search;
+mod pieces;
 pub mod recovery;
 pub mod requests;
 pub mod routes;
+pub mod s3;
 pub mod shares;
 pub mod storage;
+pub mod store;
+pub mod tables;
 pub mod two_step;
 pub mod upgrade;
 pub mod usage;
 pub mod warnings;
 
-use sqlx::PgPool;
 
 pub use config::Config;
-pub use gc::{run_gc, run_gc_once, spawn_gc_worker, GcStats, GC_LOCK_KEY};
+pub use gc::{delete_leftovers, run_gc, run_gc_once, GcStats, GC_LOCK_KEY};
 pub use history::{
     NEVER_EXPIRES_AT, RETENTION_DAYS, TRASH_RETENTION_DAYS, VERSION_RETENTION_DAYS,
 };
 pub use people::{build_server, People};
 pub use routes::{build_router, build_router_with, Access, AppState};
+pub use s3::S3Settings;
 pub use storage::BlobStore;
+pub use tables::Tables;
 pub use warnings::note_update;
 
 /// Notes whose files are in the folder of `blobs`, unless that is known already. Until it is, nothing there is
 /// cleaned up.
-pub async fn settle_data_folder(pool: &PgPool, blobs: &BlobStore) {
-    if let Err(err) = data_folder::is_ours(pool, blobs.blobs_dir()).await {
+pub async fn settle_data_folder(tables: impl Into<Tables>, blobs: &BlobStore) {
+    if blobs.s3().is_some() {
+        return;
+    }
+    if let Err(err) = data_folder::is_ours(&tables.into(), blobs.dir()).await {
         tracing::error!(error = %err, "could not tell whose files are in the data folder");
     }
 }
 
 /// Run embedded PostgreSQL migrations from `crates/drive-server/migrations/`.
-pub async fn run_migrations(pool: &PgPool) -> Result<(), sqlx::migrate::MigrateError> {
-    migrator().run(pool).await
+pub async fn run_migrations(tables: impl Into<Tables>) -> Result<(), sqlx::migrate::MigrateError> {
+    // What `run` does too. `false`: they are run and not only noted as run.
+    migrator().run_direct(None, &mut *tables.into().acquire().await?, false).await
 }
 
 pub(crate) fn migrator() -> sqlx::migrate::Migrator {

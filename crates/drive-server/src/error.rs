@@ -34,13 +34,35 @@ pub enum AppError {
     ServiceUnavailable(String),
 
     #[error("storage error: {0}")]
-    Storage(#[from] StorageError),
+    Storage(StorageError),
 
     #[error("the server is busy; try again in a moment")]
     Busy,
 
     #[error("database error: {0}")]
     Database(#[from] sqlx::Error),
+}
+
+/// Whether the database is what is in trouble, such as while it is started again or another one takes its
+/// place, and not what it was asked. Then it is worth trying again.
+fn cannot_reach_database(err: &sqlx::Error) -> bool {
+    match err {
+        sqlx::Error::Io(_) | sqlx::Error::PoolTimedOut | sqlx::Error::PoolClosed | sqlx::Error::WorkerCrashed => true,
+        // Shutting down, starting up, too many connections, or one that only reads by now.
+        sqlx::Error::Database(err) => err.code().is_some_and(|code| {
+            ["57P01", "57P02", "57P03", "53300", "25006"].contains(&&*code)
+        }),
+        _ => false,
+    }
+}
+
+impl From<StorageError> for AppError {
+    fn from(err: StorageError) -> Self {
+        match err {
+            StorageError::Database(err) => AppError::Database(err),
+            err => AppError::Storage(err),
+        }
+    }
 }
 
 impl IntoResponse for AppError {
@@ -90,6 +112,17 @@ impl IntoResponse for AppError {
                 StatusCode::PAYLOAD_TOO_LARGE,
                 format!("blob exceeds maximum size of {max_bytes} bytes"),
             ),
+            // The apps keep what they have to send and try again.
+            AppError::Storage(err @ (StorageError::Away(_) | StorageError::S3(_) | StorageError::Moved)) => {
+                tracing::error!(error = %err, "the storage cannot be used right now");
+                let mut response = (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    Json(json!({ "error": "the server cannot use its storage; try again in a moment" })),
+                )
+                    .into_response();
+                response.headers_mut().insert(header::RETRY_AFTER, 2.into());
+                return response;
+            }
             AppError::Storage(err) => {
                 tracing::error!(error = %err, "blob storage failure");
                 (
@@ -108,6 +141,15 @@ impl IntoResponse for AppError {
                         .into_response();
                 }
                 tracing::error!(error = %err, "database failure");
+                if cannot_reach_database(err) {
+                    let mut response = (
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        Json(json!({ "error": "the server cannot reach its database; try again in a moment" })),
+                    )
+                        .into_response();
+                    response.headers_mut().insert(header::RETRY_AFTER, 1.into());
+                    return response;
+                }
                 (
                     StatusCode::INTERNAL_SERVER_ERROR,
                     "internal database error".to_string(),

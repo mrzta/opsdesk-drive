@@ -44,7 +44,7 @@ impl Server {
         let data_dir = std::env::temp_dir().join(format!("opsdesk-retention-{}", Uuid::new_v4()));
         let blobs = BlobStore::new(&data_dir, 1024);
         let app = build_router(AppState {
-            pool: pool.clone(),
+            pool: pool.clone().into(),
             blobs: blobs.clone(),
             api_token: TOKEN.to_string(),
         });
@@ -265,7 +265,7 @@ async fn retention_defaults_validate_and_apply_to_cleanup(pool: PgPool) {
     s.trash_days_ago(deleted, 60).await;
 
     // Sixty days is past the old default but inside both chosen periods.
-    let stats = run_gc_once(&s.pool, &s.data_dir, HOUR).await.unwrap();
+    let stats = run_gc_once(&s.pool, &s.blobs, HOUR).await.unwrap();
     assert_eq!((stats.trash_expired, stats.versions_expired), (0, 0));
     assert_eq!(s.versions(node).await.len(), 1);
     let trash = s.trash().await;
@@ -294,7 +294,7 @@ async fn retention_defaults_validate_and_apply_to_cleanup(pool: PgPool) {
     assert_eq!(always, json!({ "versions_days": null, "trash_days": null }));
     s.backdate_versions(1000).await;
     s.trash_days_ago(deleted, 1000).await;
-    let stats = run_gc_once(&s.pool, &s.data_dir, HOUR).await.unwrap();
+    let stats = run_gc_once(&s.pool, &s.blobs, HOUR).await.unwrap();
     assert_eq!((stats.trash_expired, stats.versions_expired, stats.blobs_deleted), (0, 0, 0));
     assert_eq!(s.versions(node).await.len(), 1);
     assert_eq!(s.trash().await.len(), 1);
@@ -311,7 +311,7 @@ async fn retention_defaults_validate_and_apply_to_cleanup(pool: PgPool) {
         )
         .await;
     assert_eq!(status, StatusCode::OK);
-    let stats = run_gc_once(&s.pool, &s.data_dir, HOUR).await.unwrap();
+    let stats = run_gc_once(&s.pool, &s.blobs, HOUR).await.unwrap();
     assert_eq!((stats.trash_expired, stats.versions_expired, stats.blobs_deleted), (1, 1, 2));
     assert!(!s.on_disk(old) && !s.on_disk(trashed) && s.on_disk(current));
     assert!(s.trash().await.is_empty());
@@ -346,7 +346,7 @@ async fn gc_keeps_an_upload_that_commits_while_old_versions_expire(pool: PgPool)
     let commit = s.commit(incoming_file, 1, "CCCC", &incoming_chunks);
     let gc_then_unblock = async {
         wait_for_lock(&s.pool, "ShareLock", true, GC_LOCK_KEY).await;
-        let (pool, dir) = (s.pool.clone(), s.data_dir.clone());
+        let (pool, dir) = (s.pool.clone(), s.blobs.clone());
         let gc = tokio::spawn(async move { run_gc_once(&pool, &dir, HOUR).await.unwrap() });
         // Expiry has removed the old version; blob deletion is queued behind the commit.
         wait_for_lock(&s.pool, "ExclusiveLock", false, GC_LOCK_KEY).await;
@@ -388,7 +388,7 @@ async fn gc_does_not_expire_an_item_while_it_is_being_restored(pool: PgPool) {
     let gc_then_unblock = async {
         wait_for_lock(&s.pool, "ShareLock", true, GC_LOCK_KEY).await;
         wait_for_lock(&s.pool, "ExclusiveLock", true, TRASH_LOCK_KEY).await;
-        let (pool, dir) = (s.pool.clone(), s.data_dir.clone());
+        let (pool, dir) = (s.pool.clone(), s.blobs.clone());
         let gc = tokio::spawn(async move { run_gc_once(&pool, &dir, HOUR).await.unwrap() });
         wait_for_lock(&s.pool, "ExclusiveLock", false, TRASH_LOCK_KEY).await;
         assert!(s.on_disk(blob));
@@ -431,7 +431,7 @@ async fn gc_keeps_blobs_used_by_a_share_link_while_it_is_active(pool: PgPool) {
 
     let blob_uri = format!("/api/v1/share/{share_id}/blobs/{shared}");
     let (gc_result, response) = tokio::join!(
-        run_gc_once(&s.pool, &s.data_dir, HOUR),
+        run_gc_once(&s.pool, &s.blobs, HOUR),
         s.raw(Method::GET, blob_uri, Body::empty(), None),
     );
     let stats = gc_result.unwrap();
@@ -445,7 +445,7 @@ async fn gc_keeps_blobs_used_by_a_share_link_while_it_is_active(pool: PgPool) {
     let uri = format!("/api/v1/shares/{share_id}");
     let (status, _) = s.send(Method::DELETE, uri, Body::empty(), Some(TOKEN)).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
-    let stats = run_gc_once(&s.pool, &s.data_dir, HOUR).await.unwrap();
+    let stats = run_gc_once(&s.pool, &s.blobs, HOUR).await.unwrap();
     assert_eq!(stats.blobs_deleted, 1);
     assert!(!s.on_disk(shared) && s.on_disk(current));
 }

@@ -23,7 +23,7 @@ const SOON: Duration = Duration::from_secs(5);
 fn server(pool: PgPool) -> (Router, Live) {
     let live = Live::default();
     let state = AppState {
-        pool,
+        pool: pool.into(),
         // Only folders are committed, so nothing is stored here.
         blobs: BlobStore::new(std::env::temp_dir(), 1024),
         api_token: TOKEN.to_string(),

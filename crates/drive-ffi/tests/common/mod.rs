@@ -47,9 +47,9 @@ pub async fn with_whole_server(pool: PgPool, scenario: fn(&str, &Path, &str)) {
     let dir = TempDir(std::env::temp_dir().join(format!("opsdesk-ffi-{}", Uuid::new_v4())));
     let blobs = BlobStore::new(dir.0.join("data"), 4 << 20);
     blobs.init().await.unwrap();
-    let state = AppState { pool, blobs, api_token: TOKEN.to_string() };
+    let state = AppState { pool: pool.into(), blobs, api_token: TOKEN.to_string() };
     let access = Access { needs_admin_login: true, ..Access::default() };
-    let people = drive_server::People::open(state, access, dir.0.join("data"), 4 << 20).await.unwrap();
+    let people = drive_server::People::open(state, access).await.unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let server = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, drive_server::build_server(people)).await });
@@ -66,7 +66,7 @@ async fn serve(
     let dir = TempDir(std::env::temp_dir().join(format!("opsdesk-ffi-{}", Uuid::new_v4())));
     let blobs = BlobStore::new(dir.0.join("data"), 4 << 20);
     blobs.init().await.unwrap();
-    let state = AppState { pool, blobs, api_token: TOKEN.to_string() };
+    let state = AppState { pool: pool.into(), blobs, api_token: TOKEN.to_string() };
     let app = front(build_router_with(state, access));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let server = format!("http://{}", listener.local_addr().unwrap());

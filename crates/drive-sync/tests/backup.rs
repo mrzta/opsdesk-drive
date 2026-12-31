@@ -58,7 +58,7 @@ async fn with_server(pool: PgPool, test: impl FnOnce(Setup) + Send + 'static) {
     let refuse = Arc::new(AtomicUsize::new(0));
     let refused = refuse.clone();
     let router = build_router(AppState {
-        pool,
+        pool: pool.into(),
         blobs: BlobStore::new(data.path(), 2 * MIB as u64),
         api_token: "token".to_string(),
     })

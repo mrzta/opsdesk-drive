@@ -40,6 +40,7 @@ public sealed partial class MainWindow
         {
             "settings" or "update" => SettingsNavItem,
             "people" or "invite" or "invitation" or "mail" or "remove-person" => PeopleNavItem,
+            _ when name.StartsWith("console", StringComparison.Ordinal) => PeopleNavItem,
             "photos" or "albums" or "photo" or "photos-small" => PhotosNavItem,
             _ => FilesNavItem,
         };
@@ -91,10 +92,11 @@ public sealed partial class MainWindow
             {
                 _ = new Views.OwnPasswordDialog("admin").AskAsync(Content.XamlRoot, () => Task.CompletedTask);
             }
-            if (name is "people" or "invite" or "invitation" or "mail" or "remove-person")
+            var console = name.StartsWith("console", StringComparison.Ordinal);
+            if (console || name is "people" or "invite" or "invitation" or "mail" or "remove-person")
             {
                 PeopleNavItem.Visibility = Microsoft.UI.Xaml.Visibility.Visible;
-                PeoplePageControl.ShowSample();
+                PeoplePageControl.ShowSample(console ? name : "people", SampleNumber("--sample-scroll="));
                 ShowPage("People");
                 const string code = "K7QF-92MD-WX4T-HB3N";
                 var invitation = new OpsDesk.Drive.Ffi.Invitation(
@@ -133,6 +135,30 @@ public sealed partial class MainWindow
             }
             _lastUpdateCheck = DateTime.Now;
             ShowUpdateState(UpdateState.UpToDate);
+        }
+        if (SampleNumber("--sample-text=") is > 1 and var larger)
+        {
+            // Close to what "Text size" in the settings of Windows does, without changing them on this PC.
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => Enlarge(Content, larger));
+        }
+    }
+
+    /// <summary>A number given with the sample, such as --sample-scroll=0.5. Zero without it.</summary>
+    private static double SampleNumber(string option) =>
+        Environment.GetCommandLineArgs().FirstOrDefault(arg => arg.StartsWith(option, StringComparison.Ordinal)) is { } given &&
+        double.TryParse(given[option.Length..], System.Globalization.CultureInfo.InvariantCulture, out var number)
+            ? number
+            : 0;
+
+    private static void Enlarge(Microsoft.UI.Xaml.DependencyObject from, double times)
+    {
+        if (from is TextBlock text)
+        {
+            text.FontSize *= times;
+        }
+        for (var at = 0; at < Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(from); at++)
+        {
+            Enlarge(Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(from, at), times);
         }
     }
 }

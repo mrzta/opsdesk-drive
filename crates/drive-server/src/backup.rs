@@ -17,20 +17,23 @@ use std::{
     collections::{HashMap, HashSet},
     io,
     path::{Path, PathBuf},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use chrono::{DateTime, Utc};
 use futures_util::{StreamExt, TryStreamExt};
 use serde::{Deserialize, Serialize};
-use sqlx::{Connection, PgConnection, PgPool, Row};
+use sqlx::{Connection, PgConnection, Row};
 use thiserror::Error;
 use tokio::{fs, io::AsyncReadExt, io::AsyncWriteExt, sync::watch, task::JoinHandle};
 use uuid::Uuid;
 
 use crate::{
-    data_folder, people,
+    copies::Duty,
+    data_folder, events, health, people,
+    storage::{BlobStore, StorageError, S3},
     warnings::{self, Problem},
+    tables::{Shared, Tables},
 };
 
 /// Held during a backup. Unused blobs are not deleted meanwhile, as the copy may still need them.
@@ -42,12 +45,43 @@ because the disk is then probably not connected.\n";
 /// Newest copies that are kept whatever their age.
 const ALWAYS_KEEP: usize = 3;
 /// Tables that hold sign-ins, which a backup must not bring back, and what the devices make again.
-const LEFT_OUT: [&str; 4] = ["sessions", "two_step_challenges", "admin_login", "photo_previews"];
+///
+/// Nor what the server finds out again by itself, such as how much each drive holds, or where in S3 storage
+/// the pieces are, which are stored anew when a backup is put back.
+const LEFT_OUT: [&str; 13] = [
+    "sessions",
+    "two_step_challenges",
+    "admin_login",
+    "photo_previews",
+    "drive_sizes",
+    "failed_sign_ins",
+    "server_copies",
+    "server_traffic",
+    "server_jobs",
+    "server_events",
+    "piece_store",
+    "pieces",
+    "leftover_objects",
+];
 const FORMAT: u32 = 1;
 /// One line of `blobs.list`: the id, the size and the start of the hash.
 const ENTRY: usize = 40;
 /// Have rows in every server that has been started.
-const NEVER_EMPTY: [&str; 4] = ["server_history", "data_folder", "server_days", "admin_login"];
+const NEVER_EMPTY: [&str; 13] = [
+    "server_history",
+    "data_folder",
+    "server_days",
+    "admin_login",
+    "drive_sizes",
+    "failed_sign_ins",
+    "server_copies",
+    "server_traffic",
+    "server_jobs",
+    "server_events",
+    "piece_store",
+    "pieces",
+    "leftover_objects",
+];
 /// Somebody who joined less than this ago may have no backup yet.
 const FIRST_BACKUP_WITHIN: Duration = Duration::from_secs(2 * 24 * 60 * 60);
 const COPIES_AT_ONCE: usize = 8;
@@ -63,6 +97,8 @@ pub enum BackupError {
     Migration(#[from] sqlx::migrate::MigrateError),
     #[error("could not read or write a file: {0}")]
     Io(#[from] io::Error),
+    #[error("{0}")]
+    Storage(#[from] StorageError),
     #[error("{0}")]
     Refused(String),
 }
@@ -188,9 +224,14 @@ pub async fn last_backup(dir: &Path) -> Option<DateTime<Utc>> {
     Some(newest.1.created_at)
 }
 
+/// When each of the finished backups of the admin's drive was made, the oldest first.
+pub(crate) async fn times(dir: &Path) -> Vec<DateTime<Utc>> {
+    finished(dir).await.unwrap_or_default().into_iter().map(|(_, manifest)| manifest.created_at).collect()
+}
+
 /// When the oldest of everybody's newest backups was made. None while somebody has none, although they have
 /// been here for a while.
-pub(crate) async fn last_backup_of_everybody(main: &PgPool, dir: &Path) -> Option<DateTime<Utc>> {
+pub(crate) async fn last_backup_of_everybody(main: &Tables, dir: &Path) -> Option<DateTime<Utc>> {
     let mut oldest = last_backup(dir).await?;
     let new = Utc::now() - FIRST_BACKUP_WITHIN;
     let joined: Vec<(Uuid, DateTime<Utc>)> = sqlx::query_as(
@@ -216,13 +257,15 @@ async fn made_within(dir: &Path, time: Duration) -> bool {
     made.iter().any(|(_, manifest)| (Utc::now() - manifest.created_at).to_std().is_ok_and(|age| age < time))
 }
 
-/// Makes a backup whenever the last one is older than `every`. Tries again soon after a failure.
+/// Makes a backup whenever the last one is older than `every`. Tries again soon after a failure. Of
+/// several copies of the server, only the one on duty does.
 pub fn spawn_backup_worker(
-    pool: PgPool,
-    data_dir: PathBuf,
+    pool: Tables,
+    store: BlobStore,
     backup_dir: PathBuf,
     every: Duration,
     keep_days: u32,
+    mut duty: Duty,
     mut shutdown: watch::Receiver<bool>,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
@@ -232,9 +275,11 @@ pub fn spawn_backup_worker(
                 _ = tokio::time::sleep(wait) => {}
                 _ = shutdown.changed() => break,
             }
+            let Some(_on_duty) = duty.begin(&mut shutdown).await else { break };
+            let started = Instant::now();
             // Dropping an unfinished backup is safe: it has no `backup.json` yet.
             let result = tokio::select! {
-                result = make_due(&pool, &data_dir, &backup_dir, keep_days, Some(every)) => result,
+                result = make_due(&pool, &store, &backup_dir, keep_days, Some(every)) => result,
                 _ = shutdown.changed() => break,
             };
             failures = if result.is_err() { failures + 1 } else { 0 };
@@ -253,6 +298,25 @@ pub fn spawn_backup_worker(
                 Err(err) => Some(format!("The server says: {err}")),
             };
             warnings::note_or_log(&pool, Problem::BackupFailed, failed.as_deref()).await;
+            let made = result.as_ref().ok();
+            let job = health::Job {
+                seconds: started.elapsed().as_secs_f64(),
+                amount: made.map_or(0, |made| made.copied),
+                missing: made.map_or(0, |made| made.missing),
+                error: result.as_ref().err().map(BackupError::to_string),
+            };
+            job.note_or_log(&pool, health::BACKUP).await;
+            match made {
+                Some(made) => {
+                    let detail = format!("{} new file pieces.", made.copied);
+                    events::note_or_log(&pool, "backup_made", &detail).await;
+                }
+                // Each of the tries after a failure is not news.
+                None if failures == 1 => {
+                    events::note_or_log(&pool, "backup_failed", job.error.as_deref().unwrap_or_default()).await;
+                }
+                None => {}
+            }
             match result {
                 Ok(made) if made.missing > 0 => tracing::error!(
                     missing = made.missing, name = made.name,
@@ -271,19 +335,20 @@ pub fn spawn_backup_worker(
 
 /// Makes a backup of every drive now: the admin's, and those of everybody else.
 pub async fn make_all(
-    pool: &PgPool,
-    data_dir: &Path,
+    pool: impl Into<Tables>,
+    store: &BlobStore,
     dir: &Path,
     keep_days: u32,
 ) -> Result<Made, BackupError> {
-    make_due(pool, data_dir, dir, keep_days, None).await
+    let pool = &pool.into();
+    make_due(pool, store, dir, keep_days, None).await
 }
 
 /// Only for those who had none within the time `unless`. Somebody's trouble does not keep the others from
 /// getting theirs. The name is empty if nobody needed one.
 async fn make_due(
-    pool: &PgPool,
-    data_dir: &Path,
+    pool: &Tables,
+    store: &BlobStore,
     dir: &Path,
     keep_days: u32,
     unless: Option<Duration>,
@@ -302,30 +367,31 @@ async fn make_due(
         return Ok(all);
     }
     if due(dir).await {
-        match make(pool, data_dir, dir, keep_days).await {
+        match make(pool, store, dir, keep_days).await {
             Ok(made) => all.add(made),
             Err(err) => failed.push(format!("the admin's: {err}")),
         }
     }
+    let shared = Shared::beside(pool);
     for id in people::joined(pool).await? {
         let place = people::folder(dir, id);
         if !due(&place).await {
             continue;
         }
-        let own = people::pool(pool, id);
+        let own = shared.tables(&people::schema(id));
         let made = async {
             // Not without the disk, which `dir` shows.
             require_marker(dir).await?;
             prepare(&place).await?;
-            make(&own, &people::folder(data_dir, id), &place, keep_days).await
+            make(&own, &store.for_guest(id, own.clone()), &place, keep_days).await
         }
         .await;
-        own.close().await;
         match made {
             Ok(made) => all.add(made),
             Err(err) => failed.push(format!("{id}: {err}")),
         }
     }
+    shared.close().await;
     if !failed.is_empty() {
         return refused(format!("Not every drive has a new backup. {}", failed.join(" ")));
     }
@@ -336,7 +402,7 @@ async fn make_due(
 }
 
 /// Copies of somebody who was removed go when they get too old.
-async fn remove_old_people(pool: &PgPool, dir: &Path, keep_days: u32) -> Result<(), BackupError> {
+async fn remove_old_people(pool: &Tables, dir: &Path, keep_days: u32) -> Result<(), BackupError> {
     let known: HashSet<Uuid> =
         sqlx::query_scalar("SELECT id FROM people").fetch_all(pool).await?.into_iter().collect();
     let mut entries = match fs::read_dir(dir.join("people")).await {
@@ -357,7 +423,8 @@ async fn remove_old_people(pool: &PgPool, dir: &Path, keep_days: u32) -> Result<
 }
 
 /// Checks the newest backup of every drive.
-pub async fn check_all(pool: &PgPool, dir: &Path) -> Result<Checked, BackupError> {
+pub async fn check_all(pool: impl Into<Tables>, dir: &Path) -> Result<Checked, BackupError> {
+    let pool = &pool.into();
     let mut all = check(dir, None).await?;
     for id in people::joined(pool).await? {
         all.add(check(&people::folder(dir, id), None).await?);
@@ -375,26 +442,28 @@ async fn of_that_time(dir: &Path, time: DateTime<Utc>) -> io::Result<Option<Stri
 
 /// Puts everybody's drive back, all from the same time. The names of backups are only those of the admin's.
 pub async fn restore_all(
-    pool: &PgPool,
-    data_dir: &Path,
+    pool: impl Into<Tables>,
+    store: &BlobStore,
     dir: &Path,
     name: Option<&str>,
 ) -> Result<Checked, BackupError> {
+    let pool = &pool.into();
     let time = pick(dir, name).await?.1.created_at;
-    let mut all = restore(pool, data_dir, dir, name).await?;
+    let mut all = restore(pool, store, dir, name).await?;
     let mut lost = Vec::new();
+    let shared = Shared::beside(pool);
     for id in people::joined(pool).await? {
         people::create_schema(pool, id).await?;
-        let own = people::pool(pool, id);
+        let own = shared.tables(&people::schema(id));
         crate::run_migrations(&own).await?;
         let place = people::folder(dir, id);
         let then = of_that_time(&place, time).await?;
-        match restore(&own, &people::folder(data_dir, id), &place, then.as_deref()).await {
+        match restore(&own, &store.for_guest(id, own.clone()), &place, then.as_deref()).await {
             Ok(found) => all.add(found),
             Err(err) => lost.push(format!("{id}: {err}")),
         }
-        own.close().await;
     }
+    shared.close().await;
     if !lost.is_empty() {
         return refused(format!(
             "The admin's drive is back, but not that of everybody else. {}",
@@ -406,11 +475,12 @@ pub async fn restore_all(
 
 /// Makes one backup now, and removes copies older than `keep_days`.
 pub async fn make(
-    pool: &PgPool,
-    data_dir: &Path,
+    pool: impl Into<Tables>,
+    store: &BlobStore,
     dir: &Path,
     keep_days: u32,
 ) -> Result<Made, BackupError> {
+    let pool = &pool.into();
     require_marker(dir).await?;
     // Its own connection, closed at the end, so that the lock always goes with it.
     let mut lock = pool.acquire().await?.detach();
@@ -421,14 +491,14 @@ pub async fn make(
     if !free {
         return refused("Another backup is running.");
     }
-    let result = make_locked(pool, data_dir, dir, keep_days).await;
+    let result = make_locked(pool, store, dir, keep_days).await;
     let _ = lock.close().await;
     result
 }
 
 async fn make_locked(
-    pool: &PgPool,
-    data_dir: &Path,
+    pool: &Tables,
+    store: &BlobStore,
     dir: &Path,
     keep_days: u32,
 ) -> Result<Made, BackupError> {
@@ -461,7 +531,7 @@ async fn make_locked(
     tx.commit().await?;
 
     // The files after the tables: whatever the tables name is there, as nothing deletes it now.
-    let (source, target) = (data_dir.join("blobs"), dir.join("blobs"));
+    let target = dir.join("blobs");
     // What the last backup noted about the pieces that are there already.
     let known = match finished(dir).await?.pop() {
         Some((path, manifest)) => read_list(&path, &manifest).await?,
@@ -469,9 +539,9 @@ async fn make_locked(
     };
     let outcomes: Vec<(Piece, bool)> = futures_util::stream::iter(0..blobs.len())
         .map(|at| {
-            let (source, target, known, (id, size)) = (&source, &target, &known, blobs[at]);
+            let (target, known, (id, size)) = (&target, &known, blobs[at]);
             async move {
-                let (hash, now) = match copy_blob(source, target, id, size).await? {
+                let (hash, now) = match copy_blob(store, target, id, size).await? {
                     Copied::Missing => return Ok(None),
                     Copied::Now(hash) => (hash, true),
                     Copied::Already => match known.binary_search_by_key(&id, |piece| piece.id) {
@@ -480,7 +550,7 @@ async fn make_locked(
                         _ => (short_hash(&fs::read(blob_path(target, id)).await?), false),
                     },
                 };
-                io::Result::Ok(Some((Piece { id, size, hash }, now)))
+                Ok::<_, BackupError>(Some((Piece { id, size, hash }, now)))
             }
         })
         .buffered(COPIES_AT_ONCE)
@@ -540,7 +610,7 @@ pub async fn check(dir: &Path, name: Option<&str>) -> Result<Checked, BackupErro
 }
 
 /// A piece that is damaged in the backup is no loss if `also` has it.
-async fn check_with(dir: &Path, name: Option<&str>, also: Option<&Path>) -> Result<Checked, BackupError> {
+async fn check_with(dir: &Path, name: Option<&str>, also: Option<&BlobStore>) -> Result<Checked, BackupError> {
     let (path, manifest) = pick(dir, name).await?;
     let mut found = Checked {
         name: file_name(&path),
@@ -584,14 +654,15 @@ async fn check_with(dir: &Path, name: Option<&str>, also: Option<&Path>) -> Resu
     Ok(found)
 }
 
-/// Puts a backup back into an empty database and an empty or partly filled data folder. Refuses a
+/// Puts a backup back into an empty database and an empty or partly filled data folder or S3 storage. Refuses a
 /// database that holds anything.
 pub async fn restore(
-    pool: &PgPool,
-    data_dir: &Path,
+    pool: impl Into<Tables>,
+    store: &BlobStore,
     dir: &Path,
     name: Option<&str>,
 ) -> Result<Checked, BackupError> {
+    let pool = &pool.into();
     let (path, manifest) = pick(dir, name).await?;
     let migrator = crate::migrator();
     let newest = migrator.iter().map(|m| m.version).max().unwrap_or_default();
@@ -599,8 +670,7 @@ pub async fn restore(
         return refused("This backup is from a newer server. Update this one first.");
     }
     // Everything is read before anything is changed.
-    let (source, target) = (dir.join("blobs"), data_dir.join("blobs"));
-    let found = check_with(dir, Some(&file_name(&path)), Some(&target)).await?;
+    let found = check_with(dir, Some(&file_name(&path)), Some(store)).await?;
     if found.damaged > 0 {
         return refused(format!(
             "{} file pieces of this backup are missing or damaged. Try an earlier one.",
@@ -610,26 +680,22 @@ pub async fn restore(
     let mut conn = pool.acquire().await?;
     require_empty(&mut conn).await?;
 
-    fs::create_dir_all(target.join("tmp")).await?;
+    store.init().await?;
+    // A backup keeps its pieces as a drive in a folder does.
+    let source = &BlobStore::new(dir, u64::MAX);
     let lost = futures_util::stream::iter(read_list(&path, &manifest).await?)
-        .map(|piece| {
-            let (source, target) = (&source, &target);
-            async move {
-                let there = blob_path(target, piece.id);
-                if file_size(&there).await? == Some(piece.size) && !is_whole(Some(target), &piece).await {
-                    // Damaged here, and whole in the backup.
-                    fs::remove_file(there).await?;
-                }
-                copy_blob(source, target, piece.id, piece.size).await
-            }
-        })
+        .map(|piece| put_back(source, store, piece))
         .buffer_unordered(COPIES_AT_ONCE)
-        .try_filter(|done| std::future::ready(*done == Copied::Missing))
+        .try_filter(|done| std::future::ready(!done))
         .try_fold(0u64, |sum, _| std::future::ready(Ok(sum + 1)))
         .await?;
     if lost > 0 {
         return refused(format!("{lost} file pieces disappeared from the backup."));
     }
+    let in_s3 = match store.s3() {
+        Some(_) => Some(InS3::note(&mut conn).await?),
+        None => None,
+    };
 
     // The tables as they were then, their rows, and then the changes that came later.
     let mut tx = conn.begin().await?;
@@ -642,7 +708,7 @@ pub async fn restore(
         .await?;
     tx.commit().await?;
     drop(conn);
-    migrator.run_to(manifest.migration, pool).await?;
+    migrator.run_direct(Some(manifest.migration), &mut *pool.acquire().await?, false).await?;
     let mut tx = pool.begin().await?;
     for table in &manifest.tables {
         load_table(&mut tx, table, &path).await?;
@@ -656,10 +722,86 @@ pub async fn restore(
             .await?;
     }
     tx.commit().await?;
-    migrator.run(pool).await?;
+    migrator.run_direct(None, &mut *pool.acquire().await?, false).await?;
     sqlx::query("UPDATE server_history SET id = gen_random_uuid()").execute(pool).await?;
-    data_folder::claim(pool, &target).await.map_err(io::Error::other)?;
+    match in_s3 {
+        Some(noted) => noted.write(pool).await?,
+        None => data_folder::claim(&mut *pool.acquire().await?, store.dir()).await.map_err(io::Error::other)?,
+    }
     Ok(found)
+}
+
+/// Stores a piece of a backup again, unless it is there and whole. False if the backup does not have it.
+async fn put_back(source: &BlobStore, store: &BlobStore, piece: Piece) -> Result<bool, BackupError> {
+    if is_whole(Some(store), &piece).await {
+        return Ok(true);
+    }
+    let Some(pieces) = store.s3() else {
+        let there = blob_path(store.dir(), piece.id);
+        if file_size(&there).await? == Some(piece.size) {
+            // Damaged here, and whole in the backup.
+            fs::remove_file(there).await?;
+        }
+        return Ok(copy_blob(source, store.dir(), piece.id, piece.size).await? != Copied::Missing);
+    };
+    let Some(data) = source.read(piece.id, piece.size).await? else { return Ok(false) };
+    pieces.set(piece.id, pieces.store(data).await?).await?;
+    Ok(true)
+}
+
+/// What the tables say about S3 storage, to be kept while they are made anew.
+struct InS3 {
+    /// Of the whole server, if this is about the admin's drive.
+    server: Option<(Uuid, Vec<Uuid>)>,
+    pieces: Vec<(Uuid, Uuid, i64)>,
+}
+
+impl InS3 {
+    async fn note(conn: &mut PgConnection) -> Result<Self, sqlx::Error> {
+        let whole_server: bool =
+            sqlx::query_scalar("SELECT current_schema() = 'public'").fetch_one(&mut *conn).await?;
+        let server = if whole_server {
+            let id = sqlx::query_scalar("SELECT id FROM public.piece_store").fetch_one(&mut *conn).await?;
+            let left = sqlx::query_scalar("SELECT object FROM public.leftover_objects").fetch_all(&mut *conn).await?;
+            Some((id, left))
+        } else {
+            None
+        };
+        let pieces =
+            sqlx::query_as("SELECT blob_id, object, size_bytes FROM pieces").fetch_all(conn).await?;
+        Ok(Self { server, pieces })
+    }
+
+    async fn write(self, pool: &Tables) -> Result<(), sqlx::Error> {
+        let mut tx = pool.begin().await?;
+        if let Some((id, left)) = self.server {
+            sqlx::query("UPDATE public.piece_store SET kind = $1, id = $2")
+                .bind(S3)
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query("INSERT INTO public.leftover_objects (object) SELECT UNNEST($1::uuid[])")
+                .bind(left)
+                .execute(&mut *tx)
+                .await?;
+        }
+        let (mut ids, mut objects, mut sizes) = (Vec::new(), Vec::new(), Vec::new());
+        for (id, object, size) in self.pieces {
+            ids.push(id);
+            objects.push(object);
+            sizes.push(size);
+        }
+        sqlx::query(
+            "INSERT INTO pieces (blob_id, object, size_bytes)
+             SELECT * FROM UNNEST($1::uuid[], $2::uuid[], $3::int8[])",
+        )
+        .bind(ids)
+        .bind(objects)
+        .bind(sizes)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await
+    }
 }
 
 async fn save_table(
@@ -831,10 +973,11 @@ async fn used_table(conn: &mut PgConnection) -> Result<Option<String>, BackupErr
     Ok(None)
 }
 
-/// Whether the piece is in `blobs` as it was when the backup was made.
-async fn is_whole(blobs: Option<&Path>, piece: &Piece) -> bool {
-    let Some(blobs) = blobs else { return false };
-    fs::read(blob_path(blobs, piece.id)).await.is_ok_and(|data| short_hash(&data) == piece.hash)
+/// Whether the piece is in `store` as it was when the backup was made.
+async fn is_whole(store: Option<&BlobStore>, piece: &Piece) -> bool {
+    let Some(store) = store else { return false };
+    let there = store.read(piece.id, piece.size).await;
+    there.is_ok_and(|data| data.is_some_and(|data| short_hash(&data) == piece.hash))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -845,20 +988,13 @@ enum Copied {
 }
 
 /// Copies a piece, unless it is there. It only gets its name once it is complete and saved.
-async fn copy_blob(source: &Path, target: &Path, id: Uuid, size: u64) -> io::Result<Copied> {
+async fn copy_blob(source: &BlobStore, target: &Path, id: Uuid, size: u64) -> Result<Copied, BackupError> {
     let to = blob_path(target, id);
     if file_size(&to).await? == Some(size) {
         return Ok(Copied::Already);
     }
-    let from = blob_path(source, id);
-    if file_size(&from).await? != Some(size) {
-        return Ok(Copied::Missing);
-    }
+    let Some(data) = source.read(id, size).await? else { return Ok(Copied::Missing) };
     let staged = target.join("tmp").join(format!("{}.tmp", id.simple()));
-    let data = fs::read(&from).await?;
-    if data.len() as u64 != size {
-        return Ok(Copied::Missing);
-    }
     write_synced(&staged, &data).await?;
     if let Some(folder) = to.parent() {
         fs::create_dir_all(folder).await?;

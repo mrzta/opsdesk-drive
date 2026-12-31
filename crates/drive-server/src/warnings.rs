@@ -6,15 +6,15 @@ use std::{path::Path, time::Duration};
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use sqlx::PgPool;
 
 use crate::{
     backup::{last_backup_of_everybody, BACKUP_LOCK_KEY},
     error::AppError,
-    mail,
+    events, mail,
     routes::AppState,
     storage::run_blocking,
-    usage::disk,
+    usage::{disk, space},
+    tables::Tables,
 };
 
 /// A backup is made once a day.
@@ -30,19 +30,21 @@ pub(crate) enum Problem {
     BackupDiskFull,
     LimitReached,
     UpdateFailed,
+    StorageAway,
 }
 
 impl Problem {
-    const ALL: [Problem; 6] = [
+    const ALL: [Problem; 7] = [
         Problem::BackupFailed,
         Problem::BackupOld,
         Problem::DiskFull,
         Problem::BackupDiskFull,
         Problem::LimitReached,
         Problem::UpdateFailed,
+        Problem::StorageAway,
     ];
 
-    fn kind(self) -> &'static str {
+    pub(crate) fn kind(self) -> &'static str {
         match self {
             Problem::BackupFailed => "backup_failed",
             Problem::BackupOld => "backup_old",
@@ -50,11 +52,12 @@ impl Problem {
             Problem::BackupDiskFull => "backup_disk_full",
             Problem::LimitReached => "limit_reached",
             Problem::UpdateFailed => "update_failed",
+            Problem::StorageAway => "storage_away",
         }
     }
 
     /// One plain line, for the apps and for the mail.
-    fn text(self) -> &'static str {
+    pub(crate) fn text(self) -> &'static str {
         match self {
             Problem::BackupFailed => "The last backup of the server did not work.",
             Problem::BackupOld => "The newest backup of the server is more than two days old.",
@@ -62,10 +65,11 @@ impl Problem {
             Problem::BackupDiskFull => "The disk for the server's backups is nearly full.",
             Problem::LimitReached => "Somebody has reached their storage limit.",
             Problem::UpdateFailed => "The server could not update itself.",
+            Problem::StorageAway => "The server cannot use its S3 storage, so files can neither be opened nor stored.",
         }
     }
 
-    fn of(kind: &str) -> Option<Problem> {
+    pub(crate) fn of(kind: &str) -> Option<Problem> {
         Problem::ALL.into_iter().find(|problem| problem.kind() == kind)
     }
 }
@@ -95,45 +99,62 @@ pub(crate) fn backup_is_old(last: Option<DateTime<Utc>>, now: DateTime<Utc>, run
     }
 }
 
-fn gigabytes(bytes: u64) -> String {
-    format!("{:.1} GB", bytes as f64 / (1u64 << 30) as f64)
+/// As people read it.
+pub(crate) fn size(bytes: u64) -> String {
+    let (unit, name) = match bytes {
+        0..0x10_0000 => (1u64 << 10, "KB"),
+        0x10_0000..0x4000_0000 => (1 << 20, "MB"),
+        0x4000_0000..0x100_0000_0000 => (1 << 30, "GB"),
+        _ => (1 << 40, "TB"),
+    };
+    format!("{:.1} {name}", bytes as f64 / unit as f64)
 }
 
 /// Write down that a problem is there, with a word about it for the mail, or that it is gone.
-pub(crate) async fn note(pool: &PgPool, problem: Problem, detail: Option<&str>) -> Result<(), sqlx::Error> {
+pub(crate) async fn note(pool: &Tables, problem: Problem, detail: Option<&str>) -> Result<(), sqlx::Error> {
     let Some(detail) = detail else {
-        sqlx::query("UPDATE server_warnings SET present = FALSE WHERE kind = $1 AND present")
+        let over = sqlx::query("UPDATE server_warnings SET present = FALSE WHERE kind = $1 AND present")
             .bind(problem.kind())
             .execute(pool)
             .await?;
+        if over.rows_affected() > 0 {
+            events::note(pool, "problem_over", problem.text()).await?;
+        }
         return Ok(());
     };
-    sqlx::query(
+    // What went wrong can be long, and is for one line of a mail.
+    let detail: String = detail.chars().take(300).collect();
+    let new: bool = sqlx::query_scalar(
         r#"
+        WITH before AS (SELECT present FROM server_warnings WHERE kind = $1)
         INSERT INTO server_warnings (kind, detail) VALUES ($1, $2)
         ON CONFLICT (kind) DO UPDATE SET
             since = CASE WHEN server_warnings.present THEN server_warnings.since ELSE NOW() END,
             present = TRUE,
             detail = EXCLUDED.detail
+        RETURNING NOT COALESCE((SELECT present FROM before), FALSE)
         "#,
     )
     .bind(problem.kind())
-    // What went wrong can be long, and is for one line of a mail.
-    .bind(detail.chars().take(300).collect::<String>())
-    .execute(pool)
+    .bind(&detail)
+    .fetch_one(pool)
     .await?;
+    if new {
+        events::note(pool, "problem", &format!("{} {detail}", problem.text())).await?;
+    }
     Ok(())
 }
 
 /// The same, where there is nobody to tell that it could not be written down.
-pub(crate) async fn note_or_log(pool: &PgPool, problem: Problem, detail: Option<&str>) {
+pub(crate) async fn note_or_log(pool: &Tables, problem: Problem, detail: Option<&str>) {
     if let Err(err) = note(pool, problem, detail).await {
         tracing::error!(error = %err, problem = problem.kind(), "a warning for the owner could not be written down");
     }
 }
 
 /// What update.sh says about its last try: why it did not work, or that all is well.
-pub async fn note_update(pool: &PgPool, failure: Option<&str>) -> Result<(), sqlx::Error> {
+pub async fn note_update(pool: impl Into<Tables>, failure: Option<&str>) -> Result<(), sqlx::Error> {
+    let pool = &pool.into();
     note(pool, Problem::UpdateFailed, failure).await
 }
 
@@ -143,7 +164,7 @@ pub(crate) fn update_failed(warnings: &[Warning]) -> bool {
 }
 
 /// What is wrong now, the oldest first.
-pub(crate) async fn present(pool: &PgPool) -> Result<Vec<Warning>, sqlx::Error> {
+pub(crate) async fn present(pool: &Tables) -> Result<Vec<Warning>, sqlx::Error> {
     let kinds: Vec<String> =
         sqlx::query_scalar("SELECT kind FROM server_warnings WHERE present ORDER BY since, kind").fetch_all(pool).await?;
     Ok(kinds
@@ -161,7 +182,7 @@ pub(crate) struct Seen {
 }
 
 /// A first backup of much can take hours, and the one before is not old meanwhile.
-async fn backup_is_running(pool: &PgPool) -> bool {
+pub(crate) async fn backup_is_running(pool: &Tables) -> bool {
     let free = async {
         // Given back with the end of the transaction.
         let mut tx = pool.begin().await?;
@@ -181,7 +202,7 @@ pub(crate) async fn look(main: &AppState, seen: Seen) {
         async move { run_blocking(move || disk(&dir)).await.unwrap_or_default() }
     };
     let full = |(free, total): (u64, u64)| {
-        nearly_full(free, total).then(|| format!("{} of {} are free.", gigabytes(free), gigabytes(total)))
+        nearly_full(free, total).then(|| format!("{} of {} are free.", size(free), size(total)))
     };
     let backups = main.blobs.backup_dir();
     let running = backups.is_some() && backup_is_running(&main.pool).await;
@@ -207,9 +228,14 @@ pub(crate) async fn look(main: &AppState, seen: Seen) {
         // Nothing fails any more when backups were turned off.
         note_or_log(&main.pool, Problem::BackupFailed, None).await;
     }
+    let away = match main.blobs.s3() {
+        Some(pieces) => pieces.time_to_write().await.err().map(|err| format!("The server says: {err}")),
+        None => None,
+    };
     for (problem, detail) in [
+        (Problem::StorageAway, away),
         (Problem::BackupOld, old),
-        (Problem::DiskFull, full(free_of(main.blobs.dir()).await)),
+        (Problem::DiskFull, full(space(main).await.unwrap_or_default())),
         (Problem::BackupDiskFull, backup_disk),
         (Problem::LimitReached, limit),
     ] {
@@ -223,7 +249,7 @@ pub(crate) async fn look(main: &AppState, seen: Seen) {
 }
 
 /// What is wrong and was not mailed within a day, with the word about each.
-pub(crate) async fn due(pool: &PgPool) -> Result<Vec<(Problem, String)>, sqlx::Error> {
+pub(crate) async fn due(pool: &Tables) -> Result<Vec<(Problem, String)>, sqlx::Error> {
     let rows: Vec<(String, String)> = sqlx::query_as(
         r#"
         SELECT kind, detail FROM server_warnings
@@ -280,6 +306,8 @@ pub(crate) async fn mail_due(main: &AppState) -> Result<usize, AppError> {
 
 #[cfg(test)]
 mod tests {
+    use sqlx::PgPool;
+
     use super::*;
 
     const GIB: u64 = 1 << 30;
@@ -340,21 +368,22 @@ mod tests {
         assert_eq!(Problem::of("something else"), None);
     }
 
-    fn state(pool: PgPool) -> AppState {
+    fn state(pool: Tables) -> AppState {
         AppState { pool, blobs: crate::BlobStore::new(std::env::temp_dir(), 1), api_token: "token".to_string() }
     }
 
-    async fn kinds(pool: &PgPool) -> Vec<String> {
+    async fn kinds(pool: &Tables) -> Vec<String> {
         present(pool).await.unwrap().into_iter().map(|warning| warning.kind).collect()
     }
 
-    async fn due_kinds(pool: &PgPool) -> Vec<&'static str> {
+    async fn due_kinds(pool: &Tables) -> Vec<&'static str> {
         due(pool).await.unwrap().into_iter().map(|(problem, _)| problem.kind()).collect()
     }
 
     #[sqlx::test]
     #[ignore = "needs PostgreSQL (set DATABASE_URL)"]
     async fn a_problem_is_shown_while_it_lasts_and_mailed_once_a_day(pool: PgPool) {
+        let pool = Tables::from(pool);
         assert!(kinds(&pool).await.is_empty() && due_kinds(&pool).await.is_empty());
         // Gone before it was ever there.
         note(&pool, Problem::DiskFull, None).await.unwrap();
@@ -401,6 +430,7 @@ mod tests {
     #[sqlx::test]
     #[ignore = "needs PostgreSQL (set DATABASE_URL)"]
     async fn without_email_there_is_only_the_line_and_a_mail_that_fails_waits_an_hour(pool: PgPool) {
+        let pool = Tables::from(pool);
         let main = state(pool.clone());
         note(&pool, Problem::LimitReached, Some("One person.")).await.unwrap();
         assert_eq!(mail_due(&main).await.unwrap(), 0);
@@ -441,6 +471,7 @@ mod tests {
     #[sqlx::test]
     #[ignore = "needs PostgreSQL (set DATABASE_URL)"]
     async fn an_update_that_failed_is_told_until_one_works(pool: PgPool) {
+        let pool = Tables::from(pool);
         assert!(!update_failed(&present(&pool).await.unwrap()));
         note_update(&pool, Some("v1.2.0 did not work here, so v1.1.9 runs as before.")).await.unwrap();
         let shown = present(&pool).await.unwrap();
@@ -456,6 +487,7 @@ mod tests {
     #[sqlx::test]
     #[ignore = "needs PostgreSQL (set DATABASE_URL)"]
     async fn a_backup_that_is_being_made_is_seen(pool: PgPool) {
+        let pool = Tables::from(pool);
         assert!(!backup_is_running(&pool).await);
         let mut backup = pool.acquire().await.unwrap();
         sqlx::query("SELECT pg_advisory_lock($1)").bind(BACKUP_LOCK_KEY).execute(&mut *backup).await.unwrap();
@@ -464,7 +496,7 @@ mod tests {
         assert!(!backup_is_running(&pool).await);
     }
 
-    async fn warnings_go_to(pool: &PgPool) -> Option<String> {
+    async fn warnings_go_to(pool: &Tables) -> Option<String> {
         mail::warnings_go_to(pool).await.unwrap()
     }
 }

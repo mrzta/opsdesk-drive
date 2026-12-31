@@ -40,7 +40,7 @@ impl Server {
         let data_dir = std::env::temp_dir().join(format!("opsdesk-safety-{}", Uuid::new_v4()));
         let blobs = BlobStore::new(&data_dir, 1024);
         let app = build_router(AppState {
-            pool: pool.clone(),
+            pool: pool.clone().into(),
             blobs: blobs.clone(),
             api_token: TOKEN.to_string(),
         });
@@ -352,7 +352,7 @@ async fn gc_deletes_only_expired_orphans(pool: PgPool) {
     let uri = format!("/api/v1/blobs/{resumed}");
     assert_eq!(s.send(Method::HEAD, uri, Body::empty()).await.0, StatusCode::OK);
 
-    let stats = run_gc_once(&s.pool, &s.data_dir, HOUR).await.unwrap();
+    let stats = run_gc_once(&s.pool, &s.blobs, HOUR).await.unwrap();
 
     assert_eq!((stats.blobs_scanned, stats.blobs_deleted), (5, 1));
     // Deleted items can still be restored from the trash.
@@ -382,7 +382,7 @@ async fn gc_waits_for_an_in_flight_commit_and_keeps_its_blobs(pool: PgPool) {
     let commit = s.commit(node, 1, "AAAA", &blobs);
     let gc_then_unblock = async {
         wait_for_lock(&s.pool, "ShareLock", true).await;
-        let (pool, dir) = (s.pool.clone(), s.data_dir.clone());
+        let (pool, dir) = (s.pool.clone(), s.blobs.clone());
         let gc = tokio::spawn(async move { run_gc_once(&pool, &dir, HOUR).await.unwrap() });
         // GC has found the blob unreferenced and is now queued behind the commit.
         wait_for_lock(&s.pool, "ExclusiveLock", false).await;
@@ -720,7 +720,7 @@ async fn deleting_for_good_spares_live_items_and_is_remembered(pool: PgPool) {
     assert_eq!((&gone["encrypted_meta_b64"], &gone["chunks"]), (&json!(""), &json!([])));
     assert_eq!(s.commit(file, 3, "CCCC", &[blob]).await, StatusCode::CONFLICT);
 
-    let stats = run_gc_once(&s.pool, &s.data_dir, HOUR).await.unwrap();
+    let stats = run_gc_once(&s.pool, &s.blobs, HOUR).await.unwrap();
     assert_eq!(stats.blobs_deleted, 2);
 }
 
@@ -758,7 +758,7 @@ async fn emptying_the_trash_deletes_all_of_it_and_nothing_else(pool: PgPool) {
     s.delete(live).await;
     assert_eq!(empty().await.1, json!({ "purged": 2 }));
     assert!(s.trash_ids().await.is_empty());
-    let stats = run_gc_once(&s.pool, &s.data_dir, HOUR).await.unwrap();
+    let stats = run_gc_once(&s.pool, &s.blobs, HOUR).await.unwrap();
     assert_eq!(stats.blobs_deleted, 3);
     assert!(s.get(kept).await.1["deleted_at"].is_null());
 }
@@ -823,7 +823,7 @@ async fn gc_reclaims_trash_and_old_versions_only_after_30_days(pool: PgPool) {
     s.trashed_days_ago(folder, 31).await;
     s.trashed_days_ago(file, 29).await;
     backdate_versions(29).await.unwrap();
-    let stats = run_gc_once(&s.pool, &s.data_dir, HOUR).await.unwrap();
+    let stats = run_gc_once(&s.pool, &s.blobs, HOUR).await.unwrap();
     // The folders are older, but still needed by what is in them.
     assert_eq!((stats.trash_expired, stats.versions_expired, stats.blobs_deleted), (0, 0, 0));
     assert_eq!(s.trash_ids().await.len(), 3);
@@ -831,7 +831,7 @@ async fn gc_reclaims_trash_and_old_versions_only_after_30_days(pool: PgPool) {
 
     s.trashed_days_ago(file, 31).await;
     backdate_versions(31).await.unwrap();
-    let stats = run_gc_once(&s.pool, &s.data_dir, HOUR).await.unwrap();
+    let stats = run_gc_once(&s.pool, &s.blobs, HOUR).await.unwrap();
     assert_eq!((stats.trash_expired, stats.versions_expired, stats.blobs_deleted), (2, 1, 2));
     assert!(!s.on_disk(old) && !s.on_disk(trashed) && s.on_disk(shared));
     assert_eq!(s.trash_ids().await, [json!(full)]);
@@ -921,7 +921,7 @@ async fn a_link_to_something_restored_from_the_trash_still_works(pool: PgPool) {
     s.age(first);
 
     let link = format!("/api/v1/share/{share}/blobs/{first}");
-    run_gc_once(&s.pool, &s.data_dir, HOUR).await.unwrap();
+    run_gc_once(&s.pool, &s.blobs, HOUR).await.unwrap();
     assert!(s.on_disk(first));
     assert_eq!(
         s.send_auth(Method::GET, link.clone(), Body::empty(), None).await.0,
@@ -936,7 +936,7 @@ async fn a_link_to_something_restored_from_the_trash_still_works(pool: PgPool) {
     let revoke = format!("/api/v1/shares/{share}");
     s.send(Method::DELETE, revoke, Body::empty()).await;
     s.age(first);
-    run_gc_once(&s.pool, &s.data_dir, HOUR).await.unwrap();
+    run_gc_once(&s.pool, &s.blobs, HOUR).await.unwrap();
     assert!(!s.on_disk(first));
 }
 
@@ -944,7 +944,7 @@ async fn a_link_to_something_restored_from_the_trash_still_works(pool: PgPool) {
 #[ignore = "needs PostgreSQL (set DATABASE_URL)"]
 async fn a_new_database_does_not_clean_up_the_files_of_a_lost_one(pool: PgPool) {
     let s = Server::new(pool);
-    let sweep = async || run_gc(&s.pool, &s.data_dir, HOUR, 48).await.unwrap().blobs_deleted;
+    let sweep = async || run_gc(&s.pool, &s.blobs, HOUR, 48).await.unwrap().blobs_deleted;
     let note = s.data_dir.join("database.txt");
     // From before the database was lost.
     let old = s.put_blob().await;

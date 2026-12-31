@@ -21,11 +21,11 @@ fn app(trust_proxy: bool) -> Router {
         .unwrap();
     let data_dir = std::env::temp_dir().join(format!("opsdesk-public-{}", Uuid::new_v4()));
     let state = AppState {
-        pool,
+        pool: pool.into(),
         blobs: BlobStore::new(data_dir, 1024),
         api_token: "test-token".to_string(),
     };
-    let access = Access { limiter: SignInLimiter::new(trust_proxy), ..Access::default() };
+    let access = Access { limiter: SignInLimiter::new(trust_proxy.into()), ..Access::default() };
     build_router_with(state, access)
 }
 

@@ -27,7 +27,7 @@ async fn folders_can_be_created_renamed_and_moved(pool: PgPool) {
     let blobs = BlobStore::new(dir.0.join("data"), 1024);
     blobs.init().await.unwrap();
     let app = build_router(AppState {
-        pool,
+        pool: pool.into(),
         blobs,
         api_token: TOKEN.to_string(),
     });

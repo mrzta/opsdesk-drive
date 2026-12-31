@@ -1,10 +1,12 @@
 //! Tells waiting devices about changes as soon as they are committed.
 //!
-//! One PostgreSQL connection listens for all of them. Every transaction that adds to `sync_events`
-//! sends a notification (see `history::lock_events`), which arrives only if it commits.
+//! One PostgreSQL connection for each copy of the server listens for the changes in all drives. Every
+//! transaction that adds to `sync_events` sends a notification that names the drive's schema (see
+//! `history::lock_events`), which arrives only if it commits, and at every copy.
 
 use std::{
-    sync::{Arc, Once},
+    collections::HashMap,
+    sync::{Arc, Mutex, Once, OnceLock},
     time::Duration,
 };
 
@@ -14,10 +16,9 @@ use axum::{
     Extension, Json, Router,
 };
 use serde::{Deserialize, Serialize};
-use sqlx::{postgres::PgListener, PgPool};
-use tokio::sync::{watch, Semaphore};
+use tokio::sync::{watch, Notify, Semaphore};
 
-use crate::{error::AppError, routes::AppState};
+use crate::{error::AppError, routes::AppState, tables::Tables};
 
 /// The PostgreSQL channel that says `sync_events` has grown.
 pub(crate) const CHANNEL: &str = "opsdesk_sync";
@@ -38,62 +39,151 @@ struct Status {
 struct Inner {
     status: watch::Sender<Status>,
     waiters: Semaphore,
-    listening: Once,
+    following: Once,
+    /// Rung when this drive has changed.
+    bell: Arc<Notify>,
+    hub: Arc<Hub>,
 }
 
-/// Shared by everyone waiting for changes on one server.
+/// The one connection that listens, and whom to tell what it hears.
+struct Hub {
+    main: OnceLock<Tables>,
+    listening: Once,
+    /// Goes up with each new connection. 0 while there is none.
+    connection: watch::Sender<u64>,
+    /// By the name of the schema.
+    bells: Mutex<HashMap<String, Arc<Notify>>>,
+}
+
+/// Shared by everyone waiting for changes in one drive.
 #[derive(Clone)]
 pub struct Live(Arc<Inner>);
 
 impl Default for Live {
     fn default() -> Self {
-        Self(Arc::new(Inner {
-            status: watch::Sender::new(Status::default()),
-            waiters: Semaphore::new(MAX_WAITERS),
+        Self::with(Arc::new(Hub {
+            main: OnceLock::new(),
             listening: Once::new(),
+            connection: watch::Sender::new(0),
+            bells: Mutex::default(),
         }))
     }
 }
 
 impl Live {
+    fn with(hub: Arc<Hub>) -> Self {
+        Self(Arc::new(Inner {
+            status: watch::Sender::new(Status::default()),
+            waiters: Semaphore::new(MAX_WAITERS),
+            following: Once::new(),
+            bell: Arc::default(),
+            hub,
+        }))
+    }
+
+    /// For another drive on the same server. The connection that listens is one to the database of `main`,
+    /// which stays when that drive is gone.
+    pub(crate) fn for_another_drive(&self, main: &Tables) -> Self {
+        self.0.hub.main.get_or_init(|| main.clone());
+        Self::with(self.0.hub.clone())
+    }
+
     /// Answer everyone waiting now, so that they do not hold up a shutdown.
     pub fn stop(&self) {
         self.0.status.send_modify(|status| status.stopped = true);
     }
 
+    /// How many devices are waiting right now.
+    pub(crate) fn waiting(&self) -> usize {
+        MAX_WAITERS - self.0.waiters.available_permits()
+    }
+
     /// Start listening when first needed, so that a server nobody waits on keeps its connection.
-    fn listen(&self, pool: &PgPool) {
-        self.0.listening.call_once(|| {
-            tokio::spawn(listen(pool.clone(), self.0.status.clone()));
+    fn listen(&self, tables: &Tables) {
+        let hub = &self.0.hub;
+        hub.listening.call_once(|| {
+            let main = hub.main.get_or_init(|| tables.clone()).clone();
+            tokio::spawn(listen(main, hub.clone()));
+        });
+        self.0.following.call_once(|| {
+            tokio::spawn(follow(tables.clone(), self.0.clone()));
         });
     }
 }
 
-async fn listen(pool: PgPool, status: watch::Sender<Status>) {
-    while !pool.is_closed() {
-        if let Err(err) = follow(&pool, &status).await
-            && !pool.is_closed()
+async fn listen(main: Tables, hub: Arc<Hub>) {
+    let mut connections = 0;
+    while !main.is_closed() {
+        connections += 1;
+        if let Err(err) = hear(&main, &hub, connections).await
+            && !main.is_closed()
         {
             tracing::warn!(error = %err, "lost the connection that listens for changes");
         }
-        status.send_modify(|status| status.latest = None);
+        hub.connection.send_replace(0);
         tokio::time::sleep(RECONNECT_DELAY).await;
     }
 }
 
-async fn follow(pool: &PgPool, status: &watch::Sender<Status>) -> Result<(), sqlx::Error> {
-    let mut listener = PgListener::connect_with(pool).await?;
+async fn hear(main: &Tables, hub: &Hub, connection: u64) -> Result<(), sqlx::Error> {
+    let mut listener = main.listener().await?;
     listener.listen(CHANNEL).await?;
-    loop {
-        // Read only once listening, so that no change can fall between the two.
-        let latest: i64 = sqlx::query_scalar("SELECT COALESCE(MAX(seq_id), 0) FROM sync_events")
-            .fetch_one(pool)
-            .await?;
-        status.send_modify(|status| status.latest = Some(latest));
-        // Also returns after reconnecting, when notifications may have been missed. Either way,
-        // read again.
-        listener.try_recv().await?;
+    hub.connection.send_replace(connection);
+    // `None` when the connection broke, when notifications may have been missed.
+    while let Some(heard) = listener.try_recv().await? {
+        let bells = hub.bells.lock().unwrap();
+        match bells.get(heard.payload()) {
+            Some(bell) => bell.notify_one(),
+            // From a server that did not say yet which drive it was.
+            None if heard.payload().is_empty() => bells.values().for_each(|bell| bell.notify_one()),
+            // Nobody here waits for that one.
+            None => {}
+        }
     }
+    Ok(())
+}
+
+/// Keeps the status of one drive up to date, from the first time that somebody waits for it.
+async fn follow(tables: Tables, live: Arc<Inner>) {
+    let mut connection = live.hub.connection.subscribe();
+    let mut name = None;
+    let latest = async {
+        while !tables.is_closed() {
+            // Read only once listening, so that no change can fall between the two.
+            let latest = if *connection.borrow_and_update() == 0 {
+                Ok(None)
+            } else {
+                read_latest(&tables, &live, &mut name).await.map(Some)
+            };
+            let failed = latest.is_err();
+            live.status.send_modify(|status| status.latest = latest.unwrap_or_default());
+            tokio::select! {
+                () = live.bell.notified() => {}
+                _ = connection.changed() => {}
+                () = tokio::time::sleep(RECONNECT_DELAY), if failed => {}
+            }
+        }
+    };
+    let mut status = live.status.subscribe();
+    tokio::select! {
+        () = latest => {}
+        _ = status.wait_for(|status| status.stopped) => {}
+        () = tables.closed() => {}
+    }
+    live.status.send_modify(|status| status.latest = None);
+    if let Some(name) = name {
+        live.hub.bells.lock().unwrap().retain(|other, bell| *other != name || !Arc::ptr_eq(bell, &live.bell));
+    }
+}
+
+async fn read_latest(tables: &Tables, live: &Inner, name: &mut Option<String>) -> Result<i64, sqlx::Error> {
+    if name.is_none() {
+        let schema: String =
+            sqlx::query_scalar("SELECT COALESCE(current_schema()::TEXT, '')").fetch_one(tables).await?;
+        live.hub.bells.lock().unwrap().insert(schema.clone(), live.bell.clone());
+        *name = Some(schema);
+    }
+    crate::history::latest_change(tables).await
 }
 
 /// The route, to be put behind the same authentication as the rest of the API.
@@ -158,7 +248,8 @@ mod tests {
         let state = AppState {
             pool: PgPoolOptions::new()
                 .connect_lazy("postgres://nobody@127.0.0.1:1/none")
-                .unwrap(),
+                .unwrap()
+                .into(),
             blobs: crate::BlobStore::new(std::env::temp_dir(), 1),
             api_token: String::new(),
         };

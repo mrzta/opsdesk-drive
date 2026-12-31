@@ -16,11 +16,11 @@ use lettre::{
     AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor,
 };
 use serde::{Deserialize, Serialize};
-use sqlx::PgPool;
 
 use crate::{
     error::AppError,
     routes::{fill_random, AppState},
+    tables::Tables,
 };
 
 const KEY_CONTEXT: &str = "opsdesk-drive 2026-12-29 mail password v1";
@@ -75,7 +75,7 @@ fn open(state: &AppState, sealed: &[u8]) -> Option<String> {
     String::from_utf8(key(state).decrypt(&(*nonce).into(), sealed).ok()?).ok()
 }
 
-pub(crate) async fn load(pool: &PgPool) -> Result<Option<(Settings, Option<Vec<u8>>)>, sqlx::Error> {
+pub(crate) async fn load(pool: &Tables) -> Result<Option<(Settings, Option<Vec<u8>>)>, sqlx::Error> {
     let settings: Option<Settings> = sqlx::query_as(
         r#"
         SELECT host, port, security, username, sender, sealed_password IS NOT NULL AS has_password, warn_to
@@ -89,8 +89,12 @@ pub(crate) async fn load(pool: &PgPool) -> Result<Option<(Settings, Option<Vec<u
     Ok(Some((settings, sealed)))
 }
 
+pub(crate) async fn is_set_up(pool: &Tables) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM mail_settings)").fetch_one(pool).await
+}
+
 /// The address for warnings about the server. None without email set up.
-pub(crate) async fn warnings_go_to(pool: &PgPool) -> Result<Option<String>, sqlx::Error> {
+pub(crate) async fn warnings_go_to(pool: &Tables) -> Result<Option<String>, sqlx::Error> {
     sqlx::query_scalar("SELECT COALESCE(warn_to, sender) FROM mail_settings").fetch_optional(pool).await
 }
 
@@ -203,7 +207,8 @@ mod tests {
         AppState {
             pool: sqlx::postgres::PgPoolOptions::new()
                 .connect_lazy("postgres://nobody@127.0.0.1:1/none")
-                .unwrap(),
+                .unwrap()
+                .into(),
             blobs: crate::BlobStore::new(std::env::temp_dir(), 1),
             api_token: token.to_string(),
         }

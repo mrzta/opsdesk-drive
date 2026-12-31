@@ -10,12 +10,13 @@ use axum::{
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use sqlx::{FromRow, PgPool};
+use sqlx::FromRow;
 use uuid::Uuid;
 
 use crate::{
     error::AppError,
     routes::{decode_b64, hash_session_token, AppState},
+    tables::Tables,
 };
 
 /// Room for the padded and sealed name and platform, and no more.
@@ -51,7 +52,7 @@ pub(crate) fn routes() -> Router<AppState> {
 }
 
 /// Note that a session was just used. The interval avoids a write per request.
-pub(crate) async fn touch(pool: &PgPool, token_hash: &[u8]) -> Result<(), sqlx::Error> {
+pub(crate) async fn touch(pool: &Tables, token_hash: &[u8]) -> Result<(), sqlx::Error> {
     sqlx::query(
         r#"
         UPDATE sessions SET last_used_at = NOW()
@@ -67,7 +68,7 @@ pub(crate) async fn touch(pool: &PgPool, token_hash: &[u8]) -> Result<(), sqlx::
 
 /// The session making the request. The server's `API_TOKEN` belongs to no account, so it gets 403:
 /// 401 would tell a client that its session has ended.
-async fn caller(pool: &PgPool, headers: &HeaderMap) -> Result<Caller, AppError> {
+async fn caller(pool: &Tables, headers: &HeaderMap) -> Result<Caller, AppError> {
     let token = headers
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())

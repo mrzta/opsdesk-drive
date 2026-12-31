@@ -1086,6 +1086,8 @@ static class _UniFFILib {
     
     
     
+    
+    
 
     static _UniFFILib() {
         _UniFFILib.uniffiCheckContractApiVersion();
@@ -1664,6 +1666,17 @@ static class _UniFFILib {
     public static extern
 #endif
      void uniffi_drive_ffi_fn_method_driveclient_send_test_mail(ulong @ptr,RustBuffer @email,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     RustBuffer uniffi_drive_ffi_fn_method_driveclient_server_health(ulong @ptr,ref UniffiRustCallStatus _uniffi_out_err
     );
 
     #if NET8_0_OR_GREATER
@@ -3951,6 +3964,17 @@ static class _UniFFILib {
     [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_server_health(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
      ushort uniffi_drive_ffi_checksum_method_driveclient_server_stats(
     );
 
@@ -4914,6 +4938,12 @@ static class _UniFFILib {
             }
         }
         {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_server_health();
+            if (checksum != 36929) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_server_health` checksum `36929`, library returned `{checksum}`");
+            }
+        }
+        {
             var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_server_stats();
             if (checksum != 17216) {
                 throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_server_stats` checksum `17216`, library returned `{checksum}`");
@@ -5872,6 +5902,12 @@ internal interface IDriveClient {
     void SaveMailSettings(MailSettings @settings, string? @password);
     /// <exception cref="DriveException"></exception>
     void SendTestMail(string @email);
+    /// <summary>
+    /// How the server is doing, in everything it checks. Nothing from a server from before it could
+    /// tell: [`Self::server_stats`] is what there is to show then.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    ServerHealth? ServerHealth();
     /// <exception cref="DriveException"></exception>
     ServerStats ServerStats();
     /// <summary>
@@ -6717,6 +6753,19 @@ internal class DriveClient : IDriveClient, IDisposable {
 ));
     }
     
+    
+    
+    /// <summary>
+    /// How the server is doing, in everything it checks. Nothing from a server from before it could
+    /// tell: [`Self::server_stats`] is what there is to show then.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public ServerHealth? ServerHealth() {
+        return CallWithPointer(thisPtr => FfiConverterOptionalTypeServerHealth.INSTANCE.Lift(
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_server_health(thisPtr,  ref _status)
+)));
+    }
     
     
     /// <exception cref="DriveException"></exception>
@@ -8110,6 +8159,68 @@ class FfiConverterTypeAuthSessionInfo: FfiConverterRustBuffer<AuthSessionInfo> {
 
 
 
+internal record BackupHealth (
+    bool? On, 
+    bool? Running, 
+    long? LastAt, 
+    double? LastSeconds, 
+    ulong? CopiesKept, 
+    long? OldestAt, 
+    ulong? MissingPieces, 
+    ulong? FreeBytes, 
+    ulong? TotalBytes, 
+    string? LastError
+) {
+}
+
+class FfiConverterTypeBackupHealth: FfiConverterRustBuffer<BackupHealth> {
+    public static FfiConverterTypeBackupHealth INSTANCE = new FfiConverterTypeBackupHealth();
+
+    public override BackupHealth Read(BigEndianStream stream) {
+        return new BackupHealth(
+            On: FfiConverterOptionalBoolean.INSTANCE.Read(stream),
+            Running: FfiConverterOptionalBoolean.INSTANCE.Read(stream),
+            LastAt: FfiConverterOptionalInt64.INSTANCE.Read(stream),
+            LastSeconds: FfiConverterOptionalDouble.INSTANCE.Read(stream),
+            CopiesKept: FfiConverterOptionalUInt64.INSTANCE.Read(stream),
+            OldestAt: FfiConverterOptionalInt64.INSTANCE.Read(stream),
+            MissingPieces: FfiConverterOptionalUInt64.INSTANCE.Read(stream),
+            FreeBytes: FfiConverterOptionalUInt64.INSTANCE.Read(stream),
+            TotalBytes: FfiConverterOptionalUInt64.INSTANCE.Read(stream),
+            LastError: FfiConverterOptionalString.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(BackupHealth value) {
+        return 0
+            + FfiConverterOptionalBoolean.INSTANCE.AllocationSize(value.On)
+            + FfiConverterOptionalBoolean.INSTANCE.AllocationSize(value.Running)
+            + FfiConverterOptionalInt64.INSTANCE.AllocationSize(value.LastAt)
+            + FfiConverterOptionalDouble.INSTANCE.AllocationSize(value.LastSeconds)
+            + FfiConverterOptionalUInt64.INSTANCE.AllocationSize(value.CopiesKept)
+            + FfiConverterOptionalInt64.INSTANCE.AllocationSize(value.OldestAt)
+            + FfiConverterOptionalUInt64.INSTANCE.AllocationSize(value.MissingPieces)
+            + FfiConverterOptionalUInt64.INSTANCE.AllocationSize(value.FreeBytes)
+            + FfiConverterOptionalUInt64.INSTANCE.AllocationSize(value.TotalBytes)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.LastError);
+    }
+
+    public override void Write(BackupHealth value, BigEndianStream stream) {
+            FfiConverterOptionalBoolean.INSTANCE.Write(value.On, stream);
+            FfiConverterOptionalBoolean.INSTANCE.Write(value.Running, stream);
+            FfiConverterOptionalInt64.INSTANCE.Write(value.LastAt, stream);
+            FfiConverterOptionalDouble.INSTANCE.Write(value.LastSeconds, stream);
+            FfiConverterOptionalUInt64.INSTANCE.Write(value.CopiesKept, stream);
+            FfiConverterOptionalInt64.INSTANCE.Write(value.OldestAt, stream);
+            FfiConverterOptionalUInt64.INSTANCE.Write(value.MissingPieces, stream);
+            FfiConverterOptionalUInt64.INSTANCE.Write(value.FreeBytes, stream);
+            FfiConverterOptionalUInt64.INSTANCE.Write(value.TotalBytes, stream);
+            FfiConverterOptionalString.INSTANCE.Write(value.LastError, stream);
+    }
+}
+
+
+
 /// <summary>
 /// What there was to collect.
 /// </summary>
@@ -8146,6 +8257,227 @@ class FfiConverterTypeCollectedFiles: FfiConverterRustBuffer<CollectedFiles> {
     public override void Write(CollectedFiles value, BigEndianStream stream) {
             FfiConverterSequenceTypeReceivedFile.INSTANCE.Write(value.Files, stream);
             FfiConverterSequenceString.INSTANCE.Write(value.Unreadable, stream);
+    }
+}
+
+
+
+/// <summary>
+/// What the test of a machine found when its copy of the server started. The words are the server's
+/// verdict: one that this app does not know is shown without one.
+/// </summary>
+/// <param name="Strength">
+/// `strong`, `medium` or `small`.
+/// </param>
+/// <param name="Disk">
+/// `fast` (as NVMe), `medium` (as an ordinary SSD) or `slow` (as a hard disk).
+/// </param>
+/// <param name="DiskSyncMs">
+/// How long a small file takes until it is safe.
+/// </param>
+/// <param name="ProcessorMbS">
+/// How much all processors together can hash.
+/// </param>
+internal record CopyMachine (
+    /// <summary>
+    /// `strong`, `medium` or `small`.
+    /// </summary>
+    string? Strength, 
+    /// <summary>
+    /// `fast` (as NVMe), `medium` (as an ordinary SSD) or `slow` (as a hard disk).
+    /// </summary>
+    string? Disk, 
+    /// <summary>
+    /// How long a small file takes until it is safe.
+    /// </summary>
+    double? DiskSyncMs, 
+    double? DiskWriteMbS, 
+    double? DiskReadMbS, 
+    /// <summary>
+    /// How much all processors together can hash.
+    /// </summary>
+    double? ProcessorMbS, 
+    long? TestedAt
+) {
+}
+
+class FfiConverterTypeCopyMachine: FfiConverterRustBuffer<CopyMachine> {
+    public static FfiConverterTypeCopyMachine INSTANCE = new FfiConverterTypeCopyMachine();
+
+    public override CopyMachine Read(BigEndianStream stream) {
+        return new CopyMachine(
+            Strength: FfiConverterOptionalString.INSTANCE.Read(stream),
+            Disk: FfiConverterOptionalString.INSTANCE.Read(stream),
+            DiskSyncMs: FfiConverterOptionalDouble.INSTANCE.Read(stream),
+            DiskWriteMbS: FfiConverterOptionalDouble.INSTANCE.Read(stream),
+            DiskReadMbS: FfiConverterOptionalDouble.INSTANCE.Read(stream),
+            ProcessorMbS: FfiConverterOptionalDouble.INSTANCE.Read(stream),
+            TestedAt: FfiConverterOptionalInt64.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(CopyMachine value) {
+        return 0
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.Strength)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.Disk)
+            + FfiConverterOptionalDouble.INSTANCE.AllocationSize(value.DiskSyncMs)
+            + FfiConverterOptionalDouble.INSTANCE.AllocationSize(value.DiskWriteMbS)
+            + FfiConverterOptionalDouble.INSTANCE.AllocationSize(value.DiskReadMbS)
+            + FfiConverterOptionalDouble.INSTANCE.AllocationSize(value.ProcessorMbS)
+            + FfiConverterOptionalInt64.INSTANCE.AllocationSize(value.TestedAt);
+    }
+
+    public override void Write(CopyMachine value, BigEndianStream stream) {
+            FfiConverterOptionalString.INSTANCE.Write(value.Strength, stream);
+            FfiConverterOptionalString.INSTANCE.Write(value.Disk, stream);
+            FfiConverterOptionalDouble.INSTANCE.Write(value.DiskSyncMs, stream);
+            FfiConverterOptionalDouble.INSTANCE.Write(value.DiskWriteMbS, stream);
+            FfiConverterOptionalDouble.INSTANCE.Write(value.DiskReadMbS, stream);
+            FfiConverterOptionalDouble.INSTANCE.Write(value.ProcessorMbS, stream);
+            FfiConverterOptionalInt64.INSTANCE.Write(value.TestedAt, stream);
+    }
+}
+
+
+
+/// <param name="Tables">
+/// The largest first.
+/// </param>
+internal record DatabaseHealth (
+    string? Version, 
+    long? StartedAt, 
+    ulong? SizeBytes, 
+    double? AnswerMs, 
+    ulong? Connections, 
+    ulong? ConnectionsMax, 
+    double? FromMemoryPercent, 
+    double? LongestQuerySeconds, 
+    /// <summary>
+    /// The largest first.
+    /// </summary>
+    DatabaseTable[] Tables, 
+    DatabaseStandby[] Standbys
+) {
+}
+
+class FfiConverterTypeDatabaseHealth: FfiConverterRustBuffer<DatabaseHealth> {
+    public static FfiConverterTypeDatabaseHealth INSTANCE = new FfiConverterTypeDatabaseHealth();
+
+    public override DatabaseHealth Read(BigEndianStream stream) {
+        return new DatabaseHealth(
+            Version: FfiConverterOptionalString.INSTANCE.Read(stream),
+            StartedAt: FfiConverterOptionalInt64.INSTANCE.Read(stream),
+            SizeBytes: FfiConverterOptionalUInt64.INSTANCE.Read(stream),
+            AnswerMs: FfiConverterOptionalDouble.INSTANCE.Read(stream),
+            Connections: FfiConverterOptionalUInt64.INSTANCE.Read(stream),
+            ConnectionsMax: FfiConverterOptionalUInt64.INSTANCE.Read(stream),
+            FromMemoryPercent: FfiConverterOptionalDouble.INSTANCE.Read(stream),
+            LongestQuerySeconds: FfiConverterOptionalDouble.INSTANCE.Read(stream),
+            Tables: FfiConverterSequenceTypeDatabaseTable.INSTANCE.Read(stream),
+            Standbys: FfiConverterSequenceTypeDatabaseStandby.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(DatabaseHealth value) {
+        return 0
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.Version)
+            + FfiConverterOptionalInt64.INSTANCE.AllocationSize(value.StartedAt)
+            + FfiConverterOptionalUInt64.INSTANCE.AllocationSize(value.SizeBytes)
+            + FfiConverterOptionalDouble.INSTANCE.AllocationSize(value.AnswerMs)
+            + FfiConverterOptionalUInt64.INSTANCE.AllocationSize(value.Connections)
+            + FfiConverterOptionalUInt64.INSTANCE.AllocationSize(value.ConnectionsMax)
+            + FfiConverterOptionalDouble.INSTANCE.AllocationSize(value.FromMemoryPercent)
+            + FfiConverterOptionalDouble.INSTANCE.AllocationSize(value.LongestQuerySeconds)
+            + FfiConverterSequenceTypeDatabaseTable.INSTANCE.AllocationSize(value.Tables)
+            + FfiConverterSequenceTypeDatabaseStandby.INSTANCE.AllocationSize(value.Standbys);
+    }
+
+    public override void Write(DatabaseHealth value, BigEndianStream stream) {
+            FfiConverterOptionalString.INSTANCE.Write(value.Version, stream);
+            FfiConverterOptionalInt64.INSTANCE.Write(value.StartedAt, stream);
+            FfiConverterOptionalUInt64.INSTANCE.Write(value.SizeBytes, stream);
+            FfiConverterOptionalDouble.INSTANCE.Write(value.AnswerMs, stream);
+            FfiConverterOptionalUInt64.INSTANCE.Write(value.Connections, stream);
+            FfiConverterOptionalUInt64.INSTANCE.Write(value.ConnectionsMax, stream);
+            FfiConverterOptionalDouble.INSTANCE.Write(value.FromMemoryPercent, stream);
+            FfiConverterOptionalDouble.INSTANCE.Write(value.LongestQuerySeconds, stream);
+            FfiConverterSequenceTypeDatabaseTable.INSTANCE.Write(value.Tables, stream);
+            FfiConverterSequenceTypeDatabaseStandby.INSTANCE.Write(value.Standbys, stream);
+    }
+}
+
+
+
+/// <summary>
+/// A second database that follows the first.
+/// </summary>
+internal record DatabaseStandby (
+    string Name, 
+    bool? InStep, 
+    ulong? BehindBytes, 
+    double? BehindSeconds
+) {
+}
+
+class FfiConverterTypeDatabaseStandby: FfiConverterRustBuffer<DatabaseStandby> {
+    public static FfiConverterTypeDatabaseStandby INSTANCE = new FfiConverterTypeDatabaseStandby();
+
+    public override DatabaseStandby Read(BigEndianStream stream) {
+        return new DatabaseStandby(
+            Name: FfiConverterString.INSTANCE.Read(stream),
+            InStep: FfiConverterOptionalBoolean.INSTANCE.Read(stream),
+            BehindBytes: FfiConverterOptionalUInt64.INSTANCE.Read(stream),
+            BehindSeconds: FfiConverterOptionalDouble.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(DatabaseStandby value) {
+        return 0
+            + FfiConverterString.INSTANCE.AllocationSize(value.Name)
+            + FfiConverterOptionalBoolean.INSTANCE.AllocationSize(value.InStep)
+            + FfiConverterOptionalUInt64.INSTANCE.AllocationSize(value.BehindBytes)
+            + FfiConverterOptionalDouble.INSTANCE.AllocationSize(value.BehindSeconds);
+    }
+
+    public override void Write(DatabaseStandby value, BigEndianStream stream) {
+            FfiConverterString.INSTANCE.Write(value.Name, stream);
+            FfiConverterOptionalBoolean.INSTANCE.Write(value.InStep, stream);
+            FfiConverterOptionalUInt64.INSTANCE.Write(value.BehindBytes, stream);
+            FfiConverterOptionalDouble.INSTANCE.Write(value.BehindSeconds, stream);
+    }
+}
+
+
+
+internal record DatabaseTable (
+    string Name, 
+    ulong? SizeBytes, 
+    ulong? Rows
+) {
+}
+
+class FfiConverterTypeDatabaseTable: FfiConverterRustBuffer<DatabaseTable> {
+    public static FfiConverterTypeDatabaseTable INSTANCE = new FfiConverterTypeDatabaseTable();
+
+    public override DatabaseTable Read(BigEndianStream stream) {
+        return new DatabaseTable(
+            Name: FfiConverterString.INSTANCE.Read(stream),
+            SizeBytes: FfiConverterOptionalUInt64.INSTANCE.Read(stream),
+            Rows: FfiConverterOptionalUInt64.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(DatabaseTable value) {
+        return 0
+            + FfiConverterString.INSTANCE.AllocationSize(value.Name)
+            + FfiConverterOptionalUInt64.INSTANCE.AllocationSize(value.SizeBytes)
+            + FfiConverterOptionalUInt64.INSTANCE.AllocationSize(value.Rows);
+    }
+
+    public override void Write(DatabaseTable value, BigEndianStream stream) {
+            FfiConverterString.INSTANCE.Write(value.Name, stream);
+            FfiConverterOptionalUInt64.INSTANCE.Write(value.SizeBytes, stream);
+            FfiConverterOptionalUInt64.INSTANCE.Write(value.Rows, stream);
     }
 }
 
@@ -8403,6 +8735,129 @@ class FfiConverterTypeFileVersion: FfiConverterRustBuffer<FileVersion> {
             FfiConverterInt64.INSTANCE.Write(value.CreatedAt, stream);
             FfiConverterInt64.INSTANCE.Write(value.ReplacedAt, stream);
             FfiConverterInt64.INSTANCE.Write(value.ExpiresAt, stream);
+    }
+}
+
+
+
+/// <summary>
+/// One thing the server checked. The texts are the server's own, in plain English.
+/// </summary>
+internal record HealthCheck (
+    string Id, 
+    HealthState State, 
+    string Title, 
+    string Detail
+) {
+}
+
+class FfiConverterTypeHealthCheck: FfiConverterRustBuffer<HealthCheck> {
+    public static FfiConverterTypeHealthCheck INSTANCE = new FfiConverterTypeHealthCheck();
+
+    public override HealthCheck Read(BigEndianStream stream) {
+        return new HealthCheck(
+            Id: FfiConverterString.INSTANCE.Read(stream),
+            State: FfiConverterTypeHealthState.INSTANCE.Read(stream),
+            Title: FfiConverterString.INSTANCE.Read(stream),
+            Detail: FfiConverterString.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(HealthCheck value) {
+        return 0
+            + FfiConverterString.INSTANCE.AllocationSize(value.Id)
+            + FfiConverterTypeHealthState.INSTANCE.AllocationSize(value.State)
+            + FfiConverterString.INSTANCE.AllocationSize(value.Title)
+            + FfiConverterString.INSTANCE.AllocationSize(value.Detail);
+    }
+
+    public override void Write(HealthCheck value, BigEndianStream stream) {
+            FfiConverterString.INSTANCE.Write(value.Id, stream);
+            FfiConverterTypeHealthState.INSTANCE.Write(value.State, stream);
+            FfiConverterString.INSTANCE.Write(value.Title, stream);
+            FfiConverterString.INSTANCE.Write(value.Detail, stream);
+    }
+}
+
+
+
+/// <summary>
+/// Something that happened on the server.
+/// </summary>
+internal record HealthEvent (
+    long At, 
+    string Kind, 
+    string Text, 
+    string? Detail
+) {
+}
+
+class FfiConverterTypeHealthEvent: FfiConverterRustBuffer<HealthEvent> {
+    public static FfiConverterTypeHealthEvent INSTANCE = new FfiConverterTypeHealthEvent();
+
+    public override HealthEvent Read(BigEndianStream stream) {
+        return new HealthEvent(
+            At: FfiConverterInt64.INSTANCE.Read(stream),
+            Kind: FfiConverterString.INSTANCE.Read(stream),
+            Text: FfiConverterString.INSTANCE.Read(stream),
+            Detail: FfiConverterOptionalString.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(HealthEvent value) {
+        return 0
+            + FfiConverterInt64.INSTANCE.AllocationSize(value.At)
+            + FfiConverterString.INSTANCE.AllocationSize(value.Kind)
+            + FfiConverterString.INSTANCE.AllocationSize(value.Text)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.Detail);
+    }
+
+    public override void Write(HealthEvent value, BigEndianStream stream) {
+            FfiConverterInt64.INSTANCE.Write(value.At, stream);
+            FfiConverterString.INSTANCE.Write(value.Kind, stream);
+            FfiConverterString.INSTANCE.Write(value.Text, stream);
+            FfiConverterOptionalString.INSTANCE.Write(value.Detail, stream);
+    }
+}
+
+
+
+/// <summary>
+/// Something that is wrong now.
+/// </summary>
+internal record HealthProblem (
+    string Kind, 
+    string Text, 
+    string? Detail, 
+    long? Since
+) {
+}
+
+class FfiConverterTypeHealthProblem: FfiConverterRustBuffer<HealthProblem> {
+    public static FfiConverterTypeHealthProblem INSTANCE = new FfiConverterTypeHealthProblem();
+
+    public override HealthProblem Read(BigEndianStream stream) {
+        return new HealthProblem(
+            Kind: FfiConverterString.INSTANCE.Read(stream),
+            Text: FfiConverterString.INSTANCE.Read(stream),
+            Detail: FfiConverterOptionalString.INSTANCE.Read(stream),
+            Since: FfiConverterOptionalInt64.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(HealthProblem value) {
+        return 0
+            + FfiConverterString.INSTANCE.AllocationSize(value.Kind)
+            + FfiConverterString.INSTANCE.AllocationSize(value.Text)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.Detail)
+            + FfiConverterOptionalInt64.INSTANCE.AllocationSize(value.Since);
+    }
+
+    public override void Write(HealthProblem value, BigEndianStream stream) {
+            FfiConverterString.INSTANCE.Write(value.Kind, stream);
+            FfiConverterString.INSTANCE.Write(value.Text, stream);
+            FfiConverterOptionalString.INSTANCE.Write(value.Detail, stream);
+            FfiConverterOptionalInt64.INSTANCE.Write(value.Since, stream);
     }
 }
 
@@ -9413,6 +9868,139 @@ class FfiConverterTypeServerAuthStatus: FfiConverterRustBuffer<ServerAuthStatus>
 
 
 /// <summary>
+/// One running copy of the server program. A normal server has one.
+/// </summary>
+/// <param name="AnsweredThis">
+/// The one that answered this request.
+/// </param>
+/// <param name="OnDuty">
+/// The one that does the backups and the clean-up.
+/// </param>
+/// <param name="Load">
+/// Work waiting for the processors over five minutes.
+/// </param>
+/// <param name="OwnMemoryBytes">
+/// What the server program itself uses.
+/// </param>
+/// <param name="SharePercent">
+/// How much of the requests of the last minutes this copy answered. `None` with only one copy.
+/// </param>
+/// <param name="Machine">
+/// `None` until the machine was tested.
+/// </param>
+internal record ServerCopy (
+    string Id, 
+    string? Name, 
+    HealthState State, 
+    string? Version, 
+    long? StartedAt, 
+    long? SeenAt, 
+    /// <summary>
+    /// The one that answered this request.
+    /// </summary>
+    bool AnsweredThis, 
+    /// <summary>
+    /// The one that does the backups and the clean-up.
+    /// </summary>
+    bool OnDuty, 
+    ulong? Processors, 
+    /// <summary>
+    /// Work waiting for the processors over five minutes.
+    /// </summary>
+    double? Load, 
+    ulong? MemoryFreeBytes, 
+    ulong? MemoryTotalBytes, 
+    /// <summary>
+    /// What the server program itself uses.
+    /// </summary>
+    ulong? OwnMemoryBytes, 
+    ulong? RequestsNow, 
+    ulong? DevicesWaiting, 
+    ulong? DatabaseConnections, 
+    /// <summary>
+    /// How much of the requests of the last minutes this copy answered. `None` with only one copy.
+    /// </summary>
+    double? SharePercent, 
+    /// <summary>
+    /// `None` until the machine was tested.
+    /// </summary>
+    CopyMachine? Machine
+) {
+}
+
+class FfiConverterTypeServerCopy: FfiConverterRustBuffer<ServerCopy> {
+    public static FfiConverterTypeServerCopy INSTANCE = new FfiConverterTypeServerCopy();
+
+    public override ServerCopy Read(BigEndianStream stream) {
+        return new ServerCopy(
+            Id: FfiConverterString.INSTANCE.Read(stream),
+            Name: FfiConverterOptionalString.INSTANCE.Read(stream),
+            State: FfiConverterTypeHealthState.INSTANCE.Read(stream),
+            Version: FfiConverterOptionalString.INSTANCE.Read(stream),
+            StartedAt: FfiConverterOptionalInt64.INSTANCE.Read(stream),
+            SeenAt: FfiConverterOptionalInt64.INSTANCE.Read(stream),
+            AnsweredThis: FfiConverterBoolean.INSTANCE.Read(stream),
+            OnDuty: FfiConverterBoolean.INSTANCE.Read(stream),
+            Processors: FfiConverterOptionalUInt64.INSTANCE.Read(stream),
+            Load: FfiConverterOptionalDouble.INSTANCE.Read(stream),
+            MemoryFreeBytes: FfiConverterOptionalUInt64.INSTANCE.Read(stream),
+            MemoryTotalBytes: FfiConverterOptionalUInt64.INSTANCE.Read(stream),
+            OwnMemoryBytes: FfiConverterOptionalUInt64.INSTANCE.Read(stream),
+            RequestsNow: FfiConverterOptionalUInt64.INSTANCE.Read(stream),
+            DevicesWaiting: FfiConverterOptionalUInt64.INSTANCE.Read(stream),
+            DatabaseConnections: FfiConverterOptionalUInt64.INSTANCE.Read(stream),
+            SharePercent: FfiConverterOptionalDouble.INSTANCE.Read(stream),
+            Machine: FfiConverterOptionalTypeCopyMachine.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(ServerCopy value) {
+        return 0
+            + FfiConverterString.INSTANCE.AllocationSize(value.Id)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.Name)
+            + FfiConverterTypeHealthState.INSTANCE.AllocationSize(value.State)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.Version)
+            + FfiConverterOptionalInt64.INSTANCE.AllocationSize(value.StartedAt)
+            + FfiConverterOptionalInt64.INSTANCE.AllocationSize(value.SeenAt)
+            + FfiConverterBoolean.INSTANCE.AllocationSize(value.AnsweredThis)
+            + FfiConverterBoolean.INSTANCE.AllocationSize(value.OnDuty)
+            + FfiConverterOptionalUInt64.INSTANCE.AllocationSize(value.Processors)
+            + FfiConverterOptionalDouble.INSTANCE.AllocationSize(value.Load)
+            + FfiConverterOptionalUInt64.INSTANCE.AllocationSize(value.MemoryFreeBytes)
+            + FfiConverterOptionalUInt64.INSTANCE.AllocationSize(value.MemoryTotalBytes)
+            + FfiConverterOptionalUInt64.INSTANCE.AllocationSize(value.OwnMemoryBytes)
+            + FfiConverterOptionalUInt64.INSTANCE.AllocationSize(value.RequestsNow)
+            + FfiConverterOptionalUInt64.INSTANCE.AllocationSize(value.DevicesWaiting)
+            + FfiConverterOptionalUInt64.INSTANCE.AllocationSize(value.DatabaseConnections)
+            + FfiConverterOptionalDouble.INSTANCE.AllocationSize(value.SharePercent)
+            + FfiConverterOptionalTypeCopyMachine.INSTANCE.AllocationSize(value.Machine);
+    }
+
+    public override void Write(ServerCopy value, BigEndianStream stream) {
+            FfiConverterString.INSTANCE.Write(value.Id, stream);
+            FfiConverterOptionalString.INSTANCE.Write(value.Name, stream);
+            FfiConverterTypeHealthState.INSTANCE.Write(value.State, stream);
+            FfiConverterOptionalString.INSTANCE.Write(value.Version, stream);
+            FfiConverterOptionalInt64.INSTANCE.Write(value.StartedAt, stream);
+            FfiConverterOptionalInt64.INSTANCE.Write(value.SeenAt, stream);
+            FfiConverterBoolean.INSTANCE.Write(value.AnsweredThis, stream);
+            FfiConverterBoolean.INSTANCE.Write(value.OnDuty, stream);
+            FfiConverterOptionalUInt64.INSTANCE.Write(value.Processors, stream);
+            FfiConverterOptionalDouble.INSTANCE.Write(value.Load, stream);
+            FfiConverterOptionalUInt64.INSTANCE.Write(value.MemoryFreeBytes, stream);
+            FfiConverterOptionalUInt64.INSTANCE.Write(value.MemoryTotalBytes, stream);
+            FfiConverterOptionalUInt64.INSTANCE.Write(value.OwnMemoryBytes, stream);
+            FfiConverterOptionalUInt64.INSTANCE.Write(value.RequestsNow, stream);
+            FfiConverterOptionalUInt64.INSTANCE.Write(value.DevicesWaiting, stream);
+            FfiConverterOptionalUInt64.INSTANCE.Write(value.DatabaseConnections, stream);
+            FfiConverterOptionalDouble.INSTANCE.Write(value.SharePercent, stream);
+            FfiConverterOptionalTypeCopyMachine.INSTANCE.Write(value.Machine, stream);
+    }
+}
+
+
+
+/// <summary>
 /// One day on the server.
 /// </summary>
 /// <param name="Day">
@@ -9468,6 +10056,99 @@ class FfiConverterTypeServerDay: FfiConverterRustBuffer<ServerDay> {
             FfiConverterInt64.INSTANCE.Write(value.DownloadedBytes, stream);
             FfiConverterInt64.INSTANCE.Write(value.FailedSignIns, stream);
             FfiConverterOptionalInt64.INSTANCE.Write(value.UsedBytes, stream);
+    }
+}
+
+
+
+/// <summary>
+/// Everything the server tells its admin about how it is doing. The server decides what is good and
+/// what is not; an app only shows it. Times are in milliseconds since 1970, sizes in bytes, and what the
+/// server does not know or does not say is `None` or an empty list.
+/// </summary>
+/// <param name="State">
+/// `None` if the server did not say: the worst of `checks` then.
+/// </param>
+/// <param name="Problems">
+/// The oldest first.
+/// </param>
+/// <param name="Events">
+/// The newest first.
+/// </param>
+internal record ServerHealth (
+    long? CheckedAt, 
+    /// <summary>
+    /// `None` if the server did not say: the worst of `checks` then.
+    /// </summary>
+    HealthState? State, 
+    HealthCheck[] Checks, 
+    ServerCopy[] Copies, 
+    DatabaseHealth? Database, 
+    StorageHealth? Storage, 
+    BackupHealth? Backup, 
+    UpdatesHealth? Updates, 
+    SignInsHealth? SignIns, 
+    TrafficHealth? Traffic, 
+    /// <summary>
+    /// The oldest first.
+    /// </summary>
+    HealthProblem[] Problems, 
+    /// <summary>
+    /// The newest first.
+    /// </summary>
+    HealthEvent[] Events
+) {
+}
+
+class FfiConverterTypeServerHealth: FfiConverterRustBuffer<ServerHealth> {
+    public static FfiConverterTypeServerHealth INSTANCE = new FfiConverterTypeServerHealth();
+
+    public override ServerHealth Read(BigEndianStream stream) {
+        return new ServerHealth(
+            CheckedAt: FfiConverterOptionalInt64.INSTANCE.Read(stream),
+            State: FfiConverterOptionalTypeHealthState.INSTANCE.Read(stream),
+            Checks: FfiConverterSequenceTypeHealthCheck.INSTANCE.Read(stream),
+            Copies: FfiConverterSequenceTypeServerCopy.INSTANCE.Read(stream),
+            Database: FfiConverterOptionalTypeDatabaseHealth.INSTANCE.Read(stream),
+            Storage: FfiConverterOptionalTypeStorageHealth.INSTANCE.Read(stream),
+            Backup: FfiConverterOptionalTypeBackupHealth.INSTANCE.Read(stream),
+            Updates: FfiConverterOptionalTypeUpdatesHealth.INSTANCE.Read(stream),
+            SignIns: FfiConverterOptionalTypeSignInsHealth.INSTANCE.Read(stream),
+            Traffic: FfiConverterOptionalTypeTrafficHealth.INSTANCE.Read(stream),
+            Problems: FfiConverterSequenceTypeHealthProblem.INSTANCE.Read(stream),
+            Events: FfiConverterSequenceTypeHealthEvent.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(ServerHealth value) {
+        return 0
+            + FfiConverterOptionalInt64.INSTANCE.AllocationSize(value.CheckedAt)
+            + FfiConverterOptionalTypeHealthState.INSTANCE.AllocationSize(value.State)
+            + FfiConverterSequenceTypeHealthCheck.INSTANCE.AllocationSize(value.Checks)
+            + FfiConverterSequenceTypeServerCopy.INSTANCE.AllocationSize(value.Copies)
+            + FfiConverterOptionalTypeDatabaseHealth.INSTANCE.AllocationSize(value.Database)
+            + FfiConverterOptionalTypeStorageHealth.INSTANCE.AllocationSize(value.Storage)
+            + FfiConverterOptionalTypeBackupHealth.INSTANCE.AllocationSize(value.Backup)
+            + FfiConverterOptionalTypeUpdatesHealth.INSTANCE.AllocationSize(value.Updates)
+            + FfiConverterOptionalTypeSignInsHealth.INSTANCE.AllocationSize(value.SignIns)
+            + FfiConverterOptionalTypeTrafficHealth.INSTANCE.AllocationSize(value.Traffic)
+            + FfiConverterSequenceTypeHealthProblem.INSTANCE.AllocationSize(value.Problems)
+            + FfiConverterSequenceTypeHealthEvent.INSTANCE.AllocationSize(value.Events);
+    }
+
+    public override void Write(ServerHealth value, BigEndianStream stream) {
+            FfiConverterOptionalInt64.INSTANCE.Write(value.CheckedAt, stream);
+            FfiConverterOptionalTypeHealthState.INSTANCE.Write(value.State, stream);
+            FfiConverterSequenceTypeHealthCheck.INSTANCE.Write(value.Checks, stream);
+            FfiConverterSequenceTypeServerCopy.INSTANCE.Write(value.Copies, stream);
+            FfiConverterOptionalTypeDatabaseHealth.INSTANCE.Write(value.Database, stream);
+            FfiConverterOptionalTypeStorageHealth.INSTANCE.Write(value.Storage, stream);
+            FfiConverterOptionalTypeBackupHealth.INSTANCE.Write(value.Backup, stream);
+            FfiConverterOptionalTypeUpdatesHealth.INSTANCE.Write(value.Updates, stream);
+            FfiConverterOptionalTypeSignInsHealth.INSTANCE.Write(value.SignIns, stream);
+            FfiConverterOptionalTypeTrafficHealth.INSTANCE.Write(value.Traffic, stream);
+            FfiConverterSequenceTypeHealthProblem.INSTANCE.Write(value.Problems, stream);
+            FfiConverterSequenceTypeHealthEvent.INSTANCE.Write(value.Events, stream);
     }
 }
 
@@ -9693,6 +10374,195 @@ class FfiConverterTypeShareSummary: FfiConverterRustBuffer<ShareSummary> {
             FfiConverterOptionalString.INSTANCE.Write(value.Url, stream);
             FfiConverterBoolean.INSTANCE.Write(value.HasPassword, stream);
             FfiConverterBoolean.INSTANCE.Write(value.CanChangeEnd, stream);
+    }
+}
+
+
+
+internal record SignInsHealth (
+    ulong? Devices, 
+    ulong? WrongLastDay, 
+    ulong? WaitingAddresses
+) {
+}
+
+class FfiConverterTypeSignInsHealth: FfiConverterRustBuffer<SignInsHealth> {
+    public static FfiConverterTypeSignInsHealth INSTANCE = new FfiConverterTypeSignInsHealth();
+
+    public override SignInsHealth Read(BigEndianStream stream) {
+        return new SignInsHealth(
+            Devices: FfiConverterOptionalUInt64.INSTANCE.Read(stream),
+            WrongLastDay: FfiConverterOptionalUInt64.INSTANCE.Read(stream),
+            WaitingAddresses: FfiConverterOptionalUInt64.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(SignInsHealth value) {
+        return 0
+            + FfiConverterOptionalUInt64.INSTANCE.AllocationSize(value.Devices)
+            + FfiConverterOptionalUInt64.INSTANCE.AllocationSize(value.WrongLastDay)
+            + FfiConverterOptionalUInt64.INSTANCE.AllocationSize(value.WaitingAddresses);
+    }
+
+    public override void Write(SignInsHealth value, BigEndianStream stream) {
+            FfiConverterOptionalUInt64.INSTANCE.Write(value.Devices, stream);
+            FfiConverterOptionalUInt64.INSTANCE.Write(value.WrongLastDay, stream);
+            FfiConverterOptionalUInt64.INSTANCE.Write(value.WaitingAddresses, stream);
+    }
+}
+
+
+
+/// <param name="Kind">
+/// Such as `folder`.
+/// </param>
+internal record StorageHealth (
+    /// <summary>
+    /// Such as `folder`.
+    /// </summary>
+    string? Kind, 
+    ulong? FreeBytes, 
+    ulong? TotalBytes, 
+    ulong? UsedBytes, 
+    double? WriteMs, 
+    long? CleanedAt, 
+    ulong? CleanedBytes, 
+    bool? CleaningFailed
+) {
+}
+
+class FfiConverterTypeStorageHealth: FfiConverterRustBuffer<StorageHealth> {
+    public static FfiConverterTypeStorageHealth INSTANCE = new FfiConverterTypeStorageHealth();
+
+    public override StorageHealth Read(BigEndianStream stream) {
+        return new StorageHealth(
+            Kind: FfiConverterOptionalString.INSTANCE.Read(stream),
+            FreeBytes: FfiConverterOptionalUInt64.INSTANCE.Read(stream),
+            TotalBytes: FfiConverterOptionalUInt64.INSTANCE.Read(stream),
+            UsedBytes: FfiConverterOptionalUInt64.INSTANCE.Read(stream),
+            WriteMs: FfiConverterOptionalDouble.INSTANCE.Read(stream),
+            CleanedAt: FfiConverterOptionalInt64.INSTANCE.Read(stream),
+            CleanedBytes: FfiConverterOptionalUInt64.INSTANCE.Read(stream),
+            CleaningFailed: FfiConverterOptionalBoolean.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(StorageHealth value) {
+        return 0
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.Kind)
+            + FfiConverterOptionalUInt64.INSTANCE.AllocationSize(value.FreeBytes)
+            + FfiConverterOptionalUInt64.INSTANCE.AllocationSize(value.TotalBytes)
+            + FfiConverterOptionalUInt64.INSTANCE.AllocationSize(value.UsedBytes)
+            + FfiConverterOptionalDouble.INSTANCE.AllocationSize(value.WriteMs)
+            + FfiConverterOptionalInt64.INSTANCE.AllocationSize(value.CleanedAt)
+            + FfiConverterOptionalUInt64.INSTANCE.AllocationSize(value.CleanedBytes)
+            + FfiConverterOptionalBoolean.INSTANCE.AllocationSize(value.CleaningFailed);
+    }
+
+    public override void Write(StorageHealth value, BigEndianStream stream) {
+            FfiConverterOptionalString.INSTANCE.Write(value.Kind, stream);
+            FfiConverterOptionalUInt64.INSTANCE.Write(value.FreeBytes, stream);
+            FfiConverterOptionalUInt64.INSTANCE.Write(value.TotalBytes, stream);
+            FfiConverterOptionalUInt64.INSTANCE.Write(value.UsedBytes, stream);
+            FfiConverterOptionalDouble.INSTANCE.Write(value.WriteMs, stream);
+            FfiConverterOptionalInt64.INSTANCE.Write(value.CleanedAt, stream);
+            FfiConverterOptionalUInt64.INSTANCE.Write(value.CleanedBytes, stream);
+            FfiConverterOptionalBoolean.INSTANCE.Write(value.CleaningFailed, stream);
+    }
+}
+
+
+
+/// <param name="Points">
+/// The oldest first.
+/// </param>
+internal record TrafficHealth (
+    ulong StepSeconds, 
+    /// <summary>
+    /// The oldest first.
+    /// </summary>
+    TrafficPoint[] Points
+) {
+}
+
+class FfiConverterTypeTrafficHealth: FfiConverterRustBuffer<TrafficHealth> {
+    public static FfiConverterTypeTrafficHealth INSTANCE = new FfiConverterTypeTrafficHealth();
+
+    public override TrafficHealth Read(BigEndianStream stream) {
+        return new TrafficHealth(
+            StepSeconds: FfiConverterUInt64.INSTANCE.Read(stream),
+            Points: FfiConverterSequenceTypeTrafficPoint.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(TrafficHealth value) {
+        return 0
+            + FfiConverterUInt64.INSTANCE.AllocationSize(value.StepSeconds)
+            + FfiConverterSequenceTypeTrafficPoint.INSTANCE.AllocationSize(value.Points);
+    }
+
+    public override void Write(TrafficHealth value, BigEndianStream stream) {
+            FfiConverterUInt64.INSTANCE.Write(value.StepSeconds, stream);
+            FfiConverterSequenceTypeTrafficPoint.INSTANCE.Write(value.Points, stream);
+    }
+}
+
+
+
+/// <summary>
+/// What the server did in one step of time. Steps without any request are left out.
+/// </summary>
+/// <param name="Failed">
+/// Answers that the server could not give, not wrong passwords or missing files.
+/// </param>
+internal record TrafficPoint (
+    long At, 
+    ulong Requests, 
+    /// <summary>
+    /// Answers that the server could not give, not wrong passwords or missing files.
+    /// </summary>
+    ulong Failed, 
+    double? SlowestMs, 
+    double? AverageMs, 
+    ulong UploadedBytes, 
+    ulong DownloadedBytes
+) {
+}
+
+class FfiConverterTypeTrafficPoint: FfiConverterRustBuffer<TrafficPoint> {
+    public static FfiConverterTypeTrafficPoint INSTANCE = new FfiConverterTypeTrafficPoint();
+
+    public override TrafficPoint Read(BigEndianStream stream) {
+        return new TrafficPoint(
+            At: FfiConverterInt64.INSTANCE.Read(stream),
+            Requests: FfiConverterUInt64.INSTANCE.Read(stream),
+            Failed: FfiConverterUInt64.INSTANCE.Read(stream),
+            SlowestMs: FfiConverterOptionalDouble.INSTANCE.Read(stream),
+            AverageMs: FfiConverterOptionalDouble.INSTANCE.Read(stream),
+            UploadedBytes: FfiConverterUInt64.INSTANCE.Read(stream),
+            DownloadedBytes: FfiConverterUInt64.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(TrafficPoint value) {
+        return 0
+            + FfiConverterInt64.INSTANCE.AllocationSize(value.At)
+            + FfiConverterUInt64.INSTANCE.AllocationSize(value.Requests)
+            + FfiConverterUInt64.INSTANCE.AllocationSize(value.Failed)
+            + FfiConverterOptionalDouble.INSTANCE.AllocationSize(value.SlowestMs)
+            + FfiConverterOptionalDouble.INSTANCE.AllocationSize(value.AverageMs)
+            + FfiConverterUInt64.INSTANCE.AllocationSize(value.UploadedBytes)
+            + FfiConverterUInt64.INSTANCE.AllocationSize(value.DownloadedBytes);
+    }
+
+    public override void Write(TrafficPoint value, BigEndianStream stream) {
+            FfiConverterInt64.INSTANCE.Write(value.At, stream);
+            FfiConverterUInt64.INSTANCE.Write(value.Requests, stream);
+            FfiConverterUInt64.INSTANCE.Write(value.Failed, stream);
+            FfiConverterOptionalDouble.INSTANCE.Write(value.SlowestMs, stream);
+            FfiConverterOptionalDouble.INSTANCE.Write(value.AverageMs, stream);
+            FfiConverterUInt64.INSTANCE.Write(value.UploadedBytes, stream);
+            FfiConverterUInt64.INSTANCE.Write(value.DownloadedBytes, stream);
     }
 }
 
@@ -9971,6 +10841,40 @@ class FfiConverterTypeUnknownCertificate: FfiConverterRustBuffer<UnknownCertific
             FfiConverterString.INSTANCE.Write(value.Fingerprint, stream);
             FfiConverterString.INSTANCE.Write(value.TrustedAddress, stream);
             FfiConverterBoolean.INSTANCE.Write(value.Changed, stream);
+    }
+}
+
+
+
+internal record UpdatesHealth (
+    string? Version, 
+    bool? ByItself, 
+    bool? Failed
+) {
+}
+
+class FfiConverterTypeUpdatesHealth: FfiConverterRustBuffer<UpdatesHealth> {
+    public static FfiConverterTypeUpdatesHealth INSTANCE = new FfiConverterTypeUpdatesHealth();
+
+    public override UpdatesHealth Read(BigEndianStream stream) {
+        return new UpdatesHealth(
+            Version: FfiConverterOptionalString.INSTANCE.Read(stream),
+            ByItself: FfiConverterOptionalBoolean.INSTANCE.Read(stream),
+            Failed: FfiConverterOptionalBoolean.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(UpdatesHealth value) {
+        return 0
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.Version)
+            + FfiConverterOptionalBoolean.INSTANCE.AllocationSize(value.ByItself)
+            + FfiConverterOptionalBoolean.INSTANCE.AllocationSize(value.Failed);
+    }
+
+    public override void Write(UpdatesHealth value, BigEndianStream stream) {
+            FfiConverterOptionalString.INSTANCE.Write(value.Version, stream);
+            FfiConverterOptionalBoolean.INSTANCE.Write(value.ByItself, stream);
+            FfiConverterOptionalBoolean.INSTANCE.Write(value.Failed, stream);
     }
 }
 
@@ -10443,6 +11347,61 @@ class FfiConverterTypeDriveError : FfiConverterRustBuffer<DriveException>, CallS
 
 
 
+
+/// <summary>
+/// What the server makes of itself or of one part. A word that this app does not know counts as
+/// [`HealthState::Attention`], so that a newer server is never shown as fine by mistake.
+/// </summary>
+internal enum HealthState: int {
+    Good,
+    /// <summary>
+    /// Look at it soon.
+    /// </summary>
+    Attention,
+    /// <summary>
+    /// Something does not work.
+    /// </summary>
+    Trouble,
+    /// <summary>
+    /// Not set up.
+    /// </summary>
+    Off
+}
+
+class FfiConverterTypeHealthState: FfiConverterRustBuffer<HealthState> {
+    public static FfiConverterTypeHealthState INSTANCE = new FfiConverterTypeHealthState();
+
+    public override HealthState Read(BigEndianStream stream) {
+        var value = stream.ReadInt();
+        switch (value) {
+            case 1: return HealthState.Good;
+            case 2: return HealthState.Attention;
+            case 3: return HealthState.Trouble;
+            case 4: return HealthState.Off;
+            default: throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeHealthState.Read()", value));
+        }
+    }
+
+    public override int AllocationSize(HealthState value) {
+        return 4;
+    }
+
+    public override void Write(HealthState value, BigEndianStream stream) {
+        switch (value) {
+            case HealthState.Good: stream.WriteInt(1); break;
+            case HealthState.Attention: stream.WriteInt(2); break;
+            case HealthState.Trouble: stream.WriteInt(3); break;
+            case HealthState.Off: stream.WriteInt(4); break;
+            default: throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeHealthState.Write()", value));
+        }
+    }
+}
+
+
+
+
+
+
 class FfiConverterOptionalUInt16: FfiConverterRustBuffer<ushort?> {
     public static FfiConverterOptionalUInt16 INSTANCE = new FfiConverterOptionalUInt16();
 
@@ -10753,6 +11712,99 @@ class FfiConverterOptionalTypeAuthSessionInfo: FfiConverterRustBuffer<AuthSessio
 
 
 
+class FfiConverterOptionalTypeBackupHealth: FfiConverterRustBuffer<BackupHealth?> {
+    public static FfiConverterOptionalTypeBackupHealth INSTANCE = new FfiConverterOptionalTypeBackupHealth();
+
+    public override BackupHealth? Read(BigEndianStream stream) {
+        if (stream.ReadByte() == 0) {
+            return null;
+        }
+        return FfiConverterTypeBackupHealth.INSTANCE.Read(stream);
+    }
+
+    public override int AllocationSize(BackupHealth? value) {
+        if (value == null) {
+            return 1;
+        } else {
+            return 1 + FfiConverterTypeBackupHealth.INSTANCE.AllocationSize((BackupHealth)value);
+        }
+    }
+
+    public override void Write(BackupHealth? value, BigEndianStream stream) {
+        if (value == null) {
+            stream.WriteByte(0);
+        } else {
+            stream.WriteByte(1);
+            FfiConverterTypeBackupHealth.INSTANCE.Write((BackupHealth)value, stream);
+        }
+    }
+}
+
+
+
+
+class FfiConverterOptionalTypeCopyMachine: FfiConverterRustBuffer<CopyMachine?> {
+    public static FfiConverterOptionalTypeCopyMachine INSTANCE = new FfiConverterOptionalTypeCopyMachine();
+
+    public override CopyMachine? Read(BigEndianStream stream) {
+        if (stream.ReadByte() == 0) {
+            return null;
+        }
+        return FfiConverterTypeCopyMachine.INSTANCE.Read(stream);
+    }
+
+    public override int AllocationSize(CopyMachine? value) {
+        if (value == null) {
+            return 1;
+        } else {
+            return 1 + FfiConverterTypeCopyMachine.INSTANCE.AllocationSize((CopyMachine)value);
+        }
+    }
+
+    public override void Write(CopyMachine? value, BigEndianStream stream) {
+        if (value == null) {
+            stream.WriteByte(0);
+        } else {
+            stream.WriteByte(1);
+            FfiConverterTypeCopyMachine.INSTANCE.Write((CopyMachine)value, stream);
+        }
+    }
+}
+
+
+
+
+class FfiConverterOptionalTypeDatabaseHealth: FfiConverterRustBuffer<DatabaseHealth?> {
+    public static FfiConverterOptionalTypeDatabaseHealth INSTANCE = new FfiConverterOptionalTypeDatabaseHealth();
+
+    public override DatabaseHealth? Read(BigEndianStream stream) {
+        if (stream.ReadByte() == 0) {
+            return null;
+        }
+        return FfiConverterTypeDatabaseHealth.INSTANCE.Read(stream);
+    }
+
+    public override int AllocationSize(DatabaseHealth? value) {
+        if (value == null) {
+            return 1;
+        } else {
+            return 1 + FfiConverterTypeDatabaseHealth.INSTANCE.AllocationSize((DatabaseHealth)value);
+        }
+    }
+
+    public override void Write(DatabaseHealth? value, BigEndianStream stream) {
+        if (value == null) {
+            stream.WriteByte(0);
+        } else {
+            stream.WriteByte(1);
+            FfiConverterTypeDatabaseHealth.INSTANCE.Write((DatabaseHealth)value, stream);
+        }
+    }
+}
+
+
+
+
 class FfiConverterOptionalTypeMailSettings: FfiConverterRustBuffer<MailSettings?> {
     public static FfiConverterOptionalTypeMailSettings INSTANCE = new FfiConverterOptionalTypeMailSettings();
 
@@ -10815,6 +11867,130 @@ class FfiConverterOptionalTypePhotoPlace: FfiConverterRustBuffer<PhotoPlace?> {
 
 
 
+class FfiConverterOptionalTypeServerHealth: FfiConverterRustBuffer<ServerHealth?> {
+    public static FfiConverterOptionalTypeServerHealth INSTANCE = new FfiConverterOptionalTypeServerHealth();
+
+    public override ServerHealth? Read(BigEndianStream stream) {
+        if (stream.ReadByte() == 0) {
+            return null;
+        }
+        return FfiConverterTypeServerHealth.INSTANCE.Read(stream);
+    }
+
+    public override int AllocationSize(ServerHealth? value) {
+        if (value == null) {
+            return 1;
+        } else {
+            return 1 + FfiConverterTypeServerHealth.INSTANCE.AllocationSize((ServerHealth)value);
+        }
+    }
+
+    public override void Write(ServerHealth? value, BigEndianStream stream) {
+        if (value == null) {
+            stream.WriteByte(0);
+        } else {
+            stream.WriteByte(1);
+            FfiConverterTypeServerHealth.INSTANCE.Write((ServerHealth)value, stream);
+        }
+    }
+}
+
+
+
+
+class FfiConverterOptionalTypeSignInsHealth: FfiConverterRustBuffer<SignInsHealth?> {
+    public static FfiConverterOptionalTypeSignInsHealth INSTANCE = new FfiConverterOptionalTypeSignInsHealth();
+
+    public override SignInsHealth? Read(BigEndianStream stream) {
+        if (stream.ReadByte() == 0) {
+            return null;
+        }
+        return FfiConverterTypeSignInsHealth.INSTANCE.Read(stream);
+    }
+
+    public override int AllocationSize(SignInsHealth? value) {
+        if (value == null) {
+            return 1;
+        } else {
+            return 1 + FfiConverterTypeSignInsHealth.INSTANCE.AllocationSize((SignInsHealth)value);
+        }
+    }
+
+    public override void Write(SignInsHealth? value, BigEndianStream stream) {
+        if (value == null) {
+            stream.WriteByte(0);
+        } else {
+            stream.WriteByte(1);
+            FfiConverterTypeSignInsHealth.INSTANCE.Write((SignInsHealth)value, stream);
+        }
+    }
+}
+
+
+
+
+class FfiConverterOptionalTypeStorageHealth: FfiConverterRustBuffer<StorageHealth?> {
+    public static FfiConverterOptionalTypeStorageHealth INSTANCE = new FfiConverterOptionalTypeStorageHealth();
+
+    public override StorageHealth? Read(BigEndianStream stream) {
+        if (stream.ReadByte() == 0) {
+            return null;
+        }
+        return FfiConverterTypeStorageHealth.INSTANCE.Read(stream);
+    }
+
+    public override int AllocationSize(StorageHealth? value) {
+        if (value == null) {
+            return 1;
+        } else {
+            return 1 + FfiConverterTypeStorageHealth.INSTANCE.AllocationSize((StorageHealth)value);
+        }
+    }
+
+    public override void Write(StorageHealth? value, BigEndianStream stream) {
+        if (value == null) {
+            stream.WriteByte(0);
+        } else {
+            stream.WriteByte(1);
+            FfiConverterTypeStorageHealth.INSTANCE.Write((StorageHealth)value, stream);
+        }
+    }
+}
+
+
+
+
+class FfiConverterOptionalTypeTrafficHealth: FfiConverterRustBuffer<TrafficHealth?> {
+    public static FfiConverterOptionalTypeTrafficHealth INSTANCE = new FfiConverterOptionalTypeTrafficHealth();
+
+    public override TrafficHealth? Read(BigEndianStream stream) {
+        if (stream.ReadByte() == 0) {
+            return null;
+        }
+        return FfiConverterTypeTrafficHealth.INSTANCE.Read(stream);
+    }
+
+    public override int AllocationSize(TrafficHealth? value) {
+        if (value == null) {
+            return 1;
+        } else {
+            return 1 + FfiConverterTypeTrafficHealth.INSTANCE.AllocationSize((TrafficHealth)value);
+        }
+    }
+
+    public override void Write(TrafficHealth? value, BigEndianStream stream) {
+        if (value == null) {
+            stream.WriteByte(0);
+        } else {
+            stream.WriteByte(1);
+            FfiConverterTypeTrafficHealth.INSTANCE.Write((TrafficHealth)value, stream);
+        }
+    }
+}
+
+
+
+
 class FfiConverterOptionalTypeUnknownCertificate: FfiConverterRustBuffer<UnknownCertificate?> {
     public static FfiConverterOptionalTypeUnknownCertificate INSTANCE = new FfiConverterOptionalTypeUnknownCertificate();
 
@@ -10839,6 +12015,68 @@ class FfiConverterOptionalTypeUnknownCertificate: FfiConverterRustBuffer<Unknown
         } else {
             stream.WriteByte(1);
             FfiConverterTypeUnknownCertificate.INSTANCE.Write((UnknownCertificate)value, stream);
+        }
+    }
+}
+
+
+
+
+class FfiConverterOptionalTypeUpdatesHealth: FfiConverterRustBuffer<UpdatesHealth?> {
+    public static FfiConverterOptionalTypeUpdatesHealth INSTANCE = new FfiConverterOptionalTypeUpdatesHealth();
+
+    public override UpdatesHealth? Read(BigEndianStream stream) {
+        if (stream.ReadByte() == 0) {
+            return null;
+        }
+        return FfiConverterTypeUpdatesHealth.INSTANCE.Read(stream);
+    }
+
+    public override int AllocationSize(UpdatesHealth? value) {
+        if (value == null) {
+            return 1;
+        } else {
+            return 1 + FfiConverterTypeUpdatesHealth.INSTANCE.AllocationSize((UpdatesHealth)value);
+        }
+    }
+
+    public override void Write(UpdatesHealth? value, BigEndianStream stream) {
+        if (value == null) {
+            stream.WriteByte(0);
+        } else {
+            stream.WriteByte(1);
+            FfiConverterTypeUpdatesHealth.INSTANCE.Write((UpdatesHealth)value, stream);
+        }
+    }
+}
+
+
+
+
+class FfiConverterOptionalTypeHealthState: FfiConverterRustBuffer<HealthState?> {
+    public static FfiConverterOptionalTypeHealthState INSTANCE = new FfiConverterOptionalTypeHealthState();
+
+    public override HealthState? Read(BigEndianStream stream) {
+        if (stream.ReadByte() == 0) {
+            return null;
+        }
+        return FfiConverterTypeHealthState.INSTANCE.Read(stream);
+    }
+
+    public override int AllocationSize(HealthState? value) {
+        if (value == null) {
+            return 1;
+        } else {
+            return 1 + FfiConverterTypeHealthState.INSTANCE.AllocationSize((HealthState)value);
+        }
+    }
+
+    public override void Write(HealthState? value, BigEndianStream stream) {
+        if (value == null) {
+            stream.WriteByte(0);
+        } else {
+            stream.WriteByte(1);
+            FfiConverterTypeHealthState.INSTANCE.Write((HealthState)value, stream);
         }
     }
 }
@@ -11030,6 +12268,98 @@ class FfiConverterSequenceTypeActivityEntry: FfiConverterRustBuffer<ActivityEntr
 
 
 
+class FfiConverterSequenceTypeDatabaseStandby: FfiConverterRustBuffer<DatabaseStandby[]> {
+    public static FfiConverterSequenceTypeDatabaseStandby INSTANCE = new FfiConverterSequenceTypeDatabaseStandby();
+
+    public override DatabaseStandby[]  Read(BigEndianStream stream) {
+        var length = stream.ReadInt();
+        if (length == 0) {
+            return [];
+        }
+
+        var result = new DatabaseStandby[length];
+        var readFn = FfiConverterTypeDatabaseStandby.INSTANCE.Read;
+        for (int i = 0; i < length; i++) {
+            result[i] = readFn(stream);
+        }
+        return result;
+    }
+
+    public override int AllocationSize(DatabaseStandby[]  value) {
+        var sizeForLength = 4;
+
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            return sizeForLength;
+        }
+
+        var allocationSizeFn = FfiConverterTypeDatabaseStandby.INSTANCE.AllocationSize;
+        var sizeForItems = value.Sum(item => allocationSizeFn(item));
+        return sizeForLength + sizeForItems;
+    }
+
+    public override void Write(DatabaseStandby[] value, BigEndianStream stream) {
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            stream.WriteInt(0);
+            return;
+        }
+
+        stream.WriteInt(value.Length);
+        var writerFn = FfiConverterTypeDatabaseStandby.INSTANCE.Write;
+        value.ForEach(item => writerFn(item, stream));
+    }
+}
+
+
+
+
+class FfiConverterSequenceTypeDatabaseTable: FfiConverterRustBuffer<DatabaseTable[]> {
+    public static FfiConverterSequenceTypeDatabaseTable INSTANCE = new FfiConverterSequenceTypeDatabaseTable();
+
+    public override DatabaseTable[]  Read(BigEndianStream stream) {
+        var length = stream.ReadInt();
+        if (length == 0) {
+            return [];
+        }
+
+        var result = new DatabaseTable[length];
+        var readFn = FfiConverterTypeDatabaseTable.INSTANCE.Read;
+        for (int i = 0; i < length; i++) {
+            result[i] = readFn(stream);
+        }
+        return result;
+    }
+
+    public override int AllocationSize(DatabaseTable[]  value) {
+        var sizeForLength = 4;
+
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            return sizeForLength;
+        }
+
+        var allocationSizeFn = FfiConverterTypeDatabaseTable.INSTANCE.AllocationSize;
+        var sizeForItems = value.Sum(item => allocationSizeFn(item));
+        return sizeForLength + sizeForItems;
+    }
+
+    public override void Write(DatabaseTable[] value, BigEndianStream stream) {
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            stream.WriteInt(0);
+            return;
+        }
+
+        stream.WriteInt(value.Length);
+        var writerFn = FfiConverterTypeDatabaseTable.INSTANCE.Write;
+        value.ForEach(item => writerFn(item, stream));
+    }
+}
+
+
+
+
 class FfiConverterSequenceTypeDeviceSummary: FfiConverterRustBuffer<DeviceSummary[]> {
     public static FfiConverterSequenceTypeDeviceSummary INSTANCE = new FfiConverterSequenceTypeDeviceSummary();
 
@@ -11161,6 +12491,144 @@ class FfiConverterSequenceTypeFileVersion: FfiConverterRustBuffer<FileVersion[]>
 
         stream.WriteInt(value.Length);
         var writerFn = FfiConverterTypeFileVersion.INSTANCE.Write;
+        value.ForEach(item => writerFn(item, stream));
+    }
+}
+
+
+
+
+class FfiConverterSequenceTypeHealthCheck: FfiConverterRustBuffer<HealthCheck[]> {
+    public static FfiConverterSequenceTypeHealthCheck INSTANCE = new FfiConverterSequenceTypeHealthCheck();
+
+    public override HealthCheck[]  Read(BigEndianStream stream) {
+        var length = stream.ReadInt();
+        if (length == 0) {
+            return [];
+        }
+
+        var result = new HealthCheck[length];
+        var readFn = FfiConverterTypeHealthCheck.INSTANCE.Read;
+        for (int i = 0; i < length; i++) {
+            result[i] = readFn(stream);
+        }
+        return result;
+    }
+
+    public override int AllocationSize(HealthCheck[]  value) {
+        var sizeForLength = 4;
+
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            return sizeForLength;
+        }
+
+        var allocationSizeFn = FfiConverterTypeHealthCheck.INSTANCE.AllocationSize;
+        var sizeForItems = value.Sum(item => allocationSizeFn(item));
+        return sizeForLength + sizeForItems;
+    }
+
+    public override void Write(HealthCheck[] value, BigEndianStream stream) {
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            stream.WriteInt(0);
+            return;
+        }
+
+        stream.WriteInt(value.Length);
+        var writerFn = FfiConverterTypeHealthCheck.INSTANCE.Write;
+        value.ForEach(item => writerFn(item, stream));
+    }
+}
+
+
+
+
+class FfiConverterSequenceTypeHealthEvent: FfiConverterRustBuffer<HealthEvent[]> {
+    public static FfiConverterSequenceTypeHealthEvent INSTANCE = new FfiConverterSequenceTypeHealthEvent();
+
+    public override HealthEvent[]  Read(BigEndianStream stream) {
+        var length = stream.ReadInt();
+        if (length == 0) {
+            return [];
+        }
+
+        var result = new HealthEvent[length];
+        var readFn = FfiConverterTypeHealthEvent.INSTANCE.Read;
+        for (int i = 0; i < length; i++) {
+            result[i] = readFn(stream);
+        }
+        return result;
+    }
+
+    public override int AllocationSize(HealthEvent[]  value) {
+        var sizeForLength = 4;
+
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            return sizeForLength;
+        }
+
+        var allocationSizeFn = FfiConverterTypeHealthEvent.INSTANCE.AllocationSize;
+        var sizeForItems = value.Sum(item => allocationSizeFn(item));
+        return sizeForLength + sizeForItems;
+    }
+
+    public override void Write(HealthEvent[] value, BigEndianStream stream) {
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            stream.WriteInt(0);
+            return;
+        }
+
+        stream.WriteInt(value.Length);
+        var writerFn = FfiConverterTypeHealthEvent.INSTANCE.Write;
+        value.ForEach(item => writerFn(item, stream));
+    }
+}
+
+
+
+
+class FfiConverterSequenceTypeHealthProblem: FfiConverterRustBuffer<HealthProblem[]> {
+    public static FfiConverterSequenceTypeHealthProblem INSTANCE = new FfiConverterSequenceTypeHealthProblem();
+
+    public override HealthProblem[]  Read(BigEndianStream stream) {
+        var length = stream.ReadInt();
+        if (length == 0) {
+            return [];
+        }
+
+        var result = new HealthProblem[length];
+        var readFn = FfiConverterTypeHealthProblem.INSTANCE.Read;
+        for (int i = 0; i < length; i++) {
+            result[i] = readFn(stream);
+        }
+        return result;
+    }
+
+    public override int AllocationSize(HealthProblem[]  value) {
+        var sizeForLength = 4;
+
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            return sizeForLength;
+        }
+
+        var allocationSizeFn = FfiConverterTypeHealthProblem.INSTANCE.AllocationSize;
+        var sizeForItems = value.Sum(item => allocationSizeFn(item));
+        return sizeForLength + sizeForItems;
+    }
+
+    public override void Write(HealthProblem[] value, BigEndianStream stream) {
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            stream.WriteInt(0);
+            return;
+        }
+
+        stream.WriteInt(value.Length);
+        var writerFn = FfiConverterTypeHealthProblem.INSTANCE.Write;
         value.ForEach(item => writerFn(item, stream));
     }
 }
@@ -11536,6 +13004,52 @@ class FfiConverterSequenceTypeReceivedFile: FfiConverterRustBuffer<ReceivedFile[
 
 
 
+class FfiConverterSequenceTypeServerCopy: FfiConverterRustBuffer<ServerCopy[]> {
+    public static FfiConverterSequenceTypeServerCopy INSTANCE = new FfiConverterSequenceTypeServerCopy();
+
+    public override ServerCopy[]  Read(BigEndianStream stream) {
+        var length = stream.ReadInt();
+        if (length == 0) {
+            return [];
+        }
+
+        var result = new ServerCopy[length];
+        var readFn = FfiConverterTypeServerCopy.INSTANCE.Read;
+        for (int i = 0; i < length; i++) {
+            result[i] = readFn(stream);
+        }
+        return result;
+    }
+
+    public override int AllocationSize(ServerCopy[]  value) {
+        var sizeForLength = 4;
+
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            return sizeForLength;
+        }
+
+        var allocationSizeFn = FfiConverterTypeServerCopy.INSTANCE.AllocationSize;
+        var sizeForItems = value.Sum(item => allocationSizeFn(item));
+        return sizeForLength + sizeForItems;
+    }
+
+    public override void Write(ServerCopy[] value, BigEndianStream stream) {
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            stream.WriteInt(0);
+            return;
+        }
+
+        stream.WriteInt(value.Length);
+        var writerFn = FfiConverterTypeServerCopy.INSTANCE.Write;
+        value.ForEach(item => writerFn(item, stream));
+    }
+}
+
+
+
+
 class FfiConverterSequenceTypeServerDay: FfiConverterRustBuffer<ServerDay[]> {
     public static FfiConverterSequenceTypeServerDay INSTANCE = new FfiConverterSequenceTypeServerDay();
 
@@ -11621,6 +13135,52 @@ class FfiConverterSequenceTypeShareSummary: FfiConverterRustBuffer<ShareSummary[
 
         stream.WriteInt(value.Length);
         var writerFn = FfiConverterTypeShareSummary.INSTANCE.Write;
+        value.ForEach(item => writerFn(item, stream));
+    }
+}
+
+
+
+
+class FfiConverterSequenceTypeTrafficPoint: FfiConverterRustBuffer<TrafficPoint[]> {
+    public static FfiConverterSequenceTypeTrafficPoint INSTANCE = new FfiConverterSequenceTypeTrafficPoint();
+
+    public override TrafficPoint[]  Read(BigEndianStream stream) {
+        var length = stream.ReadInt();
+        if (length == 0) {
+            return [];
+        }
+
+        var result = new TrafficPoint[length];
+        var readFn = FfiConverterTypeTrafficPoint.INSTANCE.Read;
+        for (int i = 0; i < length; i++) {
+            result[i] = readFn(stream);
+        }
+        return result;
+    }
+
+    public override int AllocationSize(TrafficPoint[]  value) {
+        var sizeForLength = 4;
+
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            return sizeForLength;
+        }
+
+        var allocationSizeFn = FfiConverterTypeTrafficPoint.INSTANCE.AllocationSize;
+        var sizeForItems = value.Sum(item => allocationSizeFn(item));
+        return sizeForLength + sizeForItems;
+    }
+
+    public override void Write(TrafficPoint[] value, BigEndianStream stream) {
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            stream.WriteInt(0);
+            return;
+        }
+
+        stream.WriteInt(value.Length);
+        var writerFn = FfiConverterTypeTrafficPoint.INSTANCE.Write;
         value.ForEach(item => writerFn(item, stream));
     }
 }

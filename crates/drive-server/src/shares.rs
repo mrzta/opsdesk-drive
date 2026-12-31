@@ -14,7 +14,6 @@ use chrono::{DateTime, Utc};
 use rand::{rngs::SysRng, TryRng};
 use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
-use tokio_util::io::ReaderStream;
 use uuid::Uuid;
 
 use crate::{
@@ -532,14 +531,13 @@ async fn public_share_blob(
         return Err(AppError::NotFound("blob is not in this share".to_string()));
     };
 
-    let (file, len) = state.blobs.get(blob_id).await?;
+    let (contents, len) = state.blobs.get(blob_id).await?;
     let declared_size =
         i64::try_from(len).map_err(|_| AppError::ServiceUnavailable("blob size overflow".to_string()))?;
     if declared_size != size_bytes {
         return Err(AppError::NotFound("shared blob size mismatch".to_string()));
     }
-    let stream = ReaderStream::new(file);
-    let mut response = Response::new(Body::from_stream(stream));
+    let mut response = Response::new(Body::from_stream(contents));
     response.headers_mut().insert(
         header::CONTENT_TYPE,
         HeaderValue::from_static("application/octet-stream"),

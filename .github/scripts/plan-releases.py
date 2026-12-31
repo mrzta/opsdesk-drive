@@ -14,7 +14,7 @@ import subprocess
 
 # The first two numbers of the next release. Raise them for a big one, whose last number is then 0.
 # After that the last number counts up by itself.
-SERIES = (1, 2)
+SERIES = (1, 3)
 
 
 def git(*args, program="git"):

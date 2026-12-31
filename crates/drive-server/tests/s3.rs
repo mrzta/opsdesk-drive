@@ -20,7 +20,7 @@ use axum::{
 };
 use common::{open_with, Server};
 use drive_server::{
-    backup, delete_leftovers, run_gc_once, run_migrations, settle_data_folder,
+    backup, delete_leftovers, run_gc, run_gc_once, run_migrations, settle_data_folder,
     store::{self, Moved},
     BlobStore, S3Settings,
 };
@@ -222,6 +222,57 @@ async fn everybodys_pieces_go_to_s3_and_nothing_to_the_folder(pool: PgPool) {
     s3.set(Mood::Broken);
     let health = server.get("/api/v1/server/health", &admin).await.1;
     assert_eq!(health["checks"][2]["state"], "trouble");
+}
+
+/// As during an update of several copies, or after a step back.
+#[sqlx::test]
+#[ignore = "needs PostgreSQL (set DATABASE_URL)"]
+async fn an_older_server_works_beside_a_newer_one_but_deletes_nothing(pool: PgPool) {
+    let s3 = FakeS3::start().await;
+    let (server, blobs) = new_server(&pool, &s3).await;
+    let admin = server.admin().await;
+    let (_, unused) = server.upload(&admin, b"a newer server may need it").await;
+    sqlx::query("UPDATE pieces SET stored_at = NOW() - INTERVAL '2 hours'").execute(&pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time)
+         VALUES (9999, 'of a newer server', TRUE, '', 0)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    run_migrations(&pool).await.unwrap();
+    let (_, stored) = server.file(&admin, b"stored").await;
+    assert_eq!(server.piece(&admin, stored).await.1, b"stored");
+    assert_eq!(run_gc(&pool, &blobs, HOUR, 48).await.unwrap().blobs_deleted, 0);
+    sqlx::query("DELETE FROM _sqlx_migrations WHERE version = 9999").execute(&pool).await.unwrap();
+    assert_eq!(run_gc(&pool, &blobs, HOUR, 48).await.unwrap().blobs_deleted, 1);
+    assert_eq!(server.piece(&admin, unused).await.0, StatusCode::NOT_FOUND);
+}
+
+#[sqlx::test]
+#[ignore = "needs PostgreSQL (set DATABASE_URL)"]
+async fn a_server_without_a_folder_gets_the_photo_search_files(pool: PgPool) {
+    let s3 = FakeS3::start().await;
+    let (server, blobs) = new_server(&pool, &s3).await;
+    let admin = server.admin().await;
+    let place = Place::new();
+    let names = ["pictures.onnx", "pictures.data", "words.onnx", "words.data", "pieces.bin"];
+    std::fs::create_dir_all(&place.0).unwrap();
+    for name in &names[..4] {
+        std::fs::write(place.0.join(name), format!("file {name}")).unwrap();
+    }
+    let refused = store::add_photo_model(&blobs, &place.0).await.unwrap_err().to_string();
+    assert!(refused.contains("pieces.bin"), "{refused}");
+    let path = "/api/v1/photo-search/model/words.data";
+    assert_eq!(server.raw(Method::GET, path, &admin, Vec::new()).await.0, StatusCode::NOT_FOUND);
+    assert!(!store::has_photo_model(&blobs).await.unwrap());
+    std::fs::write(place.0.join("pieces.bin"), "file pieces.bin").unwrap();
+    for _ in 0..2 {
+        store::add_photo_model(&blobs, &place.0).await.unwrap();
+        assert_eq!(server.raw(Method::GET, path, &admin, Vec::new()).await.1, b"file words.data");
+    }
+    assert!(store::has_photo_model(&blobs).await.unwrap());
+    assert!(store::add_photo_model(&place.folder(), &place.0).await.is_err());
 }
 
 #[sqlx::test]

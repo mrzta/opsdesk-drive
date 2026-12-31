@@ -23,6 +23,10 @@ use crate::machine;
 /// There is no schema of this name.
 const NOBODY: &str = "nobody";
 
+/// How long to wait for a connection. When the database moves to another machine, a try to connect may still go
+/// to the old one, and it takes a new try to get to the new one.
+pub const PATIENCE: Duration = Duration::from_secs(8);
+
 /// What the drives of everybody but the admin have their connections from.
 #[derive(Debug, Clone)]
 pub(crate) struct Shared(PgPool);
@@ -39,6 +43,7 @@ impl Shared {
         Self(
             PgPoolOptions::new()
                 .max_connections(connections)
+                .acquire_timeout(PATIENCE)
                 .idle_timeout(Duration::from_secs(5 * 60))
                 .after_release(|conn, _| {
                     // Back to seeing nothing. One where that fails is closed.

@@ -1,7 +1,9 @@
+use std::path::Path;
+
 use axum::serve::ListenerExt;
 use drive_server::{
-    admin_login, backup, build_server, copies, limits::SignInLimiter, live::Live, machine, note_update, run_migrations,
-    settle_data_folder, store, Access, AppState, BlobStore, Config, People, Tables,
+    admin_login, backup, build_server, copies, limits::SignInLimiter, live::Live, lost::notice_lost_connections, machine, note_update, run_migrations,
+    settle_data_folder, store, tables::PATIENCE, Access, AppState, BlobStore, Config, People, Tables,
 };
 use sqlx::postgres::PgPoolOptions;
 use tokio::{net::TcpListener, signal, sync::watch};
@@ -17,14 +19,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with(tracing_subscriber::fmt::layer())
         .init();
 
+    // Before there are settings, as it helps to decide where the database goes.
+    if std::env::args().nth(1).as_deref() == Some("test-machine") {
+        return test_machine(std::env::args().nth(2));
+    }
+
     // As a string, because `main` prints errors with `Debug`, which would hide the explanation.
     let cfg = Config::from_env().map_err(|err| err.to_string())?;
 
     tracing::info!("connecting to PostgreSQL");
+    let place = copies::connect_options(&cfg.database_url)?;
+    tokio::spawn(notice_lost_connections(place.get_port()));
     let pool = PgPoolOptions::new()
         // For the admin's drive and for the server itself. The others share some of their own.
         .max_connections(machine::connections())
-        .connect_with(copies::connect_options(&cfg.database_url)?)
+        .acquire_timeout(PATIENCE)
+        .connect_with(place)
         .await?;
     let pool = Tables::from(pool);
 
@@ -130,6 +140,8 @@ const BACKUP_EVERY: std::time::Duration = std::time::Duration::from_secs(23 * 60
 /// `drive-server new-admin-login`, which prints a starting password for the first sign-in,
 /// `drive-server in-use`, which says whether anybody uses this server,
 /// `drive-server move-to-s3`, which moves the files out of the data folder,
+/// `drive-server has-photo-model`, which says whether the files for the photo search are there,
+/// `drive-server add-photo-model DIR`, which puts them into S3 storage,
 /// `drive-server update-failed WHY | update-worked`, for the owner to be told, or
 /// `drive-server backup-prepare | backup | backup-check [NAME] | restore [NAME]`
 async fn run_command(
@@ -161,12 +173,22 @@ async fn run_command(
     if command == "move-to-s3" {
         return move_to_s3(pool, &folder, cfg).await;
     }
-    let dir = cfg.backup_dir.as_deref().ok_or("BACKUP_DIR is not set.")?;
     let store = async || {
         // A backup is also put back before the first start, which makes the tables.
         run_migrations(pool).await.map_err(|err| err.to_string())?;
         store::open(pool, folder.clone(), cfg.s3.clone()).await.map_err(|err| err.to_string())
     };
+    if command == "has-photo-model" {
+        println!("{}", if store::has_photo_model(&store().await?).await? { "yes" } else { "no" });
+        return Ok(());
+    }
+    if command == "add-photo-model" {
+        let from = name.ok_or("Which folder are the files in?")?;
+        store::add_photo_model(&store().await?, from.as_ref()).await.map_err(|err| err.to_string())?;
+        println!("The apps can find photos by what they show.");
+        return Ok(());
+    }
+    let dir = cfg.backup_dir.as_deref().ok_or("BACKUP_DIR is not set.")?;
     let checked = match command {
         "backup-prepare" => {
             backup::prepare(dir).await.map_err(|err| err.to_string())?;
@@ -197,6 +219,13 @@ async fn run_command(
         return Err(format!("{} file pieces are missing in the backup.", checked.damaged).into());
     }
     println!("{}", if command == "restore" { "Everything is back." } else { "It is complete." });
+    Ok(())
+}
+
+/// `drive-server test-machine [DIR]`: what this machine, and the disk that `DIR` is on, are good at.
+fn test_machine(dir: Option<String>) -> Result<(), Box<dyn std::error::Error>> {
+    let tested = machine::try_out_this_one(dir.as_deref().map(Path::new));
+    println!("{}", serde_json::to_string(&tested)?);
     Ok(())
 }
 

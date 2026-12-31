@@ -1,0 +1,71 @@
+{{- if .Values.photoSearch }}
+# Once for each version, as a Job cannot be changed. It ends at once if the files are there.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "drive.name" . }}-photos-{{ include "drive.image" . | sha256sum | trunc 8 }}
+  labels:
+    {{- include "drive.labels" . | nindent 4 }}
+    app.kubernetes.io/component: photo-search
+spec:
+  backoffLimit: 10
+  template:
+    metadata:
+      labels:
+        {{- include "drive.labels" . | nindent 8 }}
+        app.kubernetes.io/component: photo-search
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- include "drive.podSecurity" . | nindent 8 }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: photo-search
+          image: {{ include "drive.image" . }}
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            {{- include "drive.containerSecurity" . | nindent 12 }}
+          command: [bash, -euo, pipefail, -c]
+          args:
+            - |
+              there="$(drive-server has-photo-model | tail -n 1)"
+              if [ "$there" = yes ]; then exit 0; fi
+              mkdir -p /tmp/model
+              cd /tmp/model
+              # The same files as in deploy/install.sh.
+              cat > SHA256SUMS << 'END'
+              a702dee4b53ac2f8544a12bf0358d3be06738896bcdeab7fa213124b54700eaf  pieces.bin
+              c5d781a02eb5cedff35c389dd9fa1cb577372062f565f080957988167dd68ffb  pictures.onnx
+              2568e4bad53a7034c6b4d0e4c0bcf20f0703edf4b938a089b488a81debc8aea2  pictures.data
+              33832da5648044fb46ef1c3179cdaf918f742d960ac1c656382db6d406a18abf  words.onnx
+              2d408b3eb76e2d400462430ad8f9a0c19c0bf6facb92a1d4aa88aa05292c6e77  words.data
+              END
+              while read -r _ name; do
+                curl -fsSL --retry 5 -o "$name" \
+                  "https://github.com/mrzta/opsdesk-drive/releases/download/photo-model-1/$name"
+              done < SHA256SUMS
+              sha256sum --quiet -c SHA256SUMS
+              drive-server add-photo-model /tmp/model
+          env:
+            {{- include "drive.env" . | nindent 12 }}
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { memory: 1Gi }
+          volumeMounts:
+            {{- include "drive.mounts" . | nindent 12 }}
+      volumes:
+        {{- include "drive.volumes" . | nindent 8 }}
+{{- end }}

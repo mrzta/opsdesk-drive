@@ -315,7 +315,7 @@ public sealed partial class PeoplePage : UserControl
         Set(BackupText, !stats.BackupsOn ? "Off"
             : stats.LastBackupAt is { } at ? Sentence(PeopleFormat.Ago(DateTimeOffset.FromUnixTimeMilliseconds(at), now))
             : "None yet");
-        Set(BackupDetailText, stats.BackupsOn ? "Once a day, to another disk" : "Run the setup line with --backup-to");
+        Set(BackupDetailText, stats.BackupsOn ? "Once a day, to another disk" : "Not set up. The guide of the server says how");
 
         var copies = _health?.Copies.Length ?? 0;
         if (copies > 1)

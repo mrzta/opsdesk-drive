@@ -1,0 +1,91 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "global": { "type": "object" },
+    "host": { "type": "string", "pattern": "^([a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+)?$" },
+    "secretName": { "type": "string" },
+    "s3": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "endpoint": { "type": "string", "pattern": "^(https?://.+)?$" },
+        "bucket": { "type": "string" },
+        "region": { "type": "string" },
+        "limitGB": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "gateway": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "className": { "type": "string" },
+        "clusterIssuer": { "type": "string" },
+        "parentRefs": { "type": "array", "items": { "type": "object" } },
+        "tlsSecret": { "type": "string" },
+        "requestTimeout": { "type": "string" }
+      }
+    },
+    "ingress": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "className": { "type": "string" },
+        "annotations": { "type": "object" },
+        "tlsSecret": { "type": "string" }
+      }
+    },
+    "trustedProxies": { "type": "integer", "minimum": 1, "maximum": 10 },
+    "replicas": { "type": "integer", "minimum": 0, "maximum": 20 },
+    "image": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "repository": { "type": "string", "minLength": 1 },
+        "tag": { "type": "string", "not": { "const": "latest" } },
+        "digest": { "type": "string", "pattern": "^(sha256:[0-9a-f]{64})?$" }
+      }
+    },
+    "imagePullSecrets": { "type": "array" },
+    "resources": { "type": "object" },
+    "database": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "existingSecret": { "type": "string" },
+        "instances": { "type": "integer", "minimum": 1, "maximum": 9, "not": { "const": 2 } },
+        "image": { "type": "string", "minLength": 1 },
+        "storage": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": { "size": { "type": "string" }, "className": { "type": "string" } }
+        },
+        "resources": { "type": "object" },
+        "parameters": { "type": "object", "additionalProperties": { "type": "string" } },
+        "nodeSelector": { "type": "object" },
+        "tolerations": { "type": "array" },
+        "operatorNamespace": { "type": "string" }
+      }
+    },
+    "backup": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "volume": { "type": "object" },
+        "keepDays": { "type": "integer", "minimum": 1, "maximum": 3650 }
+      }
+    },
+    "photoSearch": { "type": "boolean" },
+    "networkPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": { "enabled": { "type": "boolean" }, "from": { "type": "array" } }
+    },
+    "nodeSelector": { "type": "object" },
+    "tolerations": { "type": "array" },
+    "extraEnv": { "type": "array" }
+  }
+}

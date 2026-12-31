@@ -1,10 +1,13 @@
-"""Stores files through a proxy while copies of the server are killed. See test-copies.sh."""
+"""Stores files while copies of the server are killed. See test-copies.sh and test-kubernetes.sh."""
 
 import base64
 import hashlib
 import http.client
 import json
+import os
 import random
+import socket
+import ssl
 import subprocess
 import sys
 import threading
@@ -12,10 +15,13 @@ import time
 import uuid
 
 PORT, SECONDS, STORAGE, DRIVES = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3], sys.argv[4]
+# Only in Kubernetes: where the gateway is, the name it answers to, and how to call kubectl.
+ADDRESS, NAME = os.environ.get("COPIES_ADDRESS", "127.0.0.1"), os.environ.get("COPIES_NAME")
+KUBE = os.environ.get("COPIES_KUBE", "").split()
 SALT = "A" * 22 + "=="
 lock, here = threading.Lock(), threading.local()
 stop, quiet = threading.Event(), threading.Event()
-confirmed, deleted, heard, wrong = {}, set(), {}, []
+confirmed, deleted, heard, wrong, times = {}, set(), {}, [], []
 
 
 def complain(what):
@@ -25,9 +31,24 @@ def complain(what):
             print("FAIL ", what, flush=True)
 
 
+class ByName(http.client.HTTPSConnection):
+    """To an address, with the name that the gateway wants to hear."""
+
+    def connect(self):
+        plain = socket.create_connection((ADDRESS, self.port), self.timeout)
+        self.sock = self._context.wrap_socket(plain, server_hostname=self.host)
+
+
+def connect():
+    if not NAME:
+        return http.client.HTTPConnection(ADDRESS, PORT, timeout=40)
+    # The certificate is one that the test made.
+    return ByName(NAME, PORT, timeout=40, context=ssl._create_unverified_context())
+
+
 def once(method, path, token, body):
     if getattr(here, "connection", None) is None:
-        here.connection = http.client.HTTPConnection("127.0.0.1", PORT, timeout=40)
+        here.connection = connect()
     headers = {"authorization": f"Bearer {token}"} if token else {}
     if isinstance(body, dict):
         body, headers["content-type"] = json.dumps(body).encode(), "application/json"
@@ -80,8 +101,9 @@ def join(name, starting_password):
 
 
 def start():
+    inside = [*KUBE, "exec", "deployment/opsdesk-drive", "--"] if KUBE else ["docker", "exec", "copies-s1"]
     made = subprocess.run(
-        ["docker", "exec", "copies-s1", "drive-server", "new-admin-login"],
+        [*inside, "drive-server", "new-admin-login"],
         capture_output=True, text=True, check=True,
     )
     admin = join("admin", made.stdout.split()[-1])
@@ -113,6 +135,7 @@ def store(who, token, seed):
             continue
         with lock:
             confirmed[node] = (who, blob, hashlib.sha256(data).hexdigest())
+            times.append(time.time())
         mine.append(node)
         if len(mine) > 3 and chance.random() < 0.1:
             gone = mine.pop(chance.randrange(len(mine)))
@@ -158,6 +181,45 @@ def kill():
         subprocess.run(["docker", "kill", "-s", "KILL", what], capture_output=True)
         time.sleep(chance.uniform(0.3, 1.5))
         subprocess.run(["docker", "start", what], capture_output=True, check=True)
+
+
+def kube(*what):
+    return subprocess.run([*KUBE, *what], capture_output=True, text=True).stdout.split()
+
+
+def kill_in_kubernetes():
+    """Copies of the server and the database that writes, and in the middle the whole machine of that one."""
+    chance, started = random.Random(7), time.time()
+
+    def gone(pod):
+        if pod:
+            subprocess.run([*KUBE, "delete", "pod", pod, "--grace-period=0", "--force"], capture_output=True)
+
+    def one_after_the_other(until):
+        while time.time() - started < SECONDS * until:
+            servers = kube("get", "pods", "-l", "app.kubernetes.io/component=server", "-o", "jsonpath={.items[*].metadata.name}")
+            gone(chance.choice(servers) if servers else None)
+            time.sleep(chance.uniform(2, 6))
+
+    def database():
+        return kube("get", "cluster", "opsdesk-drive-db", "-o", "jsonpath={.status.currentPrimary}")[0]
+
+    one_after_the_other(0.1)
+    gone(database())
+    one_after_the_other(0.25)
+    machine = kube("get", "pod", database(), "-o", "jsonpath={.spec.nodeName}")[0]
+    print("switched off:", machine, flush=True)
+    subprocess.run(["docker", "kill", "-s", "KILL", machine], capture_output=True, check=True)
+    try:
+        time.sleep(SECONDS * 0.55)
+        with lock:
+            again = sum(time.time() - at < 10 for at in times)
+        print(f"{again} files stored in the last ten seconds without it", flush=True)
+        if again < 50:
+            complain("the others did not go on without the machine")
+    finally:
+        subprocess.run(["docker", "start", machine], capture_output=True, check=True)
+    one_after_the_other(0.9)
 
 
 def move():
@@ -206,7 +268,8 @@ with open(DRIVES) as made:
 stores = [
     threading.Thread(target=store, args=(who, token, f"{who}{n}")) for who, token in drives.items() for n in range(4)
 ]
-busy = run([*stores, threading.Thread(target=kill), *([threading.Thread(target=move)] if STORAGE == "move" else [])])
+trouble = {"steady": [], "kubernetes": [kill_in_kubernetes], "move": [kill, move]}.get(STORAGE, [kill])
+busy = run([*stores, *(threading.Thread(target=what) for what in trouble)])
 following = run([threading.Thread(target=follow, args=drive) for drive in drives.items()])
 time.sleep(SECONDS)
 stop.set()
@@ -222,5 +285,7 @@ _, answer, _ = ask("GET", "/api/v1/server/health", drives["admin"])
 kind = json.loads(answer)["storage"]["kind"]
 if kind != ("folder" if STORAGE == "folder" else "s3"):
     complain(f"the files are in the {kind}")
+pause = max((after - before for before, after in zip(times, times[1:])), default=0)
+print(f"Nothing could be stored for {pause:.1f} seconds at most.")
 print(f"{STORAGE}: {len(files)} files stored, {len(deleted)} deleted, {len(wrong)} wrong")
 sys.exit(1 if wrong or len(files) < 100 else 0)

@@ -94,7 +94,7 @@ pub(crate) async fn delete_stored_before(
 ) -> Result<GcStats, GcError> {
     let age = || cutoff.elapsed().unwrap_or_default();
     let mut stats = GcStats::default();
-    if !is_ours(pool, store).await? {
+    if !is_ours(pool, store).await? || crate::is_behind(&mut *pool.acquire().await?).await? {
         return Ok(stats);
     }
     if let Some(pieces) = store.s3() {
@@ -149,6 +149,10 @@ pub async fn run_gc(
     let pool = &pool.into();
     if !is_ours(pool, store).await? {
         tracing::warn!(dir = %store.dir().display(), "not cleaned up: this database does not use these files");
+        return Ok(GcStats::default());
+    }
+    if crate::is_behind(&mut *pool.acquire().await?).await? {
+        tracing::warn!("not cleaned up: a newer version of the server has used this database");
         return Ok(GcStats::default());
     }
     sweep(pool, store, grace_period, unfinished_upload_hours).await

@@ -939,7 +939,7 @@ async fn needed_blobs(conn: &mut PgConnection) -> Result<Vec<(Uuid, u64)>, Backu
     Ok(blobs)
 }
 
-async fn newest_migration(conn: &mut PgConnection) -> Result<Option<i64>, sqlx::Error> {
+pub(crate) async fn newest_migration(conn: &mut PgConnection) -> Result<Option<i64>, sqlx::Error> {
     sqlx::query_scalar("SELECT max(version) FROM _sqlx_migrations").fetch_one(conn).await
 }
 

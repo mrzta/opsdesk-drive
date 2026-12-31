@@ -14,6 +14,7 @@ mod health;
 pub mod history;
 pub mod limits;
 pub mod live;
+pub mod lost;
 pub mod machine;
 pub mod mail;
 pub mod people;
@@ -58,9 +59,20 @@ pub async fn settle_data_folder(tables: impl Into<Tables>, blobs: &BlobStore) {
 }
 
 /// Run embedded PostgreSQL migrations from `crates/drive-server/migrations/`.
+///
+/// Tables that a newer version has changed already are fine. While several copies are updated one after the
+/// other, or after a step back, an older one has to work with them. So a release only ever adds to the tables,
+/// and what is not needed any more goes with a later one.
 pub async fn run_migrations(tables: impl Into<Tables>) -> Result<(), sqlx::migrate::MigrateError> {
     // What `run` does too. `false`: they are run and not only noted as run.
-    migrator().run_direct(None, &mut *tables.into().acquire().await?, false).await
+    migrator().set_ignore_missing(true).run_direct(None, &mut *tables.into().acquire().await?, false).await
+}
+
+/// Whether a newer version of the server has changed these tables. This one then does not know everything
+/// that may need a file piece.
+pub(crate) async fn is_behind(conn: &mut sqlx::PgConnection) -> Result<bool, sqlx::Error> {
+    let known = migrator().iter().map(|migration| migration.version).max().unwrap_or_default();
+    Ok(backup::newest_migration(conn).await?.is_some_and(|newest| newest > known))
 }
 
 pub(crate) fn migrator() -> sqlx::migrate::Migrator {

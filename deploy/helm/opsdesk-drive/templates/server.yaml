@@ -1,0 +1,172 @@
+{{- include "drive.check" . }}
+{{- $name := include "drive.name" . }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "drive.labels" . | nindent 4 }}
+# The server never talks to Kubernetes.
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "drive.labels" . | nindent 4 }}
+spec:
+  selector:
+    {{- include "drive.selector" . | nindent 4 }}
+    app.kubernetes.io/component: server
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      appProtocol: http
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "drive.labels" . | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  # One that does not work must not keep a machine from being emptied.
+  unhealthyPodEvictionPolicy: AlwaysAllow
+  selector:
+    matchLabels:
+      {{- include "drive.selector" . | nindent 6 }}
+      app.kubernetes.io/component: server
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "drive.labels" . | nindent 4 }}
+    app.kubernetes.io/component: server
+spec:
+  replicas: {{ .Values.replicas }}
+  selector:
+    matchLabels:
+      {{- include "drive.selector" . | nindent 6 }}
+      app.kubernetes.io/component: server
+  # A new version first has to work. Only then does a copy of the old one go.
+  strategy:
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  minReadySeconds: 10
+  progressDeadlineSeconds: 900
+  revisionHistoryLimit: 5
+  template:
+    metadata:
+      labels:
+        {{- include "drive.labels" . | nindent 8 }}
+        app.kubernetes.io/component: server
+    spec:
+      serviceAccountName: {{ $name }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- include "drive.podSecurity" . | nindent 8 }}
+      # Requests that are under way may end, after the gateway has stopped sending new ones.
+      terminationGracePeriodSeconds: 60
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          # A machine that is gone does not count, so that the others take over.
+          nodeTaintsPolicy: Honor
+          labelSelector: &copies
+            matchLabels:
+              {{- include "drive.selector" . | nindent 14 }}
+              app.kubernetes.io/component: server
+          matchLabelKeys: [pod-template-hash]
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector: *copies
+          matchLabelKeys: [pod-template-hash]
+      tolerations:
+        # Nothing is lost with a copy, so another machine gets it soon after one is gone, not after five minutes.
+        - key: node.kubernetes.io/unreachable
+          operator: Exists
+          effect: NoExecute
+          tolerationSeconds: 30
+        - key: node.kubernetes.io/not-ready
+          operator: Exists
+          effect: NoExecute
+          tolerationSeconds: 30
+        {{- with .Values.tolerations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: server
+          image: {{ include "drive.image" . }}
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            {{- include "drive.containerSecurity" . | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            {{- include "drive.env" . | nindent 12 }}
+            - name: TRUST_PROXY
+              value: {{ .Values.trustedProxies | int | quote }}
+            - name: DRIVE_VERSION
+              value: {{ include "drive.version" . | quote }}
+            {{- if .Values.backup.volume }}
+            - name: BACKUP_DIR
+              value: /backup
+            - name: BACKUP_KEEP_DAYS
+              value: {{ .Values.backup.keepDays | int | quote }}
+            {{- end }}
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          # The first start of a version may change the tables of many drives.
+          startupProbe:
+            httpGet: { path: /livez, port: http }
+            periodSeconds: 2
+            timeoutSeconds: 5
+            failureThreshold: 300
+          # Does not ask the database: starting again would not help it.
+          livenessProbe:
+            httpGet: { path: /livez, port: http }
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          readinessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 5
+            timeoutSeconds: 4
+            failureThreshold: 2
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 8
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            {{- include "drive.mounts" . | nindent 12 }}
+            {{- if .Values.backup.volume }}
+            - name: backup
+              mountPath: /backup
+            {{- end }}
+      volumes:
+        {{- include "drive.volumes" . | nindent 8 }}
+        {{- with .Values.backup.volume }}
+        - name: backup
+          {{- toYaml . | nindent 10 }}
+        {{- end }}

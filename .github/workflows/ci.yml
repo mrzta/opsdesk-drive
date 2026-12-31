@@ -91,6 +91,23 @@ jobs:
       - run: sudo DRIVE_IMAGE=drive-server:test bash scripts/test-update.sh
       - run: sudo DRIVE_IMAGE=drive-server:test scripts/test-install.sh
 
+  kubernetes:
+    name: Kubernetes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: shellcheck deploy/helm/*.sh scripts/test-kubernetes.sh
+      - name: Get kind
+        run: |
+          curl -fsSLO https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-amd64
+          curl -fsSL https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-amd64.sha256sum | sha256sum -c -
+          sudo install kind-linux-amd64 /usr/local/bin/kind
+      - run: docker build -t drive-server:test .
+      - run: DRIVE_IMAGE=drive-server:test bash scripts/test-kubernetes.sh
+
   windows:
     name: File Explorer folder on Windows
     runs-on: windows-latest

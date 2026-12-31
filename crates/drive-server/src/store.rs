@@ -3,7 +3,7 @@
 //! The database says where they are. S3 settings alone move nothing: until the owner runs
 //! `drive-server move-to-s3`, a server with files in its folder goes on using it.
 
-use std::time::Duration;
+use std::{path::Path, time::Duration};
 
 use axum::body::Bytes;
 use futures_util::{stream, TryStreamExt};
@@ -245,14 +245,50 @@ impl<Say: Fn(String)> Moving<'_, Say> {
     async fn copy_model(&self) -> Result<(), StoreError> {
         for name in MODEL_FILES {
             let file = self.folder.model_dir().join(name);
-            let Ok(there) = tokio::fs::metadata(&file).await else { continue };
-            let key = self.pieces.key_of(&format!("photo-model/{name}"));
-            if self.pieces.bucket().size(&key).await? != Some(there.len()) {
-                self.pieces.bucket().put_file(&key, &file).await.map_err(StorageError::from)?;
+            if tokio::fs::try_exists(&file).await.unwrap_or(false) {
+                copy_model_file(&self.pieces, name, &file).await?;
             }
         }
         Ok(())
     }
+}
+
+async fn copy_model_file(pieces: &Pieces, name: &str, file: &Path) -> Result<(), StoreError> {
+    let size = tokio::fs::metadata(file).await.map_err(StorageError::from)?.len();
+    let key = pieces.key_of(&format!("photo-model/{name}"));
+    if pieces.bucket().size(&key).await? != Some(size) {
+        pieces.bucket().put_file(&key, file).await.map_err(StorageError::from)?;
+    }
+    Ok(())
+}
+
+/// Whether this server can hand out the files for the photo search.
+pub async fn has_photo_model(store: &BlobStore) -> Result<bool, StoreError> {
+    for name in MODEL_FILES {
+        let there = match store.s3() {
+            Some(pieces) => pieces.bucket().size(&pieces.key_of(&format!("photo-model/{name}"))).await?.is_some(),
+            None => store.model_dir().join(name).is_file(),
+        };
+        if !there {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Puts the files for the photo search from `dir` into the S3 storage of a server that uses it. For a server
+/// that never had a data folder. All of them have to be there.
+pub async fn add_photo_model(store: &BlobStore, dir: &Path) -> Result<(), StoreError> {
+    let Some(pieces) = store.s3() else {
+        return refused("The files of this server are in its data folder. Copy them to photo-model in it.");
+    };
+    if let Some(name) = MODEL_FILES.iter().find(|name| !dir.join(name).is_file()) {
+        return refused(format!("{name} is not in {}.", dir.display()));
+    }
+    for name in MODEL_FILES {
+        copy_model_file(pieces, name, &dir.join(name)).await?;
+    }
+    Ok(())
 }
 
 async fn copy(folder: &BlobStore, pieces: &Pieces, id: Uuid, size: u64) -> Result<Option<u64>, StoreError> {

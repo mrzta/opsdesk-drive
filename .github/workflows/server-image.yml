@@ -1,7 +1,7 @@
 name: Server image
 
 # Publishes the server as ghcr.io/<owner>/opsdesk-drive-server, with the version of the release and as
-# "latest". On other branches it is only built.
+# "latest", and then the Helm chart that names exactly this image. On other branches it is only built.
 on:
   push:
     branches:
@@ -63,6 +63,9 @@ jobs:
       id-token: write
       attestations: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - name: Find the version
         id: version
         env:
@@ -106,3 +109,24 @@ jobs:
           fi
           docker buildx imagetools create "${tags[@]}" "$IMAGE@$DIGEST"
           docker buildx imagetools inspect "$IMAGE:$TAG"
+      - name: Publish the Helm chart
+        id: chart
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+          DIGEST: ${{ steps.version.outputs.digest }}
+        run: |
+          chart=deploy/helm/opsdesk-drive
+          sed -i "s/^  digest: \"\"$/  digest: $DIGEST/" "$chart/values.yaml"
+          grep -q "^  digest: sha256:" "$chart/values.yaml"
+          helm registry login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$GH_TOKEN"
+          helm package "$chart" --version "${TAG#v}" --app-version "${TAG#v}"
+          helm push "opsdesk-drive-${TAG#v}.tgz" "oci://ghcr.io/$GITHUB_REPOSITORY_OWNER/charts" 2>&1 | tee push.log
+          digest=$(sed -n 's/^Digest: //p' push.log)
+          echo "digest=${digest:?}" >> "$GITHUB_OUTPUT"
+      - name: Sign the Helm chart
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-name: ghcr.io/${{ github.repository_owner }}/charts/opsdesk-drive
+          subject-digest: ${{ steps.chart.outputs.digest }}
+          push-to-registry: true

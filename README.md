@@ -73,6 +73,7 @@ New to all this? The [simple guide](docs/simple-guide.md) takes you through ever
 ## Read more
 
 - [The server](docs/server.md): all options, where the files are, backups, taking it off
+- [On Kubernetes](docs/kubernetes.md): several machines, of which one may break
 - [How it works](docs/how-it-works.md): the encryption, and what the server can and can't see
 - [Several people on one server](docs/several-people.md)
 - [Deleting an account](docs/delete-account.md)

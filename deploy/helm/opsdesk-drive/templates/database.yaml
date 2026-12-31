@@ -1,0 +1,62 @@
+{{- if not .Values.database.existingSecret }}
+{{- with .Values.database }}
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: {{ include "drive.database" $ }}
+  labels:
+    {{- include "drive.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: database
+  annotations:
+    # "helm uninstall" leaves it, as everything would be gone with it. The same release name finds it again.
+    helm.sh/resource-policy: keep
+spec:
+  instances: {{ .instances }}
+  imageName: {{ .image }}
+  # The one that writes is updated last, after another one has taken its place.
+  primaryUpdateMethod: switchover
+  bootstrap:
+    initdb:
+      database: drive
+      owner: drive
+  postgresql:
+    {{- with .parameters }}
+    parameters:
+      {{- toYaml . | nindent 6 }}
+    {{- end }}
+    {{- if gt (int .instances) 1 }}
+    # What the server has confirmed is on two machines. Rather than on one only, nothing is stored.
+    synchronous:
+      method: any
+      number: 1
+      dataDurability: required
+    {{- end }}
+  affinity:
+    enablePodAntiAffinity: true
+    podAntiAffinityType: required
+    topologyKey: kubernetes.io/hostname
+    nodeAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        {{- range $disk, $weight := dict "fast" 100 "medium" 50 }}
+        - weight: {{ $weight }}
+          preference:
+            matchExpressions:
+              - { key: opsdesk-drive/disk, operator: In, values: [{{ $disk }}] }
+        {{- end }}
+    {{- with .nodeSelector }}
+    nodeSelector:
+      {{- toYaml . | nindent 6 }}
+    {{- end }}
+    {{- with .tolerations }}
+    tolerations:
+      {{- toYaml . | nindent 6 }}
+    {{- end }}
+  storage:
+    size: {{ .storage.size }}
+    {{- with .storage.className }}
+    storageClass: {{ . }}
+    {{- end }}
+  resources:
+    {{- toYaml .resources | nindent 4 }}
+{{- end }}
+{{- end }}

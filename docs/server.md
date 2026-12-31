@@ -129,6 +129,10 @@ The server runs while the files are copied, and only takes no changes for the la
 
 Whatever the S3 storage gets is encrypted on the devices already. Whoever runs it sees how many pieces there are, how large each is, and when it is stored and read. What is deleted leaves the bucket after two more days.
 
+## Several machines
+
+With Kubernetes, the drive goes on when a machine breaks. There is a Helm chart, and [a guide](kubernetes.md).
+
 ## Without the installer
 
 The server is published ready built, for amd64 and arm64: `ghcr.io/mrzta/opsdesk-drive-server:latest`, or with a version, such as `:v1.1.2`. `docker compose exec drive-server drive-server new-admin-login` makes an admin login.

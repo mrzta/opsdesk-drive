@@ -48,7 +48,9 @@ for name in one two; do
 done
 "$python" server.py 19443 one 2> one.log &
 "$python" server.py 19444 two 2> two.log &
-sleep 3
+for port in 19443 19444; do
+  curl -sk --retry 60 --retry-delay 1 --retry-all-errors "https://127.0.0.1:$port/" > /dev/null
+done
 expected=$(openssl x509 -in one.pem -noout -fingerprint -sha256 | sed 's/.*=//; s/://g' | tr 'A-F' 'a-f' | sed 's/..../& /g; s/ *$//')
 cd "$here"
 shown=$("$@" https://127.0.0.1:19443 https://127.0.0.1:19444 2> "$work/check.log" | tr -d '\r')

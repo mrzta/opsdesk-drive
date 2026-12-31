@@ -14,7 +14,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::usage::disk;
+use crate::{health::Machine, usage::disk};
 
 const MIB: usize = 1 << 20;
 const GIB: u64 = 1 << 30;
@@ -94,6 +94,11 @@ pub fn try_out(dir: Option<&Path>, memory: Option<u64>) -> Tested {
         processor_mb_s: try_processors(),
         tested_at: chrono::Utc::now().timestamp_millis(),
     }
+}
+
+/// The same for a machine where the server does not run, or not yet.
+pub fn try_out_this_one(dir: Option<&Path>) -> Tested {
+    try_out(dir, Machine::look().memory_total)
 }
 
 struct OnDisk {

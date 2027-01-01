@@ -389,6 +389,8 @@ public class ServerConsoleTests
                 var sections = ServerConsole.Sections(health, sample.Mail, Now);
                 Assert.Equal(8, sections.Count);
                 Assert.All(sections, section => Assert.Equal(section.Id != "mail" || sample.Mail is not null, section.Groups.Count > 0));
+                // Email can be set up there while it is not, and nothing else.
+                Assert.All(sections, section => Assert.Equal(section.Id == "mail" && sample.Mail is null, section.CanSetUp));
                 Assert.Equal(ServerConsole.DayBars, ServerConsole.Day(health.Traffic!, ChartMeasure.Requests, Now).Bars.Count);
             }
         }

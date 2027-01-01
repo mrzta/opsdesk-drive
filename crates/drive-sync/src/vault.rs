@@ -12,11 +12,12 @@ use std::{
 
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use drive_core::{
+    freshness::{self, Freshness, FreshnessError}, key_mark,
     seal_link_secret, seal_share, LinkSecret,
     authenticate_metadata, decode_b64, decrypt_bytes_with_aad, decrypt_chunk, decrypt_metadata, decrypt_metadata_pq,
     decrypt_node_metadata, decrypt_node_metadata_pq, decrypt_pq_secret_key, derive_kek, encode_b64,
     encrypt_bytes_with_aad, encrypt_chunk, encrypt_metadata, encrypt_metadata_pq, encrypt_node_metadata,
-    encrypt_node_metadata_pq, generate_key, mime_type_of, node_metadata_aad, older_keys_for, open_older_keys, read_chunk_into, taken_at, Marks, PieceHasher,
+    encrypt_node_metadata_pq, generate_key, mime_type_of, node_metadata_aad, older_keys_for, open_folder_key, open_folder_name, open_older_keys, read_chunk_into, taken_at, Marks, PieceHasher,
     unwrap_master_key_with_kek, validate_server_url, vault_fingerprint, verify_metadata, CoreError,
     DirectoryMetadata, EarlierPieces, EncryptedMasterKey, FileMetadata, NodeBinding, NodeKind, NodeMetadata,
     PqKeyPair, PqPublicKey, SealedMetadata, SecretKey, OlderKeys, CHUNK_SIZE, KEY_LEN, NONCE_LEN,
@@ -407,6 +408,64 @@ pub struct Vault {
     older: Vec<OlderKeys>,
     limits: Arc<Limits>,
     data_dir: Option<PathBuf>,
+    /// The shared folder that this is, instead of somebody's own drive.
+    folder: Option<Inside>,
+    /// The person may look at it, and no more. The server refuses the rest.
+    only_looks: bool,
+}
+
+/// A shared folder, and which of its keys this vault has.
+#[derive(Debug, Clone, Copy)]
+struct Inside {
+    id: Uuid,
+    key: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Role {
+    Viewer,
+    Editor,
+    Owner,
+}
+
+/// One that the person is in.
+#[derive(Clone)]
+pub struct SharedFolder {
+    pub id: Uuid,
+    pub role: Role,
+    /// Which key it has now. It gets another when somebody is not in it any more, and has to be opened again then.
+    pub key: i64,
+    /// Its name and its key. `None` if it cannot be opened with the keys of this drive.
+    opened: Option<(String, SecretKey)>,
+}
+
+impl SharedFolder {
+    pub fn name(&self) -> Option<&str> {
+        self.opened.as_ref().map(|(name, _)| name.as_str())
+    }
+}
+
+#[derive(Deserialize)]
+struct SharedFolderDto {
+    #[serde(default)]
+    named: Vec<String>,
+    id: Uuid,
+    role: Role,
+    encrypted_name_b64: String,
+    member_key_b64: String,
+    sealed_key_b64: String,
+    key: i64,
+}
+
+/// Whether a shared folder got another key since it was opened.
+pub fn has_new_key(err: &anyhow::Error) -> bool {
+    err.downcast_ref::<ServerStatus>().is_some_and(|answer| answer.status == StatusCode::PRECONDITION_FAILED.as_u16())
+}
+
+/// Whether the server says that something is not there, or not for this person any more.
+pub fn is_gone(err: &anyhow::Error) -> bool {
+    err.downcast_ref::<ServerStatus>().is_some_and(|answer| answer.status == StatusCode::NOT_FOUND.as_u16())
 }
 
 #[derive(Deserialize)]
@@ -498,14 +557,20 @@ impl Vault {
                 .tls_certs_only([reqwest::Certificate::from_der(certificate)?])
                 .tls_danger_accept_invalid_hostnames(true);
         }
-        let http = http.build()?;
-        let base_url = server.base_url;
-        let keys: KeyStoreDto = check(
-            http.get(format!("{base_url}/api/v1/keystore/default"))
-                .bearer_auth(token)
-                .send()?,
-        )?
-        .json()?;
+        let limits = Arc::new(Limits::from_settings(&Settings::load()));
+        Self::open_keys(http.build()?, server.base_url, token, None, limits, unwrap)
+    }
+
+    fn open_keys(
+        http: Client,
+        base_url: String,
+        token: &str,
+        folder: Option<Inside>,
+        limits: Arc<Limits>,
+        unwrap: impl FnOnce(&EncryptedMasterKey) -> Result<(SecretKey, SecretKey), CoreError>,
+    ) -> Result<Self> {
+        let ask = with_sign_in(http.get(format!("{base_url}/api/v1/keystore/default")), token, folder);
+        let keys: KeyStoreDto = check(ask.send()?)?.json()?;
 
         let salt = decode_b64(&keys.salt_b64)?
             .try_into()
@@ -538,9 +603,49 @@ impl Vault {
             master_key,
             pq,
             older,
-            limits: Arc::new(Limits::from_settings(&Settings::load())),
+            limits,
             data_dir: None,
+            folder,
+            only_looks: false,
         })
+    }
+
+    /// The shared folders that the person is in. `None` if the server is too old to have any.
+    pub fn shared_folders(&self) -> Result<Option<Vec<SharedFolder>>> {
+        let resp = self.request(self.http.get(self.url("shared-folders"))).send()?;
+        if resp.status() == StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        let folders: Vec<SharedFolderDto> = check(resp)?.json()?;
+        let open = |folder: SharedFolderDto| {
+            // Keys from before a device was lost only open the folders that there were.
+            let older = self.older.iter().filter(|older| older.knew_folder(folder.id));
+            let keys: Vec<_> = std::iter::once(&self.master_key).chain(older.map(|older| &older.keys.master_key)).collect();
+            // The owner has what opens it twice, see `drive-ffi`.
+            let opened = std::iter::once(&folder.member_key_b64).chain(&folder.named).find_map(|sealed| {
+                let shared = keys.iter().find_map(|key| open_folder_key(key, "member-key", folder.id, sealed))?;
+                let key = open_folder_key(&shared, "key", folder.id, &folder.sealed_key_b64)?;
+                Some((open_folder_name(&key, "name", folder.id, &folder.encrypted_name_b64)?, key))
+            });
+            SharedFolder { id: folder.id, role: folder.role, key: folder.key, opened }
+        };
+        Ok(Some(folders.into_iter().map(open).collect()))
+    }
+
+    /// What is in a shared folder, as a drive of its own. It counts for the same speed limits.
+    pub fn open_shared(&self, folder: &SharedFolder) -> Result<Self> {
+        let (_, key) = folder.opened.as_ref().context("the key of this shared folder cannot be opened")?;
+        let inside = Some(Inside { id: folder.id, key: folder.key });
+        let vault =
+            Self::open_keys(self.http.clone(), self.base_url.clone(), &self.token, inside, self.limits.clone(), |wrapped| {
+                Ok((unwrap_master_key_with_kek(key, wrapped)?, key.clone()))
+            })?;
+        Ok(Self { only_looks: folder.role == Role::Viewer, ..vault })
+    }
+
+    /// Nothing from here may be sent.
+    pub fn only_looks(&self) -> bool {
+        self.only_looks
     }
 
     /// Keep unfinished upload progress in `dir`, next to the app's other local state.
@@ -578,6 +683,15 @@ impl Vault {
 
     pub fn current_key(&self) -> &SecretKey {
         &self.master_key
+    }
+
+    /// What is noted in `path` about how new the server was. For a shared folder, its newest key is noted in `beside`,
+    /// which has to be the same place whatever keys the server gives.
+    pub fn freshness(&self, path: PathBuf, beside: &Path) -> Result<Freshness, FreshnessError> {
+        let freshness = Freshness::open(path, self.local_state_key(freshness::KEY_CONTEXT))?;
+        let Some(folder) = &self.folder else { return Ok(freshness) };
+        let older = self.older.iter().map(|older| &older.keys.master_key);
+        freshness.of_folder(beside, folder.id, std::iter::once(&self.master_key).chain(older).map(key_mark).collect())
     }
 
     /// Number of the latest change on the server.
@@ -1488,7 +1602,15 @@ impl Vault {
     }
 
     fn request(&self, req: RequestBuilder) -> RequestBuilder {
-        req.bearer_auth(&self.token)
+        with_sign_in(req, &self.token, self.folder)
+    }
+}
+
+fn with_sign_in(req: RequestBuilder, token: &str, folder: Option<Inside>) -> RequestBuilder {
+    let req = req.bearer_auth(token);
+    match folder {
+        Some(Inside { id, key }) => req.header("x-opsdesk-folder", id.to_string()).header("x-opsdesk-folder-key", key),
+        None => req,
     }
 }
 

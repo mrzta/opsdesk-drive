@@ -23,6 +23,13 @@ public sealed record BackupStatus(
     [property: JsonPropertyName("notice")] string? Notice,
     [property: JsonPropertyName("requests")] long Requests);
 
+/// <summary>How a shared folder is doing in File Explorer, where each has a folder of its own.</summary>
+public sealed record SharedFolderStatus(
+    [property: JsonPropertyName("id")] string Id,
+    [property: JsonPropertyName("folder")] string? Folder,
+    [property: JsonPropertyName("state")] string State,
+    [property: JsonPropertyName("message")] string Message);
+
 /// <summary>What the background program last reported in status.json.</summary>
 public sealed record SyncStatus(
     [property: JsonPropertyName("state")] string State,
@@ -31,7 +38,8 @@ public sealed record SyncStatus(
     [property: JsonPropertyName("files_left")] int FilesLeft,
     [property: JsonPropertyName("backup")] BackupStatus? Backup,
     [property: JsonPropertyName("waiting")] bool Waiting = false,
-    [property: JsonPropertyName("folder")] string? Folder = null);
+    [property: JsonPropertyName("folder")] string? Folder = null,
+    [property: JsonPropertyName("shared")] IReadOnlyList<SharedFolderStatus>? Shared = null);
 
 /// <summary>Reads how syncing is going and asks the background program to sync or pause.</summary>
 public static class SyncStatusService

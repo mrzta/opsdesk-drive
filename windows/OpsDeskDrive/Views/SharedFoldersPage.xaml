@@ -1,0 +1,176 @@
+<UserControl
+    x:Class="OpsDeskDrive.Views.SharedFoldersPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:models="using:OpsDeskDrive.Models"
+    xmlns:views="using:OpsDeskDrive.Views">
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <Grid x:Name="ListPanel" Padding="24,16,24,20" RowSpacing="12">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+            <Grid ColumnSpacing="10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="Shared folders" Style="{StaticResource TitleTextBlockStyle}" />
+                <ProgressRing x:Name="ListRing" Grid.Column="1" Width="22" Height="22" IsActive="False" />
+                <Button x:Name="JoinButton" Grid.Column="2" Content="I have an invitation" AccessKey="J" Click="OnJoinClick" />
+                <Button x:Name="NewButton" Grid.Column="3" Content="New shared folder" AccessKey="N" Style="{StaticResource AccentButtonStyle}" Click="OnNewClick" />
+            </Grid>
+            <TextBlock
+                Grid.Row="1"
+                Style="{StaticResource FaintTextStyle}"
+                Text="For files that several people on this server use together. Everybody in a folder sees what is in it, and nobody else does, not even the server."
+                TextWrapping="Wrap" />
+            <Border Grid.Row="2" Style="{StaticResource CardStyle}" Padding="0">
+                <Grid>
+                    <ListView
+                        x:Name="FoldersListView"
+                        SelectionMode="None"
+                        IsItemClickEnabled="True"
+                        ItemClick="OnFolderClick"
+                        ItemContainerStyle="{StaticResource RowStyle}"
+                        AutomationProperties.Name="Shared folders">
+                        <ListView.ItemTemplate>
+                            <DataTemplate x:DataType="views:SharedFolderRowViewModel">
+                                <Grid Padding="4,8" ColumnSpacing="14">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <FontIcon Glyph="&#xE902;" FontSize="20" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                                        <TextBlock Text="{x:Bind Name}" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Text="{x:Bind Details}" Style="{StaticResource FaintTextStyle}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+                                    </StackPanel>
+                                    <FontIcon Grid.Column="2" Glyph="&#xE76C;" FontSize="12" />
+                                </Grid>
+                            </DataTemplate>
+                        </ListView.ItemTemplate>
+                    </ListView>
+                    <StackPanel x:Name="NoFolders" Spacing="8" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed">
+                        <TextBlock Text="No shared folders yet" Style="{StaticResource SubtitleTextBlockStyle}" HorizontalAlignment="Center" />
+                        <TextBlock Text="Make one, then invite others to it with a link." Foreground="{ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Center" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+        </Grid>
+
+        <Grid
+            x:Name="FolderPanel"
+            Visibility="Collapsed"
+            AllowDrop="True"
+            DragOver="OnDragOver"
+            Drop="OnDrop">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+            <Grid Padding="24,16,24,0" ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <BreadcrumbBar x:Name="PlaceBar" VerticalAlignment="Center" FontSize="22" ItemClicked="OnPlaceClicked" />
+                <ProgressRing x:Name="FolderRing" Grid.Column="1" Width="22" Height="22" IsActive="False" />
+                <StackPanel x:Name="SelectionBar" Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Spacing="4" Visibility="Collapsed">
+                    <Button x:Name="DownloadButton" Style="{StaticResource SubtleButtonStyle}" ToolTipService.ToolTip="Download" AutomationProperties.Name="Download" Click="OnDownloadClick">
+                        <FontIcon Glyph="&#xE896;" FontSize="16" />
+                    </Button>
+                    <Button x:Name="RenameButton" Style="{StaticResource SubtleButtonStyle}" ToolTipService.ToolTip="Rename" AutomationProperties.Name="Rename" Click="OnRenameClick">
+                        <FontIcon Glyph="&#xE8AC;" FontSize="16" />
+                    </Button>
+                    <Button x:Name="MoveButton" Style="{StaticResource SubtleButtonStyle}" ToolTipService.ToolTip="Move to" AutomationProperties.Name="Move to" Click="OnMoveClick">
+                        <FontIcon Glyph="&#xE8DE;" FontSize="16" />
+                    </Button>
+                    <Button x:Name="VersionsButton" Style="{StaticResource SubtleButtonStyle}" ToolTipService.ToolTip="Version history" AutomationProperties.Name="Version history" Click="OnVersionsClick">
+                        <FontIcon Glyph="&#xE81C;" FontSize="16" />
+                    </Button>
+                    <Button x:Name="DeleteButton" Style="{StaticResource SubtleButtonStyle}" ToolTipService.ToolTip="Move to trash" AutomationProperties.Name="Move to trash" Click="OnDeleteClick">
+                        <FontIcon Glyph="&#xE74D;" FontSize="16" />
+                    </Button>
+                </StackPanel>
+                <DropDownButton x:Name="AddButton" Grid.Column="3" Content="Add">
+                    <DropDownButton.Flyout>
+                        <MenuFlyout Placement="BottomEdgeAlignedRight">
+                            <MenuFlyoutItem Text="Upload files" Click="OnUploadClick"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE898;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
+                            <MenuFlyoutItem Text="Upload a folder" Click="OnUploadFolderClick"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8B7;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
+                            <MenuFlyoutItem Text="New folder" Click="OnNewSubfolderClick"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8F4;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
+                        </MenuFlyout>
+                    </DropDownButton.Flyout>
+                </DropDownButton>
+                <Button x:Name="PeopleButton" Grid.Column="4" Content="Share" Click="OnPeopleClick" />
+                <Button x:Name="MoreButton" Grid.Column="5" Style="{StaticResource SubtleButtonStyle}" ToolTipService.ToolTip="More" AutomationProperties.Name="More for this shared folder">
+                    <FontIcon Glyph="&#xE712;" FontSize="16" />
+                    <Button.Flyout>
+                        <MenuFlyout Placement="BottomEdgeAlignedRight">
+                            <MenuFlyoutItem Text="Refresh" Click="OnRefreshClick"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE72C;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
+                            <MenuFlyoutItem Text="Open in File Explorer" Click="OnExplorerClick"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8B7;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
+                            <MenuFlyoutItem x:Name="TrashItem" Text="Trash of this folder" Click="OnTrashClick"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE74D;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
+                            <MenuFlyoutItem x:Name="RenameFolderItem" Text="Rename this shared folder" Click="OnRenameFolderClick"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8AC;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
+                            <MenuFlyoutSeparator />
+                            <MenuFlyoutItem x:Name="LeaveItem" Text="Leave this shared folder" Click="OnLeaveClick" />
+                        </MenuFlyout>
+                    </Button.Flyout>
+                </Button>
+            </Grid>
+            <Border x:Name="FilesCard" Grid.Row="1" Margin="24,12,24,20" Style="{StaticResource CardStyle}" Padding="0">
+                <Grid>
+                    <ListView
+                        x:Name="FilesListView"
+                        Padding="0,4"
+                        SelectionMode="Extended"
+                        SelectionChanged="OnSelectionChanged"
+                        DoubleTapped="OnFileDoubleTapped"
+                        KeyDown="OnFilesKeyDown"
+                        AutomationProperties.Name="Files in this shared folder">
+                        <ListView.ItemContainerStyle>
+                            <Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
+                                <Setter Property="Padding" Value="16,0" />
+                                <Setter Property="MinHeight" Value="48" />
+                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                            </Style>
+                        </ListView.ItemContainerStyle>
+                        <ListView.ItemTemplate>
+                            <DataTemplate x:DataType="models:DriveItemViewModel">
+                                <Grid ColumnSpacing="16">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="170" />
+                                        <ColumnDefinition Width="100" />
+                                    </Grid.ColumnDefinitions>
+                                    <FontIcon Glyph="{x:Bind IconGlyph}" Foreground="{x:Bind IconBrush}" FontSize="20" />
+                                    <TextBlock Grid.Column="1" Text="{x:Bind Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Grid.Column="2" Text="{x:Bind FormattedUpdatedAt}" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    <TextBlock Grid.Column="3" Text="{x:Bind FormattedSize}" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                </Grid>
+                            </DataTemplate>
+                        </ListView.ItemTemplate>
+                    </ListView>
+                    <TextBlock x:Name="EmptyText" Foreground="{ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed" />
+                </Grid>
+            </Border>
+            <views:TrashView x:Name="FolderTrash" Grid.Row="1" Visibility="Collapsed" />
+        </Grid>
+
+        <InfoBar x:Name="PageStatus" Grid.Row="1" Margin="24,0,24,16" IsOpen="False" AutomationProperties.LiveSetting="Polite" />
+    </Grid>
+</UserControl>

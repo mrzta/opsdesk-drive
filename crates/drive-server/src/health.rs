@@ -254,6 +254,8 @@ struct Backup {
     free_bytes: Option<u64>,
     total_bytes: Option<u64>,
     last_error: Option<String>,
+    /// On the same S3 server as the files.
+    beside_the_files: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -658,15 +660,18 @@ fn check_storage(storage: &Storage) -> Check {
 
 async fn backup_of(people: &People) -> Result<Backup, AppError> {
     let main = people.main();
-    let Some(dir) = main.blobs.backup_dir() else { return Ok(Backup::default()) };
+    let Some(dir) = main.blobs.backups() else { return Ok(Backup::default()) };
     let made = backup::times(dir).await;
     let last_at = backup::last_backup_of_everybody(&main.pool, dir).await;
     let last = job(&main.pool, BACKUP).await?;
-    let place = dir.to_path_buf();
-    // A disk that is not connected is what the last error says.
-    let (free, total) = known(run_blocking(move || disk(&place)).await.unwrap_or_default());
+    // A disk that is not connected is what the last error says. A bucket does not say how much room it has.
+    let (free, total) = match dir.disk().map(Path::to_path_buf) {
+        Some(place) => known(run_blocking(move || disk(&place)).await.unwrap_or_default()),
+        None => (None, None),
+    };
     Ok(Backup {
         on: true,
+        beside_the_files: dir.is_beside(&main.blobs),
         running: warnings::backup_is_running(&main.pool).await,
         last_at: last_at.map(|at| at.timestamp_millis()),
         last_seconds: last.as_ref().filter(|job| job.error.is_none()).map(|job| job.seconds),
@@ -702,6 +707,9 @@ fn check_backup(backup: &Backup) -> Check {
     }
     if backup.free_bytes.zip(backup.total_bytes).is_some_and(|(free, total)| nearly_full(free, total)) {
         return new(Attention, "Its disk is nearly full.".to_string());
+    }
+    if backup.beside_the_files {
+        return new(Attention, "It is on the same S3 server as the files. If that breaks, both are gone.".to_string());
     }
     new(Good, made)
 }
@@ -912,6 +920,7 @@ mod tests {
         assert_eq!(check_backup(&Backup { running: true, ..made(49) }).state, Good);
         let full = Backup { free_bytes: Some(1), total_bytes: Some(100 * GIB), ..made(1) };
         assert_eq!(check_backup(&full).state, Attention);
+        assert_eq!(check_backup(&Backup { beside_the_files: true, ..made(1) }).state, Attention);
     }
 
     #[test]

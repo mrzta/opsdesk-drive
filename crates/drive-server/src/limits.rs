@@ -14,7 +14,7 @@ use std::{
 
 use axum::{
     extract::{ConnectInfo, Request, State},
-    http::StatusCode,
+    http::{request::Parts, Extensions, HeaderMap, StatusCode},
     middleware::Next,
     response::Response,
 };
@@ -100,13 +100,27 @@ impl SignInLimiter {
     }
 
     fn client(&self, req: &Request) -> Option<IpAddr> {
+        self.client_of(req.headers(), req.extensions())
+    }
+
+    /// Where something comes from, as it may be kept: nobody can work the address out again. With IPv6 it is the
+    /// /48, as one customer can have all the networks in that.
+    pub(crate) fn name_of(&self, parts: &Parts) -> Option<[u8; 32]> {
+        let client = match self.client_of(&parts.headers, &parts.extensions)? {
+            IpAddr::V6(v6) => IpAddr::V6((u128::from(v6) & !(u128::MAX >> 48)).into()),
+            v4 => v4,
+        };
+        Some(self.counted.as_ref()?.name(Some(client)))
+    }
+
+    fn client_of(&self, headers: &HeaderMap, extensions: &Extensions) -> Option<IpAddr> {
         let address = if let Some(before) = self.proxies.checked_sub(1) {
             // Each proxy appends the address it saw. Anything before those came from the client.
-            let lines = req.headers().get_all("x-forwarded-for").iter();
+            let lines = headers.get_all("x-forwarded-for").iter();
             let addresses = lines.rev().flat_map(|line| line.to_str().unwrap_or_default().rsplit(','));
             addresses.into_iter().nth(before)?.trim().parse().ok()?
         } else {
-            req.extensions().get::<ConnectInfo<SocketAddr>>()?.ip()
+            extensions.get::<ConnectInfo<SocketAddr>>()?.ip()
         };
         // One IPv6 customer has at least a /64 to pick addresses from.
         Some(match address {

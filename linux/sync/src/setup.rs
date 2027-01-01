@@ -62,6 +62,10 @@ pub fn check(places: &Places, left_out: &HashSet<String>) -> sync::Check {
 pub fn prepare(places: &Places) -> Result<PathBuf> {
     let (session, vault) = open()?;
     let folder = folder_of(places, &session, &vault)?;
+    if !folder.exists() {
+        // Whoever deleted the folder itself wanted it away from here, and not its files from the server.
+        linux::forget(&sync::state_dir(places, &vault.fingerprint()))?;
+    }
     linux::prepare(&folder, &vault.fingerprint())?;
     sync::remember_folder(places, &vault.fingerprint(), &folder)?;
     Ok(folder)

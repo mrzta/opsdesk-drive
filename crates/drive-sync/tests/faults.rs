@@ -768,6 +768,10 @@ impl LocalFolder for FaultyFolder<'_> {
         })
     }
 
+    fn mark_edited(&self, path: &Path) -> Result<()> {
+        self.inner.mark_edited(path)
+    }
+
     fn rename(&self, from: &Path, to: &Path) -> Result<()> {
         self.run(LocalOp::Rename, || self.inner.rename(from, to))
     }

@@ -18,12 +18,14 @@ public enum TransferState
     Canceled,
 }
 
+/// <param name="Drive">The shared folder it goes into, or null for the own drive.</param>
 public sealed record TransferUploadRequest(
     string LocalPath,
     string FileName,
     string MimeType,
     string? ParentId,
-    bool Resume);
+    bool Resume,
+    object? Drive = null);
 
 public sealed record TransferDownloadRequest(
     string NodeId,

@@ -244,6 +244,25 @@ impl Pieces {
         Ok(BlobCheck { missing: missing as usize, wrong_size: wrong_size as usize })
     }
 
+    pub(crate) async fn not_noted(
+        &self,
+        conn: &mut PgConnection,
+        expected: Vec<(Uuid, i64)>,
+    ) -> Result<HashSet<Uuid>, StorageError> {
+        let (ids, sizes): (Vec<Uuid>, Vec<i64>) = expected.into_iter().unzip();
+        let missing: Vec<Uuid> = sqlx::query_scalar(
+            r#"
+            SELECT e.id FROM UNNEST($1::uuid[], $2::int8[]) AS e (id, size)
+            WHERE NOT EXISTS (SELECT 1 FROM pieces p WHERE p.blob_id = e.id AND p.size_bytes = e.size)
+            "#,
+        )
+        .bind(ids)
+        .bind(sizes)
+        .fetch_all(conn)
+        .await?;
+        Ok(missing.into_iter().collect())
+    }
+
     /// Which of them are not there with the right size, by asking the S3 storage itself.
     pub(crate) async fn unusable(
         &self,

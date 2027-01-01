@@ -94,6 +94,18 @@ impl AtRisk {
         Self { why, files: paths.len(), names: paths.iter().take(NAMES).map(name).collect(), ..Self::default() }
     }
 
+    /// Both in one question. What is only here counts more than what is open.
+    pub fn with(mut self, other: Self) -> Self {
+        self.unsure = self.unsure.or(other.unsure);
+        if self.files == 0 || other.files > 0 && other.why == Why::NotStored {
+            self.why = other.why;
+        }
+        self.files += other.files;
+        self.names.extend(other.names);
+        self.names.truncate(NAMES);
+        self
+    }
+
     /// What the person has to know before anything is deleted, if there is something.
     pub fn question(&self) -> Option<(String, String)> {
         let last = "If the server is broken, this computer may have the last copies.\n\nSigning out deletes \

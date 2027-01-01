@@ -12,6 +12,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -180,6 +181,9 @@ fun DriveScreens(model: DriveModel, activity: Activity) {
             Gate.SignIn -> SignInScreen(model)
             is Gate.Code -> CodeScreen(model)
             is Gate.OwnPassword -> OwnPasswordScreen(model, gate)
+            Gate.Scanning -> ScanScreen(model)
+            is Gate.Linking -> LinkingScreen(model, gate)
+            is Gate.LinkedTo -> LinkedToScreen(model, gate)
             is Gate.RecoveryKey -> RecoveryKeyScreen(model, gate)
             Gate.Locked -> LockedScreen(model, activity)
             Gate.Open -> {
@@ -190,6 +194,7 @@ fun DriveScreens(model: DriveModel, activity: Activity) {
                 when {
                     gallery != null -> GalleryScreen(model, gallery)
                     preview != null -> PreviewScreen(model, preview)
+                    page == Page.Shared -> SharedFolderScreen(model)
                     page != null -> PageScreen(model, page, activity)
                     // Keeps the place in the list for when the person comes back.
                     else -> places.SaveableStateProvider("drive") { Drive(model) }
@@ -225,10 +230,10 @@ fun Messages(model: DriveModel): SnackbarHostState {
     val snackbars = remember { SnackbarHostState() }
     LaunchedEffect(Unit) {
         model.messages.collectLatest {
-            // Whoever deleted the wrong photo needs a moment to notice.
+            // Whoever deleted the wrong photo needs a moment to notice, and a long text one to be read.
             val answer = snackbars.showSnackbar(
                 it.text, if (it.undo != null) "Undo" else null,
-                duration = if (it.undo != null) SnackbarDuration.Long else SnackbarDuration.Short,
+                duration = if (it.undo != null || it.text.length > 60) SnackbarDuration.Long else SnackbarDuration.Short,
             )
             if (answer == SnackbarResult.ActionPerformed) it.undo?.invoke()
         }
@@ -262,6 +267,7 @@ private sealed interface Dialog {
     data object Receive : Dialog
     data class Request(val folder: NodeSummary) : Dialog
     data class Share(val node: NodeSummary) : Dialog
+    data class SharePeople(val folder: NodeSummary) : Dialog
     data class Forever(val item: TrashItem) : Dialog
     data object EmptyTrash : Dialog
     data object SignOut : Dialog
@@ -446,6 +452,9 @@ private fun Drive(model: DriveModel) {
             )
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
             Action(Icons.Outlined.Share, "Share a link") { then { dialog = Dialog.Share(node) } }
+            if (node.isDir) {
+                Action(Icons.Outlined.Group, "Share with people") { then { dialog = Dialog.SharePeople(node) } }
+            }
             val starred = node.nodeId in model.starred
             Action(
                 if (starred) Icons.Filled.Star else Icons.Outlined.StarOutline,
@@ -481,7 +490,7 @@ private fun Drive(model: DriveModel) {
     val close = { dialog = null }
     when (val now = dialog) {
         null -> {}
-        Dialog.NewFolder -> NameDialog("New folder", "", "Create", close, model::createFolder)
+        Dialog.NewFolder -> NameDialog("New folder", "", "Create", close, onYes = model::createFolder)
         is Dialog.Rename -> NameDialog("Rename", now.node.name, "Rename", close) { model.rename(now.node, it) }
         is Dialog.Move -> PlaceDialog("Move to", now.ids, model.nodes, close) {
             model.move(now.ids, it)
@@ -503,6 +512,14 @@ private fun Drive(model: DriveModel) {
         }
         is Dialog.Request -> RequestDialog(model, now.folder, close)
         is Dialog.Share -> ShareDialog(now.node, close) { days, password -> model.share(now.node, days, password) }
+        is Dialog.SharePeople -> ConfirmDialog(
+            "Share \"${now.folder.name}\" with people?",
+            "It moves to Shared folders with everything in it. There you invite others on this server.\n\n" +
+                "It leaves Files and Photos, and the synced folder on your computers. Links to anything in it stop working.\n\n" +
+                "The old folder goes to the trash with the earlier versions of its files. Until you empty the trash, " +
+                "the files use your space twice.",
+            "Share", close,
+        ) { model.shareWithPeople(now.folder) }
         is Dialog.Forever -> ConfirmDialog(
             "Delete for good?", "\"${now.item.name}\" can't be brought back after this.", "Delete", close,
         ) { model.deleteForever(now.item) }
@@ -657,7 +674,7 @@ fun TransferBar(transfers: List<Transfer>) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SelectionBar(count: Int, onClose: () -> Unit, onMove: () -> Unit, onTrash: () -> Unit) = TopAppBar(
+internal fun SelectionBar(count: Int, onClose: () -> Unit, onMove: () -> Unit, onTrash: () -> Unit) = TopAppBar(
     title = { Text("$count selected") },
     navigationIcon = { IconButton(onClose) { Icon(Icons.Filled.Close, "Stop selecting") } },
     actions = {
@@ -718,7 +735,20 @@ private fun Files(
     open: (NodeSummary) -> Unit, select: (NodeSummary) -> Unit, more: (NodeSummary) -> Unit,
 ) {
     Column(Modifier.fillMaxSize()) {
-        if (model.tab == Tab.Files && query.isBlank()) WaitingFiles(model)
+        if (model.tab == Tab.Files && query.isBlank()) {
+            WaitingFiles(model)
+            if (model.folder == null) ListItem(
+                headlineContent = { Text(Page.SharedFolders.title) },
+                supportingContent = { Text("Files that you use together with others") },
+                leadingContent = {
+                    Box(
+                        Modifier.size(44.dp).background(MaterialTheme.colorScheme.secondaryContainer, RoundedCornerShape(11.dp)),
+                        Alignment.Center,
+                    ) { Icon(Icons.Outlined.Group, null, Modifier.size(24.dp), MaterialTheme.colorScheme.onSecondaryContainer) }
+                },
+                modifier = Modifier.clickable { model.page = Page.SharedFolders },
+            )
+        }
         FileList(model, query, selected, open, select, more)
     }
 }
@@ -795,7 +825,7 @@ private fun FileList(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun FileRow(
+internal fun FileRow(
     model: DriveModel, node: NodeSummary, selected: Boolean, starred: Boolean, kept: Boolean, modifier: Modifier,
     open: (NodeSummary) -> Unit, select: (NodeSummary) -> Unit, more: (NodeSummary) -> Unit,
 ) {
@@ -857,7 +887,7 @@ private fun FileCard(
 }
 
 @Composable
-private fun FileIcon(node: NodeSummary, size: Int = 44) = FileIcon(node.isDir, node.name.lowercase(), node.mimeType, size)
+internal fun FileIcon(node: NodeSummary, size: Int = 44) = FileIcon(node.isDir, node.name.lowercase(), node.mimeType, size)
 
 @Composable
 private fun FileIcon(isDir: Boolean, name: String, type: String, size: Int = 44) {
@@ -878,7 +908,7 @@ private fun FileIcon(isDir: Boolean, name: String, type: String, size: Int = 44)
 }
 
 @Composable
-private fun detail(node: NodeSummary): String {
+internal fun detail(node: NodeSummary): String {
     val changed = ago(node.updatedAt * 1000).replaceFirstChar(Char::uppercase)
     return if (node.isDir) changed else "${size(node.sizeBytes)} · $changed"
 }
@@ -895,7 +925,7 @@ private fun ago(then: Long): String {
 fun size(bytes: ULong) = Formatter.formatShortFileSize(LocalContext.current, bytes.toLong())
 
 @Composable
-private fun Trash(all: List<TrashItem>, restore: (TrashItem) -> Unit, forever: (TrashItem) -> Unit) {
+internal fun Trash(all: List<TrashItem>, restore: (TrashItem) -> Unit, forever: ((TrashItem) -> Unit)?) {
     // What is in a folder comes back with it, so only the folder is shown.
     val items = remember(all) {
         val ids = all.mapTo(HashSet()) { it.nodeId }
@@ -924,7 +954,7 @@ private fun Trash(all: List<TrashItem>, restore: (TrashItem) -> Unit, forever: (
                 trailingContent = {
                     Row {
                         IconButton({ restore(item) }) { Icon(Icons.Outlined.Restore, "Restore ${item.name}") }
-                        IconButton({ forever(item) }) {
+                        if (forever != null) IconButton({ forever(item) }) {
                             Icon(Icons.Outlined.DeleteForever, "Delete ${item.name} for good")
                         }
                     }
@@ -1127,7 +1157,7 @@ private fun Fact(icon: ImageVector, title: String, detail: String?) {
 
 /** Scrolls, so that pulling down to refresh also works here. */
 @Composable
-private fun Empty(icon: ImageVector, title: String, detail: String, more: @Composable () -> Unit = {}) {
+internal fun Empty(icon: ImageVector, title: String, detail: String, more: @Composable () -> Unit = {}) {
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(32.dp),
         Arrangement.spacedBy(12.dp, Alignment.CenterVertically), Alignment.CenterHorizontally,
@@ -1143,7 +1173,7 @@ private fun Empty(icon: ImageVector, title: String, detail: String, more: @Compo
 }
 
 @Composable
-private fun Action(icon: ImageVector, text: String, onClick: () -> Unit) {
+internal fun Action(icon: ImageVector, text: String, onClick: () -> Unit) {
     ListItem(
         headlineContent = { Text(text) },
         leadingContent = { Icon(icon, null) },
@@ -1153,7 +1183,7 @@ private fun Action(icon: ImageVector, text: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun ConfirmDialog(title: String, text: String, yes: String, close: () -> Unit, onYes: () -> Unit) {
+internal fun ConfirmDialog(title: String, text: String, yes: String, close: () -> Unit, onYes: () -> Unit) {
     AlertDialog(
         close, title = { Text(title) }, text = { Text(text) },
         confirmButton = {
@@ -1167,7 +1197,9 @@ private fun ConfirmDialog(title: String, text: String, yes: String, close: () ->
 }
 
 @Composable
-private fun NameDialog(title: String, before: String, yes: String, close: () -> Unit, onYes: (String) -> Unit) {
+internal fun NameDialog(
+    title: String, before: String, yes: String, close: () -> Unit, label: String = "Name", onYes: (String) -> Unit,
+) {
     var name by remember { mutableStateOf(before) }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
@@ -1175,7 +1207,7 @@ private fun NameDialog(title: String, before: String, yes: String, close: () -> 
         close, title = { Text(title) },
         text = {
             OutlinedTextField(
-                name, { name = it }, Modifier.focusRequester(focus), label = { Text("Name") }, singleLine = true,
+                name, { name = it }, Modifier.focusRequester(focus), label = { Text(label) }, singleLine = true,
             )
         },
         confirmButton = {
@@ -1189,8 +1221,9 @@ private fun NameDialog(title: String, before: String, yes: String, close: () -> 
 }
 
 @Composable
-private fun PlaceDialog(
-    title: String, moving: Set<String>, nodes: List<NodeSummary>, close: () -> Unit, onChoose: (String?) -> Unit,
+internal fun PlaceDialog(
+    title: String, moving: Set<String>, nodes: List<NodeSummary>, close: () -> Unit,
+    topName: String = "Top of the drive", onChoose: (String?) -> Unit,
 ) {
     val from = remember(moving, nodes) { nodes.filter { it.nodeId in moving }.map { it.parentId }.toSet() }
     val places = remember(moving, nodes) {
@@ -1209,7 +1242,7 @@ private fun PlaceDialog(
         close, title = { Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
         text = {
             LazyColumn {
-                if (top) item { Action(Icons.Outlined.Folder, "Top of the drive") { choose(null) } }
+                if (top) item { Action(Icons.Outlined.Folder, topName) { choose(null) } }
                 items(places, { it.nodeId }) {
                     Action(Icons.Outlined.Folder, it.path.trim('/').ifEmpty { it.name }) { choose(it.nodeId) }
                 }

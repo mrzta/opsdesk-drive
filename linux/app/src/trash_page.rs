@@ -1,6 +1,9 @@
 //! What was deleted, until it is gone for good.
 
-use std::{cell::OnceCell, rc::Rc};
+use std::{
+    cell::{Cell, OnceCell},
+    rc::Rc,
+};
 
 use adw::prelude::*;
 use drive_desktop::{library::time_left, TrashItem};
@@ -23,6 +26,8 @@ pub struct TrashPage {
     about: gtk::Label,
     empty: gtk::Button,
     busy: gtk::Spinner,
+    /// For somebody who may not delete for good, as in a folder that is another person's.
+    only_restores: Cell<bool>,
     wish: OnceCell<Box<dyn Fn(Wish)>>,
 }
 
@@ -58,7 +63,7 @@ impl TrashPage {
         pages.add_named(&empty, Some("empty"));
         pages.add_named(&column, Some("list"));
 
-        let this = Rc::new(Self { pages, items, about, empty: button, busy, wish: OnceCell::new() });
+        let this = Rc::new(Self { pages, items, about, empty: button, busy, only_restores: Cell::new(false), wish: OnceCell::new() });
         this.set_busy(false);
         this.empty.connect_clicked(clone!(
             #[weak]
@@ -84,11 +89,14 @@ impl TrashPage {
     /// While everything is being deleted, which takes a while for many files.
     pub fn set_busy(&self, busy: bool) {
         self.about.set_text(if busy { "Emptying the trash…" } else { "Everything in here still takes up space." });
-        self.empty.set_visible(!busy);
+        self.empty.set_visible(!busy && !self.only_restores.get());
         self.busy.set_visible(busy);
     }
 
-    pub fn show(&self, trash: &[TrashItem]) {
+    pub fn show(&self, trash: &[TrashItem], only_restores: bool) {
+        if self.only_restores.replace(only_restores) != only_restores {
+            self.empty.set_visible(!only_restores);
+        }
         let new: Vec<BoxedAnyObject> = trash.iter().cloned().map(BoxedAnyObject::new).collect();
         self.items.splice(0, self.items.n_items(), &new);
         self.pages.set_visible_child_name(if trash.is_empty() { "empty" } else { "list" });
@@ -144,9 +152,12 @@ impl TrashPage {
                 item.set_child(Some(&row));
             }
         ));
-        factory.connect_bind(|_, item| {
+        factory.connect_bind(clone!(#[weak(rename_to = this)] self, move |_, item| {
             let item = item.downcast_ref::<gtk::ListItem>().expect("a list row");
             let (Some(trash), Some(row)) = (trash_in(item), item.child()) else { return };
+            if let Some(delete) = row.last_child() {
+                delete.set_visible(!this.only_restores.get());
+            }
             let Some(icon) = row.first_child().and_downcast::<gtk::Image>() else { return };
             icon.set_from_gicon(&icon_of(&trash.name, trash.is_dir));
             let Some(lines) = icon.next_sibling() else { return };
@@ -163,7 +174,7 @@ impl TrashPage {
             }
             item.set_accessible_label(&trash.name);
             item.set_accessible_description(&about);
-        });
+        }));
         factory
     }
 }

@@ -19,7 +19,7 @@ use drive_desktop::{
     places::Places,
     session::Session,
     sign_in::{accept, choose_password, enter_code, sign_in, Details, Invitation, Step},
-    transfers::{plan_download, plan_upload, run_copy, run_download, run_upload, Meter, SmallPictures},
+    transfers::{plan_download, plan_upload, run_copy, run_download, run_share, run_upload, Meter, SmallPictures},
     DriveClient, DriveError,
 };
 use drive_server::two_step::{decode_base32, totp_code};
@@ -60,6 +60,7 @@ fn a_first_day_with_the_app() {
     links(&drive, dir.path());
     downloads(&drive, dir.path(), &places);
     equal_files(&drive, dir.path());
+    a_folder_with_others(&drive, dir.path());
     let session = passwords(&server, &places, &session, &backup_codes);
     let drive = session.connect(&places).unwrap();
     people(&server, &places, &session, &drive);
@@ -116,6 +117,38 @@ fn with_a_code(server: &str, session: &Session) -> (Session, Vec<String>) {
     };
     assert!(enter_code(&challenge, "000000").unwrap_err().starts_with("That code is not right"));
     (enter_code(&challenge, &format!(" {} ", backup_codes[0])).unwrap(), backup_codes)
+}
+
+fn a_folder_with_others(drive: &DriveClient, dir: &Path) {
+    let party = dir.join("Party");
+    fs::create_dir_all(party.join("Food")).unwrap();
+    fs::write(party.join("Food/cake.txt"), "chocolate").unwrap();
+    fs::write(party.join("guests.txt"), "everybody").unwrap();
+    let plan = plan_upload(std::slice::from_ref(&party), &[]);
+    run_upload(drive, &plan, None, &Arc::default(), |_, _| {});
+    let library = list(drive);
+    let folder = library.list(&Shown::Folder(None)).into_iter().find(|node| node.name == "Party").unwrap().clone();
+    let bytes = library.bytes_in(&folder.node_id);
+    assert_eq!(bytes, 18);
+
+    let made = Mutex::new(None);
+    let share = |meter: &Arc<Meter>| {
+        run_share(drive, &folder, bytes, "Anna", meter, |id| *made.lock().unwrap() = Some(id))
+    };
+    // Stopped before it began, it leaves everything as it was.
+    let stopped = Arc::<Meter>::default();
+    stopped.stop();
+    assert_eq!(share(&stopped).done, 0);
+    assert!(list(drive).get(&folder.node_id).is_some());
+
+    let outcome = share(&Arc::default());
+    assert!(outcome.problems.is_empty(), "{:?}", outcome.problems);
+    let id = made.lock().unwrap().take().unwrap();
+    assert!(list(drive).get(&folder.node_id).is_none());
+    let shared = list(&drive.open_shared_folder(id.clone()).unwrap());
+    assert_eq!(names(&shared, Shown::Folder(None)), ["Food", "guests.txt"]);
+    drive.delete_shared_folder(id).unwrap();
+    drive.delete_forever(folder.node_id.clone()).unwrap();
 }
 
 fn uploads(drive: &DriveClient, dir: &Path) {

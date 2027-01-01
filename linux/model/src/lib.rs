@@ -36,6 +36,9 @@ pub use drive_ffi::{
     gallery::PhotoDetails,
     people::{Invitation, MailSettings, PersonSummary, ServerStats},
     qr::qr_code_for,
+    shared_folders::{
+        is_folder_invitation, FolderInvitation, FolderMember, FolderRole, OfferedFolder, OpenFolderInvite, SharedFolder,
+    },
     DeviceSummary, DriveClient, DriveError, FileRequestResult, FileVersion, NodeSummary, RetentionSettings,
     TrashItem, UsageSummary,
 };

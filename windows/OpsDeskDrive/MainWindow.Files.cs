@@ -392,7 +392,14 @@ public sealed partial class MainWindow
             ShowInvitation(request);
             return;
         }
-        if (request.Action == ActivationAction.None || request.NodeId is null)
+        if (request.Action == ActivationAction.SharedFolder)
+        {
+            if (!_vault.IsConnected && RestoringView.Visibility != Visibility.Visible)
+            {
+                SetStatus(InfoBarSeverity.Informational, "Sign in first", "Then you see the shared folder that you are invited to.");
+            }
+        }
+        else if (request.Action == ActivationAction.None || request.NodeId is null)
         {
             return;
         }
@@ -421,11 +428,21 @@ public sealed partial class MainWindow
     private void ApplyPendingActivation()
     {
         var request = _pendingActivation;
-        if (request is null || request.NodeId is null || !_vault.IsConnected || !_hasLoadedNodes)
+        if (request is null || !_vault.IsConnected || !_hasLoadedNodes)
         {
             return;
         }
         _pendingActivation = null;
+        if (request is { Action: ActivationAction.SharedFolder, Server: { } server, Code: { } code })
+        {
+            MainNavigation.SelectedItem = SharedFoldersNavItem;
+            _ = SharedFoldersPageControl.JoinAsync(server, code);
+            return;
+        }
+        if (request.NodeId is null)
+        {
+            return;
+        }
         _ = ShowActivatedItemAsync(request.NodeId, request.Action == ActivationAction.VersionHistory);
     }
 
@@ -555,6 +572,7 @@ public sealed partial class MainWindow
             if (one) Add("Open", "\uE8E5", (_, _) => Open(item));
             if (one && files) Add("Preview", "\uE890", (_, _) => _ = ShowPhotoAsync(item));
             if (one) Add("Share link", "\uE71B", OnShareLinkClick);
+            if (one && !files) Add("Share with people", "\uE902", OnSharePeopleClick);
             if (Selected.Count > 0) Add("Download", "\uE896", OnDownloadClick);
             if (one) Add("Rename", "\uE8AC", OnRenameClick);
             Add("Move to", "\uE8DE", OnMoveClick);
@@ -712,6 +730,11 @@ public sealed partial class MainWindow
         {
             return;
         }
+        if (SharedFoldersPageControl.IsInFolder)
+        {
+            SharedFoldersPageControl.Upload(paths);
+            return;
+        }
         var into = _folder;
         if (PhotosPageControl.Visibility == Visibility.Visible)
         {
@@ -736,6 +759,7 @@ public sealed partial class MainWindow
         {
             return;
         }
+        _ = SharedFoldersPageControl.OnUploadedAsync();
         // With thousands of files, loading the list after each one would take longer than sending them.
         if (TransfersPanelControl.IsBusy && DateTimeOffset.UtcNow - _lastLoad < TimeSpan.FromSeconds(5))
         {
@@ -758,6 +782,11 @@ public sealed partial class MainWindow
 
     private async void OnNewFolderClick(object sender, RoutedEventArgs e)
     {
+        if (SharedFoldersPageControl.IsInFolder)
+        {
+            await SharedFoldersPageControl.AddFolderAsync();
+            return;
+        }
         var name = await AskNameAsync("New folder", "Create", "Untitled folder");
         if (name is not null)
         {

@@ -346,7 +346,7 @@ fn check_session_token(token: &str) -> Result<(), DriveError> {
     Ok(())
 }
 
-fn challenge_split(
+pub(crate) fn challenge_split(
     http: &Client,
     base: &ValidatedServerUrl,
     email: &str,

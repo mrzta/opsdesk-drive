@@ -58,6 +58,14 @@ Now do this:
 
 5. Wait a few minutes. It gets the certificate for the lock in the address bar by itself. At the end it shows **your admin login**: the server's address, a username and a starting password. You need it in the next step. Nobody can get into your server without it.
 
+**Rather click than type?** This line does the same, but asks its questions on a page in your browser. It gets everything that it needs by itself:
+
+```
+curl -fsSL https://github.com/mrzta/opsdesk-drive/releases/latest/download/install.sh | sudo bash -s -- --browser
+```
+
+It shows an address, a long code called "fingerprint", and a password. Open the address on your PC. The browser warns you first, which is normal here. Look at the certificate in the warning, and go on if it shows the same long code. [More about it](server.md#in-the-browser)
+
 **It stops with an error?** It says what is wrong. Run the same line again when that is solved. Nothing breaks if you run it twice.
 
 **Only for use at home?** You can use an old PC with Ubuntu instead, without a domain. Add its number in your home network to the end of the line, like this: `| sudo bash -s -- 192.168.1.20 --self-signed`. The apps then show a long code once. Say yes only if it is the same code that the installer showed. It works only while you are at home.
@@ -108,7 +116,14 @@ Anyone who has this key and your server address can get in, so treat it like a h
 
 1. On the phone, open your server's address in the browser and tap **Get it for Android**. Or use [this link](https://github.com/mrzta/opsdesk-drive/releases/latest/download/OpsDeskDrive-android.apk).
 2. Android asks whether your browser may install apps. Allow it, and install.
-3. Open the app. Type the server address, your username and your own password, and tap **Sign in**. If the phone is your first device, use the admin login from step 1 instead, and choose your own password there.
+3. On your PC, open **Devices** and choose **Add a device**.
+4. On the phone, open the app and choose **Scan a code instead**. Hold it up to the PC.
+5. Both show the same six digits. On the PC, type your password and choose **Yes, let it in**.
+6. The phone asks **Is this your account?** Check the name and choose **Yes, sign in**.
+
+Without a PC, open the app, type the server address, your username and your own password, and tap **Sign in**. If the phone is your first device, use the admin login from step 1 instead, and choose your own password there.
+
+**A new PC works the other way round:** type the server address there and choose **Sign in with your phone**. On your phone, open **Account**, **Devices**, choose **Add a computer**, and hold it up to the code. Compare the digits, type your password on the phone and choose **Yes, let it in**. Then say yes on the PC. **Only ever say yes to a device in front of you:** it sees all of your files.
 
 Now turn on three useful things. All are under **Account**:
 
@@ -126,6 +141,8 @@ curl -fsSL https://github.com/mrzta/opsdesk-drive/releases/latest/download/insta
 
 From then on it copies everything once a day. The copies are scrambled too.
 
+No second disk? A bucket in "S3 storage" works as well, which many providers rent out for little money. It is even better, as it is in another place. [How to set it up](server.md#backups-to-a-bucket)
+
 ---
 
 ## Everyday use
@@ -142,6 +159,8 @@ From then on it copies everything once a day. The copies are scrambled too.
 | See when and where a photo was taken | Open it, then press **I** | Open it, then swipe up |
 | Find a photo by what it shows | Type it in the search box, such as "dog on a beach" | **Photos**, then the magnifying glass |
 | Share something | Right-click the file, **Copy share link** | Tap the dots next to it |
+| Use a folder together with others | **Shared folders**, then **New shared folder** and **Share** | **Shared folders** at the top of **Files** |
+| Share a folder that you have already | Right-click it, then **Share with people** | The three dots beside it, then **Share with people** |
 | Send a link again, or change it | **Shared links**, then **Copy link** or **More** | **Account**, then **Links and requests** |
 | Let someone send me files | **File requests** | The dots next to a folder |
 | Get back something I deleted | **Trash** | **Trash** |
@@ -196,4 +215,4 @@ curl -fsSL https://github.com/mrzta/opsdesk-drive/releases/latest/download/unins
 
 ---
 
-*More about [the server](server.md) and [how it works](how-it-works.md).*
+*With checklists, and for who is invited: [Onboarding](onboarding.md). More about [the server](server.md) and [how it works](how-it-works.md).*

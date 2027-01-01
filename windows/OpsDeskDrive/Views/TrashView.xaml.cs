@@ -49,6 +49,10 @@ public sealed partial class TrashView : UserControl
         _sessionEnded = sessionEnded;
     }
 
+    /// <summary>For somebody who may not delete for good, as in a folder that is another person's.</summary>
+    public void OnlyRestores(bool only) =>
+        DeleteForeverButton.Visibility = EmptyTrashButton.Visibility = only ? Visibility.Collapsed : Visibility.Visible;
+
     public void Clear()
     {
         _items.Clear();
@@ -124,7 +128,7 @@ public sealed partial class TrashView : UserControl
             SetStatus(
                 incomplete ? InfoBarSeverity.Warning : InfoBarSeverity.Success,
                 "Restored",
-                $"{Named(selected)} {(selected.Count == 1 ? "is" : "are")} back in your drive" +
+                $"{Named(selected)} {(selected.Count == 1 ? "is" : "are")} back where {(selected.Count == 1 ? "it was" : "they were")}" +
                 (incomplete ? ", but not everything inside could be restored." : "."));
         });
     }

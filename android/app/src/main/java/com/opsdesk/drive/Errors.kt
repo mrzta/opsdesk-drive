@@ -33,6 +33,21 @@ fun plainSignIn(error: Throwable): String = when (error) {
     else -> plain(error)
 }
 
+/** The same for signing in a device with a code. */
+fun plainLink(error: Throwable): String = when (error) {
+    is DriveException.NotFound, is DriveException.Integrity, is DriveException.Crypto ->
+        "This code does not work any more. Start again with a new one."
+    else -> plain(error)
+}
+
+/** Whether nothing more comes of a code after this. The last one means that somebody else has answered it. */
+fun endsLink(error: Throwable) = error is DriveException.NotFound || error is DriveException.Integrity ||
+    error is DriveException.Crypto || error is DriveException.Server && error.`status`.toInt() == 409
+
+/** Whether asking again may help: the connection is gone for a moment, or the server starts again. */
+fun mayPass(error: Throwable) = error is DriveException.Network ||
+    error is DriveException.Server && error.`status`.toInt().let { it == 429 || it >= 500 }
+
 private fun sentence(message: String): String {
     val text = message.trim().replaceFirstChar(Char::uppercase)
     return if (text.isEmpty()) "Something went wrong." else if (text.endsWith('.')) text else "$text."

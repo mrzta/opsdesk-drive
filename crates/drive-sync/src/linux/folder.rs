@@ -1179,6 +1179,14 @@ impl LocalFolder for HomeFolder {
         if is_dir { self.remove(path, tag) } else { self.throw_away(path, tag) }
     }
 
+    fn mark_edited(&self, path: &Path) -> Result<()> {
+        let known = self.notes.borrow().get(path).cloned().context("not a synced item")?;
+        let mut record = Record { hash: None, ..known };
+        record.set_stamp(Stamp { size: 0, modified: 0, writes: 0 });
+        self.note(record);
+        Ok(())
+    }
+
     fn is_here(&self, path: &Path) -> bool {
         // When signing out, what is not here was only moved just now, and that says nothing about the vault.
         self.leaving || self.root.look(path).is_ok_and(|look| look.kind == Kind::File)

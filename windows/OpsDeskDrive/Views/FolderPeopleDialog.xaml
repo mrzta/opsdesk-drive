@@ -1,0 +1,44 @@
+<ContentDialog
+    x:Class="OpsDeskDrive.Views.FolderPeopleDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Style="{StaticResource DefaultContentDialogStyle}"
+    PrimaryButtonText="Done"
+    DefaultButton="Primary">
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel Spacing="14" Width="460">
+            <StackPanel x:Name="InvitePanel" Spacing="10">
+                <TextBlock Text="Invite somebody who is on this server. Each link lets one person in, once, and works for a week." TextWrapping="Wrap" />
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <ComboBox x:Name="RoleBox" SelectedIndex="0" MinWidth="230" AutomationProperties.Name="What they can do">
+                        <ComboBoxItem Content="Can add and change files" />
+                        <ComboBoxItem Content="Can look and download" />
+                    </ComboBox>
+                    <Button x:Name="InviteButton" Content="Make a link" AccessKey="M" Click="OnInviteClick" />
+                </StackPanel>
+                <StackPanel x:Name="LinkPanel" Spacing="10" Visibility="Collapsed">
+                    <TextBox x:Name="LinkBox" Header="Send this privately. Whoever opens it first gets in." IsReadOnly="True" FontFamily="Consolas" TextWrapping="Wrap" />
+                    <Button Content="Copy the link" AccessKey="C" Click="OnCopyClick" />
+                    <StackPanel Orientation="Horizontal" Spacing="16">
+                        <ContentPresenter x:Name="QrHolder" />
+                        <TextBlock Text="Or let them scan this with their phone's camera." Width="260" TextWrapping="Wrap" VerticalAlignment="Center" />
+                    </StackPanel>
+                </StackPanel>
+            </StackPanel>
+            <InfoBar x:Name="StatusBar" IsOpen="False" IsClosable="False" AutomationProperties.LiveSetting="Polite" />
+            <ProgressBar x:Name="BusyBar" IsIndeterminate="True" Visibility="Collapsed" />
+            <InfoBar x:Name="ProblemBar" IsOpen="False" IsClosable="False" Severity="Warning" />
+            <TextBlock Text="In this folder" Style="{StaticResource BodyStrongTextBlockStyle}" />
+            <StackPanel x:Name="MembersPanel" Spacing="4" />
+            <StackPanel x:Name="OpenInvites" Spacing="4" Visibility="Collapsed">
+                <TextBlock Text="Links not used yet" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                <StackPanel x:Name="InvitesPanel" Spacing="4" />
+            </StackPanel>
+            <TextBlock
+                x:Name="RemovedText"
+                Style="{StaticResource FaintTextStyle}"
+                Text="Whoever you remove gets nothing from the server any more. What they have downloaded before stays with them."
+                TextWrapping="Wrap" />
+        </StackPanel>
+    </ScrollViewer>
+</ContentDialog>

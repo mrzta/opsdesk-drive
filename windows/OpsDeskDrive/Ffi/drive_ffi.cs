@@ -1088,6 +1088,60 @@ static class _UniFFILib {
     
     
     
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
 
     static _UniFFILib() {
         _UniFFILib.uniffiCheckContractApiVersion();
@@ -1424,6 +1478,50 @@ static class _UniFFILib {
     public static extern
 #endif
      RustBuffer uniffi_drive_ffi_fn_method_driveclient_copy_file(ulong @ptr,RustBuffer @nodeId,RustBuffer @progress,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     void uniffi_drive_ffi_fn_method_driveclient_approve_device_link(ulong @ptr,RustBuffer @code,RustBuffer @digits,RustBuffer @username,RustBuffer @password,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     RustBuffer uniffi_drive_ffi_fn_method_driveclient_device_link_digits(ulong @ptr,RustBuffer @code,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     RustBuffer uniffi_drive_ffi_fn_method_driveclient_offer_device_link(ulong @ptr,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     void uniffi_drive_ffi_fn_method_driveclient_refuse_device_link(ulong @ptr,RustBuffer @code,ref UniffiRustCallStatus _uniffi_out_err
     );
 
     #if NET8_0_OR_GREATER
@@ -1874,6 +1972,17 @@ static class _UniFFILib {
     [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
+     RustBuffer uniffi_drive_ffi_fn_method_driveclient_share_existing_folder(ulong @ptr,RustBuffer @nodeId,RustBuffer @myName,RustBuffer @progress,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
      RustBuffer uniffi_drive_ffi_fn_method_driveclient_share_file_with_password(ulong @ptr,RustBuffer @nodeId,RustBuffer @expiresAt,RustBuffer @password,ref UniffiRustCallStatus _uniffi_out_err
     );
 
@@ -1886,6 +1995,149 @@ static class _UniFFILib {
     public static extern
 #endif
      RustBuffer uniffi_drive_ffi_fn_method_driveclient_share_folder_with_password(ulong @ptr,RustBuffer @nodeId,RustBuffer @expiresAt,RustBuffer @password,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     RustBuffer uniffi_drive_ffi_fn_method_driveclient_accept_folder_invitation(ulong @ptr,RustBuffer @code,RustBuffer @myName,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     void uniffi_drive_ffi_fn_method_driveclient_change_folder_member(ulong @ptr,RustBuffer @folderId,RustBuffer @memberId,RustBuffer @role,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     RustBuffer uniffi_drive_ffi_fn_method_driveclient_create_shared_folder(ulong @ptr,RustBuffer @name,RustBuffer @myName,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     void uniffi_drive_ffi_fn_method_driveclient_delete_shared_folder(ulong @ptr,RustBuffer @folderId,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     RustBuffer uniffi_drive_ffi_fn_method_driveclient_invite_to_folder(ulong @ptr,RustBuffer @folderId,RustBuffer @role,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     RustBuffer uniffi_drive_ffi_fn_method_driveclient_list_folder_invites(ulong @ptr,RustBuffer @folderId,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     RustBuffer uniffi_drive_ffi_fn_method_driveclient_list_folder_members(ulong @ptr,RustBuffer @folderId,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     RustBuffer uniffi_drive_ffi_fn_method_driveclient_list_shared_folders(ulong @ptr,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     RustBuffer uniffi_drive_ffi_fn_method_driveclient_look_at_folder_invitation(ulong @ptr,RustBuffer @code,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ulong uniffi_drive_ffi_fn_method_driveclient_open_shared_folder(ulong @ptr,RustBuffer @folderId,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     void uniffi_drive_ffi_fn_method_driveclient_remove_folder_member(ulong @ptr,RustBuffer @folderId,RustBuffer @memberId,sbyte @endInvites,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     void uniffi_drive_ffi_fn_method_driveclient_rename_shared_folder(ulong @ptr,RustBuffer @folderId,RustBuffer @name,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     void uniffi_drive_ffi_fn_method_driveclient_take_back_folder_invite(ulong @ptr,RustBuffer @folderId,RustBuffer @inviteId,ref UniffiRustCallStatus _uniffi_out_err
     );
 
     #if NET8_0_OR_GREATER
@@ -2007,6 +2259,94 @@ static class _UniFFILib {
     public static extern
 #endif
      sbyte uniffi_drive_ffi_fn_method_transferprogress_on_progress(ulong @ptr,ulong @doneBytes,ulong @totalBytes,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ulong uniffi_drive_ffi_fn_clone_newdevicelink(ulong @handle,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     void uniffi_drive_ffi_fn_free_newdevicelink(ulong @handle,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ulong uniffi_drive_ffi_fn_constructor_newdevicelink_ask(RustBuffer @serverUrl,RustBuffer @code,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     RustBuffer uniffi_drive_ffi_fn_method_newdevicelink_collect(ulong @ptr,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     RustBuffer uniffi_drive_ffi_fn_method_newdevicelink_digits(ulong @ptr,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     uint uniffi_drive_ffi_fn_method_newdevicelink_good_for_seconds(ulong @ptr,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     RustBuffer uniffi_drive_ffi_fn_method_newdevicelink_shown(ulong @ptr,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     void uniffi_drive_ffi_fn_method_newdevicelink_turn_down(ulong @ptr,ref UniffiRustCallStatus _uniffi_out_err
     );
 
     #if NET8_0_OR_GREATER
@@ -2402,6 +2742,17 @@ static class _UniFFILib {
     [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
+     RustBuffer uniffi_drive_ffi_fn_func_read_device_link(RustBuffer @text,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
      RustBuffer uniffi_drive_ffi_fn_func_photo_date_in_name(RustBuffer @name,ref UniffiRustCallStatus _uniffi_out_err
     );
 
@@ -2469,6 +2820,17 @@ static class _UniFFILib {
     public static extern
 #endif
      RustBuffer uniffi_drive_ffi_fn_func_qr_code_for(RustBuffer @text,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     sbyte uniffi_drive_ffi_fn_func_is_folder_invitation(RustBuffer @code,ref UniffiRustCallStatus _uniffi_out_err
     );
 
     #if NET8_0_OR_GREATER
@@ -3260,6 +3622,17 @@ static class _UniFFILib {
     [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
+     ushort uniffi_drive_ffi_checksum_func_read_device_link(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
      ushort uniffi_drive_ffi_checksum_func_photo_date_in_name(
     );
 
@@ -3327,6 +3700,17 @@ static class _UniFFILib {
     public static extern
 #endif
      ushort uniffi_drive_ffi_checksum_func_qr_code_for(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_func_is_folder_invitation(
     );
 
     #if NET8_0_OR_GREATER
@@ -3712,6 +4096,50 @@ static class _UniFFILib {
     public static extern
 #endif
      ushort uniffi_drive_ffi_checksum_method_driveclient_copy_file(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_approve_device_link(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_device_link_digits(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_offer_device_link(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_refuse_device_link(
     );
 
     #if NET8_0_OR_GREATER
@@ -4162,6 +4590,17 @@ static class _UniFFILib {
     [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_share_existing_folder(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
      ushort uniffi_drive_ffi_checksum_method_driveclient_share_file_with_password(
     );
 
@@ -4174,6 +4613,149 @@ static class _UniFFILib {
     public static extern
 #endif
      ushort uniffi_drive_ffi_checksum_method_driveclient_share_folder_with_password(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_accept_folder_invitation(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_change_folder_member(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_create_shared_folder(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_delete_shared_folder(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_invite_to_folder(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_list_folder_invites(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_list_folder_members(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_list_shared_folders(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_look_at_folder_invitation(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_open_shared_folder(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_remove_folder_member(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_rename_shared_folder(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_method_driveclient_take_back_folder_invite(
     );
 
     #if NET8_0_OR_GREATER
@@ -4262,6 +4844,61 @@ static class _UniFFILib {
     public static extern
 #endif
      ushort uniffi_drive_ffi_checksum_method_transferprogress_on_progress(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_method_newdevicelink_collect(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_method_newdevicelink_digits(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_method_newdevicelink_good_for_seconds(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_method_newdevicelink_shown(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_drive_ffi_checksum_method_newdevicelink_turn_down(
     );
 
     #if NET8_0_OR_GREATER
@@ -4459,6 +5096,17 @@ static class _UniFFILib {
     [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
+     ushort uniffi_drive_ffi_checksum_constructor_newdevicelink_ask(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("drive_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("drive_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
      ushort uniffi_drive_ffi_checksum_constructor_contenthash_new(
     );
 
@@ -4554,6 +5202,12 @@ static class _UniFFILib {
             }
         }
         {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_func_read_device_link();
+            if (checksum != 40170) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_func_read_device_link` checksum `40170`, library returned `{checksum}`");
+            }
+        }
+        {
             var checksum = _UniFFILib.uniffi_drive_ffi_checksum_func_photo_date_in_name();
             if (checksum != 9593) {
                 throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_func_photo_date_in_name` checksum `9593`, library returned `{checksum}`");
@@ -4593,6 +5247,12 @@ static class _UniFFILib {
             var checksum = _UniFFILib.uniffi_drive_ffi_checksum_func_qr_code_for();
             if (checksum != 64788) {
                 throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_func_qr_code_for` checksum `64788`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_func_is_folder_invitation();
+            if (checksum != 17624) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_func_is_folder_invitation` checksum `17624`, library returned `{checksum}`");
             }
         }
         {
@@ -4803,6 +5463,30 @@ static class _UniFFILib {
             var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_copy_file();
             if (checksum != 35788) {
                 throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_copy_file` checksum `35788`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_approve_device_link();
+            if (checksum != 37400) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_approve_device_link` checksum `37400`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_device_link_digits();
+            if (checksum != 35703) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_device_link_digits` checksum `35703`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_offer_device_link();
+            if (checksum != 10482) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_offer_device_link` checksum `10482`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_refuse_device_link();
+            if (checksum != 38328) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_refuse_device_link` checksum `38328`, library returned `{checksum}`");
             }
         }
         {
@@ -5046,6 +5730,12 @@ static class _UniFFILib {
             }
         }
         {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_share_existing_folder();
+            if (checksum != 36572) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_share_existing_folder` checksum `36572`, library returned `{checksum}`");
+            }
+        }
+        {
             var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_share_file_with_password();
             if (checksum != 58027) {
                 throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_share_file_with_password` checksum `58027`, library returned `{checksum}`");
@@ -5055,6 +5745,84 @@ static class _UniFFILib {
             var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_share_folder_with_password();
             if (checksum != 31517) {
                 throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_share_folder_with_password` checksum `31517`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_accept_folder_invitation();
+            if (checksum != 15778) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_accept_folder_invitation` checksum `15778`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_change_folder_member();
+            if (checksum != 23152) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_change_folder_member` checksum `23152`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_create_shared_folder();
+            if (checksum != 56115) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_create_shared_folder` checksum `56115`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_delete_shared_folder();
+            if (checksum != 9784) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_delete_shared_folder` checksum `9784`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_invite_to_folder();
+            if (checksum != 58546) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_invite_to_folder` checksum `58546`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_list_folder_invites();
+            if (checksum != 59785) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_list_folder_invites` checksum `59785`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_list_folder_members();
+            if (checksum != 14091) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_list_folder_members` checksum `14091`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_list_shared_folders();
+            if (checksum != 60800) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_list_shared_folders` checksum `60800`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_look_at_folder_invitation();
+            if (checksum != 47160) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_look_at_folder_invitation` checksum `47160`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_open_shared_folder();
+            if (checksum != 27746) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_open_shared_folder` checksum `27746`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_remove_folder_member();
+            if (checksum != 15162) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_remove_folder_member` checksum `15162`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_rename_shared_folder();
+            if (checksum != 63081) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_rename_shared_folder` checksum `63081`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_driveclient_take_back_folder_invite();
+            if (checksum != 22392) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_driveclient_take_back_folder_invite` checksum `22392`, library returned `{checksum}`");
             }
         }
         {
@@ -5103,6 +5871,36 @@ static class _UniFFILib {
             var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_transferprogress_on_progress();
             if (checksum != 58317) {
                 throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_transferprogress_on_progress` checksum `58317`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_newdevicelink_collect();
+            if (checksum != 56805) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_newdevicelink_collect` checksum `56805`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_newdevicelink_digits();
+            if (checksum != 43845) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_newdevicelink_digits` checksum `43845`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_newdevicelink_good_for_seconds();
+            if (checksum != 59429) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_newdevicelink_good_for_seconds` checksum `59429`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_newdevicelink_shown();
+            if (checksum != 13098) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_newdevicelink_shown` checksum `13098`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_method_newdevicelink_turn_down();
+            if (checksum != 60682) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_method_newdevicelink_turn_down` checksum `60682`, library returned `{checksum}`");
             }
         }
         {
@@ -5205,6 +6003,12 @@ static class _UniFFILib {
             var checksum = _UniFFILib.uniffi_drive_ffi_checksum_constructor_driveclient_new();
             if (checksum != 5533) {
                 throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_constructor_driveclient_new` checksum `5533`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_drive_ffi_checksum_constructor_newdevicelink_ask();
+            if (checksum != 57900) {
+                throw new UniffiContractChecksumException($"OpsDesk.Drive.Ffi: uniffi bindings expected function `uniffi_drive_ffi_checksum_constructor_newdevicelink_ask` checksum `57900`, library returned `{checksum}`");
             }
         }
         {
@@ -5795,6 +6599,30 @@ internal interface IDriveClient {
     /// <exception cref="DriveException"></exception>
     UploadResult CopyFile(string @nodeId, TransferProgress? @progress);
     /// <summary>
+    /// Lets the new device in, which then sees everything that this one does. `digits` are those that were
+    /// shown and compared, so that nobody else can slip in after that. `username` is the one of this account.
+    /// The server checks the `password`, as whoever is let in sees everything.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    void ApproveDeviceLink(string @code, string @digits, string @username, string @password);
+    /// <summary>
+    /// The digits that the new device shows too, once one has asked with this code. `None` until then. A device
+    /// that has not seen the code is an error, as somebody is trying something.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    string? DeviceLinkDigits(string @code);
+    /// <summary>
+    /// For the signed-in device that shows a code: a new device scans it and asks.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    DeviceLinkOffer OfferDeviceLink();
+    /// <summary>
+    /// Says no to the new device, stops offering, or takes a yes back. [`DriveError::NotFound`] if the device is in
+    /// already: then it is in the list of devices.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    void RefuseDeviceLink(string @code);
+    /// <summary>
     /// Every device signed in to the account. Needs a session, not the server's API token.
     /// </summary>
     /// <exception cref="DriveException"></exception>
@@ -5998,10 +6826,81 @@ internal interface IDriveClient {
     /// </summary>
     /// <exception cref="DriveException"></exception>
     RetentionSettings SetRetention(uint? @versionsDays, uint? @trashDays);
+    /// <summary>
+    /// Makes a shared folder of a folder in the own drive, with everything in it, and returns its id. The folder
+    /// itself goes to the trash with the earlier versions of its files. `my_name` is what members will see.
+    /// Cancelling leaves everything as it was.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    string ShareExistingFolder(string @nodeId, string @myName, TransferProgress? @progress);
     /// <exception cref="DriveException"></exception>
     ShareResult ShareFileWithPassword(string @nodeId, long? @expiresAt, string? @password);
     /// <exception cref="DriveException"></exception>
     ShareResult ShareFolderWithPassword(string @nodeId, long? @expiresAt, string? @password);
+    /// <summary>
+    /// Joins with it. `my_name` is what the other members will see. Returns the id of the folder.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    string AcceptFolderInvitation(string @code, string @myName);
+    /// <exception cref="DriveException"></exception>
+    void ChangeFolderMember(string @folderId, string @memberId, FolderRole @role);
+    /// <summary>
+    /// Makes a new one, which only this account is in. `my_name` is what other members will see. Returns its id.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    string CreateSharedFolder(string @name, string @myName);
+    /// <summary>
+    /// With everything in it, for everybody. Only the owner can.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    void DeleteSharedFolder(string @folderId);
+    /// <summary>
+    /// A link that lets one person of this server in.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    FolderInvitation InviteToFolder(string @folderId, FolderRole @role);
+    /// <summary>
+    /// Only the owner can ask for them.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    OpenFolderInvite[] ListFolderInvites(string @folderId);
+    /// <summary>
+    /// The owner sees everybody who has the key, from their own list, and what the server says about them. Others see
+    /// what the server says.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    FolderMember[] ListFolderMembers(string @folderId);
+    /// <summary>
+    /// The shared folders that this account is in. None from a server that does not know them yet.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    SharedFolder[] ListSharedFolders();
+    /// <summary>
+    /// What the invitation is for. It is not used up by this.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    OfferedFolder LookAtFolderInvitation(string @code);
+    /// <summary>
+    /// A client for what is in the folder. Its files, versions, trash and changes are its own.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    DriveClient OpenSharedFolder(string @folderId);
+    /// <summary>
+    /// Takes somebody out, or leaves if it is this account. From then on the server gives them nothing more, and
+    /// what is stored later has keys that they never had. What they had on their devices, they may have copied.
+    ///
+    /// They are out and the folder has its new key, or there is an error and nothing happened. With `end_invites`, all
+    /// open invitations end too, as one of them may be theirs.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    void RemoveFolderMember(string @folderId, string @memberId, bool @endInvites);
+    /// <exception cref="DriveException"></exception>
+    void RenameSharedFolder(string @folderId, string @name);
+    /// <summary>
+    /// Whoever has the link may have looked at it, and knows the key of the folder then. So it gets a new one.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    void TakeBackFolderInvite(string @folderId, string @inviteId);
     /// <summary>
     /// Change when a link ends, or let it never end. Returns the new end.
     /// </summary>
@@ -6481,6 +7380,60 @@ internal class DriveClient : IDriveClient, IDisposable {
     _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_copy_file(thisPtr, FfiConverterString.INSTANCE.Lower(@nodeId), FfiConverterOptionalTypeTransferProgress.INSTANCE.Lower(@progress), ref _status)
 )));
     }
+    
+    
+    /// <summary>
+    /// Lets the new device in, which then sees everything that this one does. `digits` are those that were
+    /// shown and compared, so that nobody else can slip in after that. `username` is the one of this account.
+    /// The server checks the `password`, as whoever is let in sees everything.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public void ApproveDeviceLink(string @code, string @digits, string @username, string @password) {
+        CallWithPointer(thisPtr =>
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_approve_device_link(thisPtr, FfiConverterString.INSTANCE.Lower(@code), FfiConverterString.INSTANCE.Lower(@digits), FfiConverterString.INSTANCE.Lower(@username), FfiConverterString.INSTANCE.Lower(@password), ref _status)
+));
+    }
+    
+    
+    
+    /// <summary>
+    /// The digits that the new device shows too, once one has asked with this code. `None` until then. A device
+    /// that has not seen the code is an error, as somebody is trying something.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public string? DeviceLinkDigits(string @code) {
+        return CallWithPointer(thisPtr => FfiConverterOptionalString.INSTANCE.Lift(
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_device_link_digits(thisPtr, FfiConverterString.INSTANCE.Lower(@code), ref _status)
+)));
+    }
+    
+    
+    /// <summary>
+    /// For the signed-in device that shows a code: a new device scans it and asks.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public DeviceLinkOffer OfferDeviceLink() {
+        return CallWithPointer(thisPtr => FfiConverterTypeDeviceLinkOffer.INSTANCE.Lift(
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_offer_device_link(thisPtr,  ref _status)
+)));
+    }
+    
+    
+    /// <summary>
+    /// Says no to the new device, stops offering, or takes a yes back. [`DriveError::NotFound`] if the device is in
+    /// already: then it is in the list of devices.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public void RefuseDeviceLink(string @code) {
+        CallWithPointer(thisPtr =>
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_refuse_device_link(thisPtr, FfiConverterString.INSTANCE.Lower(@code), ref _status)
+));
+    }
+    
     
     
     /// <summary>
@@ -6982,6 +7935,20 @@ internal class DriveClient : IDriveClient, IDisposable {
     }
     
     
+    /// <summary>
+    /// Makes a shared folder of a folder in the own drive, with everything in it, and returns its id. The folder
+    /// itself goes to the trash with the earlier versions of its files. `my_name` is what members will see.
+    /// Cancelling leaves everything as it was.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public string ShareExistingFolder(string @nodeId, string @myName, TransferProgress? @progress) {
+        return CallWithPointer(thisPtr => FfiConverterString.INSTANCE.Lift(
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_share_existing_folder(thisPtr, FfiConverterString.INSTANCE.Lower(@nodeId), FfiConverterString.INSTANCE.Lower(@myName), FfiConverterOptionalTypeTransferProgress.INSTANCE.Lower(@progress), ref _status)
+)));
+    }
+    
+    
     /// <exception cref="DriveException"></exception>
     public ShareResult ShareFileWithPassword(string @nodeId, long? @expiresAt, string? @password) {
         return CallWithPointer(thisPtr => FfiConverterTypeShareResult.INSTANCE.Lift(
@@ -6998,6 +7965,166 @@ internal class DriveClient : IDriveClient, IDisposable {
     _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_share_folder_with_password(thisPtr, FfiConverterString.INSTANCE.Lower(@nodeId), FfiConverterOptionalInt64.INSTANCE.Lower(@expiresAt), FfiConverterOptionalString.INSTANCE.Lower(@password), ref _status)
 )));
     }
+    
+    
+    /// <summary>
+    /// Joins with it. `my_name` is what the other members will see. Returns the id of the folder.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public string AcceptFolderInvitation(string @code, string @myName) {
+        return CallWithPointer(thisPtr => FfiConverterString.INSTANCE.Lift(
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_accept_folder_invitation(thisPtr, FfiConverterString.INSTANCE.Lower(@code), FfiConverterString.INSTANCE.Lower(@myName), ref _status)
+)));
+    }
+    
+    
+    /// <exception cref="DriveException"></exception>
+    public void ChangeFolderMember(string @folderId, string @memberId, FolderRole @role) {
+        CallWithPointer(thisPtr =>
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_change_folder_member(thisPtr, FfiConverterString.INSTANCE.Lower(@folderId), FfiConverterString.INSTANCE.Lower(@memberId), FfiConverterTypeFolderRole.INSTANCE.Lower(@role), ref _status)
+));
+    }
+    
+    
+    
+    /// <summary>
+    /// Makes a new one, which only this account is in. `my_name` is what other members will see. Returns its id.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public string CreateSharedFolder(string @name, string @myName) {
+        return CallWithPointer(thisPtr => FfiConverterString.INSTANCE.Lift(
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_create_shared_folder(thisPtr, FfiConverterString.INSTANCE.Lower(@name), FfiConverterString.INSTANCE.Lower(@myName), ref _status)
+)));
+    }
+    
+    
+    /// <summary>
+    /// With everything in it, for everybody. Only the owner can.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public void DeleteSharedFolder(string @folderId) {
+        CallWithPointer(thisPtr =>
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_delete_shared_folder(thisPtr, FfiConverterString.INSTANCE.Lower(@folderId), ref _status)
+));
+    }
+    
+    
+    
+    /// <summary>
+    /// A link that lets one person of this server in.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public FolderInvitation InviteToFolder(string @folderId, FolderRole @role) {
+        return CallWithPointer(thisPtr => FfiConverterTypeFolderInvitation.INSTANCE.Lift(
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_invite_to_folder(thisPtr, FfiConverterString.INSTANCE.Lower(@folderId), FfiConverterTypeFolderRole.INSTANCE.Lower(@role), ref _status)
+)));
+    }
+    
+    
+    /// <summary>
+    /// Only the owner can ask for them.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public OpenFolderInvite[] ListFolderInvites(string @folderId) {
+        return CallWithPointer(thisPtr => FfiConverterSequenceTypeOpenFolderInvite.INSTANCE.Lift(
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_list_folder_invites(thisPtr, FfiConverterString.INSTANCE.Lower(@folderId), ref _status)
+)));
+    }
+    
+    
+    /// <summary>
+    /// The owner sees everybody who has the key, from their own list, and what the server says about them. Others see
+    /// what the server says.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public FolderMember[] ListFolderMembers(string @folderId) {
+        return CallWithPointer(thisPtr => FfiConverterSequenceTypeFolderMember.INSTANCE.Lift(
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_list_folder_members(thisPtr, FfiConverterString.INSTANCE.Lower(@folderId), ref _status)
+)));
+    }
+    
+    
+    /// <summary>
+    /// The shared folders that this account is in. None from a server that does not know them yet.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public SharedFolder[] ListSharedFolders() {
+        return CallWithPointer(thisPtr => FfiConverterSequenceTypeSharedFolder.INSTANCE.Lift(
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_list_shared_folders(thisPtr,  ref _status)
+)));
+    }
+    
+    
+    /// <summary>
+    /// What the invitation is for. It is not used up by this.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public OfferedFolder LookAtFolderInvitation(string @code) {
+        return CallWithPointer(thisPtr => FfiConverterTypeOfferedFolder.INSTANCE.Lift(
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_look_at_folder_invitation(thisPtr, FfiConverterString.INSTANCE.Lower(@code), ref _status)
+)));
+    }
+    
+    
+    /// <summary>
+    /// A client for what is in the folder. Its files, versions, trash and changes are its own.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public DriveClient OpenSharedFolder(string @folderId) {
+        return CallWithPointer(thisPtr => FfiConverterTypeDriveClient.INSTANCE.Lift(
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_open_shared_folder(thisPtr, FfiConverterString.INSTANCE.Lower(@folderId), ref _status)
+)));
+    }
+    
+    
+    /// <summary>
+    /// Takes somebody out, or leaves if it is this account. From then on the server gives them nothing more, and
+    /// what is stored later has keys that they never had. What they had on their devices, they may have copied.
+    ///
+    /// They are out and the folder has its new key, or there is an error and nothing happened. With `end_invites`, all
+    /// open invitations end too, as one of them may be theirs.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public void RemoveFolderMember(string @folderId, string @memberId, bool @endInvites) {
+        CallWithPointer(thisPtr =>
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_remove_folder_member(thisPtr, FfiConverterString.INSTANCE.Lower(@folderId), FfiConverterString.INSTANCE.Lower(@memberId), FfiConverterBoolean.INSTANCE.Lower(@endInvites), ref _status)
+));
+    }
+    
+    
+    
+    /// <exception cref="DriveException"></exception>
+    public void RenameSharedFolder(string @folderId, string @name) {
+        CallWithPointer(thisPtr =>
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_rename_shared_folder(thisPtr, FfiConverterString.INSTANCE.Lower(@folderId), FfiConverterString.INSTANCE.Lower(@name), ref _status)
+));
+    }
+    
+    
+    
+    /// <summary>
+    /// Whoever has the link may have looked at it, and knows the key of the folder then. So it gets a new one.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public void TakeBackFolderInvite(string @folderId, string @inviteId) {
+        CallWithPointer(thisPtr =>
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_driveclient_take_back_folder_invite(thisPtr, FfiConverterString.INSTANCE.Lower(@folderId), FfiConverterString.INSTANCE.Lower(@inviteId), ref _status)
+));
+    }
+    
     
     
     /// <summary>
@@ -7123,6 +8250,220 @@ class FfiConverterTypeDriveClient: FfiConverter<DriveClient, ulong> {
     }
 
     public override void Write(DriveClient value, BigEndianStream stream) {
+        stream.WriteULong(Lower(value));
+    }
+}
+
+
+
+/// <summary>
+/// The new device, while it waits to be let in.
+/// </summary>
+internal interface INewDeviceLink {
+    /// <summary>
+    /// The session, once the other device has said yes. `None` until then: ask again after two seconds.
+    /// [`DriveError::NotFound`] when it said no, or the time is over.
+    ///
+    /// The app then asks "Sign in as NAME on SERVER?" before it keeps anything, as the code may have been made by
+    /// somebody who wants this device to store its files with them. After a no, [`Self::turn_down`].
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    LinkedAccount? Collect();
+    string Digits();
+    uint GoodForSeconds();
+    /// <summary>
+    /// The code to show, if this device does.
+    /// </summary>
+    DeviceLinkOffer? Shown();
+    /// <summary>
+    /// This device does not want the account after all. Without this, it would stay in the list of devices.
+    /// </summary>
+    void TurnDown();
+}
+/// <summary>
+/// The new device, while it waits to be let in.
+/// </summary>
+internal class NewDeviceLink : INewDeviceLink, IDisposable {
+    protected ulong pointer;
+    private int _wasDestroyed = 0;
+    private long _callCounter = 1;
+
+    public NewDeviceLink(ulong pointer) {
+        this.pointer = pointer;
+    }
+
+    ~NewDeviceLink() {
+        Destroy();
+    }
+
+    protected void FreeRustArcPtr() {
+        _UniffiHelpers.RustCall((ref UniffiRustCallStatus status) => {
+            _UniFFILib.uniffi_drive_ffi_fn_free_newdevicelink(this.pointer, ref status);
+        });
+    }
+
+    protected ulong CloneRustArcPtr() {
+        return _UniffiHelpers.RustCall((ref UniffiRustCallStatus status) => {
+            return _UniFFILib.uniffi_drive_ffi_fn_clone_newdevicelink(this.pointer, ref status);
+        });
+    }
+
+    public void Destroy()
+    {
+        // Only allow a single call to this method.
+        if (Interlocked.CompareExchange(ref _wasDestroyed, 1, 0) == 0)
+        {
+            // This decrement always matches the initial count of 1 given at creation time.
+            if (Interlocked.Decrement(ref _callCounter) == 0)
+            {
+                FreeRustArcPtr();
+            }
+        }
+    }
+
+    public void Dispose()
+    {
+        Destroy();
+        GC.SuppressFinalize(this); // Suppress finalization to avoid unnecessary GC overhead.
+    }
+
+    private void IncrementCallCounter() 
+    {
+        // Check and increment the call counter, to keep the object alive.
+        // This needs a compare-and-set retry loop in case of concurrent updates.
+        long count;
+        do
+        {
+            count = Interlocked.Read(ref _callCounter);
+            if (count == 0L) throw new System.ObjectDisposedException(String.Format("'{0}' object has already been destroyed", this.GetType().Name));
+            if (count == long.MaxValue) throw new System.OverflowException(String.Format("'{0}' call counter would overflow", this.GetType().Name));
+
+        } while (Interlocked.CompareExchange(ref _callCounter, count + 1, count) != count);
+    }
+
+    private void DecrementCallCounter() 
+    {
+        // This decrement always matches the increment we performed above.
+        if (Interlocked.Decrement(ref _callCounter) == 0) {
+            FreeRustArcPtr();
+        }
+    }
+
+    internal void CallWithPointer(Action<ulong> action)
+    {
+        IncrementCallCounter();
+        try {
+            action(CloneRustArcPtr());
+        }
+        finally {
+            DecrementCallCounter();
+        }
+    }
+
+    internal T CallWithPointer<T>(Func<ulong, T> func)
+    {   
+        IncrementCallCounter();
+        try {
+            return func(CloneRustArcPtr());
+        }
+        finally {
+            DecrementCallCounter();
+        }
+    }
+
+    
+    /// <summary>
+    /// The session, once the other device has said yes. `None` until then: ask again after two seconds.
+    /// [`DriveError::NotFound`] when it said no, or the time is over.
+    ///
+    /// The app then asks "Sign in as NAME on SERVER?" before it keeps anything, as the code may have been made by
+    /// somebody who wants this device to store its files with them. After a no, [`Self::turn_down`].
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public LinkedAccount? Collect() {
+        return CallWithPointer(thisPtr => FfiConverterOptionalTypeLinkedAccount.INSTANCE.Lift(
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_newdevicelink_collect(thisPtr,  ref _status)
+)));
+    }
+    
+    
+    public string Digits() {
+        return CallWithPointer(thisPtr => FfiConverterString.INSTANCE.Lift(
+    _UniffiHelpers.RustCall( (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_newdevicelink_digits(thisPtr,  ref _status)
+)));
+    }
+    
+    
+    public uint GoodForSeconds() {
+        return CallWithPointer(thisPtr => FfiConverterUInt32.INSTANCE.Lift(
+    _UniffiHelpers.RustCall( (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_newdevicelink_good_for_seconds(thisPtr,  ref _status)
+)));
+    }
+    
+    
+    /// <summary>
+    /// The code to show, if this device does.
+    /// </summary>
+    public DeviceLinkOffer? Shown() {
+        return CallWithPointer(thisPtr => FfiConverterOptionalTypeDeviceLinkOffer.INSTANCE.Lift(
+    _UniffiHelpers.RustCall( (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_newdevicelink_shown(thisPtr,  ref _status)
+)));
+    }
+    
+    
+    /// <summary>
+    /// This device does not want the account after all. Without this, it would stay in the list of devices.
+    /// </summary>
+    public void TurnDown() {
+        CallWithPointer(thisPtr =>
+    _UniffiHelpers.RustCall( (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_method_newdevicelink_turn_down(thisPtr,  ref _status)
+));
+    }
+    
+    
+    
+
+    
+    /// <summary>
+    /// Asks the server at `server_url`. Without a `code`, [`Self::shown`] has one for the signed-in device to
+    /// scan. With one, which was scanned from it, that device now shows the digits.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public static NewDeviceLink Ask(string @serverUrl, string? @code) {
+        return new NewDeviceLink(
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_constructor_newdevicelink_ask(FfiConverterString.INSTANCE.Lower(@serverUrl), FfiConverterOptionalString.INSTANCE.Lower(@code), ref _status)
+));
+    }
+    
+    
+}
+class FfiConverterTypeNewDeviceLink: FfiConverter<NewDeviceLink, ulong> {
+    public static FfiConverterTypeNewDeviceLink INSTANCE = new FfiConverterTypeNewDeviceLink();
+
+
+    public override ulong Lower(NewDeviceLink value) {
+        return value.CallWithPointer(thisPtr => thisPtr);
+    }
+
+    public override NewDeviceLink Lift(ulong value) {
+        return new NewDeviceLink(value);
+    }
+
+    public override NewDeviceLink Read(BigEndianStream stream) {
+        return Lift(stream.ReadULong());
+    }
+
+    public override int AllocationSize(NewDeviceLink value) {
+        return 8;
+    }
+
+    public override void Write(NewDeviceLink value, BigEndianStream stream) {
         stream.WriteULong(Lower(value));
     }
 }
@@ -8484,6 +9825,51 @@ class FfiConverterTypeDatabaseTable: FfiConverterRustBuffer<DatabaseTable> {
 
 
 /// <summary>
+/// A code that a device shows.
+/// </summary>
+/// <param name="Text">
+/// For the QR code. Not a link, as whatever opens one would get to know the secret in the code. Only the app
+/// reads it, with [`read_device_link`].
+/// </param>
+internal record DeviceLinkOffer (
+    /// <summary>
+    /// For the QR code. Not a link, as whatever opens one would get to know the secret in the code. Only the app
+    /// reads it, with [`read_device_link`].
+    /// </summary>
+    string Text, 
+    string Code, 
+    uint GoodForSeconds
+) {
+}
+
+class FfiConverterTypeDeviceLinkOffer: FfiConverterRustBuffer<DeviceLinkOffer> {
+    public static FfiConverterTypeDeviceLinkOffer INSTANCE = new FfiConverterTypeDeviceLinkOffer();
+
+    public override DeviceLinkOffer Read(BigEndianStream stream) {
+        return new DeviceLinkOffer(
+            Text: FfiConverterString.INSTANCE.Read(stream),
+            Code: FfiConverterString.INSTANCE.Read(stream),
+            GoodForSeconds: FfiConverterUInt32.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(DeviceLinkOffer value) {
+        return 0
+            + FfiConverterString.INSTANCE.AllocationSize(value.Text)
+            + FfiConverterString.INSTANCE.AllocationSize(value.Code)
+            + FfiConverterUInt32.INSTANCE.AllocationSize(value.GoodForSeconds);
+    }
+
+    public override void Write(DeviceLinkOffer value, BigEndianStream stream) {
+            FfiConverterString.INSTANCE.Write(value.Text, stream);
+            FfiConverterString.INSTANCE.Write(value.Code, stream);
+            FfiConverterUInt32.INSTANCE.Write(value.GoodForSeconds, stream);
+    }
+}
+
+
+
+/// <summary>
 /// A device that is signed in to the account.
 /// </summary>
 /// <param name="Name">
@@ -8741,6 +10127,105 @@ class FfiConverterTypeFileVersion: FfiConverterRustBuffer<FileVersion> {
 
 
 /// <summary>
+/// To pass on. It lets one person in, once.
+/// </summary>
+internal record FolderInvitation (
+    string InviteId, 
+    string Link, 
+    FolderRole Role, 
+    long ExpiresAt
+) {
+}
+
+class FfiConverterTypeFolderInvitation: FfiConverterRustBuffer<FolderInvitation> {
+    public static FfiConverterTypeFolderInvitation INSTANCE = new FfiConverterTypeFolderInvitation();
+
+    public override FolderInvitation Read(BigEndianStream stream) {
+        return new FolderInvitation(
+            InviteId: FfiConverterString.INSTANCE.Read(stream),
+            Link: FfiConverterString.INSTANCE.Read(stream),
+            Role: FfiConverterTypeFolderRole.INSTANCE.Read(stream),
+            ExpiresAt: FfiConverterInt64.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(FolderInvitation value) {
+        return 0
+            + FfiConverterString.INSTANCE.AllocationSize(value.InviteId)
+            + FfiConverterString.INSTANCE.AllocationSize(value.Link)
+            + FfiConverterTypeFolderRole.INSTANCE.AllocationSize(value.Role)
+            + FfiConverterInt64.INSTANCE.AllocationSize(value.ExpiresAt);
+    }
+
+    public override void Write(FolderInvitation value, BigEndianStream stream) {
+            FfiConverterString.INSTANCE.Write(value.InviteId, stream);
+            FfiConverterString.INSTANCE.Write(value.Link, stream);
+            FfiConverterTypeFolderRole.INSTANCE.Write(value.Role, stream);
+            FfiConverterInt64.INSTANCE.Write(value.ExpiresAt, stream);
+    }
+}
+
+
+
+/// <param name="MemberId">
+/// Empty for somebody whom the server does not name any more.
+/// </param>
+/// <param name="Problem">
+/// What its owner should know, if the server says something else than the owner's own list.
+/// </param>
+internal record FolderMember (
+    /// <summary>
+    /// Empty for somebody whom the server does not name any more.
+    /// </summary>
+    string MemberId, 
+    string? Name, 
+    FolderRole Role, 
+    long JoinedAt, 
+    bool IsMe, 
+    /// <summary>
+    /// What its owner should know, if the server says something else than the owner's own list.
+    /// </summary>
+    string? Problem
+) {
+}
+
+class FfiConverterTypeFolderMember: FfiConverterRustBuffer<FolderMember> {
+    public static FfiConverterTypeFolderMember INSTANCE = new FfiConverterTypeFolderMember();
+
+    public override FolderMember Read(BigEndianStream stream) {
+        return new FolderMember(
+            MemberId: FfiConverterString.INSTANCE.Read(stream),
+            Name: FfiConverterOptionalString.INSTANCE.Read(stream),
+            Role: FfiConverterTypeFolderRole.INSTANCE.Read(stream),
+            JoinedAt: FfiConverterInt64.INSTANCE.Read(stream),
+            IsMe: FfiConverterBoolean.INSTANCE.Read(stream),
+            Problem: FfiConverterOptionalString.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(FolderMember value) {
+        return 0
+            + FfiConverterString.INSTANCE.AllocationSize(value.MemberId)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.Name)
+            + FfiConverterTypeFolderRole.INSTANCE.AllocationSize(value.Role)
+            + FfiConverterInt64.INSTANCE.AllocationSize(value.JoinedAt)
+            + FfiConverterBoolean.INSTANCE.AllocationSize(value.IsMe)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.Problem);
+    }
+
+    public override void Write(FolderMember value, BigEndianStream stream) {
+            FfiConverterString.INSTANCE.Write(value.MemberId, stream);
+            FfiConverterOptionalString.INSTANCE.Write(value.Name, stream);
+            FfiConverterTypeFolderRole.INSTANCE.Write(value.Role, stream);
+            FfiConverterInt64.INSTANCE.Write(value.JoinedAt, stream);
+            FfiConverterBoolean.INSTANCE.Write(value.IsMe, stream);
+            FfiConverterOptionalString.INSTANCE.Write(value.Problem, stream);
+    }
+}
+
+
+
+/// <summary>
 /// One thing the server checked. The texts are the server's own, in plain English.
 /// </summary>
 internal record HealthCheck (
@@ -8905,6 +10390,45 @@ class FfiConverterTypeInvitation: FfiConverterRustBuffer<Invitation> {
             FfiConverterString.INSTANCE.Write(value.StartingPassword, stream);
             FfiConverterString.INSTANCE.Write(value.Link, stream);
             FfiConverterInt64.INSTANCE.Write(value.ExpiresAt, stream);
+    }
+}
+
+
+
+/// <summary>
+/// What the new device gets.
+/// </summary>
+/// <param name="Username">
+/// As the other device knows it.
+/// </param>
+internal record LinkedAccount (
+    AuthSessionInfo Session, 
+    /// <summary>
+    /// As the other device knows it.
+    /// </summary>
+    string Username
+) {
+}
+
+class FfiConverterTypeLinkedAccount: FfiConverterRustBuffer<LinkedAccount> {
+    public static FfiConverterTypeLinkedAccount INSTANCE = new FfiConverterTypeLinkedAccount();
+
+    public override LinkedAccount Read(BigEndianStream stream) {
+        return new LinkedAccount(
+            Session: FfiConverterTypeAuthSessionInfo.INSTANCE.Read(stream),
+            Username: FfiConverterString.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(LinkedAccount value) {
+        return 0
+            + FfiConverterTypeAuthSessionInfo.INSTANCE.AllocationSize(value.Session)
+            + FfiConverterString.INSTANCE.AllocationSize(value.Username);
+    }
+
+    public override void Write(LinkedAccount value, BigEndianStream stream) {
+            FfiConverterTypeAuthSessionInfo.INSTANCE.Write(value.Session, stream);
+            FfiConverterString.INSTANCE.Write(value.Username, stream);
     }
 }
 
@@ -9130,6 +10654,80 @@ class FfiConverterTypeNodeSummary: FfiConverterRustBuffer<NodeSummary> {
             FfiConverterBoolean.INSTANCE.Write(value.Starred, stream);
             FfiConverterSequenceString.INSTANCE.Write(value.Albums, stream);
             FfiConverterString.INSTANCE.Write(value.ContentId, stream);
+    }
+}
+
+
+
+/// <summary>
+/// What an invitation is for, before somebody says yes.
+/// </summary>
+internal record OfferedFolder (
+    string FolderId, 
+    string Name, 
+    FolderRole Role
+) {
+}
+
+class FfiConverterTypeOfferedFolder: FfiConverterRustBuffer<OfferedFolder> {
+    public static FfiConverterTypeOfferedFolder INSTANCE = new FfiConverterTypeOfferedFolder();
+
+    public override OfferedFolder Read(BigEndianStream stream) {
+        return new OfferedFolder(
+            FolderId: FfiConverterString.INSTANCE.Read(stream),
+            Name: FfiConverterString.INSTANCE.Read(stream),
+            Role: FfiConverterTypeFolderRole.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(OfferedFolder value) {
+        return 0
+            + FfiConverterString.INSTANCE.AllocationSize(value.FolderId)
+            + FfiConverterString.INSTANCE.AllocationSize(value.Name)
+            + FfiConverterTypeFolderRole.INSTANCE.AllocationSize(value.Role);
+    }
+
+    public override void Write(OfferedFolder value, BigEndianStream stream) {
+            FfiConverterString.INSTANCE.Write(value.FolderId, stream);
+            FfiConverterString.INSTANCE.Write(value.Name, stream);
+            FfiConverterTypeFolderRole.INSTANCE.Write(value.Role, stream);
+    }
+}
+
+
+
+/// <summary>
+/// One that nobody has used yet. Its link is not known any more.
+/// </summary>
+internal record OpenFolderInvite (
+    string InviteId, 
+    FolderRole Role, 
+    long ExpiresAt
+) {
+}
+
+class FfiConverterTypeOpenFolderInvite: FfiConverterRustBuffer<OpenFolderInvite> {
+    public static FfiConverterTypeOpenFolderInvite INSTANCE = new FfiConverterTypeOpenFolderInvite();
+
+    public override OpenFolderInvite Read(BigEndianStream stream) {
+        return new OpenFolderInvite(
+            InviteId: FfiConverterString.INSTANCE.Read(stream),
+            Role: FfiConverterTypeFolderRole.INSTANCE.Read(stream),
+            ExpiresAt: FfiConverterInt64.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(OpenFolderInvite value) {
+        return 0
+            + FfiConverterString.INSTANCE.AllocationSize(value.InviteId)
+            + FfiConverterTypeFolderRole.INSTANCE.AllocationSize(value.Role)
+            + FfiConverterInt64.INSTANCE.AllocationSize(value.ExpiresAt);
+    }
+
+    public override void Write(OpenFolderInvite value, BigEndianStream stream) {
+            FfiConverterString.INSTANCE.Write(value.InviteId, stream);
+            FfiConverterTypeFolderRole.INSTANCE.Write(value.Role, stream);
+            FfiConverterInt64.INSTANCE.Write(value.ExpiresAt, stream);
     }
 }
 
@@ -9823,6 +11421,55 @@ class FfiConverterTypeRetentionSettings: FfiConverterRustBuffer<RetentionSetting
 
 
 /// <summary>
+/// What the app has scanned.
+/// </summary>
+/// <param name="Server">
+/// The address, as in the field of the sign-in page.
+/// </param>
+/// <param name="IsOffer">
+/// Whether a device that is signed in shows it, for one that is new. Otherwise it is the other way round.
+/// </param>
+internal record ScannedDeviceLink (
+    /// <summary>
+    /// The address, as in the field of the sign-in page.
+    /// </summary>
+    string Server, 
+    string Code, 
+    /// <summary>
+    /// Whether a device that is signed in shows it, for one that is new. Otherwise it is the other way round.
+    /// </summary>
+    bool IsOffer
+) {
+}
+
+class FfiConverterTypeScannedDeviceLink: FfiConverterRustBuffer<ScannedDeviceLink> {
+    public static FfiConverterTypeScannedDeviceLink INSTANCE = new FfiConverterTypeScannedDeviceLink();
+
+    public override ScannedDeviceLink Read(BigEndianStream stream) {
+        return new ScannedDeviceLink(
+            Server: FfiConverterString.INSTANCE.Read(stream),
+            Code: FfiConverterString.INSTANCE.Read(stream),
+            IsOffer: FfiConverterBoolean.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(ScannedDeviceLink value) {
+        return 0
+            + FfiConverterString.INSTANCE.AllocationSize(value.Server)
+            + FfiConverterString.INSTANCE.AllocationSize(value.Code)
+            + FfiConverterBoolean.INSTANCE.AllocationSize(value.IsOffer);
+    }
+
+    public override void Write(ScannedDeviceLink value, BigEndianStream stream) {
+            FfiConverterString.INSTANCE.Write(value.Server, stream);
+            FfiConverterString.INSTANCE.Write(value.Code, stream);
+            FfiConverterBoolean.INSTANCE.Write(value.IsOffer, stream);
+    }
+}
+
+
+
+/// <summary>
 /// Server account/vault onboarding status returned by [`check_server_auth_status`].
 /// </summary>
 /// <param name="NeedsAdminLogin">
@@ -10374,6 +12021,76 @@ class FfiConverterTypeShareSummary: FfiConverterRustBuffer<ShareSummary> {
             FfiConverterOptionalString.INSTANCE.Write(value.Url, stream);
             FfiConverterBoolean.INSTANCE.Write(value.HasPassword, stream);
             FfiConverterBoolean.INSTANCE.Write(value.CanChangeEnd, stream);
+    }
+}
+
+
+
+/// <param name="Name">
+/// `None` if it cannot be opened with this account's key, which does not happen by itself.
+/// </param>
+/// <param name="UsedBytes">
+/// Counts for the owner.
+/// </param>
+/// <param name="Problem">
+/// What its owner should know: somebody left, and the new key could not be made. It is tried again each time the
+/// folders are listed.
+/// </param>
+internal record SharedFolder (
+    string FolderId, 
+    /// <summary>
+    /// `None` if it cannot be opened with this account's key, which does not happen by itself.
+    /// </summary>
+    string? Name, 
+    FolderRole Role, 
+    ulong Members, 
+    /// <summary>
+    /// Counts for the owner.
+    /// </summary>
+    ulong UsedBytes, 
+    long JoinedAt, 
+    /// <summary>
+    /// What its owner should know: somebody left, and the new key could not be made. It is tried again each time the
+    /// folders are listed.
+    /// </summary>
+    string? Problem
+) {
+}
+
+class FfiConverterTypeSharedFolder: FfiConverterRustBuffer<SharedFolder> {
+    public static FfiConverterTypeSharedFolder INSTANCE = new FfiConverterTypeSharedFolder();
+
+    public override SharedFolder Read(BigEndianStream stream) {
+        return new SharedFolder(
+            FolderId: FfiConverterString.INSTANCE.Read(stream),
+            Name: FfiConverterOptionalString.INSTANCE.Read(stream),
+            Role: FfiConverterTypeFolderRole.INSTANCE.Read(stream),
+            Members: FfiConverterUInt64.INSTANCE.Read(stream),
+            UsedBytes: FfiConverterUInt64.INSTANCE.Read(stream),
+            JoinedAt: FfiConverterInt64.INSTANCE.Read(stream),
+            Problem: FfiConverterOptionalString.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(SharedFolder value) {
+        return 0
+            + FfiConverterString.INSTANCE.AllocationSize(value.FolderId)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.Name)
+            + FfiConverterTypeFolderRole.INSTANCE.AllocationSize(value.Role)
+            + FfiConverterUInt64.INSTANCE.AllocationSize(value.Members)
+            + FfiConverterUInt64.INSTANCE.AllocationSize(value.UsedBytes)
+            + FfiConverterInt64.INSTANCE.AllocationSize(value.JoinedAt)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.Problem);
+    }
+
+    public override void Write(SharedFolder value, BigEndianStream stream) {
+            FfiConverterString.INSTANCE.Write(value.FolderId, stream);
+            FfiConverterOptionalString.INSTANCE.Write(value.Name, stream);
+            FfiConverterTypeFolderRole.INSTANCE.Write(value.Role, stream);
+            FfiConverterUInt64.INSTANCE.Write(value.Members, stream);
+            FfiConverterUInt64.INSTANCE.Write(value.UsedBytes, stream);
+            FfiConverterInt64.INSTANCE.Write(value.JoinedAt, stream);
+            FfiConverterOptionalString.INSTANCE.Write(value.Problem, stream);
     }
 }
 
@@ -11348,6 +13065,54 @@ class FfiConverterTypeDriveError : FfiConverterRustBuffer<DriveException>, CallS
 
 
 
+internal enum FolderRole: int {
+    /// <summary>
+    /// Only looks.
+    /// </summary>
+    Viewer,
+    /// <summary>
+    /// Adds, changes and moves to the trash.
+    /// </summary>
+    Editor,
+    /// <summary>
+    /// Also decides who is in it, and empties the trash.
+    /// </summary>
+    Owner
+}
+
+class FfiConverterTypeFolderRole: FfiConverterRustBuffer<FolderRole> {
+    public static FfiConverterTypeFolderRole INSTANCE = new FfiConverterTypeFolderRole();
+
+    public override FolderRole Read(BigEndianStream stream) {
+        var value = stream.ReadInt();
+        switch (value) {
+            case 1: return FolderRole.Viewer;
+            case 2: return FolderRole.Editor;
+            case 3: return FolderRole.Owner;
+            default: throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeFolderRole.Read()", value));
+        }
+    }
+
+    public override int AllocationSize(FolderRole value) {
+        return 4;
+    }
+
+    public override void Write(FolderRole value, BigEndianStream stream) {
+        switch (value) {
+            case FolderRole.Viewer: stream.WriteInt(1); break;
+            case FolderRole.Editor: stream.WriteInt(2); break;
+            case FolderRole.Owner: stream.WriteInt(3); break;
+            default: throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeFolderRole.Write()", value));
+        }
+    }
+}
+
+
+
+
+
+
+
 /// <summary>
 /// What the server makes of itself or of one part. A word that this app does not know counts as
 /// [`HealthState::Attention`], so that a newer server is never shown as fine by mistake.
@@ -11798,6 +13563,68 @@ class FfiConverterOptionalTypeDatabaseHealth: FfiConverterRustBuffer<DatabaseHea
         } else {
             stream.WriteByte(1);
             FfiConverterTypeDatabaseHealth.INSTANCE.Write((DatabaseHealth)value, stream);
+        }
+    }
+}
+
+
+
+
+class FfiConverterOptionalTypeDeviceLinkOffer: FfiConverterRustBuffer<DeviceLinkOffer?> {
+    public static FfiConverterOptionalTypeDeviceLinkOffer INSTANCE = new FfiConverterOptionalTypeDeviceLinkOffer();
+
+    public override DeviceLinkOffer? Read(BigEndianStream stream) {
+        if (stream.ReadByte() == 0) {
+            return null;
+        }
+        return FfiConverterTypeDeviceLinkOffer.INSTANCE.Read(stream);
+    }
+
+    public override int AllocationSize(DeviceLinkOffer? value) {
+        if (value == null) {
+            return 1;
+        } else {
+            return 1 + FfiConverterTypeDeviceLinkOffer.INSTANCE.AllocationSize((DeviceLinkOffer)value);
+        }
+    }
+
+    public override void Write(DeviceLinkOffer? value, BigEndianStream stream) {
+        if (value == null) {
+            stream.WriteByte(0);
+        } else {
+            stream.WriteByte(1);
+            FfiConverterTypeDeviceLinkOffer.INSTANCE.Write((DeviceLinkOffer)value, stream);
+        }
+    }
+}
+
+
+
+
+class FfiConverterOptionalTypeLinkedAccount: FfiConverterRustBuffer<LinkedAccount?> {
+    public static FfiConverterOptionalTypeLinkedAccount INSTANCE = new FfiConverterOptionalTypeLinkedAccount();
+
+    public override LinkedAccount? Read(BigEndianStream stream) {
+        if (stream.ReadByte() == 0) {
+            return null;
+        }
+        return FfiConverterTypeLinkedAccount.INSTANCE.Read(stream);
+    }
+
+    public override int AllocationSize(LinkedAccount? value) {
+        if (value == null) {
+            return 1;
+        } else {
+            return 1 + FfiConverterTypeLinkedAccount.INSTANCE.AllocationSize((LinkedAccount)value);
+        }
+    }
+
+    public override void Write(LinkedAccount? value, BigEndianStream stream) {
+        if (value == null) {
+            stream.WriteByte(0);
+        } else {
+            stream.WriteByte(1);
+            FfiConverterTypeLinkedAccount.INSTANCE.Write((LinkedAccount)value, stream);
         }
     }
 }
@@ -12498,6 +14325,52 @@ class FfiConverterSequenceTypeFileVersion: FfiConverterRustBuffer<FileVersion[]>
 
 
 
+class FfiConverterSequenceTypeFolderMember: FfiConverterRustBuffer<FolderMember[]> {
+    public static FfiConverterSequenceTypeFolderMember INSTANCE = new FfiConverterSequenceTypeFolderMember();
+
+    public override FolderMember[]  Read(BigEndianStream stream) {
+        var length = stream.ReadInt();
+        if (length == 0) {
+            return [];
+        }
+
+        var result = new FolderMember[length];
+        var readFn = FfiConverterTypeFolderMember.INSTANCE.Read;
+        for (int i = 0; i < length; i++) {
+            result[i] = readFn(stream);
+        }
+        return result;
+    }
+
+    public override int AllocationSize(FolderMember[]  value) {
+        var sizeForLength = 4;
+
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            return sizeForLength;
+        }
+
+        var allocationSizeFn = FfiConverterTypeFolderMember.INSTANCE.AllocationSize;
+        var sizeForItems = value.Sum(item => allocationSizeFn(item));
+        return sizeForLength + sizeForItems;
+    }
+
+    public override void Write(FolderMember[] value, BigEndianStream stream) {
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            stream.WriteInt(0);
+            return;
+        }
+
+        stream.WriteInt(value.Length);
+        var writerFn = FfiConverterTypeFolderMember.INSTANCE.Write;
+        value.ForEach(item => writerFn(item, stream));
+    }
+}
+
+
+
+
 class FfiConverterSequenceTypeHealthCheck: FfiConverterRustBuffer<HealthCheck[]> {
     public static FfiConverterSequenceTypeHealthCheck INSTANCE = new FfiConverterSequenceTypeHealthCheck();
 
@@ -12721,6 +14594,52 @@ class FfiConverterSequenceTypeNodeSummary: FfiConverterRustBuffer<NodeSummary[]>
 
         stream.WriteInt(value.Length);
         var writerFn = FfiConverterTypeNodeSummary.INSTANCE.Write;
+        value.ForEach(item => writerFn(item, stream));
+    }
+}
+
+
+
+
+class FfiConverterSequenceTypeOpenFolderInvite: FfiConverterRustBuffer<OpenFolderInvite[]> {
+    public static FfiConverterSequenceTypeOpenFolderInvite INSTANCE = new FfiConverterSequenceTypeOpenFolderInvite();
+
+    public override OpenFolderInvite[]  Read(BigEndianStream stream) {
+        var length = stream.ReadInt();
+        if (length == 0) {
+            return [];
+        }
+
+        var result = new OpenFolderInvite[length];
+        var readFn = FfiConverterTypeOpenFolderInvite.INSTANCE.Read;
+        for (int i = 0; i < length; i++) {
+            result[i] = readFn(stream);
+        }
+        return result;
+    }
+
+    public override int AllocationSize(OpenFolderInvite[]  value) {
+        var sizeForLength = 4;
+
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            return sizeForLength;
+        }
+
+        var allocationSizeFn = FfiConverterTypeOpenFolderInvite.INSTANCE.AllocationSize;
+        var sizeForItems = value.Sum(item => allocationSizeFn(item));
+        return sizeForLength + sizeForItems;
+    }
+
+    public override void Write(OpenFolderInvite[] value, BigEndianStream stream) {
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            stream.WriteInt(0);
+            return;
+        }
+
+        stream.WriteInt(value.Length);
+        var writerFn = FfiConverterTypeOpenFolderInvite.INSTANCE.Write;
         value.ForEach(item => writerFn(item, stream));
     }
 }
@@ -13142,6 +15061,52 @@ class FfiConverterSequenceTypeShareSummary: FfiConverterRustBuffer<ShareSummary[
 
 
 
+class FfiConverterSequenceTypeSharedFolder: FfiConverterRustBuffer<SharedFolder[]> {
+    public static FfiConverterSequenceTypeSharedFolder INSTANCE = new FfiConverterSequenceTypeSharedFolder();
+
+    public override SharedFolder[]  Read(BigEndianStream stream) {
+        var length = stream.ReadInt();
+        if (length == 0) {
+            return [];
+        }
+
+        var result = new SharedFolder[length];
+        var readFn = FfiConverterTypeSharedFolder.INSTANCE.Read;
+        for (int i = 0; i < length; i++) {
+            result[i] = readFn(stream);
+        }
+        return result;
+    }
+
+    public override int AllocationSize(SharedFolder[]  value) {
+        var sizeForLength = 4;
+
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            return sizeForLength;
+        }
+
+        var allocationSizeFn = FfiConverterTypeSharedFolder.INSTANCE.AllocationSize;
+        var sizeForItems = value.Sum(item => allocationSizeFn(item));
+        return sizeForLength + sizeForItems;
+    }
+
+    public override void Write(SharedFolder[] value, BigEndianStream stream) {
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            stream.WriteInt(0);
+            return;
+        }
+
+        stream.WriteInt(value.Length);
+        var writerFn = FfiConverterTypeSharedFolder.INSTANCE.Write;
+        value.ForEach(item => writerFn(item, stream));
+    }
+}
+
+
+
+
 class FfiConverterSequenceTypeTrafficPoint: FfiConverterRustBuffer<TrafficPoint[]> {
     public static FfiConverterSequenceTypeTrafficPoint INSTANCE = new FfiConverterSequenceTypeTrafficPoint();
 
@@ -13414,6 +15379,18 @@ internal static class DriveFfiMethods {
 
 
     /// <summary>
+    /// What the QR code of another device says. Fails for any other one.
+    /// </summary>
+    /// <exception cref="DriveException"></exception>
+    public static ScannedDeviceLink ReadDeviceLink(string @text) {
+        return FfiConverterTypeScannedDeviceLink.INSTANCE.Lift(
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_func_read_device_link(FfiConverterString.INSTANCE.Lower(@text), ref _status)
+));
+    }
+
+
+    /// <summary>
     /// The date that a name says, for apps that have only the name so far.
     /// </summary>
     public static long? PhotoDateInName(string @name) {
@@ -13487,6 +15464,17 @@ internal static class DriveFfiMethods {
         return FfiConverterTypeQrCode.INSTANCE.Lift(
     _UniffiHelpers.RustCallWithError(FfiConverterTypeDriveError.INSTANCE, (ref UniffiRustCallStatus _status) =>
     _UniFFILib.uniffi_drive_ffi_fn_func_qr_code_for(FfiConverterString.INSTANCE.Lower(@text), ref _status)
+));
+    }
+
+
+    /// <summary>
+    /// Whether this is the link or the code of an invitation to a shared folder.
+    /// </summary>
+    public static bool IsFolderInvitation(string @code) {
+        return FfiConverterBoolean.INSTANCE.Lift(
+    _UniffiHelpers.RustCall( (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_drive_ffi_fn_func_is_folder_invitation(FfiConverterString.INSTANCE.Lower(@code), ref _status)
 ));
     }
 

@@ -305,6 +305,7 @@ mod tests {
     #[test]
     fn deleted_and_unavailable_entries_do_not_expose_node_ids() {
         let vault = UnlockedVault {
+            folder_key: None,
             keys: VaultKeys {
                 master_key: generate_key(),
                 pq_keypair: Some(generate_pq_keypair()),
@@ -332,6 +333,7 @@ mod tests {
     #[test]
     fn opens_names_and_decides_from_sealed_snapshots() {
         let vault = UnlockedVault {
+            folder_key: None,
             keys: VaultKeys {
                 master_key: generate_key(),
                 pq_keypair: Some(generate_pq_keypair()),

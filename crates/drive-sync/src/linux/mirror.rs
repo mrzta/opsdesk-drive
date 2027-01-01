@@ -224,6 +224,17 @@ impl Local {
         Ok(changes.any)
     }
 
+    /// For a shared folder that the person is not in any more, see [`crate::leave::retire`], or that a server which
+    /// `went_back` does not know. After [`Self::look`].
+    pub fn retire(&self, went_back: bool) -> Result<Vec<PathBuf>> {
+        if went_back {
+            crate::leave::keep_all(&self.folder)?;
+        }
+        let left = crate::leave::retire(&self.folder);
+        self.folder.save()?;
+        left
+    }
+
     /// While this is true, runs end soon with [`Interrupted`], also in the middle of a large file.
     pub fn stopper(&self) -> Arc<AtomicBool> {
         self.folder.stopper()
@@ -245,8 +256,8 @@ impl Mirror {
         let ready = (|| {
             ensure!(local.vault == vault.fingerprint(), "the folder belongs to another vault");
             freshness::check_older_keys(&local.state, vault.current_key(), vault.older_keys() > 0)?;
-            let key = vault.local_state_key(freshness::KEY_CONTEXT);
-            Ok((Freshness::open(local.state.join("freshness.bin"), key)?, local.root.again()?))
+            let beside = super::leave::beside(&local.state);
+            Ok((vault.freshness(local.state.join("freshness.bin"), beside)?, local.root.again()?))
         })();
         let (freshness, root) = match ready {
             Ok(ready) => ready,

@@ -29,6 +29,7 @@ use cloud_filter::{
     utility::WriteAt,
 };
 use nt_time::FileTime;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use windows::{
     core::PCWSTR,
@@ -46,9 +47,10 @@ use windows::{
     },
 };
 
-use super::{reach, runner::Event, wide};
+use super::{account::owner_of, reach, runner::Event, wide};
 use crate::{
     engine::{LocalFolder, LocalItem, Stamp, Tag},
+    shared,
     vault::{Node, Vault},
 };
 
@@ -95,6 +97,7 @@ impl Seen {
 
 pub struct ExplorerFolder {
     root: PathBuf,
+    drive: Drive,
     seen: Arc<Mutex<Seen>>,
 }
 
@@ -180,6 +183,7 @@ impl ExplorerFolder {
         vault: Arc<Vault>,
         events: Sender<Event>,
     ) -> Result<(Self, Connection<Callbacks>)> {
+        let drive = Drive::of(root, Some(vault.fingerprint()));
         let id = root_id(&vault.fingerprint())?;
         let is_new = !root.exists();
         fs::create_dir_all(root)?;
@@ -208,7 +212,7 @@ impl ExplorerFolder {
         let connection = Session::new()
             .connect(root, callbacks)
             .context("could not connect to the folder")?;
-        let folder = Self { root: root.to_path_buf(), seen };
+        let folder = Self { root: root.to_path_buf(), drive, seen };
         // The first run may have to wait for a connection. What is deleted until then counts as well.
         if let Err(err) = folder.scan() {
             super::account::log(&format!("could not look at the folder: {err:#}"));
@@ -218,7 +222,8 @@ impl ExplorerFolder {
 
     /// The folder without a sync session, so nothing is downloaded and nobody hears of changes.
     pub fn unconnected(root: &Path) -> Self {
-        Self { root: root.to_path_buf(), seen: Arc::new(Mutex::new(Seen::default())) }
+        let drive = Drive::of(root, owner_of(root));
+        Self { root: root.to_path_buf(), drive, seen: Arc::new(Mutex::new(Seen::default())) }
     }
 
     /// Read the folder without connecting a sync session, for checking a choice first.
@@ -340,7 +345,7 @@ impl ExplorerFolder {
             let tag = info
                 .as_ref()
                 .filter(|_| !restored)
-                .and_then(|info| parse_tag(info.blob()));
+                .and_then(|info| self.drive.own_tag(info.blob()));
             items.push(LocalItem {
                 path: path.clone(),
                 is_dir,
@@ -357,6 +362,48 @@ impl ExplorerFolder {
 
 fn parse_tag(blob: &[u8]) -> Option<Tag> {
     serde_json::from_slice(blob).ok()
+}
+
+/// What Windows keeps with each item.
+#[derive(Serialize, Deserialize)]
+struct Kept {
+    /// The fingerprint of the drive that the tag is of. Not from before there were shared folders.
+    #[serde(rename = "d", default, skip_serializing_if = "Option::is_none")]
+    drive: Option<String>,
+    #[serde(flatten)]
+    tag: Tag,
+}
+
+/// The drive that a folder on this PC is of.
+#[derive(Debug)]
+struct Drive {
+    /// `None` if nothing says so.
+    fingerprint: Option<String>,
+    is_shared: bool,
+}
+
+impl Drive {
+    fn of(root: &Path, fingerprint: Option<String>) -> Self {
+        let is_shared = root.parent().and_then(Path::file_name).is_some_and(|name| name == shared::PLACE);
+        Self { fingerprint, is_shared }
+    }
+
+    fn keep(&self, tag: &Tag) -> Result<Vec<u8>> {
+        Ok(serde_json::to_vec(&Kept { drive: self.fingerprint.clone(), tag: tag.clone() })?)
+    }
+
+    /// `None` if the item came from the folder of another drive. It keeps the tag from there when it is moved, and
+    /// is new here.
+    fn own_tag(&self, blob: &[u8]) -> Option<Tag> {
+        let Kept { drive, tag } = serde_json::from_slice(blob).ok()?;
+        let is_own = match (&drive, &self.fingerprint) {
+            (Some(drive), Some(own)) => drive == own,
+            (Some(_), None) => true,
+            // In a shared folder, every tag of its own says so.
+            (None, _) => !self.is_shared,
+        };
+        is_own.then_some(tag)
+    }
 }
 
 /// Open a file or folder for its properties only, which works while programs have it open.
@@ -422,7 +469,7 @@ impl LocalFolder for ExplorerFolder {
         let parent = path.parent().unwrap_or(Path::new(""));
         let mut info = PlaceholderCreateInfo::new(path.file_name().context("no name")?)
             .metadata(metadata_for(node))
-            .blob(serde_json::to_vec(tag)?)
+            .blob(self.drive.keep(tag)?)
             .mark_in_sync();
         if node.is_dir() {
             info = info.has_no_children();
@@ -450,7 +497,7 @@ impl LocalFolder for ExplorerFolder {
             let mut file = Placeholder::options().exclusive().write_access().open(&full)?;
             let info = file.info()?.context("not a synced file")?;
             ensure!(info.is_in_sync(), "it was edited just now");
-            let blob = serde_json::to_vec(tag)?;
+            let blob = self.drive.keep(tag)?;
             let options = UpdateOptions::default()
                 .metadata(metadata_for(node))
                 .blob(&blob)
@@ -476,7 +523,7 @@ impl LocalFolder for ExplorerFolder {
         };
         let is_dir = fs::metadata(&full)?.is_dir();
         let mut item = open_for(&full, FILE_READ_ATTRIBUTES.0 | WRITE_DAC.0)?;
-        let blob = serde_json::to_vec(tag)?;
+        let blob = self.drive.keep(tag)?;
         // Filled in below, so that Windows can tell if the file is written to after that.
         let mut usn = Usn::default();
         if item.info()?.is_none() {
@@ -495,6 +542,11 @@ impl LocalFolder for ExplorerFolder {
         let mut seen = lock(&self.seen);
         seen.restored.remove(path);
         seen.known.insert(known_key(path), tag.clone());
+        Ok(())
+    }
+
+    fn mark_edited(&self, path: &Path) -> Result<()> {
+        open_for(&self.full(path), FILE_READ_ATTRIBUTES.0 | WRITE_DAC.0)?.mark_in_sync(false, None)?;
         Ok(())
     }
 
@@ -827,6 +879,32 @@ mod tests {
         let mut rest: Vec<&str> = moved.iter().map(|(rest, _)| rest.as_str()).collect();
         rest.sort();
         assert_eq!(rest, ["", r"\x.jpg"]);
+    }
+
+    #[test]
+    fn a_tag_counts_only_in_the_folder_of_its_own_drive() {
+        let root = |name: &str| Path::new(r"C:\Users\me").join(name);
+        let (own, family) = (root("OpsDesk Drive"), root(shared::PLACE).join("Family"));
+        let of = |root: &Path, drive: &str| Drive::of(root, Some(drive.to_string()));
+        let tag = Tag { id: Uuid::new_v4(), version: 2, content_version: 1, parent: None, name: "a.txt".into() };
+        let (mine, shared) = (of(&own, "mine"), of(&family, "family"));
+        assert!(!mine.is_shared && shared.is_shared);
+
+        assert_eq!(mine.own_tag(&mine.keep(&tag).unwrap()).as_ref(), Some(&tag));
+        assert_eq!(shared.own_tag(&shared.keep(&tag).unwrap()).as_ref(), Some(&tag));
+        // Moved from one to the other, in both directions.
+        assert_eq!(shared.own_tag(&mine.keep(&tag).unwrap()), None);
+        assert_eq!(mine.own_tag(&shared.keep(&tag).unwrap()), None);
+        // From an earlier version, which only knew the own drive.
+        let before = serde_json::to_vec(&tag).unwrap();
+        assert_eq!(mine.own_tag(&before).as_ref(), Some(&tag));
+        assert_eq!(shared.own_tag(&before), None);
+        // An earlier version reads what this one writes.
+        assert_eq!(parse_tag(&mine.keep(&tag).unwrap()).as_ref(), Some(&tag));
+        // If nobody knows whose folder it is, every tag counts, as it did before.
+        let unknown = Drive::of(&own, None);
+        assert_eq!(unknown.own_tag(&shared.keep(&tag).unwrap()).as_ref(), Some(&tag));
+        assert_eq!(mine.own_tag(b"something else"), None);
     }
 
     fn scratch(name: &str) -> PathBuf {

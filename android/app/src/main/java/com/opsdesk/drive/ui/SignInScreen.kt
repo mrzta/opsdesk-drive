@@ -34,6 +34,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -213,9 +214,13 @@ fun SignInScreen(model: DriveModel) {
             model.busy, ready, go,
         )
         if (signingIn) {
+            if (hasCamera()) OutlinedButton(model::scan, Modifier.fillMaxWidth(), enabled = !model.busy) {
+                Text("Scan a code instead")
+            }
             TextButton({ switchTo(SignInWay.Recover) }) { Text("Forgot password?") }
             Text(
-                "Were you invited? Tap the link of your invitation again. For a new server of your own, use the " +
+                "Signed in on another device? Open Devices there, add this phone, and scan the code it " +
+                    "shows.\n\nWere you invited? Tap the link of your invitation again. For a new server of your own, use the " +
                     "starting password that its setup showed.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -228,7 +233,7 @@ fun SignInScreen(model: DriveModel) {
 
     model.certificate?.let { found ->
         AlertDialog(
-            onDismissRequest = { model.certificate = null },
+            onDismissRequest = model::doNotTrust,
             title = { Text(if (found.changed) "The server's certificate changed" else "Is this your server?") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -242,10 +247,14 @@ fun SignInScreen(model: DriveModel) {
             confirmButton = {
                 TextButton({
                     model.trustCertificate()
-                    if (model.invitation == password) model.join() else model.signIn(way, password, recoveryKey)
+                    when {
+                        model.linkCode != null -> model.signInWithCode()
+                        model.invitation == password -> model.join()
+                        else -> model.signIn(way, password, recoveryKey)
+                    }
                 }) { Text("It is the same") }
             },
-            dismissButton = { TextButton({ model.certificate = null }) { Text("Cancel") } },
+            dismissButton = { TextButton(model::doNotTrust) { Text("Cancel") } },
         )
     }
 }
@@ -264,6 +273,58 @@ fun CodeScreen(model: DriveModel) {
         MainButton("Continue", model.busy, code.isNotBlank()) { model.enterCode(code) }
         TextButton(model::leaveCode) { Text("Back to sign in") }
     }
+}
+
+@Composable
+fun ScanScreen(model: DriveModel) {
+    BackHandler { model.leaveCode() }
+    Page {
+        Text("Scan the code", style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center)
+        Text(
+            "On a device that is signed in, open Devices and add this phone. It then shows the code.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
+        )
+        Scanner(model::willPick, model::scanned)
+        TextButton(model::leaveCode) { Text("Cancel") }
+    }
+}
+
+/** The code could be from somebody who wants this phone's photos in an account of their own. */
+@Composable
+fun LinkedToScreen(model: DriveModel, step: Gate.LinkedTo) {
+    BackHandler { model.decide(false) }
+    var saidYes by rememberSaveable { mutableStateOf(false) }
+    Page {
+        Heading("Is this your account?", "Whatever this phone stores goes into it.")
+        Text(step.username.ifBlank { "No username" }, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
+        Text("on ${step.server}", textAlign = TextAlign.Center)
+        MainButton("Yes, sign in", saidYes, true) {
+            saidYes = true
+            model.decide(true)
+        }
+        TextButton({ model.decide(false) }, enabled = !saidYes) { Text("No") }
+    }
+}
+
+/** Until the device whose code was scanned says yes. */
+@Composable
+fun LinkingScreen(model: DriveModel, step: Gate.Linking) {
+    BackHandler { model.leaveCode() }
+    Page {
+        Heading("Say yes on the other device", "It has to show the same digits as this phone.")
+        Digits(step.digits)
+        CircularProgressIndicator(Modifier.padding(16.dp))
+        TextButton(model::leaveCode) { Text("Cancel") }
+    }
+}
+
+/** For two people, or one with two devices, to compare. */
+@Composable
+fun Digits(digits: String) {
+    Text(
+        digits, Modifier.fillMaxWidth(),
+        style = MaterialTheme.typography.displayMedium, fontFamily = FontFamily.Monospace, textAlign = TextAlign.Center,
+    )
 }
 
 /** The first sign-in: from here on the person's own password counts, and nobody else knows it. */

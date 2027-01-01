@@ -14,7 +14,8 @@ public sealed partial class RemovePersonDialog : ContentDialog
         Title = $"Remove {name}?";
         IntroText.Text = person.JoinedAt is null
             ? $"The invitation for {name} stops working."
-            : $"{name} is signed out everywhere, and {PeopleFormat.Bytes(person.UsedBytes)} of their files are deleted from the server. Nobody can bring them back.";
+            : $"{name} is signed out everywhere, and {PeopleFormat.Bytes(person.UsedBytes)} of their files are deleted from the server. " +
+              "Folders that they share go too, for everybody in them. Nobody can bring them back.";
         SureBox.Visibility = person.JoinedAt is null ? Visibility.Collapsed : Visibility.Visible;
     }
 

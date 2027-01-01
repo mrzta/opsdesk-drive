@@ -4,7 +4,7 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Condvar, Mutex, MutexGuard, PoisonError},
     thread,
     time::{Duration, Instant},
@@ -12,10 +12,11 @@ use std::{
 
 use drive_core::{
     freshness::{self, check_older_keys, Freshness, FreshnessError, Shown},
-    vault_fingerprint, PreviewKey, SecretKey,
+    key_mark, vault_fingerprint, KeyMark, PreviewKey, SecretKey,
 };
 use uuid::Uuid;
 
+use super::shared_folders::has_new_key;
 use super::{
     decrypt_node_summary, gallery, parallel, resolve_display_path, shown_entry, ChangesResponse,
     Details, DriveClient, DriveError, NodeResponse, NodeSummary, TrashItemDto, UnlockedVault,
@@ -195,7 +196,7 @@ impl Index {
 pub(crate) struct Names {
     index: Mutex<Option<Index>>,
     /// Where this device remembers how new the server has been, if it does.
-    history: Mutex<Option<PathBuf>>,
+    pub(crate) history: Mutex<Option<PathBuf>>,
     busy: Mutex<HashSet<Place>>,
     freed: Condvar,
 }
@@ -240,6 +241,7 @@ struct Known {
     path: PathBuf,
     key: SecretKey,
     older_keys: u32,
+    folder: Option<(Uuid, Vec<KeyMark>)>,
 }
 
 impl Known {
@@ -257,19 +259,27 @@ impl Known {
     ) -> Result<(), DriveError> {
         let _one = lock(&RECORDING);
         // Read again, as another client may have written it since.
-        change(&mut open_history(&self.path, &self.key)?).map_err(history_error)
+        change(&mut open_history(&self.path, &self.key, &self.folder)?).map_err(history_error)
     }
 }
 
-/// Starts over if it is damaged. The server cannot bring that about.
-fn open_history(path: &PathBuf, key: &SecretKey) -> Result<Freshness, DriveError> {
-    match Freshness::open(path, key.clone()) {
+/// Starts over if it is damaged. The server cannot bring that about. For a shared folder, `folder` has its id and marks
+/// of its keys.
+fn open_history(
+    path: &Path,
+    key: &SecretKey,
+    folder: &Option<(Uuid, Vec<KeyMark>)>,
+) -> Result<Freshness, DriveError> {
+    let opened = match Freshness::open(path, key.clone()) {
         Err(FreshnessError::Damaged) => {
             std::fs::remove_file(path)?;
-            Freshness::open(path, key.clone()).map_err(history_error)
+            Freshness::open(path, key.clone())
         }
-        opened => opened.map_err(history_error),
-    }
+        opened => opened,
+    };
+    let opened = opened.map_err(history_error)?;
+    let Some((id, keys)) = folder else { return Ok(opened) };
+    opened.of_folder(path.parent().unwrap_or(path), *id, keys.clone()).map_err(history_error)
 }
 
 fn history_error(err: FreshnessError) -> DriveError {
@@ -316,10 +326,14 @@ impl DriveClient {
         let key = blake3::derive_key(freshness::KEY_CONTEXT, first.as_bytes());
         let path = folder.join(format!("{}.bin", vault_fingerprint(first)));
         let key = SecretKey::from_bytes(key);
+        let folder = self.folder.as_ref().map(|inside| {
+            let older = vault.older.iter().map(|older| &older.keys.master_key);
+            (inside.id, std::iter::once(&vault.master_key).chain(older).map(key_mark).collect())
+        });
         let _one = lock(&RECORDING);
-        let before = open_history(&path, &key)?;
+        let before = open_history(&path, &key, &folder)?;
         let older_keys = u32::try_from(vault.older.len()).unwrap_or(u32::MAX);
-        Ok(Some(Known { before, path, key, older_keys }))
+        Ok(Some(Known { before, path, key, older_keys, folder }))
     }
 
     /// Refuse an answer that is older than what this device knew before asking, and remember it
@@ -330,6 +344,10 @@ impl DriveClient {
         known: Option<Known>,
         mut current: Index,
     ) -> Result<Index, DriveError> {
+        // Otherwise it may have items that only the newest keys open.
+        if !self.is_newest(vault) {
+            return Err(has_new_key());
+        }
         let Some(known) = known else { return Ok(current) };
         if known.is_newer_than(&current) {
             // The answer may still be from before something that another client noted. This one is
@@ -361,6 +379,20 @@ impl DriveClient {
             items: &items,
         };
         known.before.check(shown).map_or(Ok(()), |_| Err(DriveError::OlderCopy))
+    }
+
+    /// Notes which keys the vault has now, so that a server which goes back to those before is noticed on this
+    /// device, whether or not anything was looked at with the new ones.
+    pub(crate) fn note_keys(&self, vault: &UnlockedVault) -> Result<(), DriveError> {
+        let Some(known) = self.known(vault)? else { return Ok(()) };
+        let latest = self.latest_change()?;
+        let shown = Shown {
+            change: latest.latest_seq,
+            history: latest.history_id,
+            older_keys: known.older_keys,
+            items: &[],
+        };
+        known.change(|history| history.record(shown))
     }
 
     /// So that a server which goes back to what was there before it is noticed right away, and not only after
@@ -472,6 +504,10 @@ impl DriveClient {
     }
 
     pub(crate) fn list_known(&self) -> Result<Vec<NodeSummary>, DriveError> {
+        self.with_newest_key(|| self.list_with_this_key())
+    }
+
+    fn list_with_this_key(&self) -> Result<Vec<NodeSummary>, DriveError> {
         let asked_at = Instant::now();
         let mut index = lock(&self.names.index);
         let (vault, known_before, current) = match index.as_mut() {

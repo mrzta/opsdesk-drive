@@ -11,17 +11,17 @@ use drive_core::{
     EncryptedMasterKey, PqSecretKey, RecoveryBundle, SecretKey, SplitAuthKeys, NodeBinding, NodeKind, OlderKeys,
     PQ_CIPHER_SUITE, SALT_LEN,
 };
-use reqwest::blocking::Client;
+use reqwest::blocking::{Client, Response};
 use serde::{Deserialize, Serialize};
 
 use uuid::Uuid;
 
 use crate::{
-    check_response, node_binding, parallel, ChangesResponse, NodeResponse, NodeVersionDto, TrashItemDto,
+    check_response, node_binding, parallel, shared_folders::folders_of, ChangesResponse, NodeResponse, NodeVersionDto, TrashItemDto,
     NODE_REQUEST_TIMEOUT,
     unlock_vault_legacy, unlock_vault_with_kek, validate_email,
     validate_server_url, AuthResponseDto, AuthSessionInfo, ChallengeRequestDto,
-    ChallengeResponseDto, DriveError, KeyStoreDto, RegisterRequestDto, UnlockedVault,
+    ChallengeResponseDto, DriveError, KeyStoreDto, RegisterRequestDto, UnlockedVault, VaultKeys,
     DEFAULT_KEYSTORE_ID,
 };
 
@@ -241,9 +241,9 @@ const TRIES: u32 = 5;
 /// An item, and its details as the server has them.
 type StoredItem = (NodeBinding, Vec<u8>);
 
-struct Everything {
+pub(crate) struct Everything {
     /// The newest change that was there before.
-    latest: i64,
+    pub(crate) latest: i64,
     /// Also those in the trash.
     items: Vec<StoredItem>,
     /// What replaced contents and names can still be restored.
@@ -258,11 +258,25 @@ struct KeptVersionDto {
     encrypted_meta_b64: String,
 }
 
-fn everything(http: &Client, base: &ValidatedServerUrl, token: &str) -> Result<Everything, DriveError> {
-    let get = |path: &str| {
-        let req = http.get(format!("{base}/api/v1/{path}")).bearer_auth(token);
-        check_response(req.timeout(NODE_REQUEST_TIMEOUT).send()?)
-    };
+impl Everything {
+    /// The keys that are replaced, in front of those that were before. They count for what is there now.
+    pub(crate) fn sealed_with(&self, keys: VaultKeys, mut older: Vec<OlderKeys>) -> Vec<OlderKeys> {
+        fn details(items: &[StoredItem]) -> impl Iterator<Item = (&NodeBinding, &[u8])> {
+            items.iter().map(|(of, raw)| (of, &raw[..]))
+        }
+        for older in &mut older {
+            older.complete(details(&self.earlier));
+        }
+        // What even older keys vouch for stays with those.
+        let newer = |(of, raw): &(&NodeBinding, &[u8])| older_keys_for(&older, of, raw).is_none();
+        let replaced = OlderKeys::new(keys, details(&self.items).filter(newer), details(&self.earlier).filter(newer));
+        older.insert(0, replaced);
+        older
+    }
+}
+
+/// All that is stored in a drive. `get` asks for a path in it.
+pub(crate) fn everything(get: impl Fn(&str) -> Result<Response, DriveError> + Sync) -> Result<Everything, DriveError> {
     let latest: ChangesResponse = get("sync/changes?since=0&limit=1")?.json()?;
     let live: Vec<NodeResponse> = get("nodes")?.json()?;
     let trash: Vec<TrashItemDto> = get("trash")?.json()?;
@@ -336,8 +350,7 @@ pub fn replace_vault_keys(
         });
     }
     let http = client(&base)?;
-    let (current, vault) = unlock(&http, &base, &session_token, &email, &current_password)?;
-    let UnlockedVault { mut keys, mut older } = vault;
+    let (current, mut vault) = unlock(&http, &base, &session_token, &email, &current_password)?;
     // What the owner kept of their links is sealed with the key that goes. Without it the links work all the
     // same, so this is not worth failing for.
     let links = http
@@ -347,7 +360,7 @@ pub fn replace_vault_keys(
         .map_err(DriveError::from)
         .and_then(check_response)
         .and_then(|listed| Ok(listed.json()?))
-        .map(|listed| crate::shares::kept(listed, &keys.master_key))
+        .map(|listed| crate::shares::kept(listed, &vault.master_key))
         .unwrap_or_default();
 
     let master_key = generate_key();
@@ -355,16 +368,21 @@ pub fn replace_vault_keys(
     let (split, rewrapped) = rewrap(&email, &new_password, &master_key, Some(&pq.secret))?;
     let mut tries = 0;
     let resp = loop {
-        let Everything { latest: seen_change, items, earlier } = everything(&http, &base, &session_token)?;
-        fn details(items: &[StoredItem]) -> impl Iterator<Item = (&NodeBinding, &[u8])> {
-            items.iter().map(|(of, raw)| (of, &raw[..]))
-        }
-        for older in &mut older {
-            older.complete(details(&earlier));
-        }
-        // What even older keys vouch for stays with those.
-        let newer = |(of, raw): &(&NodeBinding, &[u8])| older_keys_for(&older, of, raw).is_none();
-        let replaced = OlderKeys::new(keys, details(&items).filter(newer), details(&earlier).filter(newer));
+        let stored = everything(|path| {
+            let req = http.get(format!("{base}/api/v1/{path}")).bearer_auth(&session_token);
+            check_response(req.timeout(NODE_REQUEST_TIMEOUT).send()?)
+        })?;
+        // Those that the keys which go may still open. With a shared folder from later, somebody who has the lost
+        // device and controls the server could pass off one of their own. Asked for after the number of the latest
+        // change: one that was made of a folder in the drive since then leads to another try.
+        let folders = http.get(format!("{base}/api/v1/shared-folders")).bearer_auth(&session_token).send()?;
+        let folders = match folders.status() {
+            reqwest::StatusCode::NOT_FOUND => Vec::new(),
+            _ => folders_of(&vault, &check_response(folders)?.json::<Vec<serde_json::Value>>()?),
+        };
+        let UnlockedVault { keys, older, folder_key } = vault;
+        let mut older = stored.sealed_with(keys, older);
+        let replaced = older.remove(0).with_folders(folders);
         older.insert(0, replaced);
         let resp = http
             .post(format!("{base}/api/v1/auth/new-keys"))
@@ -375,7 +393,7 @@ pub fn replace_vault_keys(
                 cipher_suite: PQ_CIPHER_SUITE.to_string(),
                 pq_public_key_b64: encode_b64(&pq.public.to_bytes()),
                 wrapped_older_keys_b64: encode_b64(&seal_older_keys(&master_key, &older)?),
-                seen_change,
+                seen_change: stored.latest,
             })
             .send()?;
         tries += 1;
@@ -383,7 +401,8 @@ pub fn replace_vault_keys(
             break resp;
         }
         // Something was stored in between, which the list has to have too.
-        keys = older.remove(0).keys;
+        let keys = older.remove(0).keys;
+        vault = UnlockedVault { keys, older, folder_key };
     };
     if resp.status() == reqwest::StatusCode::NOT_FOUND {
         return Err(too_old());

@@ -22,6 +22,7 @@ use super::{
     icon, menu, package,
     notify::{Notification, Notifier},
     power,
+    shared::{self, FolderStatus as SharedStatus},
 };
 use crate::{
     backup::State as FolderState,
@@ -56,7 +57,7 @@ const FREE_SPACE_EVERY: Duration = Duration::from_secs(10 * 60);
 /// Every file that is backed up is news from the server. Take those together too.
 const BETWEEN_BACKUPS: Duration = Duration::from_secs(30);
 /// The server is not being waited on, so it has to be polled.
-const NOT_LIVE: i64 = -1;
+pub(super) const NOT_LIVE: i64 = -1;
 
 pub enum Event {
     /// Something in the folder changed.
@@ -91,7 +92,7 @@ pub enum State {
 }
 
 impl State {
-    fn name(self) -> &'static str {
+    pub(super) fn name(self) -> &'static str {
         match self {
             Self::Starting => "starting",
             Self::Syncing => "syncing",
@@ -118,6 +119,7 @@ pub struct Status {
     pub files_left: usize,
     /// `None` until backups have started.
     pub backup: Option<backup::Status>,
+    pub shared: Vec<SharedStatus>,
 }
 
 impl Status {
@@ -127,7 +129,22 @@ impl Status {
             State::Problem => status::plain(&self.message),
             _ => self.message.clone(),
         };
-        let Some(backup) = self.backup.as_ref().filter(|_| self.state == State::UpToDate) else {
+        if self.state != State::UpToDate {
+            return (self.state, own);
+        }
+        // The worst first. What is wrong with one folder is said with its name.
+        for state in [State::OlderCopy, State::Problem] {
+            if let Some(folder) = self.shared.iter().find(|folder| folder.state == state) {
+                return match state {
+                    State::OlderCopy => (state, folder.message.clone()),
+                    _ => (state, format!("{}: {}", folder.name, folder.message)),
+                };
+            }
+        }
+        if let Some(folder) = self.shared.iter().find(|folder| folder.state == State::Syncing) {
+            return (State::Syncing, format!("Updating {}", folder.name));
+        }
+        let Some(backup) = self.backup.as_ref() else {
             return (self.state, own);
         };
         let folder = |state| backup.folders.iter().find(|folder| folder.state == state);
@@ -180,6 +197,7 @@ impl Shared {
                 folder: None,
                 files_left: 0,
                 backup: None,
+                shared: Vec::new(),
             }),
             notifier: Mutex::new(Notifier::new()),
             notify: Box::new(notify),
@@ -232,6 +250,14 @@ impl Shared {
 
     pub(super) fn update_backup(&self, change: impl FnOnce(&mut backup::Status)) {
         self.update(|status| change(status.backup.get_or_insert_default()));
+    }
+
+    pub(super) fn set_shared(&self, change: impl FnOnce(&mut Vec<SharedStatus>)) {
+        let mut folders = self.get().shared;
+        change(&mut folders);
+        if self.get().shared != folders {
+            self.update(|status| status.shared = folders);
+        }
     }
 
     pub(super) fn add_activity(&self, lines: impl IntoIterator<Item = String>) {
@@ -292,6 +318,7 @@ impl Shared {
                 notice: backup.notice.as_deref(),
                 requests: backup.requests,
             }),
+            shared: &status.shared,
         };
         let Ok(contents) = serde_json::to_string(&file) else {
             return;
@@ -447,7 +474,7 @@ fn session<'s>(
     };
     let pending = PendingDeletes::new(&fingerprint)?;
     let choice_path = selection_path(&fingerprint)?;
-    let deleted_before = pending.load();
+    let deleted_before = pending.load_for(&root)?;
     let mut deleted: HashSet<Uuid> = deleted_before.keys().copied().collect();
     let mut guard = DeleteGuard::load(data.join(format!("delete-guard-{fingerprint}.json")));
     freshness::check_older_keys(&data, vault.current_key(), vault.older_keys() > 0)?;
@@ -476,6 +503,7 @@ fn session<'s>(
 
     shared.set_unchecked(true);
     let _backup = backup::start(scope, vault.clone(), shared);
+    let shared_folders = shared::start(scope, vault.clone(), shared, icon);
     let pinning = Arc::new(AtomicBool::new(false));
     let freeing = Arc::new(AtomicBool::new(false));
     if *paused {
@@ -500,6 +528,10 @@ fn session<'s>(
     let went_back = data.join(format!("went-back-{fingerprint}"));
     loop {
         shared.publish();
+        if !root.is_dir() {
+            // It is made again, with everything in it.
+            return Ok(Next::Reconnect);
+        }
         let settings = Settings::load();
         let rules = Rules::from_settings(&settings);
         vault.set_speed_limits(
@@ -793,11 +825,14 @@ fn session<'s>(
             Ok(Event::Quit) | Err(RecvTimeoutError::Disconnected) => return Ok(Next::Quit),
             Ok(Event::Reconnect) => return Ok(Next::Reconnect),
             Ok(Event::SyncNow) => {
+                shared_folders.now();
                 due = true;
                 trigger = SyncTrigger::Manual;
             }
             Ok(Event::AcceptOlderState) => {
-                accept_older = true;
+                shared_folders.accept_older();
+                // It can be about a shared folder alone.
+                accept_older = shared.get().state == State::OlderCopy;
                 due = true;
                 trigger = SyncTrigger::Manual;
             }
@@ -923,7 +958,7 @@ fn session<'s>(
 }
 
 /// Apply a saved "Put them back" choice, including one from before a restart.
-fn apply_put_back(
+pub(super) fn apply_put_back(
     guard: &mut DeleteGuard,
     deleted: &mut HashSet<Uuid>,
     pending: &PendingDeletes,
@@ -942,7 +977,7 @@ fn apply_put_back(
 /// Wait on the server in the background, sending [`Event::Remote`] when something changes there.
 /// Returns the latest change number, or [`NOT_LIVE`] while it has to be polled for instead.
 /// Stops some time after that is dropped.
-fn watch_server(vault: Arc<Vault>, events: Sender<Event>) -> Arc<AtomicI64> {
+pub(super) fn watch_server(vault: Arc<Vault>, events: Sender<Event>) -> Arc<AtomicI64> {
     let latest = Arc::new(AtomicI64::new(NOT_LIVE));
     let shared = Arc::downgrade(&latest);
     thread::spawn(move || {
@@ -984,7 +1019,7 @@ fn watch_server(vault: Arc<Vault>, events: Sender<Event>) -> Arc<AtomicI64> {
 }
 
 /// Download or free up files as chosen in File Explorer, without holding up syncing.
-fn keep_pins(folder: &Arc<ExplorerFolder>, busy: &Arc<AtomicBool>) {
+pub(super) fn keep_pins(folder: &Arc<ExplorerFolder>, busy: &Arc<AtomicBool>) {
     if busy.swap(true, Ordering::AcqRel) {
         return;
     }
@@ -998,7 +1033,7 @@ fn keep_pins(folder: &Arc<ExplorerFolder>, busy: &Arc<AtomicBool>) {
 }
 
 /// Make old or low-disk files online-only again, without holding up syncing.
-fn free_up_space(
+pub(super) fn free_up_space(
     folder: &Arc<ExplorerFolder>,
     root: &Path,
     policy: &Policy,

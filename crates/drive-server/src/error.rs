@@ -27,6 +27,10 @@ pub enum AppError {
     #[error("conflict: {0}")]
     Conflict(String),
 
+    /// An app stores or reads something with a key that a shared folder does not have any more.
+    #[error("key replaced: {0}")]
+    KeyReplaced(String),
+
     #[error("too many attempts; try again in {0} seconds")]
     TooManyRequests(u64),
 
@@ -73,6 +77,7 @@ impl IntoResponse for AppError {
             AppError::NotFound(msg) => (StatusCode::NOT_FOUND, msg.clone()),
             AppError::BadRequest(msg) => (StatusCode::BAD_REQUEST, msg.clone()),
             AppError::Conflict(msg) => (StatusCode::CONFLICT, msg.clone()),
+            AppError::KeyReplaced(msg) => (StatusCode::PRECONDITION_FAILED, msg.clone()),
             AppError::TooManyRequests(seconds) => {
                 let mut response = (
                     StatusCode::TOO_MANY_REQUESTS,

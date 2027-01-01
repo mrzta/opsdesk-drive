@@ -96,7 +96,8 @@ capabilities:
 # Nothing in it has to stay: the files are in S3 storage.
 - name: scratch
   emptyDir:
-    sizeLimit: 1Gi
+    # A backup to a bucket writes the copy of one table after the other here first.
+    sizeLimit: 10Gi
 {{- if not .Values.database.existingSecret }}
 - name: database-ca
   secret:
@@ -123,6 +124,8 @@ capabilities:
 {{- if not $v.host }}{{ fail "Set host to the name of your drive, such as drive.example.com." }}{{ end }}
 {{- if not $v.secretName }}{{ fail "Set secretName to a Secret with API_TOKEN, S3_ACCESS_KEY and S3_SECRET_KEY." }}{{ end }}
 {{- if not (and $v.s3.endpoint $v.s3.bucket) }}{{ fail "Set s3.endpoint and s3.bucket. On Kubernetes, the files are always in S3 storage." }}{{ end }}
+{{- if and $v.backup.s3.bucket (not $v.backup.s3.endpoint) }}{{ fail "Set backup.s3.endpoint for the bucket with the backups." }}{{ end }}
+{{- if and $v.backup.s3.bucket $v.backup.volume }}{{ fail "Backups go to backup.s3 or to backup.volume, not both." }}{{ end }}
 {{- if and $v.gateway.enabled $v.ingress.enabled }}{{ fail "Choose gateway or ingress, not both." }}{{ end }}
 {{- if and $v.gateway.enabled (not $v.gateway.parentRefs) (not $v.gateway.className) }}{{ fail "Set gateway.className or gateway.parentRefs, or use ingress.enabled=true with gateway.enabled=false." }}{{ end }}
 {{- if and $v.gateway.enabled (not $v.gateway.parentRefs) (not $v.gateway.clusterIssuer) (not $v.gateway.tlsSecret) }}{{ fail "The Gateway needs a certificate: set gateway.clusterIssuer or gateway.tlsSecret." }}{{ end }}

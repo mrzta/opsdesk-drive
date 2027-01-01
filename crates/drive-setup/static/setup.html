@@ -1,0 +1,602 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>OpsDesk Drive setup</title>
+  <style nonce="__CSP_NONCE__">
+    :root { color-scheme: light dark; --bg: #f5f6f8; --panel: #fff; --text: #1c1d21; --muted: #575c69; --line: #d9dce3; --accent: #2257d6; --accent-text: #fff; --good: #137333; --bad: #b3261e; --soft: #eef2fc; }
+    @media (prefers-color-scheme: dark) {
+      :root { --bg: #17181b; --panel: #232529; --text: #eee; --muted: #b9bdc8; --line: #3b3f47; --accent: #6d9dff; --accent-text: #10131a; --good: #7bd88f; --bad: #ff9a90; --soft: #2a3040; }
+    }
+    * { box-sizing: border-box; }
+    body { font: 16px/1.5 system-ui, sans-serif; margin: 0; background: var(--bg); color: var(--text); }
+    main { width: min(100% - 2rem, 42rem); margin: 5vh auto 2rem; padding: 2rem; background: var(--panel); border-radius: 12px; }
+    h1 { font-size: 1.5rem; margin: 0 0 .5rem; outline: none; }
+    h2 { font-size: 1.1rem; margin: 1.75rem 0 .5rem; }
+    p { margin: .5rem 0; }
+    ul { margin: .5rem 0; padding-left: 1.25rem; }
+    .logo { display: block; margin-bottom: 1rem; }
+    .small { color: var(--muted); font-size: .9rem; }
+    .step { color: var(--muted); margin: 0 0 .25rem; font-size: .9rem; }
+    label.field { display: block; margin: .9rem 0 .25rem; font-weight: 600; }
+    input[type=text], input[type=password], select { font: inherit; width: 100%; padding: .6rem .7rem; border: 1px solid var(--muted); border-radius: 8px; background: var(--panel); color: var(--text); }
+    label.choice { display: flex; align-items: flex-start; gap: .75rem; padding: .8rem 1rem; margin: .5rem 0; border: 1px solid var(--line); border-radius: 8px; cursor: pointer; }
+    label.choice:has(input:checked) { border-color: var(--accent); background: var(--soft); }
+    label.choice input { margin: .3rem 0 0; flex: none; }
+    label.choice b { display: block; }
+    .inside { margin: 0 0 1rem 1.25rem; padding-left: 1rem; border-left: 2px solid var(--line); }
+    .buttons { display: flex; flex-wrap: wrap; gap: .75rem; margin: 1.5rem 0 0; }
+    button { font: inherit; font-weight: 600; padding: .65rem 1.2rem; border-radius: 8px; border: 1px solid var(--accent); background: var(--accent); color: var(--accent-text); cursor: pointer; }
+    button.quiet { background: none; color: var(--accent); border-color: var(--line); }
+    button:disabled { opacity: .55; cursor: default; }
+    a { color: var(--accent); }
+    :focus-visible { outline: 3px solid #d97706; outline-offset: 2px; }
+    /* Only for screen readers, which start to read there. */
+    h1:focus-visible { outline: none; }
+    .problem { border-left: 4px solid #d97706; padding-left: 1rem; margin: 1rem 0; }
+    .fine { border-left: 4px solid var(--good); padding-left: 1rem; margin: 1rem 0; }
+    dl { display: grid; grid-template-columns: minmax(7rem, auto) 1fr; gap: .5rem 1rem; margin: 1rem 0; }
+    dt { color: var(--muted); }
+    dd { margin: 0; overflow-wrap: anywhere; }
+    .login { background: var(--soft); border-radius: 8px; padding: .5rem 1rem; }
+    .login dd { font: 600 1.05rem/1.5 ui-monospace, Consolas, monospace; }
+    code, pre { font: .9rem/1.5 ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
+    pre { white-space: pre-wrap; background: var(--bg); border-radius: 8px; padding: 1rem; max-height: 20rem; overflow: auto; }
+    ol.done { list-style: none; padding: 0; margin: 1rem 0; }
+    ol.done li { display: flex; gap: .75rem; padding: .25rem 0; }
+    ol.done li::before { content: "✓"; color: var(--good); font-weight: 700; width: 1rem; flex: none; }
+    ol.done li.now::before { content: ""; width: 1rem; height: 1rem; margin-top: .25rem; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: turn 1s linear infinite; }
+    ol.done li.bad::before { content: "✕"; color: var(--bad); }
+    @keyframes turn { to { transform: rotate(1turn); } }
+    @media (prefers-reduced-motion: reduce) { ol.done li.now::before { animation: none; } }
+    details { margin: 1rem 0; }
+    summary { cursor: pointer; color: var(--accent); }
+    .row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1rem; padding: .9rem 0; border-top: 1px solid var(--line); }
+    .row > .about { flex: 1 1 14rem; }
+    .row > .do { display: flex; flex-wrap: wrap; gap: .5rem; }
+    [hidden] { display: none; }
+  </style>
+</head>
+<body>
+  <main>
+    <svg class="logo" width="72" height="50" viewBox="0 0 100 70" aria-hidden="true"><defs><linearGradient id="sky" x1=".3" y1="0" x2=".7" y2="1"><stop stop-color="#38bdf8"/><stop offset="1" stop-color="#4338ca"/></linearGradient></defs><path fill="url(#sky)" d="M23 70A21 21 0 0 1 21 28 29 29 0 0 1 76 23 23.5 23.5 0 0 1 76 70Z"/><path fill="#fff" d="M46 27a7 7 0 0 1 3.5 13L52 55H40l2.5-15A7 7 0 0 1 46 27Z"/></svg>
+    <div id="view"><noscript><p class="problem">This page needs JavaScript.</p></noscript></div>
+    <div id="said" role="alert"></div>
+  </main>
+  <script nonce="__CSP_NONCE__">
+    'use strict';
+    const view = document.getElementById('view');
+    const said = document.getElementById('said');
+
+    // Text is always put in as text, so nothing that the machine or a person says can become part of the page.
+    function h(tag, attributes = {}, ...inside) {
+      const it = document.createElement(tag);
+      for (const [name, value] of Object.entries(attributes)) {
+        if (name.startsWith('on')) it.addEventListener(name.slice(2), value);
+        else if (name in it && typeof value !== 'string') it[name] = value;
+        else it.setAttribute(name, value);
+      }
+      it.append(...inside.flat().filter((one) => one !== null && one !== undefined && one !== false));
+      return it;
+    }
+    const p = (...inside) => h('p', {}, ...inside);
+    const small = (...inside) => h('p', { class: 'small' }, ...inside);
+
+    function problem(text) {
+      said.replaceChildren(...(text ? [h('p', { class: 'problem' }, text)] : []));
+    }
+
+    function show(title, ...inside) {
+      problem('');
+      const heading = h('h1', { tabindex: '-1' }, title);
+      view.replaceChildren(heading, ...inside.flat().filter(Boolean));
+      heading.focus();
+    }
+
+    // Only this tab has it, and only for this page. A reload keeps it.
+    let session = sessionStorage.getItem('session') ?? '';
+    function keep(value) {
+      session = value;
+      if (value) sessionStorage.setItem('session', value); else sessionStorage.removeItem('session');
+    }
+
+    async function ask(path, body, method = 'POST') {
+      let answer;
+      try {
+        answer = await fetch('/api/' + path, {
+          method,
+          headers: { 'x-opsdesk-setup': session || 'none', ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+          body: body === undefined ? undefined : JSON.stringify(body),
+        });
+      } catch {
+        throw new Error('The setup does not answer. Is its window in the terminal still open?');
+      }
+      const text = await answer.text();
+      let found = null;
+      try { found = text ? JSON.parse(text) : null; } catch { /* not for people */ }
+      if (answer.status === 401 && path !== 'sign-in') {
+        keep('');
+        signIn();
+        throw new Error('Sign in again with the newest password in the terminal. Somebody may have signed in elsewhere.');
+      }
+      if (!answer.ok) throw new Error(found?.error ?? 'That did not work (' + answer.status + ').');
+      return found;
+    }
+
+    // Nothing is clicked twice while the machine is thinking.
+    async function during(button, what) {
+      const text = button.textContent;
+      problem('');
+      button.disabled = true;
+      button.textContent = 'One moment...';
+      try { await what(); } catch (error) { problem(error.message); } finally {
+        button.disabled = false;
+        button.textContent = text;
+      }
+    }
+
+    function button(text, does, quiet) {
+      const it = h('button', { type: 'button', ...(quiet ? { class: 'quiet' } : {}) }, text);
+      it.addEventListener('click', () => during(it, does));
+      return it;
+    }
+
+    function field(text, value, set, more = {}) {
+      const input = h('input', { type: 'text', autocomplete: 'off', autocapitalize: 'none', spellcheck: false, ...more });
+      input.value = value ?? '';
+      input.addEventListener('input', () => set(input.value));
+      return h('label', { class: 'field' }, text, input);
+    }
+
+    // `about` is asked again with each choice, to show what belongs to it.
+    function choices(name, now, all, set) {
+      return all.map(([value, title, text]) => {
+        const input = h('input', { type: 'radio', name, checked: now === value, onchange: () => set(value) });
+        return h('label', { class: 'choice' }, input, h('span', {}, h('b', {}, title), h('span', { class: 'small' }, text)));
+      });
+    }
+
+    function tick(now, title, text, set) {
+      const input = h('input', { type: 'checkbox', checked: now, onchange: (event) => set(event.target.checked) });
+      return h('label', { class: 'choice' }, input, h('span', {}, h('b', {}, title), h('span', { class: 'small' }, text)));
+    }
+
+    // --- Who is here ---
+
+    function signIn() {
+      const input = h('input', { type: 'text', autocomplete: 'one-time-code', autocapitalize: 'characters', spellcheck: false });
+      const go = button('Go on', async () => {
+        keep((await ask('sign-in', { text: input.value })).session);
+        await look();
+      });
+      input.addEventListener('keydown', (event) => { if (event.key === 'Enter') go.click(); });
+      show('Set up OpsDesk Drive',
+        p('Type the password that the terminal shows. It looks like ', h('code', {}, 'ABCD-EFGH-JKLM-NPQR'), '.'),
+        h('label', { class: 'field' }, 'Password', input),
+        h('div', { class: 'buttons' }, go));
+      input.focus();
+    }
+
+    // --- What there is ---
+
+    let facts = {};
+    let wanted = null;
+
+    async function look() {
+      show('One moment...', p('Looking at your server.'));
+      const found = await ask('look');
+      facts = found.facts;
+      if (found.work) return working(found.work);
+      if (facts.restore_pending) restoring(); else if (facts.name) manage(); else begin();
+    }
+
+    const taken = () => facts.port_443 || facts.port_80 || '';
+    const called = (user) => user.startsWith('docker:') ? 'The container "' + user.slice(7) + '"' : user === '?' ? 'Another program' : 'The program "' + user + '"';
+    const addresses = () => (facts.local_ips ?? '').split(' ').filter((ip) => /^[0-9.]+$/.test(ip));
+
+    const noBucket = () => ({ address: '', name: '', region: '', access_key: '', secret_key: '' });
+
+    const farWay = () => taken() ? 'behind' : 'internet';
+    const noAnswers = () => ({
+      reach: facts.public_ip ? farWay() : 'home', name: '', found: null, home: addresses()[0] ?? '', edit_proxy: taken().startsWith('docker:'),
+      where: facts.folder ? 'suggested' : 'docker', folder: '', backup: 'none', path: '', restore: false, bucket: noBucket(), photo_search: true,
+    });
+
+    function begin() {
+      wanted ??= noAnswers();
+      // The machine may be different since the last try.
+      if (wanted.reach !== 'home') wanted.reach = farWay();
+      if (wanted.where === 'suggested' && !facts.folder) wanted.where = 'docker';
+      if (facts.compose === 'no') {
+        return show('Docker is not complete yet',
+          p('This needs Docker with its "compose" part, which is not on your server.'),
+          p('This line gets it, and then opens this page again:'),
+          h('pre', {}, 'curl -fsSL https://github.com/mrzta/opsdesk-drive/releases/latest/download/install.sh | sudo bash -s -- --browser'),
+          h('div', { class: 'buttons' }, button('Look again', look)));
+      }
+      stepName();
+    }
+
+    const step = (number) => h('p', { class: 'step' }, 'Step ' + number + ' of 4');
+    const steps = (back, next) => h('div', { class: 'buttons' }, button('Next', next), back && button('Back', back, true));
+
+    // Also for a server that is there, and then `after` is something else.
+    function stepName(after = stepFolder) {
+      const isFirst = after === stepFolder;
+      const inside = [];
+      if (wanted.reach === 'home') {
+        const select = h('select', { onchange: (event) => { wanted.home = event.target.value; } },
+          addresses().map((ip) => h('option', { value: ip, selected: ip === wanted.home }, ip)));
+        inside.push(h('div', { class: 'inside' },
+          h('label', { class: 'field' }, 'The address of this server in your network', select),
+          small('It has to stay the same. Most routers can be told to always give it to this server.')));
+      } else {
+        const result = h('div');
+        if (wanted.found) result.append(...nameFound());
+        inside.push(h('div', { class: 'inside' },
+          field('The name of your drive', wanted.name, (value) => { wanted.name = value; wanted.found = null; result.replaceChildren(); },
+            { placeholder: 'drive.example.com', inputmode: 'url' }),
+          small('You need a domain of your own, and put a word in front of it. The name has to point to ' + facts.public_ip + '.'),
+          taken() && h('div', { class: 'fine' },
+            p(called(taken()) + ' already uses the web ports of this server. It keeps them, and only passes on the name of your drive.'),
+            taken().startsWith('docker:') && tick(wanted.edit_proxy, 'Add the lines to it', 'If it is Caddy. It checks them first, and its old settings are kept. Otherwise you see at the end what it needs.', (on) => { wanted.edit_proxy = on; })),
+          h('div', { class: 'buttons' }, button('Check the name', async () => {
+            wanted.found = await ask('name', { text: wanted.name });
+            wanted.name = wanted.found.name;
+            result.replaceChildren(...nameFound());
+          }, true)), result));
+      }
+      show('Where do you want to use your drive?', isFirst && step(1),
+        isFirst && facts.unfinished && h('p', { class: 'problem' }, 'The last try did not finish. Here are the questions once more, and only what you choose now counts.'),
+        facts.kubernetes === 'yes' && h('div', { class: 'problem' },
+          p('This machine seems to belong to a Kubernetes cluster. What is set up here runs beside the cluster, and only on this one machine.'),
+          p('For a drive inside the cluster, which goes on when a machine breaks, use ', h('a', { href: 'https://github.com/mrzta/opsdesk-drive/blob/main/docs/kubernetes.md', target: '_blank', rel: 'noreferrer' }, 'the Helm chart'), ' instead.')),
+        choices('reach', wanted.reach, [
+          [farWay(), 'Everywhere', facts.public_ip ? 'At home and on the way, with a name such as drive.example.com and a certificate that every device trusts.' : 'This server cannot reach the internet, so this is not possible now.'],
+          ['home', 'Only in my own network', 'No name is needed. The apps ask once whether you trust this server.'],
+        ], (value) => { wanted.reach = value; stepName(after); }),
+        inside,
+        steps(isFirst ? null : async () => manage(), async () => {
+          if (wanted.reach !== 'home' && !wanted.found) {
+            wanted.found = await ask('name', { text: wanted.name });
+            wanted.name = wanted.found.name;
+            if (!pointsHere()) return stepName(after);
+          }
+          if (wanted.reach !== 'home' && !pointsHere()) throw new Error('The name does not point to this server yet. Change that first, and check the name again.');
+          if (wanted.reach === 'home' && !wanted.home) throw new Error('This server has no address in your network.');
+          after();
+        }));
+    }
+
+    const pointsHere = () => Boolean(wanted.found?.found) && !wanted.found.wrong;
+
+    function nameFound() {
+      const { found, wrong, public_ip: mine, name } = wanted.found;
+      if (pointsHere()) return [h('p', { class: 'fine' }, 'Your name points to this server.')];
+      const all = (wrong ?? '').split(' ').filter(Boolean);
+      return [h('div', { class: 'problem' },
+        p(found ? 'The name points to another computer: ' + found : 'The name does not point anywhere yet.'),
+        p('Sign in at the company where you got the domain, open its DNS settings, and'),
+        h('ul', {},
+          all.map((ip) => h('li', {}, 'delete the ' + (ip.includes(':') ? 'AAAA' : 'A') + ' record with ', h('code', {}, ip))),
+          !found.split(' ').includes(mine) && h('li', {}, 'add a record: type ', h('b', {}, 'A'), ', name ', h('b', {}, name.split('.')[0]), ', value ', h('b', {}, mine))),
+        all.length > 0 && p('With Cloudflare, also click the orange cloud next to the record, so that it turns grey.'),
+        p('Then wait a few minutes and check the name again. Sometimes it takes an hour.'))];
+    }
+
+    function stepFolder() {
+      show('Where shall your files be kept?', step(2),
+        p('They are encrypted on your devices before they get here.'),
+        choices('where', wanted.where, [
+          facts.folder && ['suggested', 'On your largest disk', facts.folder + ' (' + facts.folder_free + ' free)'],
+          ['docker', 'In the usual place', facts.docker_folder + ' (' + facts.docker_free + ' free)'],
+          ['own', 'In another folder', 'Such as one on a disk that you added.'],
+        ].filter(Boolean), (value) => { wanted.where = value; stepFolder(); }),
+        wanted.where === 'own' && h('div', { class: 'inside' }, field('Folder', wanted.folder, (value) => { wanted.folder = value; }, { placeholder: '/mnt/data/opsdesk-drive' })),
+        steps(async () => stepName(), async () => {
+          if (wanted.where === 'own') wanted.folder = (await ask('folder', { text: wanted.folder })).folder;
+          stepBackup();
+        }));
+    }
+
+    function bucketFields(bucket) {
+      const one = (text, key, more) => field(text, bucket[key], (value) => { bucket[key] = value; }, more);
+      return [
+        small('Your provider shows these when you make an empty bucket and a key for it.'),
+        one('Address', 'address', { placeholder: 'https://s3.example.com' }), one('Name of the bucket', 'name', { placeholder: 'my-backup' }),
+        one('Region', 'region', { placeholder: 'us-east-1' }), one('Access key', 'access_key'),
+        one('Secret key', 'secret_key', { type: 'password' }),
+      ];
+    }
+
+    function placeOf(from) {
+      if (from.backup === 'folder') return { folder: from.path };
+      return from.backup === 'bucket' ? { bucket: from.bucket } : null;
+    }
+
+    const places = (none) => [
+      none,
+      ['folder', 'On another disk', 'A disk that you connected, or a folder that another machine shares.'],
+      ['bucket', 'In S3 storage somewhere else', 'Bought from a provider, or on another machine of your own. This also helps if the whole server is lost.'],
+    ];
+
+    function placeFields(from) {
+      if (from.backup === 'folder') {
+        return h('div', { class: 'inside' }, field('Folder', from.path, (value) => { from.path = value; }, { placeholder: '/mnt/backup/opsdesk' }),
+          small('It has to be there already, and be empty or have your backup in it.'));
+      }
+      return from.backup === 'bucket' && h('div', { class: 'inside' }, bucketFields(from.bucket));
+    }
+
+    function stepBackup() {
+      show('A second copy', step(3),
+        p('Encryption does not help when a disk breaks. Once a day, the server can copy everything to a second place.'),
+        choices('backup', wanted.backup, places(['none', 'Not now', 'You can add it later on this page.']), (value) => { wanted.backup = value; stepBackup(); }),
+        placeFields(wanted),
+        wanted.backup !== 'none' && tick(wanted.restore, 'Put a backup back from there', 'For a new server in place of an old one. Everybody signs in again afterwards.', (on) => { wanted.restore = on; }),
+        steps(stepFolder, async () => stepReady()));
+    }
+
+    // How people get to the drive, as it was chosen. Without the usual ports, a free one does as well.
+    function way() {
+      const isBehind = wanted.reach === 'behind';
+      return {
+        name: wanted.reach === 'home' ? wanted.home : wanted.name, reach: wanted.reach, edit_proxy: wanted.edit_proxy,
+        proxy: !isBehind ? null : taken().startsWith('docker:') ? taken() : '127.0.0.1',
+        port: isBehind || (wanted.reach === 'home' && taken()) ? Number(facts.port_free ?? 9443) : null,
+      };
+    }
+
+    const wayAddress = ({ name, reach, port }) => 'https://' + name + (reach === 'home' && port ? ':' + port : '');
+
+    // Let's Encrypt wants to hear it from a person.
+    function terms() {
+      const box = h('input', { type: 'checkbox' });
+      const field = wanted.reach === 'internet' && h('div', {},
+        p('Your server must be reachable on ports 80 and 443. If your provider has a page for its firewall, open both there.'),
+        h('label', { class: 'choice' }, box, h('span', {}, h('b', {}, "I accept the terms of Let's Encrypt"),
+          h('span', { class: 'small' }, 'They give your drive its free certificate. ', h('a', { href: 'https://letsencrypt.org/repository/', target: '_blank', rel: 'noreferrer' }, 'Read them')))));
+      const check = () => { if (field && !box.checked) throw new Error("It needs the certificate, so Let's Encrypt's terms have to be accepted."); };
+      return [field, check];
+    }
+
+    function stepReady() {
+      const [field, check] = terms();
+      const where = { suggested: facts.folder, docker: 'the usual place', own: wanted.folder }[wanted.where];
+      const backup = { none: 'none for now', folder: wanted.path, bucket: 'the bucket ' + wanted.bucket.name }[wanted.backup];
+      show('Ready', step(4),
+        h('dl', {},
+          h('dt', {}, 'Your drive'), h('dd', {}, wayAddress(way())),
+          h('dt', {}, 'Files'), h('dd', {}, where),
+          h('dt', {}, 'Second copy'), h('dd', {}, backup + (wanted.backup !== 'none' && wanted.restore ? ', which is put back first' : ''))),
+        tick(wanted.photo_search, 'Find photos by what they show', 'Needs 390 MB more. The search itself happens on your devices, and nobody else sees what is looked for.', (on) => { wanted.photo_search = on; }),
+        p('From now on the drive updates itself at night. If a new version does not work, it goes back to the one before.'),
+        field,
+        h('div', { class: 'buttons' }, button('Set it up', async () => {
+          check();
+          await start({
+            what: 'set-up', ...way(), folder: { suggested: facts.folder, docker: null, own: wanted.folder }[wanted.where], backup: placeOf(wanted),
+            restore: wanted.backup !== 'none' && wanted.restore, photo_search: wanted.photo_search,
+          });
+        }), button('Back', async () => stepBackup(), true)));
+    }
+
+    // --- What is being done ---
+
+    const titles = {
+      'set-up': ['Setting up your drive', 'Your drive is ready'], again: ['Setting up your drive once more', 'Your drive is ready'],
+      update: ['Updating', 'The update is finished'], 'turn-off': ['Turning the drive off', 'The drive is off'],
+      'turn-on': ['Turning the drive on', 'The drive is on'], backup: ['Making a backup', 'The backup is finished'],
+      'backup-check': ['Checking the backup', 'The backup is complete'], login: ['Making a new login', 'The admin login'],
+      'backup-to': ['Changing the second copy', 'The second copy is set up'], 'update-itself': ['Changing the updates', 'That is changed'],
+      restore: ['Putting your backup back', 'Your drive is back'], 'without-restore': ['Starting without the backup', 'Your drive is ready'],
+      reach: ['Changing the way to your drive', 'Your drive is ready'],
+    };
+
+    async function start(wish) {
+      await ask('work', wish);
+      working((await ask('work', undefined, 'GET')).work);
+    }
+
+    async function working(work) {
+      const [doing] = titles[work?.what] ?? ['Working'];
+      const list = h('ol', { class: 'done', 'aria-live': 'polite' });
+      const log = h('pre');
+      const fill = () => {
+        const lines = work.said.split('\n').filter((line) => line.startsWith('==> ')).map((line) => line.slice(4));
+        list.replaceChildren(...(lines.length ? lines : ['Starting...']).map((line, at, all) => h('li', at === all.length - 1 ? { class: 'now' } : {}, line)));
+        log.textContent = work.said;
+      };
+      if (work?.running) {
+        show(doing, p('You can close this page. It goes on, and you find it here when you come back, as long as the window in the terminal is open.'), list,
+          h('details', {}, h('summary', {}, 'Everything it says'), log));
+        fill();
+      }
+      while (work?.running) {
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        try {
+          work = (await ask('work', undefined, 'GET')).work;
+          problem('');
+        } catch (error) {
+          problem(error.message);
+          // Not when somebody has to sign in first.
+          if (!list.isConnected) return;
+          continue;
+        }
+        if (work) fill();
+      }
+      if (!work) return look();
+      if (work.worked) finished(work); else failed(work);
+    }
+
+    const everything = (work) => h('details', {}, h('summary', {}, 'Everything it said'), h('pre', {}, work.said));
+    const goOn = async () => { await ask('work', undefined, 'DELETE'); await look(); };
+
+    function failed(work) {
+      const [doing] = titles[work.what] ?? ['Working'];
+      const lines = work.said.split('\n');
+      const at = lines.findIndex((line) => line.startsWith('ERROR: '));
+      const why = (at < 0 ? lines.slice(-4) : lines.slice(at).map((line) => line.replace(/^ERROR: /, '').trim()))
+        // Here there are buttons for that, which come next.
+        .filter((line) => line && !/--(restore-from|without-restore|data-dir)/.test(line));
+      show('That did not work', p(doing + ':'),
+        h('div', { class: 'problem' }, why.slice(0, 12).map((line) => p(line))), everything(work),
+        h('div', { class: 'buttons' }, button(work.what === 'set-up' ? 'Change something and try again' : 'Go on', goOn)));
+    }
+
+    function login(text) {
+      const one = (name) => new RegExp('^  ' + name + ': +(.+)$', 'm').exec(text)?.[1];
+      const found = [['Server', one('Server')], ['Username', one('Username')], ['Starting password', one('Starting password')]];
+      if (!found[2][1]) return null;
+      return [
+        h('h2', {}, 'Your admin login'),
+        p('Write it down now. It is shown only here, and works for 7 days. The app then asks you for a password of your own.'),
+        h('dl', { class: 'login' }, found.flatMap(([name, value]) => [h('dt', {}, name), h('dd', {}, value)])),
+      ];
+    }
+
+    function finished(work) {
+      const [, done] = titles[work.what] ?? ['', 'Finished'];
+      const text = work.said;
+      const isNew = ['set-up', 'again', 'restore', 'without-restore', 'reach'].includes(work.what);
+      const isBack = /^==> Putting the backup back/m.test(text);
+      const first = login(text);
+      const print = /^ {2}((?:[0-9a-f]{4} ){15}[0-9a-f]{4})$/m.exec(text)?.[1];
+      // What a web server needs that could not be changed from here.
+      const proxy = /^Now let [\s\S]*?(?=\n(?:The apps will ask|Your admin login|OpsDesk Drive v|OpsDesk Drive is))/m.exec(text)?.[0];
+      const last = text.split('\n').filter((line) => line && !line.startsWith('==> ') && !line.startsWith('    ')).slice(-2);
+      show(done,
+        proxy && [h('h2', {}, 'One thing is left for your web server'), h('pre', {}, proxy)],
+        first,
+        isNew && print && [h('h2', {}, 'The fingerprint'), p('The apps ask whether you trust this server. Say yes only if they show this:'), h('pre', {}, print)],
+        isBack && p('Everybody signs in again, with the password from before. The apps say that the server went back in time. That is right this once, so choose "Go on with the older copy".'),
+        first && isNew && [h('h2', {}, 'What to do now'), h('ul', {},
+          h('li', {}, 'Get the app for ', h('a', { href: 'https://github.com/mrzta/opsdesk-drive/releases/latest', target: '_blank', rel: 'noreferrer' }, 'Android and Ubuntu'), ' or ',
+            h('a', { href: 'https://apps.microsoft.com/detail/9NJK8L97RDM1', target: '_blank', rel: 'noreferrer' }, 'Windows'), ', and sign in with this login.'),
+          h('li', {}, 'Write down the recovery key that the app gives you, on paper. Without it, nobody can open your files after a forgotten password.'))],
+        !first && !isBack && last.map((line) => p(line)),
+        // Copies that nobody needs any more. Deleting them is for a person, in the terminal.
+        [...text.matchAll(/^((?:The files that were there before .*\n)?.*delete it with:)\n {2}(.+)$/gm)].flatMap(([, why, line]) => [p(why), h('pre', {}, 'sudo ' + line)]),
+        everything(work),
+        h('div', { class: 'buttons' }, button('To the overview', goOn), isNew && button('Finish', finish, true)));
+    }
+
+    // --- A backup that is not back yet ---
+
+    function restoring(from = { backup: facts.restore ? 'same' : 'folder', path: '', bucket: noBucket(), where: 'same', folder: '' }) {
+      const isEmpty = facts.used === 'no';
+      const without = isEmpty ? 'Begin with an empty drive' : 'Go on with what is there';
+      const again = () => restoring(from);
+      show('Your backup is not back yet',
+        h('p', { class: 'problem' }, isEmpty
+          ? 'The drive stays off for now. Otherwise you would begin with an empty one.'
+          : 'There is something on your drive: a part of the backup, or what somebody did since then. It stays off until you decide.'),
+        p(h('b', {}, 'Where is your backup?')),
+        choices('backup', from.backup, places(facts.restore && ['same', 'Where it was before', facts.restore]).filter(Boolean), (value) => { from.backup = value; again(); }),
+        placeFields(from),
+        p(h('b', {}, 'Where shall your files be kept?')),
+        choices('where', from.where, [
+          ['same', 'Where they are now', facts.files + (facts.files_free ? ' (' + facts.files_free + ' free)' : '')],
+          ['own', 'In another folder', 'If there was not enough room. What was copied before also stays in the old one.'],
+        ], (value) => { from.where = value; again(); }),
+        from.where === 'own' && h('div', { class: 'inside' }, field('Folder', from.folder, (value) => { from.folder = value; }, { placeholder: '/mnt/data/opsdesk-drive' })),
+        !isEmpty && p('The backup then takes the place of what is on your drive now.'),
+        h('div', { class: 'buttons' }, button('Put it back', async () => {
+          const folder = from.where === 'own' ? (await ask('folder', { text: from.folder })).folder : null;
+          if (isEmpty || confirm('Put the backup in the place of what is on your drive now?')) await start({ what: 'restore', name: facts.name, place: placeOf(from), folder });
+        }), button('Look again', look, true)),
+        h('h2', {}, isEmpty ? 'Or do without the backup' : 'Or leave it as it is'),
+        p(isEmpty
+          ? 'None of your files from before are in the drive then. It is a new one, with a new account, and has no second copy until you add one.'
+          : 'What is there can be used. What is missing stays missing.'),
+        p('The backup itself stays as it is.'),
+        h('div', { class: 'buttons' }, button(without, async () => {
+          if (confirm(without + '? ' + (isEmpty ? 'Your files from before will not be in it.' : 'The backup is not put back.'))) await start({ what: 'without-restore', name: facts.name });
+        }, true)));
+    }
+
+    // --- A server that is there ---
+
+    // Such as when it was set up for everywhere, and the router does not let anybody in.
+    function changeWay() {
+      const isName = !/^[0-9.]+$/.test(facts.name);
+      wanted = { ...noAnswers(), ...(isName ? { name: facts.name } : {}) };
+      stepName(() => {
+        const [field, check] = terms();
+        show('Ready',
+          h('dl', {}, h('dt', {}, 'Your drive'), h('dd', {}, wayAddress(way()))),
+          p('Your files and accounts stay. Everybody needs the new address in their apps then.', !facts.unfinished && ' If the drive does not answer afterwards, it goes back to how it was.'),
+          field,
+          h('div', { class: 'buttons' }, button('Change it', async () => { check(); await start({ what: 'reach', ...way() }); }),
+            button('Back', async () => manage(), true)));
+      });
+    }
+
+    function manage() {
+      wanted = null;
+      const running = (facts.running ?? '').split(' ').filter(Boolean);
+      const isOn = running.length === 3 && facts.health !== 'unhealthy';
+      const isOff = running.length === 0;
+      const isLost = facts.files && !facts.files_free;
+      const address = 'https://' + facts.name + (facts.proxy || facts.port === '443' ? '' : ':' + facts.port);
+      const isNewer = (one, other) => one && other && one !== other && one.localeCompare(other, undefined, { numeric: true }) > 0;
+      const isBroken = Boolean(facts.newest) && facts.newest === facts.update_failed;
+      const canUpdate = isNewer(facts.newest, facts.version) && !isBroken;
+      const row = (title, text, ...buttons) => h('div', { class: 'row' },
+        h('div', { class: 'about' }, h('b', {}, title), h('br'), h('span', { class: 'small' }, text)),
+        buttons.some(Boolean) && h('div', { class: 'do' }, buttons));
+      const wish = (what, more) => () => start({ what, ...more });
+      show(isOn ? 'Your drive is on' : isOff ? 'Your drive is off' : 'Your drive has a problem',
+        p(h('b', {}, address)),
+        isLost && h('p', { class: 'problem' }, 'The folder with your files is not there: ' + facts.files + '. Is its disk connected? Your files are on that disk, so wait with everything else until it is back.'),
+        facts.unfinished && h('p', { class: 'problem' }, 'It was set up, but nobody could reach it. If ports 80 and 443 cannot be opened, choose another way below.'),
+        !isOn && !isOff && !isLost && h('p', { class: 'problem' }, 'Not all of its parts run. Turn it on, or set it up once more below.'),
+        facts.update_failed && h('p', { class: 'problem' }, 'The update to ' + facts.update_failed + ' did not work here, so the version before goes on. The next one is tried by itself.'),
+        row(isOff ? 'Turned off' : 'Turned on', isOff ? 'Nobody reaches their files. They stay as they are.' : 'Turned off, nobody reaches their files until you turn it on again.',
+          isOn ? button('Turn off', async () => { if (confirm('Turn the drive off? Nobody can use it until you turn it on again.')) await start({ what: 'turn-off' }); }, true)
+            : button('Turn on', wish('turn-on'))),
+        row('Version ' + (facts.version || 'chosen by hand'), canUpdate ? facts.newest + ' is there.' : isBroken ? 'The newest one did not work here.' : facts.version ? 'This is the newest one.' : 'It stays until you set it up once more.', canUpdate && !isOff && button('Update now', wish('update'))),
+        row('Updates at night', facts.updates_itself === 'true' ? 'It looks for a new version every night.' : 'It does not update itself.',
+          !isOff && button(facts.updates_itself === 'true' ? 'Switch off' : 'Switch on', wish('update-itself', { name: facts.name, on: facts.updates_itself !== 'true' }), true)),
+        row('Second copy', facts.backup ? 'Once a day to ' + facts.backup : 'There is none yet. If this disk breaks, everything is gone.',
+          isOn && facts.backup && button('Back up now', wish('backup'), true), isOn && facts.backup && button('Check it', wish('backup-check'), true),
+          !isOff && button(facts.backup ? 'Change' : 'Add one', async () => changeBackup(), !!facts.backup)),
+        !isOff && row('Where you use it', facts.proxy ? 'Everywhere, behind the web server of this machine' : facts.fingerprint ? 'Only in your own network' : 'Everywhere',
+          button('Change', async () => changeWay(), true)),
+        row('Files', facts.files ? facts.files + (facts.files_free ? ' (' + facts.files_free + ' free)' : '') : 'Not there'),
+        facts.fingerprint && row('Fingerprint', facts.fingerprint),
+        isOn && row('Admin login', 'If you lost the starting password before you first signed in.', button('Make a new one', wish('login'), true)),
+        h('details', {}, h('summary', {}, 'If something is wrong, or to change the name'), again()),
+        h('details', {}, h('summary', {}, 'Take it off this server'),
+          p('That is only done in the terminal. It asks whether to keep your files:'), h('pre', {}, 'sudo bash /opt/opsdesk-drive/uninstall.sh')),
+        h('div', { class: 'buttons' }, button('Finish', finish), button('Look again', look, true)));
+    }
+
+    function again() {
+      let name = facts.name;
+      return h('div', {}, p('This sets it up once more with all its settings and files, and gets the newest version.'),
+        field('The name of your drive', name, (value) => { name = value; }),
+        h('div', { class: 'buttons' }, button('Set it up once more', () => start({ what: 'again', name }), true)));
+    }
+
+    function changeBackup(from = { backup: facts.backup ? 'none' : 'folder', path: '', bucket: noBucket() }) {
+      show('A second copy',
+        p('Once a day, the server copies everything to a second place and keeps 30 days. This also gets the newest version, and the drive is off for a moment.'),
+        choices('backup', from.backup, places(['none', 'No second copy', 'What was copied before stays where it is.']), (value) => { from.backup = value; changeBackup(from); }),
+        placeFields(from),
+        h('div', { class: 'buttons' },
+          button('Save', () => start({ what: 'backup-to', name: facts.name, place: placeOf(from) })), button('Back', async () => manage(), true)));
+    }
+
+    async function finish() {
+      await ask('finish');
+      keep('');
+      show('Finished', p('This page is closed. Nothing of it runs on your server any more, and its passwords are gone. To come back, run the same line in the terminal again.'));
+    }
+
+    look().catch(() => signIn());
+  </script>
+</body>
+</html>

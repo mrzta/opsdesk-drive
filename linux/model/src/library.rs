@@ -75,6 +75,23 @@ impl Library {
         inside.into_iter().flatten().map(|&at| &self.nodes[at])
     }
 
+    /// Of all files in it, however deep.
+    pub fn bytes_in(&self, folder: &str) -> u64 {
+        let (mut bytes, mut open, mut seen) = (0, vec![folder], HashSet::new());
+        while let Some(folder) = open.pop() {
+            // Folders that are in each other must not go round for ever.
+            if seen.insert(folder) {
+                for node in self.inside(Some(folder)) {
+                    bytes += node.size_bytes;
+                    if node.is_dir {
+                        open.push(&node.node_id);
+                    }
+                }
+            }
+        }
+        bytes
+    }
+
     /// The folders from the top down to this one, which is the last.
     pub fn path(&self, folder: Option<&str>) -> Vec<&NodeSummary> {
         let (mut path, mut seen) = (Vec::new(), HashSet::new());
@@ -192,6 +209,13 @@ pub(crate) mod tests {
         assert_eq!(ids(library.list(&Shown::Folder(None))), ["work", "note", "lost"]);
         assert_eq!(ids(library.list(&Shown::Folder(Some("work".into())))), ["taxes"]);
         assert_eq!(ids(library.list(&Shown::Starred)), ["note"]);
+    }
+
+    #[test]
+    fn everything_in_a_folder_counts_for_it_once() {
+        assert_eq!([library().bytes_in("work"), library().bytes_in("bill")], [2, 0]);
+        let round = Library::new(vec![node("a", Some("b"), "A", true), node("b", Some("a"), "B", true)]);
+        assert_eq!(round.bytes_in("a"), 2);
     }
 
     #[test]

@@ -81,6 +81,15 @@ impl Bucket {
         Ok(Self { client: client(STALLED)?, url, settings })
     }
 
+    pub(crate) fn name(&self) -> &str {
+        &self.settings.bucket
+    }
+
+    /// Whether both are on the same S3 server, whatever the buckets are called.
+    pub(crate) fn is_beside(&self, other: &Self) -> bool {
+        self.url.host() == other.url.host()
+    }
+
     pub(crate) fn limit(&self) -> Option<u64> {
         self.settings.limit_bytes
     }
@@ -154,6 +163,16 @@ impl Bucket {
         }
     }
 
+    /// The names and sizes of up to a thousand objects whose name begins with `prefix`, and how to go on.
+    pub(crate) async fn list(&self, prefix: &str, after: Option<&str>) -> Result<Page, S3Error> {
+        // In the order of the alphabet, as they are signed.
+        let mut query = after.map(|token| format!("continuation-token={}&", encode(token))).unwrap_or_default();
+        query += &format!("list-type=2&prefix={}", encode(prefix));
+        let response = self.ask(Method::GET, &format!("?{query}"), NOTHING, |request| request).await?;
+        let text = response.text().await.map_err(|err| S3Error::Away(chain(&err)))?;
+        Page::read(&text).ok_or_else(|| S3Error::Refused("the list of what is in the bucket cannot be read".to_string()))
+    }
+
     /// Fine if it is gone already.
     pub(crate) async fn delete(&self, key: &str) -> Result<(), S3Error> {
         match self.ask(Method::DELETE, key, NOTHING, |request| request).await {
@@ -192,6 +211,56 @@ impl Bucket {
             }
         }
     }
+}
+
+/// A part of what is in a bucket.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Page {
+    pub(crate) objects: Vec<(String, u64)>,
+    pub(crate) next: Option<String>,
+}
+
+impl Page {
+    /// The answer is XML of a very simple kind. Anything unexpected is no list at all, as something that is
+    /// missing in it would look as if it was not there.
+    fn read(text: &str) -> Option<Self> {
+        let part = |text: &str, name: &str| {
+            let (_, rest) = text.split_once(&format!("<{name}>"))?;
+            Some(decode(rest.split_once(&format!("</{name}>"))?.0))
+        };
+        if !text.trim_end().ends_with("</ListBucketResult>") {
+            return None;
+        }
+        let mut objects = Vec::new();
+        for object in text.split("<Contents>").skip(1) {
+            let (object, _) = object.split_once("</Contents>")?;
+            objects.push((part(object, "Key")?, part(object, "Size")?.trim().parse().ok()?));
+        }
+        let next = match part(text, "IsTruncated")?.trim() {
+            "true" => Some(part(text, "NextContinuationToken")?),
+            "false" => None,
+            _ => return None,
+        };
+        Some(Self { objects, next })
+    }
+}
+
+fn decode(text: &str) -> String {
+    let mut text = text.to_string();
+    for (code, sign) in [("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#34;", "\""), ("&apos;", "'"), ("&#39;", "'"), ("&amp;", "&")] {
+        text = text.replace(code, sign);
+    }
+    text
+}
+
+/// For a query, as it has to be signed.
+fn encode(text: &str) -> String {
+    text.bytes()
+        .map(|byte| match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => char::from(byte).to_string(),
+            _ => format!("%{byte:02X}"),
+        })
+        .collect()
 }
 
 fn client(answer_within: Duration) -> Result<Client, S3Error> {
@@ -274,8 +343,9 @@ fn sign(
     }
     const NAMES: &str = "host;x-amz-content-sha256;x-amz-date";
     let request = format!(
-        "{method}\n{}\n\nhost:{host}\nx-amz-content-sha256:{hash}\nx-amz-date:{time}\n\n{NAMES}\n{hash}",
-        url.path()
+        "{method}\n{}\n{}\nhost:{host}\nx-amz-content-sha256:{hash}\nx-amz-date:{time}\n\n{NAMES}\n{hash}",
+        url.path(),
+        url.query().unwrap_or_default()
     );
     let scope = format!("{day}/{}/s3/aws4_request", settings.region);
     let text = format!("AWS4-HMAC-SHA256\n{time}\n{scope}\n{}", hex(&Sha256::digest(request)));
@@ -300,6 +370,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn lists_are_read_in_full_or_not_at_all() {
+        let object = |key: &str, size: &str| format!("<Contents><Key>{key}</Key><Size>{size}</Size></Contents>");
+        let list = |inside: &str| format!("<?xml?><ListBucketResult>{inside}</ListBucketResult>\n");
+        let two = object("a/b", "3") + &object("a/&amp;c", "0");
+        let page = Page::read(&list(&format!("<IsTruncated>false</IsTruncated>{two}"))).unwrap();
+        assert_eq!(page.objects, [("a/b".to_string(), 3), ("a/&c".to_string(), 0)]);
+        assert_eq!(page.next, None);
+        let more = format!("<IsTruncated>true</IsTruncated><NextContinuationToken>a+b=</NextContinuationToken>{two}");
+        assert_eq!(Page::read(&list(&more)).unwrap().next.as_deref(), Some("a+b="));
+        for wrong in [
+            more.clone(),
+            list(&two),
+            list("<IsTruncated>true</IsTruncated>"),
+            list(&format!("<IsTruncated>false</IsTruncated>{}", object("a", "x"))),
+            "<html>".to_string(),
+        ] {
+            assert_eq!(Page::read(&wrong), None, "{wrong}");
+        }
+        assert_eq!(encode("a+b=/c-1"), "a%2Bb%3D%2Fc-1");
+    }
+
+    #[test]
     fn signatures_are_right() {
         // The signing key of the example in the AWS documentation.
         let mut key = b"AWS4wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY".to_vec();
@@ -322,6 +414,7 @@ mod tests {
         let one = signed("http://s3.example.com:3900/bucket/a");
         assert_eq!(one[0].1, "20270115T080000Z");
         assert!(one[2].1.contains("Credential=id/20270115/garage/s3/aws4_request, SignedHeaders=host;"));
+        assert_ne!(one[2].1, signed("http://s3.example.com:3900/bucket/a?prefix=b")[2].1, "so is the question");
         assert_ne!(one[2].1, signed("http://s3.example.com/bucket/a")[2].1, "the port is signed too");
         assert!(!format!("{settings:?}").contains("secret"), "no secrets in the log");
     }

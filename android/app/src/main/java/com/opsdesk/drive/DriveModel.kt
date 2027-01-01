@@ -38,6 +38,7 @@ import com.opsdesk.drive.ffi.TrashItem
 import com.opsdesk.drive.ffi.UnknownCertificate
 import com.opsdesk.drive.ffi.UploadResult
 import com.opsdesk.drive.ffi.UsageSummary
+import com.opsdesk.drive.ffi.NewDeviceLink
 import com.opsdesk.drive.ffi.beginTwoStepSignIn
 import com.opsdesk.drive.ffi.checkServerAuthStatus
 import com.opsdesk.drive.ffi.checkStartingPassword
@@ -47,6 +48,9 @@ import com.opsdesk.drive.ffi.findUnknownCertificate
 import com.opsdesk.drive.ffi.looksLikeStartingPassword
 import com.opsdesk.drive.ffi.photoModel
 import com.opsdesk.drive.ffi.recoverAccountWithNotice
+import com.opsdesk.drive.ffi.isFolderInvitation
+import com.opsdesk.drive.ffi.readDeviceLink
+import com.opsdesk.drive.ffi.shownAddress
 import com.opsdesk.drive.ffi.setUpAccount
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -61,6 +65,7 @@ import java.util.Locale
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -107,6 +112,12 @@ sealed interface Gate {
     ) : Gate {
         override fun toString() = "OwnPassword"
     }
+    /** This phone looks for the code of a device that is signed in. */
+    data object Scanning : Gate
+    /** That one has to say yes. Both show [digits]. */
+    data class Linking(val digits: String) : Gate
+    /** It did. Nothing is kept until the person here has seen whose drive it is. */
+    data class LinkedTo(val username: String, val server: String) : Gate
     data class RecoveryKey(val key: String) : Gate {
         override fun toString() = "RecoveryKey"
     }
@@ -133,7 +144,7 @@ class TextPreview(val node: NodeSummary) {
 class Said(val text: String, val undo: (() -> Unit)? = null)
 
 /** Pictures and videos to swipe through. */
-class Gallery(nodes: List<NodeSummary>, val start: Int) {
+class Gallery(nodes: List<NodeSummary>, val start: Int, val inShared: Boolean = false) {
     private val all = nodes
     private val gone = HashSet<String>()
 
@@ -162,7 +173,14 @@ enum class PhotoView(val title: String) { All("All"), Videos("Videos"), Starred(
 /** Which album is open. An own one may have the same name as one that the app found by itself. */
 data class OpenAlbum(val name: String, val own: Boolean)
 
+/** The list of devices is on screen by then. */
+private const val MAYBE_IN = "The device may be signed in already. If you do not want it, sign it out here."
+
 private val PLACE = Regex("[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?")
+
+/** Whether two addresses are the same, such as `drive.example.com` and `Drive.example.com:443`. */
+internal fun samePlace(one: String, other: String) =
+    one.removeSuffix(":443").equals(other.removeSuffix(":443"), ignoreCase = true)
 private val NAME = Regex("[a-z0-9._-]{1,40}")
 private val CODE = Regex("([A-Z2-9]{4}-){3}[A-Z2-9]{4}")
 
@@ -398,6 +416,8 @@ class DriveModel(private val app: Application) {
         scope.launch {
             try {
                 work()
+                // A screen lock with a screen of its own has hidden the app. After a no, somebody may really have left.
+                left = null
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -406,12 +426,213 @@ class DriveModel(private val app: Application) {
                 if (gate == Gate.Locked) unlockProblem = why else say(why)
             } finally {
                 unlocking = false
-                left = null
             }
         }
     }
 
     // --- Signing in ---
+
+    fun openLink(link: Uri) = when (link.host) {
+        "shared" -> openFolderInvitation(link)
+        else -> openInvitation(link)
+    }
+
+    private fun openFolderInvitation(link: Uri) {
+        val place = link.getQueryParameter("server").orEmpty()
+        val code = link.fragment.orEmpty()
+        if (link.scheme != "opsdeskdrive" || !PLACE.matches(place) || !isFolderInvitation(code)) {
+            return say("This invitation is not complete. Open the whole link again.")
+        }
+        scope.launch {
+            // Behind the app lock, it waits until somebody has opened that.
+            while (gate == Gate.Opening || gate == Gate.Locked) delay(100)
+            when {
+                gate != Gate.Open -> say("Sign in on this phone first. Then open the invitation again.")
+                !isHere(place) -> say("This invitation is for another server than the one this phone uses.")
+                else -> {
+                    // What was open is not behind it, neither a photo nor another shared folder.
+                    closePreview()
+                    shared = null
+                    page = Page.JoinFolder(code)
+                }
+            }
+        }
+    }
+
+    /** An invitation to a shared folder that somebody pasted, in either form. */
+    fun openPasted(text: String) {
+        val link = Uri.parse(text.trim())
+        val place = link.authority
+        when {
+            place == null || !isFolderInvitation(text) -> say("This is not a whole invitation link. Copy it again.")
+            link.scheme == "opsdeskdrive" -> openLink(link)
+            !isHere(place) -> say("This invitation is for another server than the one this phone uses.")
+            else -> page = Page.JoinFolder(link.fragment.orEmpty())
+        }
+    }
+
+    /** Whether this phone is signed in at that server. */
+    private fun isHere(place: String) = samePlace(Uri.parse(session?.server.orEmpty()).authority.orEmpty(), place)
+
+    /** The code of a device that is signed in, while this phone is not. */
+    var linkCode by mutableStateOf<String?>(null)
+        private set
+
+    private var decision: CompletableDeferred<Boolean>? = null
+
+    /**
+     * What the scanner in this app read. Says what is wrong with it, or nothing. Codes come from nowhere else: a
+     * link could be sent by anybody, and a page that opens one would get to know what is in the code.
+     */
+    fun scanned(text: String): String? {
+        val found = runCatching { readDeviceLink(text) }.getOrNull()
+            ?: return "This is another kind of code. Scan the one that OpsDesk Drive shows on the other device."
+        when {
+            gate == Gate.Scanning && found.isOffer -> {
+                server = found.server
+                linkCode = found.code
+                gate = Gate.SignIn
+                signInWithCode()
+            }
+            gate == Gate.Scanning ->
+                return "That device is not signed in either. Use one that is: open Devices there and add this phone."
+            gate != Gate.Open -> {}
+            found.isOffer -> return "This code is for a new device, and this phone is signed in already."
+            !isHere(found.server) -> return "This code is for another server than the one this phone uses."
+            else -> lookAt(Page.LetIn(found.code))
+        }
+        return null
+    }
+
+    fun scan() {
+        signInError = null
+        gate = Gate.Scanning
+    }
+
+    /** Without a password: the device that showed the code says yes. */
+    fun signInWithCode() {
+        val code = linkCode ?: return
+        val address = address()
+        attempt(::plainLink) {
+            if (!canAsk(address)) {
+                // It only waits for the person to compare a certificate.
+                if (certificate == null) linkCode = null
+                return@attempt
+            }
+            linkCode = null
+            val asked = ask { NewDeviceLink.ask(address, code) }
+            var kept = false
+            try {
+                gate = Gate.Linking(asked.digits())
+                val linked = answerTo(asked.goodForSeconds(), { gate is Gate.Linking }, asked::collect) ?: return@attempt
+                val answer = CompletableDeferred<Boolean>()
+                decision = answer
+                gate = Gate.LinkedTo(linked.username, shownAddress(address).removePrefix("https://"))
+                if (!answer.await()) return@attempt
+                start(address, linked.username, linked.session)
+                kept = true
+            } catch (_: DriveException.NotFound) {
+                // The last part is for when the yes came, and the connection was gone just then.
+                signInError = "The other device said no, or it took too long. Start again with a new code. If you did " +
+                    "say yes, look under Devices there and sign out the extra one."
+                gate = Gate.SignIn
+            } catch (e: Exception) {
+                gate = Gate.SignIn
+                throw e
+            } finally {
+                withContext(NonCancellable) { io { if (!kept) asked.turnDown() } }
+                asked.close()
+            }
+        }
+    }
+
+    /**
+     * Asks every two seconds, until there is an answer or nobody is [waiting] for it. Each code works only once, so
+     * a connection that is gone for a moment does not end it.
+     */
+    private suspend fun <T : Any> answerTo(goodForSeconds: UInt, waiting: () -> Boolean, question: () -> T?): T? {
+        val end = SystemClock.elapsedRealtime() + goodForSeconds.toLong() * 1000
+        while (waiting()) {
+            delay(2000)
+            try {
+                ask(question)?.let { found -> return found.takeIf { waiting() } }
+            } catch (e: DriveException) {
+                if (!mayPass(e) || SystemClock.elapsedRealtime() > end) throw e
+            }
+        }
+        return null
+    }
+
+    /** Whether this phone signs in to the account that the other device let it into. The first answer counts. */
+    fun decide(yes: Boolean) {
+        if (decision?.complete(yes) == true && !yes) gate = Gate.SignIn
+    }
+
+    /** Shows a code for a new phone, and asks about that one once it has scanned the code. */
+    fun addDevice() {
+        val drive = client ?: return
+        val adding = Page.AddDevice()
+        page = adding
+        scope.launch {
+            try {
+                val offer = ask { drive.offerDeviceLink() }
+                adding.offer = offer
+                answerTo(offer.goodForSeconds, { page === adding }) { drive.deviceLinkDigits(offer.code) }
+                    ?.let { page = Page.LetIn(offer.code, it) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (page === adding) backToDevices(adding, plainLink(e))
+            }
+        }
+    }
+
+    private fun lookAt(asking: Page.LetIn) {
+        page = asking
+        scope.launch {
+            withDrive { it.deviceLinkDigits(asking.code) }
+                .onSuccess { asking.digits = it }.onFailure { asking.problem = plainLink(it) }
+        }
+    }
+
+    /** Not done by the page itself, as Android makes a new one when the phone is turned. */
+    fun letIn(asking: Page.LetIn, password: String) {
+        val digits = asking.digits ?: return
+        if (asking.busy) return
+        asking.busy = true
+        scope.launch {
+            withDrive { it.approveDeviceLink(asking.code, digits, email, password) }
+                .onSuccess { backToDevices(asking, "The new device is signed in") }
+                .onFailure {
+                    when {
+                        endsLink(it) && asking.maybeIn -> backToDevices(asking, MAYBE_IN)
+                        endsLink(it) -> asking.problem = plainLink(it)
+                        else -> {
+                            if (mayPass(it)) asking.maybeIn = true
+                            say(plain(it))
+                        }
+                    }
+                }
+            asking.busy = false
+        }
+    }
+
+    fun keepOut(asking: Page.LetIn) {
+        if (asking.busy) return
+        asking.busy = true
+        scope.launch {
+            val problem = withDrive { it.refuseDeviceLink(asking.code) }.exceptionOrNull()
+            // Without a yes, the code just runs out. But another phone of this account may have said it.
+            val maybeIn = problem is DriveException.NotFound || problem != null && asking.maybeIn
+            backToDevices(asking, MAYBE_IN.takeIf { maybeIn })
+        }
+    }
+
+    /** Not to the tabs, as a message goes away together with the last page. */
+    private fun backToDevices(from: Page, message: String?) {
+        if (page === from) page = Page.Devices
+        message?.let(::say)
+    }
 
     /** From the link of an invitation straight to the choice of a password. */
     fun openInvitation(link: Uri) {
@@ -429,6 +650,7 @@ class DriveModel(private val app: Application) {
                 return@launch
             }
             signInError = null
+            linkCode = null
             server = place
             email = name
             invitation = code
@@ -470,6 +692,7 @@ class DriveModel(private val app: Application) {
     }
 
     fun signIn(way: SignInWay, password: String, recoveryKey: String) {
+        linkCode = null
         val email = email.trim()
         val address = address()
         attempt {
@@ -536,11 +759,18 @@ class DriveModel(private val app: Application) {
     fun leaveCode() {
         signInError = null
         gate = Gate.SignIn
+        // For a tap on the screen before, while that fades out.
+        decision?.complete(false)
     }
 
     fun trustCertificate() {
         certificate?.let { server = it.trustedAddress }
         certificate = null
+    }
+
+    fun doNotTrust() {
+        certificate = null
+        linkCode = null
     }
 
     fun recoveryKeyKept() {
@@ -588,7 +818,7 @@ class DriveModel(private val app: Application) {
 
     private suspend fun findUnknownCertificateOf(address: String) = io { findUnknownCertificate(address) }.getOrNull()
 
-    private fun attempt(work: suspend () -> Unit) {
+    private fun attempt(words: (Throwable) -> String = ::plainSignIn, work: suspend () -> Unit) {
         if (busy) return
         busy = true
         signInError = null
@@ -598,7 +828,7 @@ class DriveModel(private val app: Application) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                signInError = plainSignIn(e)
+                signInError = words(e)
             } finally {
                 busy = false
             }
@@ -615,6 +845,8 @@ class DriveModel(private val app: Application) {
             finder.resume(new, email)
         }.onFailure { say("Signed in, but this device couldn't remember it for next time.") }
         this.server = server
+        // It may have come from another device.
+        this.email = email
         scope.launch { io { drive.registerDevice(Build.MODEL, "Android") } }
         enter(new, drive)
     }
@@ -825,6 +1057,7 @@ class DriveModel(private val app: Application) {
         olderCopy = false
         preview = null
         gallery = null
+        shared = null
         previews.forget()
         closeSearch()
         page = null
@@ -869,8 +1102,8 @@ class DriveModel(private val app: Application) {
     }
 
     /** For the pages with settings, which ask the server for what they show. */
-    suspend fun <T> withDrive(work: (DriveClient) -> T): Result<T> {
-        val drive = client ?: return Result.failure(IOException("signed out"))
+    suspend fun <T> withDrive(inShared: Boolean = false, work: (DriveClient) -> T): Result<T> {
+        val drive = (if (inShared) shared?.drive else client) ?: return Result.failure(IOException("signed out"))
         return io { work(drive) }
     }
 
@@ -981,14 +1214,14 @@ class DriveModel(private val app: Application) {
     fun explain(error: Throwable) = plain(error)
 
     suspend fun previewOf(node: NodeSummary, fetch: Boolean, tiny: Boolean = false) =
-        previews.of(node, if (fetch) client else null, tiny)
+        previews.of(node, if (fetch) driveOf(node) else null, tiny)
 
     /** From the whole picture, so that no device has to fetch it for a small one. */
-    suspend fun keepPreview(node: NodeSummary, whole: Bitmap) = previews.make(node, whole, client)
+    suspend fun keepPreview(node: NodeSummary, whole: Bitmap) = previews.make(node, whole, driveOf(node))
 
     /** To play. From the copy on this phone if there is one, else as it arrives. */
     suspend fun video(node: NodeSummary): Result<MediaDataSource> {
-        val copy = kept.find { it.id == node.nodeId && it.version >= node.version.toLong() }
+        val copy = offlineCopy(node)?.takeIf { it.version >= node.version.toLong() }
         if (copy != null) return io {
             // Without a name as soon as it is open, so that it is gone when the player is done.
             val plain = File.createTempFile("video", null, app.cacheDir)
@@ -999,15 +1232,18 @@ class DriveModel(private val app: Application) {
                 plain.delete()
             }
         }
-        val drive = client ?: return Result.failure(IOException("signed out"))
+        val drive = driveOf(node) ?: return Result.failure(IOException("signed out"))
         return io { RemoteVideo(drive.openFile(node.nodeId)) }
     }
 
+    /** Only of the own drive. A shared folder can have a file with the same id, and something else in it. */
+    private fun offlineCopy(node: NodeSummary) = if (shared == null) kept.find { it.id == node.nodeId } else null
+
     suspend fun contents(node: NodeSummary): Result<ByteArray> {
-        val copy = kept.find { it.id == node.nodeId }
+        val copy = offlineCopy(node)
         val read = { it: Kept -> ByteArrayOutputStream().also { out -> offline.read(it, out) }.toByteArray() }
         if (copy != null && copy.version >= node.version.toLong()) return io { read(copy) }
-        val drive = client ?: return Result.failure(IOException("signed out"))
+        val drive = driveOf(node) ?: return Result.failure(IOException("signed out"))
         return io { drive.previewFile(node.nodeId).data }.recoverCatching {
             if (copy == null) throw it
             say("This is the copy on this phone. It may be out of date.")
@@ -1230,6 +1466,110 @@ class DriveModel(private val app: Application) {
         }
     }
 
+    // --- Shared folders ---
+
+    /** The one that is open. */
+    var shared by mutableStateOf<OpenShared?>(null)
+        private set
+
+    /** Where the contents of a file are: in the open shared folder, or in the own drive. */
+    private fun driveOf(node: NodeSummary) = shared?.takeIf { node.nodeId in it }?.drive ?: client
+
+    /** Makes a shared folder of one in the own drive, and goes on to who may come into it. */
+    fun shareWithPeople(folder: NodeSummary) {
+        val drive = client ?: return
+        scope.launch {
+            val me = email.ifEmpty { "Somebody" }
+            val id = transfer(folder.name, "Sharing") { progress -> drive.shareExistingFolder(folder.nodeId, me, progress) }
+            refresh()
+            if (id != null && client === drive) openShared(id, Page.FolderPeople)
+        }
+    }
+
+    fun openShared(folderId: String, at: Page = Page.Shared) {
+        val drive = client ?: return
+        scope.launch {
+            io {
+                val folder = drive.listSharedFolders().find { it.folderId == folderId }
+                    ?: throw IOException("This shared folder is not there any more.")
+                OpenShared(folder, drive.openSharedFolder(folderId))
+            }.onSuccess {
+                if (client !== drive) return@onSuccess
+                shared = it
+                page = at
+                refreshShared()
+            }.onFailure { say(plain(it)) }
+        }
+    }
+
+    fun closeShared() {
+        shared = null
+        page = Page.SharedFolders
+    }
+
+    fun refreshShared() {
+        val open = shared ?: return
+        if (open.refreshing) return
+        open.refreshing = true
+        scope.launch {
+            io { open.drive.listNodes() }.onSuccess { open.show(it) }.onFailure { open.failed(it, plain(it)) }
+            if (open.trash != null) io { open.drive.listTrash() }.onSuccess { if (open.trash != null) open.trash = it }
+            open.refreshing = false
+        }
+    }
+
+    /** Changes something in the open shared folder. */
+    fun inShared(done: String, work: (DriveClient) -> Unit) {
+        val open = shared ?: return
+        scope.launch {
+            io { work(open.drive) }.onSuccess { say(done) }.onFailure { say(plain(it)) }
+            refreshShared()
+        }
+    }
+
+    fun renameShared(name: String) = aboutShared("Renamed") { drive, open ->
+        drive.renameSharedFolder(open.folder.folderId, name)
+        open.folder.folderId
+    }
+
+    /** Deletes it for everybody if it is this person's. */
+    fun leaveShared() = aboutShared(if (shared?.isMine == true) "The shared folder is deleted" else "You left the shared folder") { drive, open ->
+        val id = open.folder.folderId
+        if (open.isMine) drive.deleteSharedFolder(id)
+        else drive.removeFolderMember(id, drive.listFolderMembers(id).first { it.isMe }.memberId, false)
+        null
+    }
+
+    /** Afterwards the folder that [work] names is open, or none. */
+    private fun aboutShared(done: String, work: (DriveClient, OpenShared) -> String?) {
+        val drive = client ?: return
+        val open = shared ?: return
+        scope.launch {
+            io { work(drive, open) }.onSuccess {
+                say(done)
+                if (it != null) openShared(it) else if (shared === open) closeShared()
+            }.onFailure { say(plain(it)) }
+        }
+    }
+
+    fun uploadShared(files: List<Uri>) {
+        val open = shared ?: return
+        upload(files, open.drive, open.place, open.here().mapTo(HashSet()) { nameKey(it.name) }, ::refreshShared)
+    }
+
+    fun openInShared(node: NodeSummary) {
+        val open = shared ?: return
+        when {
+            node.isDir -> open.place = node.nodeId
+            showsInGallery(node) -> {
+                val shown = open.here().sortedWith(sort.order).filter(::showsInGallery)
+                gallery = Gallery(shown, shown.indexOfFirst { it.nodeId == node.nodeId }.coerceAtLeast(0), inShared = true)
+            }
+            showsHere(node) -> showPreview(node)
+            else -> openFile(node)
+        }
+    }
+
     // --- Photos ---
 
     fun showTiles(size: Int) {
@@ -1276,7 +1616,10 @@ class DriveModel(private val app: Application) {
     fun changeDate(node: NodeSummary, to: LocalDateTime) =
         change("Date changed") { it.setTakenAt(node.nodeId, to.toEpochSecond(ZoneOffset.UTC)) }
 
-    suspend fun photoDetails(node: NodeSummary): Result<PhotoDetails> = withDrive { it.photoDetails(node.nodeId) }
+    suspend fun photoDetails(node: NodeSummary): Result<PhotoDetails> {
+        val drive = driveOf(node) ?: return Result.failure(IOException("signed out"))
+        return io { drive.photoDetails(node.nodeId) }
+    }
 
     fun showInFiles(node: NodeSummary) {
         closePreview()
@@ -1451,10 +1794,10 @@ class DriveModel(private val app: Application) {
     private fun namesIn(folder: String?) =
         nodes.filter { it.parentId == folder }.mapTo(HashSet()) { nameKey(it.name) }
 
-    private fun uploaded(name: String, result: UploadResult) {
+    private fun uploaded(name: String, result: UploadResult, show: () -> Unit = ::refresh) {
         if (result.replaced) say("$name replaced the file of that name, which is under \"Earlier versions\" now")
         else say("$name uploaded")
-        refresh()
+        show()
     }
 
     private fun nameOf(uri: Uri): String {
@@ -1467,19 +1810,22 @@ class DriveModel(private val app: Application) {
     /** Not the same one each time, as the next file would replace this one. */
     private fun unnamed() = "File " + SimpleDateFormat("yyyy-MM-dd HH.mm.ss", Locale.ROOT).format(Date())
 
-    fun upload(files: List<Uri>) {
-        val drive = client ?: return
-        val into = folder
+    fun upload(files: List<Uri>) = upload(files, client, folder, namesIn(folder), ::refresh)
+
+    private fun upload(files: List<Uri>, to: DriveClient?, into: String?, there: Set<String>, show: () -> Unit) {
+        val drive = to ?: return
         val resolver = app.contentResolver
         scope.launch {
             val names = io { files.map { uri -> runCatching { nameOf(uri) }.getOrElse { unnamed() } } }.getOrNull() ?: return@launch
-            distinctNames(names, namesIn(into)).zip(files).forEach { (name, uri) ->
-                launch { uploadOne(drive, uri, name, into, resolver) }
+            distinctNames(names, there).zip(files).forEach { (name, uri) ->
+                launch { uploadOne(drive, uri, name, into, resolver, show) }
             }
         }
     }
 
-    private suspend fun uploadOne(drive: DriveClient, uri: Uri, name: String, into: String?, resolver: ContentResolver) {
+    private suspend fun uploadOne(
+        drive: DriveClient, uri: Uri, name: String, into: String?, resolver: ContentResolver, show: () -> Unit,
+    ) {
         transfer(name, "Uploading") { progress ->
             val copy = File(cache("picked"), UUID.randomUUID().toString())
             try {
@@ -1490,7 +1836,7 @@ class DriveModel(private val app: Application) {
             } finally {
                 copy.delete()
             }
-        }?.let { uploaded(name, it) }
+        }?.let { uploaded(name, it, show) }
     }
 
     fun openElsewhere(node: NodeSummary) = openFile(node)
@@ -1519,7 +1865,7 @@ class DriveModel(private val app: Application) {
     }
 
     private suspend fun keep(node: NodeSummary): Boolean {
-        val file = fetch(node) ?: return false
+        val file = fetch(node, client) ?: return false
         val stored = io {
             try {
                 offline.keep(node, file)
@@ -1608,8 +1954,8 @@ class DriveModel(private val app: Application) {
         }
     }
 
-    private suspend fun fetch(node: NodeSummary): File? {
-        val drive = client ?: return null
+    private suspend fun fetch(node: NodeSummary, from: DriveClient? = driveOf(node)): File? {
+        val drive = from ?: return null
         return transfer(node.name, "Downloading") { progress ->
             val file = File(cache("open/${node.nodeId}"), safeName(node.name))
             drive.downloadFileWithProgress(node.nodeId, file.path, progress)
@@ -1654,7 +2000,7 @@ class DriveModel(private val app: Application) {
         }
         val more = if (transfers.size > 1) " and ${transfers.size - 1} more" else ""
         // Without names, as this also shows on the lock screen.
-        Background.show(app, if (now == null) "" else "${now.doing} a file$more" + (now.percent?.let { " · $it%" } ?: ""))
+        Background.show(app, if (now == null) "" else "${now.doing} a ${if (now.doing == "Sharing") "folder" else "file"}$more" + (now.percent?.let { " · $it%" } ?: ""))
     }
 
     private fun safeName(name: String): String {

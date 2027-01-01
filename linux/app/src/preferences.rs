@@ -17,7 +17,7 @@ use drive_desktop::{
 use gtk::glib::{self, clone};
 
 use crate::{
-    dialogs,
+    device_link, dialogs,
     form::{choice, chosen, copy_button, leads_on, page_of, refill, to_keep, Form},
     pictures::to_scan,
     server_pages::ServerPages,
@@ -222,6 +222,23 @@ impl Preferences {
         ways.add(&key);
         page.add(&ways);
 
+        let add = gtk::Button::builder().label("Add").valign(gtk::Align::Center).tooltip_text("Add a device").build();
+        add.add_css_class("flat");
+        add.connect_clicked(clone!(
+            #[weak(rename_to = this)]
+            self,
+            move |_| {
+                let after = Rc::downgrade(&this);
+                let drive = this.drive.borrow().clone();
+                device_link::let_in(&this.dialog, drive, this.session().username, move |what| {
+                    if let Some(this) = after.upgrade() {
+                        this.say(what);
+                        this.load(|drive, _| drive.list_devices(), Self::show_devices);
+                    }
+                });
+            }
+        ));
+        self.devices.set_header_suffix(Some(&add));
         page.add(&self.devices);
         let end = adw::PreferencesGroup::new();
         let lost = leads_on("I Lost a Device", "Lock it out, so that it can't open anything new");
@@ -623,7 +640,8 @@ impl Preferences {
         let form = Form::new(
             "Delete My Account",
             "Your account and everything in it are deleted from the server: files, photos, earlier versions, Trash \
-             and links. Nobody can bring them back. Save what you want to keep first.\n\nIf the server makes \
+             and links. Shared folders that are yours go too, for everybody in them. Nobody can bring them back. \
+             Save what you want to keep first.\n\nIf the server makes \
              backups, encrypted copies there are deleted as those get too old, usually after 30 days.",
             "Delete Everything…",
             &[password.upcast_ref()],

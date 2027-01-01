@@ -9,7 +9,7 @@
     DefaultButton="Close">
     <StackPanel Spacing="16" Width="440">
         <TextBlock
-            Text="Your account and everything in it are deleted from the server: files, photos, earlier versions, trash and shared links. Nobody can bring them back, so save anything you want to keep first."
+            Text="Your account and everything in it are deleted from the server: files, photos, earlier versions, trash and shared links. Shared folders that are yours go too, for everybody in them. Nobody can bring them back, so save anything you want to keep first."
             TextWrapping="Wrap" />
         <TextBlock
             x:Name="BackupsText"

@@ -71,6 +71,26 @@ public class ActivationRequestTests
         Assert.Equal(ActivationAction.None, ActivationRequest.ParseMessage(link).Action);
     }
 
+    [Theory]
+    [InlineData("opsdeskdrive://shared?server=drive.example.com#folder.{0}.{1}", "drive.example.com")]
+    [InlineData("opsdeskdrive://shared/?server=drive.example.com%3A8443#folder.{0}.{1}", "drive.example.com:8443")]
+    public void ReadsInvitationsToSharedFolders(string link, string server)
+    {
+        link = string.Format(link, new string('0', 32), new string('A', 43));
+        var request = ActivationRequest.Parse(["OpsDeskDrive.exe", link]);
+        Assert.Equal((ActivationAction.SharedFolder, server), (request.Action, request.Server));
+        Assert.Equal(request, ActivationRequest.ParseMessage(request.ToMessage()));
+    }
+
+    [Theory]
+    [InlineData("opsdeskdrive://shared?server=drive.example.com")]
+    [InlineData("opsdeskdrive://shared?server=drive.example.com#folder.0.A")]
+    [InlineData("opsdeskdrive://shared?server=me@evil.example#folder.{0}.{1}")]
+    [InlineData("opsdeskdrive://shared?server=drive.example.com#folder.{0}.{1}\n--open-item=x")]
+    public void RefusesMalformedInvitationsToSharedFolders(string link) =>
+        Assert.Equal(ActivationAction.None, ActivationRequest.Parse(
+            [string.Format(link, new string('0', 32), new string('A', 43))]).Action);
+
     [Fact]
     public void RefusesTwoTargets()
     {

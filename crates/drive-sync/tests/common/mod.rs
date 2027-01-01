@@ -275,6 +275,11 @@ impl LocalFolder for Device {
         Ok(())
     }
 
+    fn mark_edited(&self, path: &Path) -> Result<()> {
+        self.items.borrow_mut().get_mut(path).context("missing")?.edited = true;
+        Ok(())
+    }
+
     fn rename(&self, from: &Path, to: &Path) -> Result<()> {
         let mut items = self.items.borrow_mut();
         ensure!(!items.contains_key(to), "{} exists", to.display());

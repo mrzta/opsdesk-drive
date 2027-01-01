@@ -148,6 +148,13 @@
                                 Visibility="Collapsed" />
                         </Grid>
 
+                        <Button
+                            x:Name="LinkSignInButton"
+                            HorizontalAlignment="Stretch"
+                            Content="Sign in with your phone"
+                            AccessKey="H"
+                            Click="OnLinkSignInClick" />
+
                         <TextBlock
                             Text="First time? Use the starting password from your invitation, or from the setup of your server."
                             Style="{StaticResource FaintTextStyle}"
@@ -222,6 +229,9 @@
                     </NavigationViewItem>
                     <NavigationViewItem x:Name="PhotosNavItem" Content="Photos" Tag="Photos">
                         <NavigationViewItem.Icon><FontIcon Glyph="&#xEB9F;" /></NavigationViewItem.Icon>
+                    </NavigationViewItem>
+                    <NavigationViewItem x:Name="SharedFoldersNavItem" Content="Shared folders" Tag="SharedFolders">
+                        <NavigationViewItem.Icon><FontIcon Glyph="&#xE902;" /></NavigationViewItem.Icon>
                     </NavigationViewItem>
                     <NavigationViewItem Content="Recent" Tag="Recent">
                         <NavigationViewItem.Icon><FontIcon Glyph="&#xE823;" /></NavigationViewItem.Icon>
@@ -721,6 +731,7 @@
                     <views:RecentPage x:Name="RecentPageControl" Visibility="Collapsed" />
                     <views:StarredPage x:Name="StarredPageControl" Visibility="Collapsed" />
                     <views:SharedLinksPage x:Name="SharedLinksPage" Visibility="Collapsed" />
+                    <views:SharedFoldersPage x:Name="SharedFoldersPageControl" Visibility="Collapsed" />
                     <views:FileRequestsPage x:Name="FileRequestsPageControl" Visibility="Collapsed" />
                     <views:BackupPage x:Name="BackupPageControl" Visibility="Collapsed" />
                     <views:DevicesPage x:Name="DevicesPageControl" Visibility="Collapsed" />

@@ -47,6 +47,63 @@ pub fn remove_stored(folder: &impl LocalFolder, stored: &HashMap<Uuid, Node>) ->
     Ok(left)
 }
 
+/// The person is not in a shared folder any more, so nobody can ask what is in it. What came from there as it is
+/// here goes where it can be got back from. The rest stays, and is returned: nobody else has it.
+pub fn retire(folder: &impl LocalFolder) -> Result<Vec<PathBuf>> {
+    let (mut came, mut left) = by_notes(folder)?;
+    came.sort_by_key(|item| std::cmp::Reverse(item.path.components().count()));
+    for item in came {
+        let gone = item.tag.as_ref().is_some_and(|tag| folder.recycle(&item.path, tag).is_ok());
+        if !gone && !item.is_dir {
+            left.push(item.path);
+        }
+    }
+    left.sort();
+    Ok(left)
+}
+
+/// The server was put back from a backup, and does not have this shared folder. So from now on nothing that is here
+/// counts as if it had come from there.
+pub fn keep_all(folder: &impl LocalFolder) -> Result<()> {
+    for item in folder.scan()? {
+        if !item.is_dir && !item.edited && item.tag.is_some() && folder.is_here(&item.path) {
+            folder.mark_edited(&item.path)?;
+        }
+    }
+    Ok(())
+}
+
+/// Files that never went to a shared folder which nobody can ask about any more, or were changed since.
+pub fn never_sent(folder: &impl LocalFolder) -> Result<Vec<PathBuf>> {
+    let mut never = by_notes(folder)?.1;
+    never.sort();
+    Ok(never)
+}
+
+/// Like [`remove_stored`], for a folder that nobody can ask about any more.
+pub fn remove_sent(folder: &impl LocalFolder) -> Result<()> {
+    let mut came = by_notes(folder)?.0;
+    came.sort_by_key(|item| std::cmp::Reverse(item.path.components().count()));
+    for item in came {
+        // One that another program has open stays, and is named afterwards.
+        let _ = item.tag.as_ref().map(|tag| folder.remove(&item.path, tag));
+    }
+    Ok(())
+}
+
+/// What came from the vault and is as it came, and the files of which that is not known.
+fn by_notes(folder: &impl LocalFolder) -> Result<(Vec<LocalItem>, Vec<PathBuf>)> {
+    let items = folder.scan()?;
+    let mut times: HashMap<Uuid, usize> = HashMap::new();
+    for tag in items.iter().filter_map(|item| item.tag.as_ref()) {
+        *times.entry(tag.id).or_default() += 1;
+    }
+    // Of two with the same tag, one is a copy that somebody made here.
+    let came = |item: &LocalItem| item.tag.as_ref().is_some_and(|tag| !item.edited && times[&tag.id] == 1);
+    let (came, rest): (Vec<_>, Vec<_>) = items.into_iter().partition(came);
+    Ok((came, rest.into_iter().filter(|item| !item.is_dir).map(|item| item.path).collect()))
+}
+
 /// Tells whether the vault has an item with the contents that it has here.
 fn stored_as_here(
     folder: &impl LocalFolder,

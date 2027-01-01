@@ -560,6 +560,18 @@ async fn only_what_was_seen_to_be_deleted_is_deleted(pool: PgPool) {
         a.settle();
         assert_eq!(a.files(), all);
 
+        // Deleted with everything in it, half of which was seen, and then wanted again.
+        a.rm("one.txt");
+        assert!(a.with(|mirror| mirror.look(&Mirror::rules([]))).unwrap());
+        fs::remove_dir_all(a.drive()).unwrap();
+        is_refused("is not there");
+        a.stop();
+        forget(&a.state()).unwrap();
+        prepare(&a.drive(), &setup.vault.fingerprint()).unwrap();
+        a.start();
+        a.settle();
+        assert_eq!((a.files(), setup.names().len()), (all.clone(), 5));
+
         // Put back from a copy: the same files, on what is another folder to the computer.
         a.stop();
         fs::rename(a.drive(), &away).unwrap();

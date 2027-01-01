@@ -43,6 +43,7 @@ use crate::{
     limits::{limit_at_once, limit_requests, limit_sign_in, RequestLimiter, SignInLimiter},
     live::{self, Live},
     recovery,
+    shared_folders::WithKey,
     storage::{BlobCheck, BlobStore},
     upgrade,
     tables::Tables,
@@ -64,11 +65,16 @@ const AUTH_VERIFIER_CONTEXT: &str = "opsdesk-drive v1 server-auth-verifier";
 pub(crate) const MAX_JSON_BODY_BYTES: usize = 2 * 1024 * 1024; // 2 MiB safety cap for JSON API bodies
 
 /// Real details are some hundred bytes, and at most some ten thousand for a very large file.
-const MAX_DETAILS_BYTES: usize = 1024 * 1024;
+pub(crate) const MAX_DETAILS_BYTES: usize = 1024 * 1024;
 
 /// Cap for node commits, which list every chunk of a file at up to ~95 bytes per 1 MiB chunk:
 /// enough for a single file of about 2.7 TiB.
-const MAX_COMMIT_BODY_BYTES: usize = 256 * 1024 * 1024;
+pub(crate) const MAX_COMMIT_BODY_BYTES: usize = 256 * 1024 * 1024;
+
+/// Whether a path takes that much. Each other one takes [`MAX_JSON_BODY_BYTES`].
+pub(crate) fn takes_lists(path: &str) -> bool {
+    ["/api/v1/nodes", "/api/v1/auth/new-keys"].contains(&path)
+}
 
 #[derive(Clone)]
 pub struct AppState {
@@ -895,12 +901,13 @@ async fn put_blob(
     let blob_id = BlobStore::parse_blob_id(&raw_blob_id)?;
     let staged = state.blobs.stage(body.into_data_stream()).await?;
     let mut tx = state.pool.begin().await?;
-    // Keeps garbage collection away until the blob has its name and a fresh date. All that is written here
-    // is how much there is, which is not worth waiting for the disk of the database.
-    sqlx::query("SELECT pg_advisory_xact_lock_shared($1), set_config('synchronous_commit', 'off', TRUE)")
-        .bind(GC_LOCK_KEY)
-        .execute(&mut *tx)
-        .await?;
+    // Keeps garbage collection away until the blob has its name and a fresh date.
+    sqlx::query("SELECT pg_advisory_xact_lock_shared($1)").bind(GC_LOCK_KEY).execute(&mut *tx).await?;
+    if state.blobs.s3().is_none() {
+        // All that is written here is then how much there is, which is not worth waiting for the disk of the
+        // database. With S3 storage, only the database knows the piece, and must not forget it again.
+        sqlx::query("SELECT set_config('synchronous_commit', 'off', TRUE)").execute(&mut *tx).await?;
+    }
     let referenced: Option<i64> = sqlx::query_scalar(
         r#"
         SELECT MAX(size_bytes) FROM (
@@ -1072,6 +1079,7 @@ fn is_retry_of(req: &CommitNodeRequest, meta: &[u8], node: &NodeRow, chunks: &[C
 /// returns the stored node. A replaced version of a file is kept for a while.
 async fn commit_node(
     State(state): State<AppState>,
+    with_key: Option<Extension<WithKey>>,
     Json(req): Json<CommitNodeRequest>,
 ) -> Result<Json<NodeResponse>, AppError> {
     let encrypted_meta = decode_b64(&req.encrypted_meta_b64, "encrypted_meta_b64")?;
@@ -1282,6 +1290,9 @@ async fn commit_node(
     }
 
     history::lock_events(&mut tx).await?;
+    if let Some(Extension(with_key)) = with_key {
+        with_key.check(&mut tx).await?;
+    }
     sqlx::query("INSERT INTO sync_events (node_id, action) VALUES ($1, 'UPSERT')")
         .bind(req.id)
         .execute(&mut *tx)
@@ -1428,6 +1439,7 @@ async fn delete_node(
     State(state): State<AppState>,
     Path(node_id): Path<Uuid>,
     Query(seen): Query<Seen>,
+    in_folder: Option<Extension<WithKey>>,
 ) -> Result<StatusCode, AppError> {
     let mut tx = state.pool.begin().await?;
 
@@ -1460,6 +1472,9 @@ async fn delete_node(
     }
 
     history::lock_events(&mut tx).await?;
+    if let Some(Extension(in_folder)) = in_folder {
+        in_folder.check(&mut tx).await?;
+    }
     sqlx::query("INSERT INTO sync_events (node_id, action) VALUES ($1, 'DELETE')")
         .bind(node_id)
         .execute(&mut *tx)

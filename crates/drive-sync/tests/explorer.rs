@@ -14,11 +14,13 @@ use std::{
     time::{Duration, Instant},
 };
 
+use drive_ffi::{shared_folders::FolderRole, AuthSessionInfo, DriveClient};
 use drive_sync::{
     engine::Engine,
+    freshness::{self, Freshness, Shown},
     vault::{Node, Vault},
     windows::{
-        account::data_dir,
+        account::{data_dir, known_folder},
         folder::{unregister, ExplorerFolder},
         icon,
     },
@@ -73,6 +75,168 @@ fn contents(vault: &Vault, name: &str) -> Vec<u8> {
     };
     vault.read(&node, 0..node.size(), sink).unwrap();
     data
+}
+
+const PROGRAM: &str = env!("CARGO_BIN_EXE_OpsDeskDriveSync");
+
+/// As the app does it.
+fn sign_in(account: &AuthSessionInfo) {
+    let mut sign_in = Command::new(PROGRAM).arg("sign-in").stdin(Stdio::piped()).spawn().unwrap();
+    let (token, kek) = (&account.session_token, &account.kek_b64);
+    let input = format!(r#"{{"server":"{URL}","session_token":"{token}","kek":"{kek}"}}"#);
+    let mut stdin = sign_in.stdin.take().unwrap();
+    stdin.write_all(input.as_bytes()).unwrap();
+    drop(stdin);
+    assert!(sign_in.wait().unwrap().success());
+}
+
+fn client(of: &AuthSessionInfo) -> Arc<DriveClient> {
+    DriveClient::from_session(URL.into(), of.session_token.clone(), of.kek_b64.clone()).unwrap()
+}
+
+fn inside(vault: &Vault, id: &str) -> Vault {
+    let folders = vault.shared_folders().unwrap().unwrap();
+    vault.open_shared(folders.iter().find(|folder| folder.id.to_string() == id).unwrap()).unwrap()
+}
+
+/// One account leaves its files here, such as when it is deleted. Then somebody else signs in, and out again.
+/// Returns the first one's shared folder, and where a file in it is.
+fn two_accounts(home: &Path, account: &AuthSessionInfo) -> (Vault, PathBuf) {
+    println!("-- signing out leaves what another account has here");
+    let me = client(account);
+    let mine = Vault::from_session(URL, &account.session_token, &account.kek_b64).unwrap();
+    let id = me.create_shared_folder("Garden".into(), "Me".into()).unwrap();
+    let garden = inside(&mine, &id);
+    put(&garden, Uuid::new_v4(), 1, "beds.txt", b"the beds");
+    let shared = home.join("OpsDesk Drive Shared");
+    let beds = shared.join("Garden").join("beds.txt");
+    wait_for("the shared folder to fill", || beds.exists());
+    cmd(&shared.join("Garden"), r#"findstr /offline /c:"the beds" beds.txt"#);
+    assert!(Command::new(PROGRAM).arg("sign-out").status().unwrap().success());
+
+    let code = me.invite_person("carl".into(), None, None).unwrap().starting_password;
+    let account_of_carl = drive_ffi::set_up_account(URL.into(), "carl".into(), code, "a password of carl's".into()).unwrap();
+    let carl = Vault::from_session(URL, &account_of_carl.session_token, &account_of_carl.kek_b64).unwrap();
+    put(&carl, Uuid::new_v4(), 1, "carl.txt", b"carl");
+    let id = client(&account_of_carl).create_shared_folder("Workshop".into(), "Carl".into()).unwrap();
+    put(&inside(&carl, &id), Uuid::new_v4(), 1, "tools.txt", b"the tools");
+    sign_in(&account_of_carl);
+    let (workshop, drive) = (shared.join("Workshop"), || known_folder(&carl.fingerprint()));
+    wait_for("the folders of somebody else", || {
+        workshop.join("tools.txt").exists() && drive().is_some_and(|drive| drive.join("carl.txt").exists())
+    });
+    let drive = drive().unwrap();
+
+    // A program that is open in a folder keeps that, and nothing else.
+    let mut still_there = Command::new("cmd.exe");
+    still_there.raw_arg("/d /c pause").current_dir(&workshop).stdin(Stdio::piped()).stdout(Stdio::null());
+    let mut still_there = still_there.spawn().unwrap();
+    let before = Command::new(PROGRAM).arg("before-sign-out").output().unwrap();
+    let before = String::from_utf8(before.stdout).unwrap();
+    assert!(before.contains(r#""state":"ready","only_here":0"#), "{before}");
+    assert!(!Command::new(PROGRAM).arg("sign-out-and-remove").status().unwrap().success());
+    assert!(!drive.exists() && workshop.exists() && !workshop.join("tools.txt").exists());
+    still_there.kill().unwrap();
+    still_there.wait().unwrap();
+    fs::remove_dir(&workshop).unwrap();
+    assert_eq!(fs::read(&beds).unwrap(), b"the beds");
+    assert!(home.join("OpsDesk Drive").join("new.txt").exists());
+
+    // The first one comes back, to the same folders.
+    sign_in(account);
+    put(&garden, Uuid::new_v4(), 1, "paths.txt", b"the paths");
+    wait_for("the same shared folder", || beds.with_file_name("paths.txt").exists());
+    (garden, beds)
+}
+
+/// As after the server was restored from a backup.
+fn an_older_copy(garden: &Vault, beds: &Path) {
+    println!("-- nothing is freed up while a shared folder may be older than what is here");
+    let data = data_dir().unwrap();
+    let stop = || assert!(Command::new(PROGRAM).arg("stop").status().unwrap().success());
+    let start = || drop(Command::new(PROGRAM).arg("run").spawn().unwrap());
+    let state = || -> Option<String> {
+        let status: serde_json::Value = serde_json::from_slice(&fs::read(data.join("status.json")).ok()?).ok()?;
+        let shared = status["shared"].as_array()?.iter().find(|folder| folder["name"] == "Garden")?;
+        Some(shared["state"].as_str()?.to_string())
+    };
+    stop();
+    let noted = data.join(format!("freshness-{}.bin", garden.fingerprint()));
+    let mut noted = Freshness::open(noted, garden.local_state_key(freshness::KEY_CONTEXT)).unwrap();
+    let (change, history) = garden.history().unwrap();
+    noted.record(Shown { change: change + 100, history, older_keys: garden.older_keys(), items: &[] }).unwrap();
+    // So that the disk is always too full.
+    let settings = serde_json::json!({ "FreeUpSpace": true, "FreeUpSpaceBelowFreeBytes": i64::MAX });
+    fs::write(data.join("settings.json"), settings.to_string()).unwrap();
+    assert!(!online_only(beds));
+    start();
+    wait_for("the older copy to be noticed", || state().as_deref() == Some("older_copy"));
+    thread::sleep(Duration::from_secs(5));
+    assert!(!online_only(beds));
+
+    println!("-- an answer that was given before the folder was open counts for it");
+    stop();
+    let places = data.join("shared-folders.json");
+    let read = || -> serde_json::Value { serde_json::from_slice(&fs::read(&places).unwrap()).unwrap() };
+    let mut answered = read();
+    answered[garden.fingerprint()]["went_back"] = true.into();
+    fs::write(&places, answered.to_string()).unwrap();
+    start();
+    wait_for("the folder to go on", || state().as_deref() == Some("up_to_date"));
+    wait_for("the answer to be used up", || read()[garden.fingerprint()]["went_back"] == false);
+    wait_for("the space to be freed up", || online_only(beds));
+    fs::remove_file(data.join("settings.json")).unwrap();
+}
+
+/// Ben shares a folder with the person whose drive the running program syncs.
+fn shared_folders(home: &Path, account: &AuthSessionInfo) {
+    println!("-- a shared folder gets a folder of its own");
+    let me = client(account);
+    let code = me.invite_person("ben".into(), None, None).unwrap().starting_password;
+    let ben = drive_ffi::set_up_account(URL.into(), "ben".into(), code, "a password of ben's".into()).unwrap();
+    let of_ben = Vault::from_session(URL, &ben.session_token, &ben.kek_b64).unwrap();
+    let ben = client(&ben);
+    let id = ben.create_shared_folder("Family".into(), "Ben".into()).unwrap();
+    let family = of_ben.open_shared(&of_ben.shared_folders().unwrap().unwrap()[0]).unwrap();
+    put(&family, Uuid::new_v4(), 1, "plan.txt", b"the plan");
+    put(&family, Uuid::new_v4(), 1, "list.txt", b"the list");
+    let link = ben.invite_to_folder(id.clone(), FolderRole::Editor).unwrap().link;
+    me.accept_folder_invitation(link, "Me".into()).unwrap();
+    let root = home.join("OpsDesk Drive Shared").join("Family");
+    wait_for("the shared folder to fill", || root.join("plan.txt").exists() && root.join("list.txt").exists());
+    cmd(&root, r#"findstr /offline /c:"the plan" plan.txt"#);
+    cmd(&root, "echo mine> mine.txt");
+    wait_for("the upload to the shared folder", || find(&family, "mine.txt").is_some());
+    cmd(&root, "del list.txt");
+    wait_for("the deletion in the shared folder", || find(&family, "list.txt").is_none());
+
+    println!("-- whoever deletes the folder itself deletes nothing of anybody else");
+    for (at, folder) in [(home.join("OpsDesk Drive Shared"), "Family"), (home.to_path_buf(), "OpsDesk Drive Shared")] {
+        cmd(&at, &format!(r#"rmdir /s /q "{folder}""#));
+        wait_for("the folder to come back", || root.join("plan.txt").exists() && root.join("mine.txt").exists());
+        assert!(find(&family, "plan.txt").is_some() && find(&family, "mine.txt").is_some());
+    }
+
+    println!("-- whoever may only look changes nothing");
+    let members = ben.list_folder_members(id.clone()).unwrap();
+    let member = members.into_iter().find(|member| !member.is_me).unwrap().member_id;
+    ben.change_folder_member(id.clone(), member.clone(), FolderRole::Viewer).unwrap();
+    // The program looks for this every 15 seconds.
+    thread::sleep(Duration::from_secs(25));
+    cmd(&root, "del plan.txt");
+    cmd(&root, "ren mine.txt yours.txt");
+    cmd(&root, "echo only here> new.txt");
+    wait_for("the undoing", || root.join("plan.txt").exists() && root.join("mine.txt").exists() && !root.join("yours.txt").exists());
+    let status = || fs::read_to_string(data_dir().unwrap().join("status.json")).unwrap_or_default();
+    wait_for("the word about it", || status().contains("1 file is only on this PC"));
+    assert!(find(&family, "plan.txt").is_some() && find(&family, "mine.txt").is_some() && find(&family, "new.txt").is_none());
+
+    println!("-- taken out of it, only what was never sent stays");
+    ben.remove_folder_member(id.clone(), member, true).unwrap();
+    wait_for("the files to go", || !root.join("plan.txt").exists() && !root.join("mine.txt").exists());
+    assert_eq!(fs::read(root.join("new.txt")).unwrap(), b"only here\r\n");
+    fs::remove_dir_all(&root).unwrap();
+    ben.delete_shared_folder(id).unwrap();
 }
 
 #[test]
@@ -204,18 +368,7 @@ fn works_like_a_normal_folder() {
 
     println!("-- the installed program does all of this by itself");
     put(&vault, Uuid::new_v4(), 1, "hello.txt", b"hello");
-    let program = env!("CARGO_BIN_EXE_OpsDeskDriveSync");
-    let mut sign_in = Command::new(program)
-        .arg("sign-in")
-        .stdin(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let (token, kek) = (&account.session_token, &account.kek_b64);
-    let input = format!(r#"{{"server":"{URL}","session_token":"{token}","kek":"{kek}"}}"#);
-    let mut stdin = sign_in.stdin.take().unwrap();
-    stdin.write_all(input.as_bytes()).unwrap();
-    drop(stdin);
-    assert!(sign_in.wait().unwrap().success());
+    sign_in(&account);
     let root = home.join("OpsDesk Drive");
     wait_for("the folder to fill", || root.join("hello.txt").exists());
     cmd(&root, "findstr /offline hello hello.txt");
@@ -232,13 +385,22 @@ fn works_like_a_normal_folder() {
         wait_for("the next deletion", || find(&vault, &name).is_none());
     }
 
+    println!("-- whoever deletes the folder itself deletes nothing on the server");
+    let before = vault.list().unwrap().0.len();
+    cmd(&home, r#"rmdir /s /q "OpsDesk Drive""#);
+    wait_for("the folder to come back", || root.join("new.txt").exists());
+    thread::sleep(Duration::from_secs(5));
+    assert_eq!(vault.list().unwrap().0.len(), before);
+
+    shared_folders(&home, &account);
+
     println!("-- a chosen folder is backed up, and only its copies change");
     let work = home.join(format!("backup-test-{}", Uuid::new_v4()));
     fs::create_dir(&work).unwrap();
     cmd(&work, "echo one> report.txt");
     cmd(&work, "mklink /J loop .");
     let ask = |command: &str, path: &Path| {
-        let done = Command::new(program).arg(command).arg(path).status().unwrap();
+        let done = Command::new(PROGRAM).arg(command).arg(path).status().unwrap();
         assert!(done.success(), "{command}");
     };
     let status = || fs::read_to_string(data_dir().unwrap().join("status.json")).unwrap_or_default();
@@ -266,7 +428,11 @@ fn works_like_a_normal_folder() {
     wait_for("its deletion", || find(&vault, "gone.txt").is_none());
     ask("backup-off", &work);
     assert!(find(&vault, "renamed.txt").is_some());
-    let removed = Command::new(program).arg("uninstall").status().unwrap();
+
+    let (garden, beds) = two_accounts(&home, &account);
+    an_older_copy(&garden, &beds);
+
+    let removed = Command::new(PROGRAM).arg("uninstall").status().unwrap();
     assert!(removed.success());
     assert!(work.join("renamed.txt").exists());
     cmd(&work, "rmdir loop");

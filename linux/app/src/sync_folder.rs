@@ -417,12 +417,50 @@ impl SyncFolder {
         }
         let Some(chosen) = choose_folders(parent, folders, loose, self.left_out(), free).await else { return false };
         let Some(session) = self.session.borrow().clone() else { return false };
+        let shared = self.shared_left_out();
         let kept = self.change(|choices| {
-            choices.accounts.entry(account_of(&session)).or_default().left_out = chosen;
+            choices.accounts.entry(account_of(&session)).or_default().left_out = chosen.into_iter().chain(shared).collect();
         });
         self.tell(Request::Reload);
         self.show();
         kept
+    }
+
+    /// Those that are no folder of the drive, which are chosen elsewhere.
+    fn shared_left_out(&self) -> BTreeSet<String> {
+        let stored = (self.stored)();
+        self.left_out().into_iter().filter(|id| !stored.iter().any(|node| node.node_id == *id)).collect()
+    }
+
+    /// Whether a shared folder is to be on this computer. `None` if nothing is synced here.
+    pub fn keeps_shared(&self, id: &str) -> Option<bool> {
+        self.is_on().then(|| !self.left_out().contains(id))
+    }
+
+    pub fn keep_shared(self: &Rc<Self>, id: &str, keep: bool) {
+        let Some(session) = self.session.borrow().clone() else { return };
+        self.change(|choices| {
+            let left_out = &mut choices.accounts.entry(account_of(&session)).or_default().left_out;
+            if keep { left_out.remove(id) } else { left_out.insert(id.to_string()) };
+        });
+        self.tell(Request::Reload);
+        self.show();
+    }
+
+    /// Where a shared folder is on this computer, once it is.
+    pub fn place_of_shared(&self, id: &str) -> Option<PathBuf> {
+        let status = self.status.borrow();
+        status.as_ref()?.shared.iter().find(|one| one.id == id)?.folder.clone()
+    }
+
+    pub fn open_path(&self, path: PathBuf) {
+        let launcher = gtk::FileLauncher::new(Some(&gio::File::for_path(path)));
+        let ui = self.ui.clone();
+        glib::spawn_future_local(async move {
+            if launcher.launch_future(Some(&ui.window)).await.is_err() {
+                ui.say("The folder could not be opened");
+            }
+        });
     }
 
     /// The page in the preferences.
@@ -542,13 +580,7 @@ impl SyncPage {
             move |_| {
                 let Some(folder) = this.folder.upgrade() else { return };
                 let Some(path) = folder.status.borrow().as_ref().and_then(|status| status.folder.clone()) else { return };
-                let launcher = gtk::FileLauncher::new(Some(&gio::File::for_path(path)));
-                let ui = folder.ui.clone();
-                glib::spawn_future_local(async move {
-                    if launcher.launch_future(Some(&ui.window)).await.is_err() {
-                        ui.say("The folder could not be opened");
-                    }
-                });
+                folder.open_path(path);
             }
         ));
         self.choose.connect_activated(clone!(
@@ -617,7 +649,7 @@ impl SyncPage {
         self.pause.set_icon_name(if paused { "media-playback-start-symbolic" } else { "media-playback-pause-symbolic" });
         self.pause.set_tooltip_text(Some(if paused { "Go On" } else { "Pause" }));
         self.open.set_subtitle(&status.folder.as_deref().map(shown).unwrap_or_default());
-        self.choose.set_subtitle(&match folder.left_out().len() {
+        self.choose.set_subtitle(&match folder.left_out().len() - folder.shared_left_out().len() {
             0 => "All of them".to_string(),
             1 => "All but one".to_string(),
             count => format!("All but {count}"),
@@ -625,7 +657,9 @@ impl SyncPage {
 
         let lines = |lines: &[String]| lines.iter().map(|line| (line.clone(), String::new())).collect::<Vec<_>>();
         let left_out = status.left_out.iter().map(|(path, why)| (path.clone(), why.words().to_string())).collect();
-        let wanted = [lines(&status.problems), lines(&status.activity), left_out];
+        let shared = status.shared.iter().filter(|one| !one.message.is_empty()).map(|one| (one.name.clone(), one.message.clone()));
+        let problems = lines(&status.problems).into_iter().chain(shared).collect();
+        let wanted = [problems, lines(&status.activity), left_out];
         for (at, group) in [&self.problems, &self.recent, &self.left_out].into_iter().enumerate() {
             let shown: &[(String, String)] = if is_on { &wanted[at][..wanted[at].len().min(8)] } else { &[] };
             group.set_visible(!shown.is_empty());

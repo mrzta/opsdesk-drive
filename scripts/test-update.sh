@@ -44,9 +44,14 @@ trap 'kill "$site"' EXIT
 publish() {
   mkdir -p "$work/site/releases/download/$1" "$work/site/source/$1"
   cp "$here/deploy/install.sh" "$work/site/releases/download/$1/"
-  cp -r "$here/deploy" "$here/scripts" "$work/site/source/$1/"
+  cp -R "$here/deploy" "$here/scripts" "$work/site/source/$1/"
+  # From here too, so that there can be new ones of these.
+  sed -i "s#image: \(postgres\|caddy\):#image: 127.0.0.1:5000/\1:#" "$work/site/source/$1/deploy/docker-compose.yml"
   echo "$1" > "$work/site/latest"
 }
+# others NAME IMAGE: the newest Caddy or PostgreSQL from now on.
+others() { docker tag "$2" "127.0.0.1:5000/$1" && docker push -q "127.0.0.1:5000/$1" > /dev/null && docker image rm "127.0.0.1:5000/$1" > /dev/null; }
+image_of() { docker inspect -f '{{.Image}}' "opsdesk-drive-$1-1"; }
 push() { docker tag "${2:-$image}" "$OPSDESK_IMAGE:$1" && docker push -q "$OPSDESK_IMAGE:$1" > /dev/null && docker image rm "$OPSDESK_IMAGE:$1" > /dev/null; }
 install_it() { bash "$work/site/releases/download/$(cat "$work/site/latest")/install.sh" "$@" > "$out" 2>&1; code=$?; }
 # What the timer does at night, with all that the system gives to it and nothing else.
@@ -74,6 +79,14 @@ mkdir -p /etc/systemd/system/opsdesk-drive-update.service.d
 printf '[Service]\nEnvironment=OPSDESK_RELEASES=%s OPSDESK_SOURCE=%s OPSDESK_IMAGE=%s WAIT_TRIES=%s\n' \
   $OPSDESK_RELEASES $OPSDESK_SOURCE $OPSDESK_IMAGE $WAIT_TRIES > /etc/systemd/system/opsdesk-drive-update.service.d/test.conf
 
+newer() { printf 'FROM %s\nLABEL newer=%s\n%s\n' "$1" "$2" "${3:-}" | docker build -q -t "newer:$2" - > /dev/null; }
+# The first ones have no other name here, as on a server that got them from the internet.
+for name in postgres:19-alpine caddy:2-alpine; do
+  docker pull -q "$name" > /dev/null
+  newer "$name" first
+  others "$name" newer:first
+  docker image rm newer:first > /dev/null
+done
 publish v9.0.0
 push v9.0.0
 install_it 192.168.77.6 --self-signed --port 9443 --no-photo-search
@@ -86,13 +99,63 @@ query "INSERT INTO nodes (id, encrypted_meta) VALUES ('11111111-1111-4111-8111-1
 secrets=$(grep -E 'PASSWORD|API_TOKEN' $INSTALL_DIR/.env | sha256sum)
 
 night
-expect "nothing new" "$code $(said 'v9.0.0 is the newest version')" "0 1"
+expect "nothing new" "$code $(said 'v9.0.0 is the newest version') $(said 'are the newest ones')" "0 1 1"
+
+# Caddy and PostgreSQL with fixes, while the drive has no new version.
+newer caddy:2-alpine caddy
+newer postgres:19-alpine postgres
+others caddy:2-alpine newer:caddy
+others postgres:19-alpine newer:postgres
+was="$(image_of caddy) $(image_of postgres)"
+night
+label() { docker inspect -f '{{index .Config.Labels "newer"}}' "opsdesk-drive-$1-1"; }
+expect "newer ones of both" "$code $(label caddy) $(label postgres) $(runs)" "0 caddy postgres v9.0.0 healthy unless-stopped"
+expect "everything is still there" "$(query 'SELECT count(*) FROM nodes') $(ask healthz) $(told)" '1 {"status":"ok"} true'
+expect "the ones from before are gone" "$(for old in $was; do docker image inspect "$old" > /dev/null 2>&1 && echo there; done) $(docker image ls --format '{{.Repository}}' | grep -c drive-before)" " 0"
+started=$(docker inspect -f '{{.State.StartedAt}}' opsdesk-drive-caddy-1)
+night
+expect "the next night nothing happens" "$code $(said 'are the newest ones') $(docker inspect -f '{{.State.StartedAt}}' opsdesk-drive-caddy-1)" "0 1 $started"
+newer caddy:2-alpine broken 'ENTRYPOINT ["false"]'
+newer postgres:19-alpine postgres2
+others caddy:2-alpine newer:broken
+others postgres:19-alpine newer:postgres2
+night
+expect "a Caddy that does not run" "$code $(label caddy) $(label postgres) $(runs) $(ask healthz)" '1 caddy postgres v9.0.0 healthy unless-stopped {"status":"ok"}'
+expect "the owner hears of it" "$(told)" "false update_failed"
+night
+expect "PostgreSQL gets in without it" "$code $(label caddy) $(label postgres) $(ask healthz)" '0 caddy postgres2 {"status":"ok"}'
+night
+expect "Caddy alone does not run either" "$code $(label caddy) $(label postgres) $(ask healthz)" '1 caddy postgres2 {"status":"ok"}'
+expect "nothing is lost" "$(query 'SELECT count(*) FROM nodes') $(told)" "1 false update_failed"
+started=$(docker inspect -f '{{.State.StartedAt}}' opsdesk-drive-caddy-1)
+night
+expect "it is not tried again either" "$code $(said 'were tried here before') $(docker inspect -f '{{.State.StartedAt}}' opsdesk-drive-caddy-1)" "0 1 $started"
+newer caddy:2-alpine mended
+others caddy:2-alpine newer:mended
+night
+expect "the one after it" "$code $(label caddy) $(told)" "0 mended true"
+newer caddy:2-alpine broken2 'ENTRYPOINT ["false"]'
+others caddy:2-alpine newer:broken2
+night
+expect "one that does not run again" "$code $(label caddy)" "1 mended"
 publish v9.0.1
 night
 expect "a release that is not complete" "$code $(said 'tried again tomorrow') $(runs)" "0 1 v9.0.0 healthy unless-stopped"
 push v9.0.1
+# No room for the copy of the database, and then one that cannot be written.
+started() { docker inspect -f '{{.State.StartedAt}}' opsdesk-drive-drive-server-1; }
+before=$(started)
+mount -t tmpfs -o size=1m tmpfs $INSTALL_DIR/backup
 night
-expect "a new version" "$code $(runs)" "0 v9.0.1 healthy unless-stopped"
+expect "no room for the copy of the database" "$code $(said 'ERROR: There is not enough room to save a copy') $(runs) $(told)" "1 1 v9.0.0 healthy unless-stopped false update_failed"
+expect "the drive was not even turned off" "$(started)" "$before"
+mount -o remount,size=400m $INSTALL_DIR/backup && mount -o remount,ro $INSTALL_DIR/backup
+night
+expect "a copy that cannot be written" "$code $(said 'ERROR: The database could not be saved') $(runs) $(ask healthz)" '1 1 v9.0.0 healthy unless-stopped {"status":"ok"}'
+umount $INSTALL_DIR/backup
+night
+expect "a new version after all that" "$code $(runs)" "0 v9.0.1 healthy unless-stopped"
+expect "without the Caddy that does not run here" "$(label caddy) $(ask healthz)" 'mended {"status":"ok"}'
 expect "everything stays" "$(query 'SELECT count(*) FROM nodes') $(grep -E 'PASSWORD|API_TOKEN' $INSTALL_DIR/.env | sha256sum)" "1 $secrets"
 expect "no login in the system's log" "$(grep -cE '([A-Z2-9]{4}-){3}' "$out") $(said 'Starting password')" "0 0"
 expect "the old image is gone" "$(docker image ls --format '{{.Repository}}:{{.Tag}}' | grep -E "drive-before|$OPSDESK_IMAGE")" "$OPSDESK_IMAGE:v9.0.1"
@@ -100,10 +163,8 @@ expect "nothing is left over" "$(ls -d $INSTALL_DIR/before-update 2> /dev/null)"
 
 # It changes the tables and deletes everything, and then does not start.
 docker build -q -t drive-server:broken - > /dev/null <<DOCKER
-FROM $image
-USER root
-RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends postgresql-client > /dev/null
-USER drive
+FROM postgres:19-alpine
+USER 10001
 ENTRYPOINT ["/bin/sh", "-c", "psql \"\$DATABASE_URL\" -c \"DELETE FROM nodes\" -c \"CREATE TABLE from_the_future ()\" -c \"INSERT INTO _sqlx_migrations SELECT 9999, 'future', NOW(), TRUE, checksum, 0 FROM _sqlx_migrations LIMIT 1\"; echo I am broken; exit 1"]
 DOCKER
 publish v9.0.2
@@ -118,6 +179,11 @@ expect "it answers" "$(ask healthz)" '{"status":"ok"}'
 expect "the owner is told" "$(told)" "false update_failed"
 night
 expect "it is not tried again" "$code $(said 'did not work here before')" "0 1"
+newer caddy:2-alpine later
+others caddy:2-alpine newer:later
+night
+expect "but Caddy is still renewed" "$code $(label caddy) $(runs)" "0 later v9.0.1 healthy unless-stopped"
+expect "and the owner still knows" "$(told) $(cat $INSTALL_DIR/update-failed)" "false update_failed v9.0.2"
 install_it 192.168.77.6
 expect "nor does it stay when tried by hand" "$code $(runs) $(query 'SELECT count(*) FROM nodes')" "3 v9.0.1 healthy unless-stopped 1"
 

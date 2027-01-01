@@ -25,6 +25,9 @@ public sealed partial class ConsoleSectionView : UserControl
         InitializeComponent();
     }
 
+    /// <summary>Somebody wants to set up what is not yet.</summary>
+    public event RoutedEventHandler? SetUpClick;
+
     public bool IsOpen
     {
         get => _opens && More.IsExpanded;
@@ -42,6 +45,13 @@ public sealed partial class ConsoleSectionView : UserControl
         {
             AutomationProperties.SetName(More, name);
             AutomationProperties.SetName(Plain, name);
+        }
+
+        var canSetUp = section.CanSetUp ? Visibility.Visible : Visibility.Collapsed;
+        if (SetUpButton.Visibility != canSetUp)
+        {
+            SetUpButton.Visibility = canSetUp;
+            AutomationProperties.SetName(SetUpButton, $"Set up: {section.Title}");
         }
 
         var opens = section.Groups.Count > 0;
@@ -100,6 +110,8 @@ public sealed partial class ConsoleSectionView : UserControl
             }
         }
     }
+
+    private void OnSetUpClick(object sender, RoutedEventArgs e) => SetUpClick?.Invoke(this, e);
 
     private void Build(IReadOnlyList<ConsoleGroup> groups)
     {

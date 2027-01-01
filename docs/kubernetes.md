@@ -1,6 +1,6 @@
 # On Kubernetes
 
-For a drive that goes on when a machine breaks. It needs three machines, S3 storage, and somebody who knows Kubernetes. For everybody else, [one server](server.md) is simpler, cheaper and quicker, and the apps are the same.
+For a drive that goes on when a machine breaks. It needs three machines, S3 storage, and somebody who knows Kubernetes. For everybody else, [one server](server.md) is simpler, cheaper and quicker, and the apps are the same. The setup line and the setup page are only for that one server. Do not run them on the machines of a cluster, as the chart does not know about what they set up.
 
 | What | Copies | When one breaks |
 |---|---|---|
@@ -141,28 +141,41 @@ One copy after the other is replaced, and the drive goes on meanwhile. A new cop
 
 While an older version runs on newer tables, it stores and reads as usual, but deletes nothing for good, as it may not know what still needs a file. So do not stay there for long.
 
+**From version 2, there is no way back to 1.3.0 once somebody has shared a folder.** That version does not know shared folders, and takes what an app says about one for something in the person's own drive. If you have to go back all the same, then until version 2 runs again:
+
+- **Remove nobody without a readable name.** Shared folders are in the list of people there, and removing one deletes it for everybody in it.
+- **Tell everybody not to go on with the "older copy" of a shared folder** when an app or a computer asks. A computer would then put all files of that folder into the person's own drive, where they do not open.
+
+While the first update to version 2 replaces one copy after the other, nobody can share a folder. That takes a few minutes.
+
 A new version of the chart may also name a new version of the database. Its machines are then replaced one by one, with a break of some seconds when another one takes over.
 
 ## Backups
 
-Three copies help when a machine breaks. They do not help when somebody deletes something, or when the S3 storage is gone. So give the server a volume **somewhere else** that all copies can reach, such as NFS:
+Three copies help when a machine breaks. They do not help when somebody deletes something, or when the S3 storage is gone. So give the server another bucket **somewhere else**, best at another provider, and put its key into the Secret as `BACKUP_S3_ACCESS_KEY` and `BACKUP_S3_SECRET_KEY`. [What to know about it](server.md#backups-to-a-bucket):
+
+```yaml
+backup:
+  s3: { endpoint: https://s3.other.example.com, bucket: my-backup }
+```
+
+Or a volume that all copies can reach, such as NFS, where user 10001 has to be able to write. That one is prepared once with `drive-server backup-prepare`:
 
 ```yaml
 backup:
   volume: { nfs: { server: 10.0.0.5, path: /backup/opsdesk } }
 ```
 
-The server runs as user 10001, which has to be able to write there. Then prepare the place once, make a first backup, and check it:
+The first backup is made by itself. To make one now, and to check it:
 
 ```bash
-kubectl -n opsdesk-drive exec deployment/opsdesk-drive -- drive-server backup-prepare
 kubectl -n opsdesk-drive exec deployment/opsdesk-drive -- drive-server backup
 kubectl -n opsdesk-drive exec deployment/opsdesk-drive -- drive-server backup-check
 ```
 
 One of the copies then makes one every day. [What is in it, and when you are told](server.md#backups) is the same as on one server.
 
-**To put it back,** or to move from a server that was set up with `install.sh`: install with an empty database, an empty bucket and the volume, and before anybody signs in:
+**To put it back,** or to move from a server that was set up with `install.sh`: install with an empty database, an empty bucket for the files and the place of the backups, and before anybody signs in:
 
 ```bash
 kubectl -n opsdesk-drive exec deployment/opsdesk-drive -- drive-server restore

@@ -724,7 +724,7 @@ impl Panel {
                 },
                 self.palette.line,
             );
-            draw_dot(hdc, self.layout.dot, state_colour(self.shared.get().state));
+            draw_dot(hdc, self.layout.dot, state_colour(self.shared.get().overall().0));
         }
     }
 }
@@ -1125,8 +1125,16 @@ fn fonts_for(dpi: u32) -> Fonts {
 
 fn status_words(status: &Status) -> (String, String) {
     let (overall, message) = status.overall();
-    // Only backups make these differ. The files in the drive itself are up to date then.
+    // Shared folders and backups make these differ. The files in the drive itself are up to date then.
     if overall != status.state {
+        if status.shared.iter().any(|folder| folder.state == overall) {
+            let headline = match overall {
+                State::OlderCopy => "The server went back in time",
+                State::Problem => "A shared folder needs attention",
+                _ => "Updating",
+            };
+            return (headline.to_string(), message);
+        }
         let headline = if overall == State::Problem { "Backup needs attention" } else { "Backing up" };
         let left = status.backup.as_ref().map_or(0, |backup| backup.files_left);
         let detail = match (overall, left) {
@@ -1421,6 +1429,7 @@ mod tests {
             activity: VecDeque::new(),
             folder: None,
             files_left,
+            shared: Vec::new(),
             backup: None,
         }
     }
@@ -1496,6 +1505,19 @@ mod tests {
         let (title, detail) = status_words(&status(State::Paused, "Paused", 0));
         assert_eq!(title, "Paused");
         assert_eq!(detail, "Updates are paused.");
+        // With a shared folder, and not about backups.
+        for (state, message, words) in [
+            (State::OlderCopy, "It is older.", ("The server went back in time", "It is older.")),
+            (State::Problem, "1 file is only on this PC.", ("A shared folder needs attention", "Family: 1 file is only on this PC.")),
+            (State::Syncing, "Updating files", ("Updating", "Updating Family")),
+            (State::UpToDate, "Up to date", ("Up to date", "Your files are up to date.")),
+        ] {
+            let mut status = status(State::UpToDate, "Up to date", 0);
+            let (name, message) = ("Family".to_string(), message.to_string());
+            status.shared.push(crate::windows::shared::FolderStatus { id: Uuid::new_v4(), name, folder: None, state, message });
+            let (title, detail) = status_words(&status);
+            assert_eq!((title.as_str(), detail.as_str()), words);
+        }
     }
 
     #[test]

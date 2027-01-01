@@ -14,9 +14,45 @@ has a drive of their own, with their own keys. Nobody sees anyone else's files, 
    their own, and write down the recovery key that they get. From then on the invitation is worth nothing.
    On the way there is a page on the admin's own server. It opens the app by itself, or with one tap where
    the browser wants one. Without the app it shows where to get it, and then the link is opened once more.
-5. In the Windows app the admin sees how much each person stores and when they were last active, sets a
+4. In the Windows app the admin sees how much each person stores and when they were last active, sets a
    limit, pauses somebody, or removes them with all their files. The page also shows how the server is
    doing: its disk, backups, memory, and what went in and out during the last 30 days.
+
+**Shared folders** are for files that several people use together. Whoever makes one owns it, and lets others on
+the same server in with a link that works once and for a week. The owner chooses for each person whether they can
+add and change files, or only look and download, and can change that or take them out again. Everybody finds the
+folder under **Shared folders** in their app. Somebody who may change files can move them to the trash of that
+folder and bring them back. Only the owner deletes for good.
+
+**When somebody is taken out,** the folder gets a new key in the same step, and everybody who is still in it goes on as
+before. Nothing that is added later opens with the old key. What that person downloaded or copied before stays with
+them. If there are links that nobody has used yet, the app asks whether to end them too, as one of them may be for the
+person who goes. If it does not work, such as without a connection, the app says so and the person is still in the
+folder. While it is at work, others cannot change anything in the folder, which takes a moment, or some minutes at most.
+If somebody leaves, or a link runs out or is taken back, the key is replaced too: at the latest when the owner opens the
+shared folders the next time.
+
+**Old versions and the trash** are kept in a shared folder for as long as in the drive of its owner at the time when it
+was made. Changing that for your own drive later changes nothing in the folder, and only its owner can change it there,
+for which the apps have no button yet. The trash of the folder says how long each item stays.
+
+**A folder that is in your drive already** can be shared too, with **Share with people** in its menu. It moves to
+**Shared folders** with everything in it, and leaves My Drive, Photos and the synced folder on your computers. Links to
+anything in it stop working, and stars and albums do not come along. The old folder goes to the trash with the earlier
+versions of its files, so until you empty the trash, the files use your space twice.
+
+**On your computers,** each shared folder also has a folder of its own in `OpsDesk Drive Shared`, next to
+`OpsDesk Drive`: in File Explorer on Windows, and on Ubuntu if you sync a folder there. Work with the files as with any
+others.
+
+- **You can only look?** Then nothing you do there reaches the others. What you delete, rename or move comes back. What
+  you write stays on your computer, and the app tells you.
+- **Many files deleted at once** from there come back, so that nobody empties a folder for everybody by accident. To
+  delete that much, use the app.
+- **You delete the shared folder's own folder?** Nobody loses anything, and it comes back. On Ubuntu, choose **Do Not
+  Keep on This Computer** in the menu of the shared folder instead.
+- **You leave, or are taken out?** The files go to the trash of your computer. What was never sent stays where it is.
+- **A new name** for a shared folder shows in the apps. The folder on your computer keeps the name that it came with.
 
 There is no public sign-up. Nobody can create an account without an invitation, and no app can get around
 that, because the server decides.
@@ -48,12 +84,20 @@ there before, in the schema `public`.
   with a key that is not in the backups, and does not keep the addresses it sent to. It also carries the
   server's warnings to the admin: a backup that did not work or is older than two days, a disk that is nearly
   full, somebody at their limit. Each at most once a day, and nobody else sees them.
-- **Limits** count everything that is stored, earlier versions and the trash too.
-- **Backups** hold everybody's drive, each in `people/<id>` of the backup folder.
+- **A shared folder** is one more drive, with a schema, a folder and a key of its own, so backups, versions, the
+  trash and the clean-up work for it as for any other. Each request names it, and the door looks up every time
+  whether whoever asks is still in it, and what they may do. See [How it works](how-it-works.md#shared-folders).
+- **Limits** count everything that is stored, earlier versions and the trash too. What is in a shared folder counts
+  for its owner, whoever put it there, and only the owner sees how high the limit is. When the owner is removed or
+  deletes their account, their shared folders go with them, for everybody in them.
+- **Backups** hold everybody's drive, each in `people/<id>` of the backup folder, and are made in one round each day.
+  Somebody new, or a new shared folder, is in them from the next round on. That of a shared folder also has who is in
+  it. After restoring one from before somebody was taken out, that person is in the folder again, so take them out once
+  more. Open invitations are not in it and have to be made anew. Files of a shared folder that the restored server does
+  not know stay on the computers that have them.
 - **The admin's account** cannot be deleted while others are on the server.
 
 ## Not there yet
 
-- **Shared folders** between people. Their keys would be passed on sealed for the other person.
 - **More than one admin.**
 - An independent review of the door and the encryption.

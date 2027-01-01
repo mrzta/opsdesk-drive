@@ -50,6 +50,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -60,9 +61,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentType
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -75,6 +79,10 @@ import com.opsdesk.drive.PhoneFolder
 import com.opsdesk.drive.PhotoBackup
 import com.opsdesk.drive.ffi.ActivityEntry
 import com.opsdesk.drive.ffi.DriveClient
+import com.opsdesk.drive.ffi.FolderInvitation
+import com.opsdesk.drive.ffi.FolderMember
+import com.opsdesk.drive.ffi.OpenFolderInvite
+import com.opsdesk.drive.ffi.FolderRole
 import com.opsdesk.drive.ffi.Invitation
 import com.opsdesk.drive.ffi.NodeSummary
 import com.opsdesk.drive.ffi.PersonSummary
@@ -93,7 +101,6 @@ import com.opsdesk.drive.ffi.startTwoStepSetup
 import com.opsdesk.drive.plain
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -119,10 +126,21 @@ fun PageContents(model: DriveModel, page: Page, activity: Activity) {
                 Page.DeleteAccount -> DeleteAccountPage(model)
                 Page.RecoveryKey -> RecoveryKeyPage(model)
                 Page.Devices -> DevicesPage(model)
+                is Page.AddDevice -> AddDevicePage(page)
+                Page.ScanDevice -> {
+                    Explain("For a new computer. There, choose Sign in with your phone, and hold this phone up to the code.")
+                    Scanner(model::willPick, model::scanned)
+                }
+                is Page.LetIn -> LetInPage(model, page)
                 Page.Activity -> ActivityPage(model)
                 Page.People -> PeoplePage(model)
                 Page.Keeping -> KeepingPage(model)
-                is Page.Versions -> VersionsPage(model, page.node)
+                is Page.Versions -> VersionsPage(model, page.node, page.inShared)
+                Page.SharedFolders -> SharedFoldersPage(model)
+                Page.Shared -> {}
+                Page.FolderPeople -> FolderPeoplePage(model)
+                // Another invitation is another page, and not this one with another button.
+                is Page.JoinFolder -> key(page.code) { JoinFolderPage(model, page.code) }
             }
         }
     }
@@ -178,9 +196,11 @@ private fun <T> Choices(options: List<Pair<T, String>>, chosen: T, choose: (T) -
 
 @Composable
 private fun Input(
-    label: String, value: String, type: KeyboardType = KeyboardType.Password, change: (String) -> Unit,
+    label: String, value: String, type: KeyboardType = KeyboardType.Password, fill: ContentType? = null,
+    change: (String) -> Unit,
 ) = OutlinedTextField(
-    value, change, Modifier.fillMaxWidth(), label = { Text(label) }, singleLine = true,
+    value, change, Modifier.fillMaxWidth().semantics { if (fill != null) contentType = fill },
+    label = { Text(label) }, singleLine = true,
     visualTransformation = if (type == KeyboardType.Password) PasswordVisualTransformation() else VisualTransformation.None,
     keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = type),
 )
@@ -223,14 +243,14 @@ private class Asked<T>(private val get: suspend () -> Result<T>) {
 }
 
 @Composable
-private fun <T> asked(model: DriveModel, work: (DriveClient) -> T): Asked<T> {
-    val asked = remember { Asked { model.withDrive(work) } }
+private fun <T> asked(model: DriveModel, inShared: Boolean = false, work: (DriveClient) -> T): Asked<T> {
+    val asked = remember { Asked { model.withDrive(inShared, work) } }
     LaunchedEffect(asked.round) { asked.load() }
     return asked
 }
 
 /** For buttons that ask the server for something: one at a time, with the problem as a message. */
-private class Doing(private val model: DriveModel, private val launch: (suspend () -> Unit) -> Unit) {
+private class Doing(private val model: DriveModel, private val inShared: Boolean, private val launch: (suspend () -> Unit) -> Unit) {
     var busy by mutableStateOf(false)
         private set
 
@@ -239,7 +259,7 @@ private class Doing(private val model: DriveModel, private val launch: (suspend 
         busy = true
         launch {
             try {
-                model.withDrive(work).onSuccess { done(it) }.onFailure { model.say(plain(it)) }
+                model.withDrive(inShared, work).onSuccess { done(it) }.onFailure { model.say(plain(it)) }
             } finally {
                 busy = false
             }
@@ -248,9 +268,9 @@ private class Doing(private val model: DriveModel, private val launch: (suspend 
 }
 
 @Composable
-private fun doing(model: DriveModel): Doing {
+private fun doing(model: DriveModel, inShared: Boolean = false): Doing {
     val scope = rememberCoroutineScope()
-    return remember { Doing(model) { work -> scope.launch { work() } } }
+    return remember { Doing(model, inShared) { work -> scope.launch { work() } } }
 }
 
 private fun day(context: Context, seconds: Long) = DateUtils.formatDateTime(
@@ -916,7 +936,7 @@ private fun DeleteAccountPage(model: DriveModel) {
     Title("This can't be undone")
     Explain(
         "Your account and everything in it are deleted from the server: files, photos, earlier versions, Trash and " +
-            "shared links. Nobody can bring them back."
+            "shared links. Shared folders that are yours go too, for everybody in them. Nobody can bring them back."
     )
     if (model.usage?.backupsOn == true) {
         Explain("Encrypted copies in the server's own backups are deleted as those get too old, usually after 30 days.")
@@ -979,6 +999,8 @@ private fun DevicesPage(model: DriveModel) {
     val context = LocalContext.current
     val devices = asked(model) { it.listDevices() }
     val doing = doing(model)
+    Button(model::addDevice, Modifier.fillMaxWidth()) { Text("Add a phone") }
+    if (hasCamera()) OutlinedButton({ model.page = Page.ScanDevice }, Modifier.fillMaxWidth()) { Text("Add a computer") }
     Explain("Signing a device out makes it ask for your password again. Files already on it stay there.")
     devices.Show { all ->
         Rows(all.sortedByDescending { it.isCurrent }, "No devices were found.") { device ->
@@ -998,6 +1020,42 @@ private fun DevicesPage(model: DriveModel) {
             }
         }
     }
+}
+
+/** This phone shows a code, which a new phone scans. */
+@Composable
+private fun AddDevicePage(page: Page.AddDevice) {
+    Explain(
+        "Install OpsDesk Drive on the new phone and open it. There, choose Scan a code instead, and hold it up to " +
+            "this."
+    )
+    Box(Modifier.fillMaxWidth(), Alignment.Center) {
+        page.offer?.let { QrCodeView(it.text, "QR code for signing in a device") } ?: CircularProgressIndicator()
+    }
+    Explain("The code works once, for five minutes.")
+}
+
+/** Whoever is let in here sees everything, so this always asks, says what for, and makes sure who says yes. */
+@Composable
+private fun LetInPage(model: DriveModel, page: Page.LetIn) {
+    page.problem?.let {
+        Text(it)
+        Button({ model.page = Page.Devices }, Modifier.fillMaxWidth()) { Text("Start again") }
+        return
+    }
+    val shown = page.digits ?: return Box(Modifier.fillMaxWidth(), Alignment.Center) { CircularProgressIndicator() }
+    var password by remember { mutableStateOf("") }
+    Title("Does the other device show the same digits?")
+    Digits(shown)
+    Explain(
+        "Only say yes if that device is in front of you, and you started this yourself. It then sees all of your " +
+            "files. You can sign it out under Devices at any time."
+    )
+    Input("Your password", password, fill = ContentType.Password) { password = it }
+    Button(
+        { model.letIn(page, password) }, Modifier.fillMaxWidth(), enabled = !page.busy && password.isNotEmpty(),
+    ) { Text("Yes, let it in") }
+    OutlinedButton({ model.keepOut(page) }, Modifier.fillMaxWidth(), enabled = !page.busy) { Text("No") }
 }
 
 /** The admin lets people in from here and sees who is there. The rest is in the Windows app. */
@@ -1142,10 +1200,10 @@ private fun KeepingPage(model: DriveModel) {
 }
 
 @Composable
-private fun VersionsPage(model: DriveModel, node: NodeSummary) {
+private fun VersionsPage(model: DriveModel, node: NodeSummary, inShared: Boolean) {
     val context = LocalContext.current
-    val versions = asked(model) { it.listVersions(node.nodeId) }
-    val doing = doing(model)
+    val versions = asked(model, inShared) { it.listVersions(node.nodeId) }
+    val doing = doing(model, inShared)
     Title(node.name)
     Explain("Going back to an earlier version keeps the current one too.")
     versions.Show { all ->
@@ -1155,10 +1213,167 @@ private fun VersionsPage(model: DriveModel, node: NodeSummary) {
                     doing.start({ it.restoreVersion(node.nodeId, version.version) }) {
                         model.say("Version restored")
                         versions.again()
-                        model.refresh()
+                        if (inShared) model.refreshShared() else model.refresh()
                     }
                 }) { Text("Restore") }
             }
         }
+    }
+}
+
+// --- Shared folders ---
+
+private fun roleName(role: FolderRole) = when (role) {
+    FolderRole.OWNER -> "Owner"
+    FolderRole.EDITOR -> "Can change"
+    FolderRole.VIEWER -> "Can look"
+}
+
+@Composable
+private fun SharedFoldersPage(model: DriveModel) {
+    val folders = asked(model) { it.listSharedFolders() }
+    val doing = doing(model)
+    var naming by remember { mutableStateOf(false) }
+    var pasting by remember { mutableStateOf(false) }
+    Explain(
+        "For files that several people on this server use together. Everybody in a folder sees what is in it, and " +
+            "nobody else does, not even the server."
+    )
+    folders.Show { all ->
+        Rows(all.sortedBy { it.name?.lowercase() }, "No shared folders yet. Make one, then invite others to it with a link.") { folder ->
+            val about = listOf(
+                when (folder.role) {
+                    FolderRole.OWNER -> "Yours"
+                    FolderRole.EDITOR -> "You can add and change files"
+                    FolderRole.VIEWER -> "You can look and download"
+                },
+                if (folder.members == 1uL) "only you" else "${folder.members} people", size(folder.usedBytes),
+            ).joinToString(" · ")
+            Line(
+                folder.name ?: "A folder that cannot be opened", about,
+                Modifier.clickable(folder.name != null) { model.openShared(folder.folderId) },
+            )
+        }
+    }
+    Button({ naming = true }, Modifier.fillMaxWidth(), enabled = !doing.busy) { Text("New shared folder") }
+    OutlinedButton({ pasting = true }, Modifier.fillMaxWidth()) { Text("I have an invitation") }
+    if (naming) NameDialog("New shared folder", "", "Create", { naming = false }) { name ->
+        doing.start({ it.createSharedFolder(name, model.email.ifEmpty { "Somebody" }) }) { model.openShared(it) }
+    }
+    if (pasting) NameDialog("Paste your invitation link", "", "Next", { pasting = false }, "Link", model::openPasted)
+}
+
+@Composable
+private fun JoinFolderPage(model: DriveModel, code: String) {
+    val offered = asked(model) { it.lookAtFolderInvitation(code) }
+    val doing = doing(model)
+    offered.Show { folder ->
+        Title("Join \"${folder.name}\"?")
+        Explain(
+            if (folder.role == FolderRole.VIEWER) "You can look at everything in it and download it."
+            else "You can look at everything in it, and add and change files."
+        )
+        Explain("Others in the folder will see you as ${model.email}.")
+        Button(
+            { doing.start({ it.acceptFolderInvitation(code, model.email.ifEmpty { "Somebody" }) }) { model.openShared(it) } },
+            Modifier.fillMaxWidth(), enabled = !doing.busy,
+        ) { Text("Join") }
+        OutlinedButton({ model.page = null }, Modifier.fillMaxWidth(), enabled = !doing.busy) { Text("Not now") }
+    }
+}
+
+private class InFolder(val problem: String?, val members: List<FolderMember>, val invites: List<OpenFolderInvite>)
+
+/** Its owner lets people in here and takes them out. The others see who is there. */
+@Composable
+private fun FolderPeoplePage(model: DriveModel) {
+    val context = LocalContext.current
+    val open = model.shared ?: return
+    val id = open.folder.folderId
+    val people = asked(model) {
+        if (open.isMine) {
+            // First, as this makes a new key if somebody left.
+            val problem = it.listSharedFolders().find { one -> one.folderId == id }?.problem
+            InFolder(problem, it.listFolderMembers(id), it.listFolderInvites(id))
+        } else InFolder(null, it.listFolderMembers(id), emptyList())
+    }
+    val doing = doing(model)
+    var role by remember { mutableStateOf(FolderRole.EDITOR) }
+    var made by remember { mutableStateOf<FolderInvitation?>(null) }
+    var removing by remember { mutableStateOf<FolderMember?>(null) }
+
+    made?.let { invitation ->
+        Title("An invitation to ${open.name}")
+        Explain(
+            "Send this link to somebody on this server. It lets one person in, once, until " +
+                "${day(context, invitation.expiresAt / 1000)}. Whoever opens it first gets in, so send it privately."
+        )
+        Secret(invitation.link)
+        Button({ model.shareText(invitation.link) }, Modifier.fillMaxWidth()) { Text("Send it") }
+        Explain("Or let them scan this with their phone's camera.")
+        QrCodeView(invitation.link, "QR code of the invitation link")
+        OutlinedButton({ made = null }, Modifier.fillMaxWidth()) { Text("Done") }
+        return
+    }
+
+    if (open.isMine) {
+        Title("Invite somebody who is on this server")
+        Choices(listOf(FolderRole.EDITOR to "Can add and change files", FolderRole.VIEWER to "Can look and download"), role) { role = it }
+        Button(
+            {
+                doing.start({ it.inviteToFolder(id, role) }) {
+                    made = it
+                    people.again()
+                }
+            },
+            Modifier.fillMaxWidth(), enabled = !doing.busy,
+        ) { Text("Make a link") }
+    }
+    Title("In this folder")
+    people.Show { now ->
+        now.problem?.let { Explain(it) }
+        Rows(now.members, "Nobody") { member ->
+            Line((member.name ?: "Somebody") + if (member.isMe) " (you)" else "", member.problem ?: roleName(member.role)) {
+                if (open.isMine && !member.isMe && member.memberId.isNotEmpty()) Row {
+                    val other = if (member.role == FolderRole.EDITOR) FolderRole.VIEWER else FolderRole.EDITOR
+                    TextButton(
+                        { doing.start({ it.changeFolderMember(id, member.memberId, other) }) { people.again() } }, enabled = !doing.busy,
+                    ) { Text(if (other == FolderRole.VIEWER) "Only look" else "Let change") }
+                    TextButton({ removing = member }, enabled = !doing.busy) { Text("Remove") }
+                }
+            }
+        }
+        if (now.invites.isNotEmpty()) {
+            Title("Links not used yet")
+            Rows(now.invites, "") { invite ->
+                Line(roleName(invite.role), "Works until ${day(context, invite.expiresAt / 1000)}") {
+                    TextButton(
+                        { doing.start({ it.takeBackFolderInvite(id, invite.inviteId) }) { people.again() } }, enabled = !doing.busy,
+                    ) { Text("Take back") }
+                }
+            }
+        }
+    }
+    removing?.let { member ->
+        val who = member.name ?: "Somebody"
+        val hasLinks = !people.value?.invites.isNullOrEmpty()
+        var endLinks by remember(member) { mutableStateOf(true) }
+        AlertDialog(
+            { removing = null },
+            confirmButton = {
+                TextButton({
+                    removing = null
+                    doing.start({ it.removeFolderMember(id, member.memberId, hasLinks && endLinks) }) { people.again() }
+                }) { Text("Remove") }
+            },
+            dismissButton = { TextButton({ removing = null }) { Text("Cancel") } },
+            title = { Text("Remove $who?") },
+            text = {
+                Column {
+                    Text("$who gets nothing from this folder any more. What they have downloaded before stays with them.")
+                    if (hasLinks) Toggle("End the links not used yet", "One of them may be theirs.", endLinks) { endLinks = it }
+                }
+            },
+        )
     }
 }

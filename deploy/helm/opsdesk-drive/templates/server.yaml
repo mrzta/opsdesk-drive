@@ -126,11 +126,28 @@ spec:
               value: {{ .Values.trustedProxies | int | quote }}
             - name: DRIVE_VERSION
               value: {{ include "drive.version" . | quote }}
+            - name: BACKUP_KEEP_DAYS
+              value: {{ .Values.backup.keepDays | int | quote }}
             {{- if .Values.backup.volume }}
             - name: BACKUP_DIR
               value: /backup
-            - name: BACKUP_KEEP_DAYS
-              value: {{ .Values.backup.keepDays | int | quote }}
+            {{- end }}
+            {{- with .Values.backup.s3 }}
+            {{- if .bucket }}
+            - name: BACKUP_S3_ENDPOINT
+              value: {{ .endpoint | quote }}
+            - name: BACKUP_S3_BUCKET
+              value: {{ .bucket | quote }}
+            - name: BACKUP_S3_REGION
+              value: {{ .region | quote }}
+            {{- range list "BACKUP_S3_ACCESS_KEY" "BACKUP_S3_SECRET_KEY" }}
+            - name: {{ . }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $.Values.secretName }}
+                  key: {{ . }}
+            {{- end }}
+            {{- end }}
             {{- end }}
             {{- with .Values.extraEnv }}
             {{- toYaml . | nindent 12 }}

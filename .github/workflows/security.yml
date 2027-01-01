@@ -31,3 +31,23 @@ jobs:
       - run: dotnet restore windows/OpsDeskDrive -r win-x64
       - run: dotnet restore windows/OpsDeskDrive.Tests
       - run: python scripts/check-libraries.py rust windows android linux
+
+  images:
+    name: Known holes in the images
+    # A push has its images scanned where they are built, and the new ones are not out yet here.
+    if: github.event_name != 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      # Those of others only to read. A new release, or setting up again, fetches their newest ones.
+      - run: scripts/scan.sh others
+      # If this fails, a new release brings the fixes, as it builds on the newest Debian.
+      - run: |
+          scripts/scan.sh image "$IMAGE:$(gh release view --json tagName --jq .tagName)"
+          scripts/scan.sh setup "$IMAGE:setup"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE: ghcr.io/${{ github.repository_owner }}/opsdesk-drive-server

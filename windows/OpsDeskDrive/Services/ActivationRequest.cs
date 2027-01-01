@@ -6,6 +6,7 @@ public enum ActivationAction
     OpenItem,
     VersionHistory,
     Join,
+    SharedFolder,
 }
 
 /// <summary>
@@ -22,6 +23,13 @@ public sealed partial record ActivationRequest(
         System.Text.RegularExpressions.RegexOptions.CultureInvariant)]
     private static partial System.Text.RegularExpressions.Regex Invitation();
 
+    private const string SharedPrefix = "opsdeskdrive://shared";
+
+    [System.Text.RegularExpressions.GeneratedRegex(
+        @"\Aopsdeskdrive://shared/?\?server=(?<server>[A-Za-z0-9.-]{1,253}(:|%3A)?[0-9]{0,5})#(?<code>folder\.[0-9a-f]{32}\.[A-Za-z0-9_-]{43})\z",
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant)]
+    private static partial System.Text.RegularExpressions.Regex FolderInvitation();
+
     private const string OpenPrefix = "--open-item=";
     private const string VersionsPrefix = "--version-history=";
 
@@ -35,6 +43,10 @@ public sealed partial record ActivationRequest(
             if (arg.StartsWith(JoinPrefix, StringComparison.OrdinalIgnoreCase))
             {
                 return ParseInvitation(arg);
+            }
+            if (arg.StartsWith(SharedPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                return ParseFolderInvitation(arg);
             }
             ActivationAction action;
             string prefix;
@@ -73,6 +85,15 @@ public sealed partial record ActivationRequest(
             : None;
     }
 
+    private static ActivationRequest ParseFolderInvitation(string link)
+    {
+        var match = FolderInvitation().Match(link);
+        return match.Success
+            ? new ActivationRequest(
+                ActivationAction.SharedFolder, null, match.Groups["server"].Value.Replace("%3A", ":"), match.Groups["code"].Value)
+            : None;
+    }
+
     public static bool TryParseNodeId(string? text, out string? id)
     {
         id = null;
@@ -91,6 +112,7 @@ public sealed partial record ActivationRequest(
         ActivationAction.OpenItem when NodeId is not null => $"open {NodeId}",
         ActivationAction.VersionHistory when NodeId is not null => $"versions {NodeId}",
         ActivationAction.Join when Server is not null => $"{JoinPrefix}?server={Server}{(Name is null ? "" : $"&name={Name}")}#{Code}",
+        ActivationAction.SharedFolder when Server is not null => $"{SharedPrefix}?server={Server}#{Code}",
         _ => null,
     };
 
@@ -104,6 +126,10 @@ public sealed partial record ActivationRequest(
         if (text.StartsWith(JoinPrefix, StringComparison.Ordinal))
         {
             return ParseInvitation(text);
+        }
+        if (text.StartsWith(SharedPrefix, StringComparison.Ordinal))
+        {
+            return ParseFolderInvitation(text);
         }
         if (text.StartsWith("open ", StringComparison.Ordinal) &&
             TryParseNodeId(text["open ".Length..], out var openId))

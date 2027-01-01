@@ -59,4 +59,7 @@ else
   stop
   start leaving
   cargo test -p opsdesk-drive-sync --test leave -- --ignored
+  stop
+  start sharing
+  cargo test -p opsdesk-drive-sync --bin opsdesk-drive-sync -- --ignored
 fi

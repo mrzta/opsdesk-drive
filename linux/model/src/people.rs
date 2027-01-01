@@ -91,7 +91,7 @@ pub fn warning(stats: &ServerStats, now: i64) -> Option<String> {
         return Some("The server makes no backups. If its disk breaks, everybody's files are gone.".to_string());
     }
     if stats.last_backup_at.is_none_or(|last| now - last > 3 * DAY) {
-        let text = "The last backup is more than three days old. Is the backup disk connected?";
+        let text = "The last backup is more than three days old. Can the server reach the place for its backups?";
         return Some(text.to_string());
     }
     let wrong = wrong_sign_ins(stats);

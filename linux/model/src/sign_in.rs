@@ -1,9 +1,9 @@
 //! The way in. There is no signing up: the admin of the server makes the accounts, and whoever is
 //! invited gets a starting password, which only opens the way to a password of their own.
 
-use std::fmt;
+use std::{fmt, sync::Arc, time::Instant};
 
-use drive_ffi::{people::looks_like_starting_password, trust, two_step, DriveError};
+use drive_ffi::{device_link::NewDeviceLink, people::looks_like_starting_password, shared_folders::is_folder_invitation, trust, two_step, DriveError};
 
 use crate::{
     session::Session,
@@ -130,6 +130,64 @@ pub fn accept(server: &str, username: &str, invitation: &Invitation) -> Result<S
     }
 }
 
+/// A code on this screen, which a phone that is signed in scans.
+pub enum CodeStep {
+    Waiting(Arc<NewDeviceLink>),
+    /// As with a password, the person has to compare it once.
+    Certificate(trust::UnknownCertificate),
+}
+
+/// The way in without a password: another device says yes.
+pub fn ask_with_code(typed_server: &str) -> Result<CodeStep, String> {
+    let server = address(typed_server);
+    if let Some(found) = unknown_certificate(&server) {
+        return Ok(CodeStep::Certificate(found));
+    }
+    NewDeviceLink::ask(server, None).map(CodeStep::Waiting).map_err(|error| plain(&error))
+}
+
+/// `None` while nobody has said anything. Each code works only once, so until `end` it is no problem when the
+/// connection is gone for a moment.
+pub fn collect_with_code(typed_server: &str, waiting: &NewDeviceLink, end: Instant) -> Result<Option<Session>, String> {
+    match waiting.collect() {
+        Ok(linked) => Ok(linked.map(|linked| Session::new(&address(typed_server), &linked.username, linked.session))),
+        // The last part is for when the yes came, and the connection was gone just then.
+        Err(DriveError::NotFound { .. }) => Err(
+            "The other device said no, or it took too long. Start again with a new code. If you did say yes, look \
+             under Devices there and sign out the extra one."
+                .to_string(),
+        ),
+        Err(error) if may_pass(&error) && Instant::now() < end => Ok(None),
+        Err(error) => Err(plain_link(&error)),
+    }
+}
+
+/// What is wrong with a code, in words.
+pub fn plain_link(error: &DriveError) -> String {
+    match error {
+        DriveError::NotFound { .. } | DriveError::Integrity { .. } | DriveError::Crypto { .. } => {
+            "This code does not work any more. Start again with a new one.".to_string()
+        }
+        _ => plain(error),
+    }
+}
+
+/// Whether nothing more comes of a code after this. 409 means that somebody else has answered it.
+pub fn ends_link(error: &DriveError) -> bool {
+    matches!(
+        error,
+        DriveError::NotFound { .. }
+            | DriveError::Integrity { .. }
+            | DriveError::Crypto { .. }
+            | DriveError::Server { status: 409, .. }
+    )
+}
+
+/// Whether asking again may help: the connection is gone for a moment, or the server starts again.
+pub fn may_pass(error: &DriveError) -> bool {
+    matches!(error, DriveError::Network { .. } | DriveError::Server { status: 429 | 500.., .. })
+}
+
 /// Any other problem with the server shows up right after.
 fn unknown_certificate(server: &str) -> Option<trust::UnknownCertificate> {
     trust::find_unknown_certificate(server.to_string()).ok().flatten()
@@ -175,6 +233,40 @@ impl Invitation {
         let server = server.replace("%3A", ":").replace("%3a", ":");
         let is_whole = is_place(&server) && name.is_none_or(is_name) && is_code(code);
         is_whole.then(|| Self { server, name: name.map(str::to_string), code: code.to_string() })
+    }
+}
+
+/// What the link of an invitation to a shared folder says. Whoever has it can come in, so it stays out of logs.
+#[derive(Clone, PartialEq, Eq)]
+pub struct FolderLink {
+    /// Such as `drive.example.com:8443`.
+    pub server: String,
+    pub code: String,
+}
+
+impl fmt::Debug for FolderLink {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("FolderLink")
+    }
+}
+
+impl FolderLink {
+    /// `opsdeskdrive://shared?server=HOST[:PORT]#CODE`, as the page in the browser makes it, or the
+    /// `https://HOST[:PORT]/shared#CODE` that people send each other. Nothing else.
+    pub fn read(link: &str) -> Option<Self> {
+        let (scheme, rest) = link.trim().split_once("://")?;
+        let (asked, code) = rest.split_once('#')?;
+        let server = if scheme.eq_ignore_ascii_case("opsdeskdrive") {
+            let rest = asked.strip_prefix("shared")?;
+            rest.strip_prefix('/').unwrap_or(rest).strip_prefix("?server=")?
+        } else if ["https", "http"].iter().any(|web| scheme.eq_ignore_ascii_case(web)) {
+            asked.strip_suffix('/').unwrap_or(asked).strip_suffix("/shared")?
+        } else {
+            return None;
+        };
+        let server = server.replace("%3A", ":").replace("%3a", ":");
+        let is_whole = is_place(&server) && is_folder_invitation(code.to_string());
+        is_whole.then(|| Self { server, code: code.to_string() })
     }
 }
 
@@ -258,6 +350,48 @@ pub fn choose_password(invited: &Details, password: &str) -> Result<Welcome, Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_link_to_a_shared_folder_is_read_only_if_it_is_whole() {
+        let code = format!("folder.{}.{}", "0".repeat(32), "A".repeat(43));
+        let read = |link: String| FolderLink::read(&link).map(|link| (link.server, link.code));
+        let whole = Some(("drive.example.com:8443".to_string(), code.clone()));
+        assert_eq!(read(format!("opsdeskdrive://shared?server=drive.example.com%3A8443#{code}")), whole);
+        assert_eq!(read(format!("https://drive.example.com:8443/shared#{code}\n")), whole);
+        for wrong in [
+            format!("opsdeskdrive://join?server=drive.example.com#{code}"),
+            format!("opsdeskdrive://shared?server=me@evil.example#{code}"),
+            format!("https://drive.example.com/other/shared#{code}"),
+            format!("ftp://drive.example.com/shared#{code}"),
+            format!("https://drive.example.com/shared#{}", &code[1..]),
+            code.clone(),
+        ] {
+            assert_eq!(read(wrong.clone()), None, "{wrong}");
+        }
+        assert!(!format!("{:?}", FolderLink::read(&format!("https://a.b/shared#{code}"))).contains(&code));
+    }
+
+    #[test]
+    fn only_a_code_that_is_over_ends_the_wait() {
+        let server = |status, message: &str| DriveError::Server { status, message: message.to_string() };
+        for over in [
+            DriveError::NotFound { message: "gone".into() },
+            DriveError::Integrity { message: "another key".into() },
+            DriveError::Crypto { message: "aead".into() },
+        ] {
+            assert_eq!(plain_link(&over), "This code does not work any more. Start again with a new one.");
+            assert!(ends_link(&over) && !may_pass(&over));
+        }
+        let taken = server(409, "somebody else has answered this code already; say no on the new device");
+        assert!(ends_link(&taken));
+        assert_eq!(plain_link(&taken), "Somebody else has answered this code already; say no on the new device.");
+        for passing in [DriveError::Network { message: "reset".into() }, server(429, ""), server(503, "")] {
+            assert!(may_pass(&passing) && !ends_link(&passing));
+        }
+        let wrong = server(403, "the current password is wrong");
+        assert!(!ends_link(&wrong) && !may_pass(&wrong));
+        assert_eq!(plain_link(&wrong), "The current password is wrong.");
+    }
 
     #[test]
     fn the_address_may_be_typed_without_its_first_part() {

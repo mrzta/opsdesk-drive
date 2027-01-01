@@ -22,6 +22,8 @@ mod runner;
 #[cfg(target_os = "linux")]
 mod setup;
 #[cfg(target_os = "linux")]
+mod shared;
+#[cfg(target_os = "linux")]
 mod words;
 
 #[cfg(target_os = "linux")]
@@ -61,8 +63,7 @@ fn main() -> std::process::ExitCode {
             };
             let answer = match word {
                 "remove" => {
-                    let pass = words.next().and_then(|pass| pass.parse().ok());
-                    serde_json::to_string(&leave::remove(&places, &session, pass))
+                    serde_json::to_string(&leave::remove(&places, &session, words.next().as_deref()))
                 }
                 "stay" => serde_json::to_string(&leave::stay(&places, &session)),
                 _ => serde_json::to_string(&leave::look(&places, &session)),

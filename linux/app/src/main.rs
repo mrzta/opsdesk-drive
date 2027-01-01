@@ -3,10 +3,13 @@
 //! `drive-desktop` has everything that is not a window, and `drive-ffi` everything about the server and
 //! the encryption. Both wait, so they only ever run through [`work::run`], never on the main thread.
 
+mod device_link;
 mod dialogs;
 mod drive_page;
 mod file_dialogs;
 mod files_page;
+mod folder_dialogs;
+mod folders_page;
 mod form;
 mod menus;
 mod paths;

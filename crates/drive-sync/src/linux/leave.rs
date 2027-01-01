@@ -35,7 +35,7 @@ use super::{
 };
 use crate::{
     engine::Stamp,
-    freshness::{self, Freshness, FreshnessError, Shown},
+    freshness::{self, FreshnessError, Shown},
     leave,
     vault::{Node, Vault},
 };
@@ -145,10 +145,15 @@ pub fn stored_now(vault: &Vault, state: &Path) -> Result<Option<HashMap<Uuid, No
     let (change, history) = vault.history()?;
     let (stored, _) = vault.list()?;
     let seen: Vec<_> = stored.values().map(|node| (node.id, node.version)).collect();
-    let key = vault.local_state_key(freshness::KEY_CONTEXT);
-    let freshness = Freshness::open(state.join("freshness.bin"), key)?;
+    let freshness = vault.freshness(state.join("freshness.bin"), beside(state))?;
     let shown = Shown { change, history, older_keys: vault.older_keys(), items: &seen };
     Ok(freshness.check(shown).is_none().then_some(stored))
+}
+
+/// Where something is noted about a shared folder that must not depend on the keys which the server gives for it. The
+/// name of `state` does.
+pub(super) fn beside(state: &Path) -> &Path {
+    state.parent().unwrap_or(state)
 }
 
 /// Whether removing a folder has begun here, so that it is no wonder if the folder is gone.

@@ -25,7 +25,8 @@ impl Session {
     pub fn new(server: &str, username: &str, made: AuthSessionInfo) -> Self {
         Self {
             server: server.to_string(),
-            username: username.trim().to_lowercase(),
+            // As the account's id is made from it.
+            username: username.trim().to_ascii_lowercase(),
             token: made.session_token,
             kek: made.kek_b64,
         }
@@ -55,6 +56,15 @@ impl Session {
     /// The address without the certificate that it may hold.
     pub fn shown_server(&self) -> String {
         shown(&self.server)
+    }
+
+    /// Whether this is the place, such as `drive.example.com:8443`, that the session is for.
+    pub fn is_at(&self, place: &str) -> bool {
+        let plain = |place: &str| {
+            let place = place.strip_prefix("http://").unwrap_or(place).trim_end_matches('/').to_lowercase();
+            place.strip_suffix(":443").unwrap_or(&place).to_string()
+        };
+        plain(&self.shown_server()) == plain(place)
     }
 
     pub(crate) fn recovery_key(&self, password: &str) -> Result<String, DriveError> {

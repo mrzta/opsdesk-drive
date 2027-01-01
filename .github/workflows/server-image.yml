@@ -1,7 +1,8 @@
 name: Server image
 
-# Publishes the server as ghcr.io/<owner>/opsdesk-drive-server, with the version of the release and as
-# "latest", and then the Helm chart that names exactly this image. On other branches it is only built.
+# Publishes the server as ghcr.io/<owner>/opsdesk-drive-server, with the version of the release and as the newest
+# one of its first number, such as "2", the setup page beside it as "setup", and then the Helm chart that names
+# exactly this image of the server. On other branches they are only built.
 on:
   push:
     branches:
@@ -15,37 +16,41 @@ env:
   DESCRIPTION: OpsDesk Drive server. It never sees passwords, keys, names or contents.
 
 jobs:
+  # Two jobs, so that a hole in the setup page's Docker program, which only Docker can mend, does not hold back
+  # the server.
   build:
     name: Build (${{ matrix.arch }})
-    strategy:
+    strategy: &both
       matrix:
         include:
           - { arch: amd64, runner: ubuntu-24.04 }
           - { arch: arm64, runner: ubuntu-24.04-arm }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
-    permissions:
+    permissions: &pushes
       contents: read
       packages: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      # In the open format, as only that can carry the description that GitHub shows for both together.
-      - name: Build, and on main publish
+      - run: .github/scripts/build-image.sh runtime "$IMAGE:$GITHUB_SHA-${{ matrix.arch }}"
         env:
-          TOKEN: ${{ github.token }}
-        run: |
-          output=type=cacheonly
-          if [ "$GITHUB_REF" = refs/heads/main ]; then
-            docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$TOKEN"
-            output="type=image,name=$IMAGE:$GITHUB_SHA-${{ matrix.arch }},push=true,oci-mediatypes=true"
-          fi
-          docker buildx create --use --driver docker-container
-          docker buildx build --pull --provenance=false --output "$output" \
-            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
-            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
-            --label "org.opencontainers.image.description=$DESCRIPTION" .
+          GITHUB_TOKEN: ${{ github.token }}
+
+  build-setup:
+    name: Build the setup page (${{ matrix.arch }})
+    strategy: *both
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    permissions: *pushes
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: .github/scripts/build-image.sh setup "$IMAGE:$GITHUB_SHA-setup-${{ matrix.arch }}"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
 
   publish:
     name: Publish with the version
@@ -53,15 +58,17 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    # So that an older commit never ends up as "latest" after a newer one.
+    # So that an older commit never ends up as "2" after a newer one.
     concurrency:
       group: server-image
       cancel-in-progress: false
-    permissions:
+    permissions: &publishes
       contents: read
       packages: write
       id-token: write
       attestations: write
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -73,12 +80,7 @@ jobs:
         run: |
           docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$GH_TOKEN"
           # Without a version yet, so that it can be signed first.
-          docker buildx imagetools create -t "$IMAGE:$GITHUB_SHA" \
-            --annotation "index:org.opencontainers.image.description=$DESCRIPTION" \
-            --annotation "index:org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
-            "$IMAGE:$GITHUB_SHA-amd64" "$IMAGE:$GITHUB_SHA-arm64"
-          digest=$(docker buildx imagetools inspect "$IMAGE:$GITHUB_SHA" --format '{{.Manifest.Digest}}')
-          echo "digest=${digest:?}" >> "$GITHUB_OUTPUT"
+          .github/scripts/join-image.sh "$IMAGE:$GITHUB_SHA"
           # release-windows.yml tags each commit on main.
           for _ in $(seq 80); do
             tag=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v" --paginate \
@@ -105,7 +107,9 @@ jobs:
         run: |
           tags=(-t "$IMAGE:$TAG")
           if [ "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA" ]; then
-            tags+=(-t "$IMAGE:latest")
+            # There is no "latest": a compose file that says "2" never gets a version 3 by itself.
+            major="${TAG#v}"
+            tags+=(-t "$IMAGE:${major%%.*}")
           fi
           docker buildx imagetools create "${tags[@]}" "$IMAGE@$DIGEST"
           docker buildx imagetools inspect "$IMAGE:$TAG"
@@ -130,3 +134,41 @@ jobs:
           subject-name: ghcr.io/${{ github.repository_owner }}/charts/opsdesk-drive
           subject-digest: ${{ steps.chart.outputs.digest }}
           push-to-registry: true
+
+  publish-setup:
+    name: Publish the setup page
+    needs: [publish, build-setup]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    concurrency:
+      group: setup-image
+      cancel-in-progress: false
+    permissions: *publishes
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Join both processors
+        id: joined
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$GH_TOKEN"
+          .github/scripts/join-image.sh "$IMAGE:$GITHUB_SHA-setup"
+      - name: Sign
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.joined.outputs.digest }}
+          push-to-registry: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.publish.outputs.tag }}
+          DIGEST: ${{ steps.joined.outputs.digest }}
+        run: |
+          tags=(-t "$IMAGE:setup-$TAG")
+          if [ "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA" ]; then
+            tags+=(-t "$IMAGE:setup")
+          fi
+          docker buildx imagetools create "${tags[@]}" "$IMAGE@$DIGEST"

@@ -26,6 +26,8 @@
              Link="Linked\PresentationFormat.cs" />
     <Compile Include="..\OpsDeskDrive\Services\PeopleFormat.cs"
              Link="Services\PeopleFormat.cs" />
+    <Compile Include="..\OpsDeskDrive\Services\SharedFolders.cs"
+             Link="Services\SharedFolders.cs" />
     <Compile Include="..\OpsDeskDrive\Services\ServerConsole.cs"
              Link="Services\ServerConsole.cs" />
     <Compile Include="..\OpsDeskDrive\Services\ServerConsoleSamples.cs"
@@ -44,6 +46,8 @@
              Link="Linked\UndoService.cs" />
     <Compile Include="..\OpsDeskDrive\Services\FolderDownloadService.cs"
              Link="Linked\FolderDownloadService.cs" />
+    <Compile Include="..\OpsDeskDrive\Services\DeviceLinks.cs"
+             Link="Linked\DeviceLinks.cs" />
     <Compile Include="..\OpsDeskDrive\Services\ErrorText.cs"
              Link="Linked\ErrorText.cs" />
     <Compile Include="..\OpsDeskDrive\Services\AppSettingsService.cs"

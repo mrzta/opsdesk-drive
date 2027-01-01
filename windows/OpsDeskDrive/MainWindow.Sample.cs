@@ -1,5 +1,6 @@
 using Microsoft.UI.Xaml.Controls;
 using OpsDeskDrive.Models;
+using OpsDeskDrive.Services;
 
 namespace OpsDeskDrive;
 
@@ -15,6 +16,17 @@ public sealed partial class MainWindow
         AuthEmailBox.Text = "me@example.com";
         if (name == "sign-in")
         {
+            return;
+        }
+        if (name == "link-sign-in")
+        {
+            if (Content.XamlRoot is null)
+            {
+                ((Microsoft.UI.Xaml.FrameworkElement)Content).Loaded += (_, _) => ShowSample(name);
+                return;
+            }
+            _ = new Views.DeviceLinkDialog().SignInAsync(
+                Content.XamlRoot, "drive.example.com", () => Task.FromResult<IDeviceLinkWait>(new SampleDeviceLink()));
             return;
         }
 
@@ -40,6 +52,7 @@ public sealed partial class MainWindow
         {
             "settings" or "update" => SettingsNavItem,
             "people" or "invite" or "invitation" or "mail" or "remove-person" => PeopleNavItem,
+            _ when name.StartsWith("shared", StringComparison.Ordinal) => SharedFoldersNavItem,
             _ when name.StartsWith("console", StringComparison.Ordinal) => PeopleNavItem,
             "photos" or "albums" or "photo" or "photos-small" => PhotosNavItem,
             _ => FilesNavItem,
@@ -64,6 +77,10 @@ public sealed partial class MainWindow
             SetAll(sample);
         }
         ShowFolder(null);
+        if (name.StartsWith("shared", StringComparison.Ordinal))
+        {
+            SharedFoldersPageControl.ShowSample(name, _all);
+        }
         SyncCard.ShowSample();
         if (name == "files")
         {
@@ -88,9 +105,18 @@ public sealed partial class MainWindow
             {
                 _ = new Views.OwnPasswordDialog("drive.example.com", "anna").AskAsync(Content.XamlRoot, () => Task.CompletedTask);
             }
+            if (name == "share-existing")
+            {
+                _ = ShareWithPeopleAsync(_all.First(item => item.IsDir));
+            }
             if (name == "own-password")
             {
                 _ = new Views.OwnPasswordDialog("admin").AskAsync(Content.XamlRoot, () => Task.CompletedTask);
+            }
+            if (name == "link-add")
+            {
+                ShowPage("Devices");
+                _ = new Views.DeviceLinkDialog().AddAsync(Content.XamlRoot, new SampleDeviceLink());
             }
             var console = name.StartsWith("console", StringComparison.Ordinal);
             if (console || name is "people" or "invite" or "invitation" or "mail" or "remove-person")
@@ -140,6 +166,35 @@ public sealed partial class MainWindow
         {
             // Close to what "Text size" in the settings of Windows does, without changing them on this PC.
             DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => Enlarge(Content, larger));
+        }
+    }
+
+    /// <summary>A code that leads nowhere, and after a moment a device that scanned it.</summary>
+    private sealed class SampleDeviceLink : IDeviceLinkWait, IDeviceLinkOffer
+    {
+        private int _asked;
+
+        public string Text => $"OpsDesk Drive sign-in, scan it in the app: drive.example.com ask.{new string('0', 32)}.{new string('A', 43)}";
+
+        public string Digits => "407 219";
+
+        public TimeSpan GoodFor => TimeSpan.FromMinutes(5);
+
+        public Task<LinkedSignIn?> CollectAsync() =>
+            Task.FromResult(++_asked < 5 ? null : new LinkedSignIn(string.Empty, string.Empty, "me@example.com"));
+
+        public Task TurnDownAsync() => Task.CompletedTask;
+
+        public Task<(string Text, TimeSpan GoodFor)> StartAsync() => Task.FromResult((Text, GoodFor));
+
+        public Task<string?> DigitsAsync() => Task.FromResult(++_asked < 5 ? null : Digits);
+
+        public Task ApproveAsync(string digits, string password) => Task.CompletedTask;
+
+        public Task<bool> RefuseAsync() => Task.FromResult(true);
+
+        public void Dispose()
+        {
         }
     }
 

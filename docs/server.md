@@ -26,9 +26,36 @@ IPv6 is used when the machine has it: add an AAAA record with its address next t
 
 Settings are in `/opt/opsdesk-drive`, which only root can read.
 
+## In the browser
+
+Everything in one: this line installs what is missing, and then opens a page in the browser that asks the same questions, and looks after the server later:
+
+```bash
+curl -fsSL https://github.com/mrzta/opsdesk-drive/releases/latest/download/install.sh | sudo bash -s -- --browser
+```
+
+The terminal shows an address, a fingerprint and a password that works once. Open the address on your PC. The browser warns you, as the page made its own certificate. Compare the fingerprint in the browser's details of the certificate with the one in the terminal, and go on if they are the same.
+
+On the page, you can set up a server or put one back from a backup, turn it off and on, update it, change where you use it, add a second copy, back up now and check it, and make a new admin login. It runs the same installer, so a server from the setup line can be looked after here as well, and the other way round. Your files and the apps do not notice which way you took.
+
+- **Nothing of it stays.** The page ends with **Finish**, with Ctrl+C, when the terminal is closed, or after two hours without use. Work that was started goes on without it, and takes its traces away when it is finished. Docker only keeps the program itself, without any passwords, until the next update. Run the line again to come back. If a new server got ready meanwhile, its login was not shown to anybody: choose **Make a new one** next to **Admin login**.
+- **A try that did not work does no harm.** Open the page again, and it asks its questions once more. Only the new answers count. Once somebody uses the server, it cannot be set up anew by mistake.
+- **If a backup does not come back,** the drive stays off, so that nobody begins with an empty one. The page asks where the backup is and where the files go, and tries again. What is on the drive already is only replaced once the whole backup is back. You can also do without it, which leaves the backup as it is.
+- **Each tab signs in by itself.** A second one needs the newest password in the terminal, and ends the first.
+- **Whoever opens this page rules the machine,** as with everything that reaches Docker. So it has no permanent address, the password works once, and it is best not to let port 8443 through the firewall for longer than you need. To leave it closed altogether, start the page as below with `-p 127.0.0.1:8443:8443`, run `ssh -L 8443:127.0.0.1:8443 root@1.2.3.4` on your PC, and open `https://127.0.0.1:8443`.
+- **With Docker there already,** you can do without the script. This starts the same page:
+
+  ```bash
+  sudo docker run --rm -it --pull always --log-driver none -p 8443:8443 -v /var/run/docker.sock:/var/run/docker.sock ghcr.io/mrzta/opsdesk-drive-server:setup
+  ```
+
+  If the settings of your drive are not in `/opt/opsdesk-drive`, add `-e INSTALL_DIR=/your/folder` after `docker run`.
+- **It behaves well beside others.** If a web server uses ports 80 and 443, the drive goes behind it. It is for Debian and Ubuntu, not for Docker Desktop.
+- `--cert`, `--private-dns`, moving the files and taking the drive off are only in the terminal. So is [Kubernetes](kubernetes.md), which has a Helm chart of its own.
+
 ## Options
 
-They go after the name:
+They go after the name of the setup line:
 
 | Option | Use |
 |---|---|
@@ -37,9 +64,12 @@ They go after the name:
 | `--cert FILE --key FILE` | Your own certificate, from an authority that phones and PCs trust. |
 | `--behind-proxy ADDRESS` | Behind nginx, Traefik or another proxy that has the public certificate. `ADDRESS` is where the proxy connects from, `127.0.0.1` on the same machine. The connection from the proxy is HTTPS too, on port 9443. The installer prints what the proxy needs. |
 | `--behind-proxy docker:NAME` | The same for a proxy in a Docker container on this machine, with the name that `docker ps` shows. No port is opened to the outside, and the installer offers to add the lines that a Caddy needs. It also notices such a proxy by itself. |
+| `--behind-proxy off` | Back to a server of its own, with `--auto-cert` or `--self-signed` and a `--port`. |
 | `--data-dir FOLDER` | Keeps the encrypted files in this folder, such as `/mnt/data/opsdesk-drive`. See [Where the files are](#where-the-files-are). |
 | `--backup-to FOLDER` | Copies everything to another disk once a day. See [Backups](#backups). |
-| `--restore-from FOLDER` | Fills a new, empty server from such a backup. |
+| `--backup-to s3://BUCKET` | The same, to [a bucket somewhere else](#backups-to-a-bucket). |
+| `--restore-from FOLDER` | Fills a new, empty server from such a backup. `s3://BUCKET` works here too. If it does not work, the drive stays off. Run the same line again to try once more, with `--data-dir` if the disk was too small. |
+| `--without-restore` | After a backup that did not come back: goes on with what is there, or with an empty drive. The backup stays as it is. |
 | `--no-auto-update` | Does not [update by itself](#updates). `--auto-update` turns it on again. |
 | `--no-photo-search` | Leaves out the 390 MB with which the apps find photos by what they show. `--photo-search` gets them later. |
 | `--accept-docker-terms` | Installs Docker without asking, if it is missing. |
@@ -51,7 +81,7 @@ They go after the name:
 
 Every night between three and five, by the clock of the machine, the server asks GitHub for the newest version and installs it. The apps follow a day later at the earliest, as the server goes first. A server from before version 1.1.5 needs the setup line once more for this.
 
-An update first downloads everything, then turns the drive off for a moment, saves a copy of the database, and starts the new version. **If that does not start or cannot be reached, everything goes back to how it was:** version, settings, certificates and database. That version is not tried again, only the next one. The apps of whoever manages the server then say that it could not update itself, and so does the server's email. The same holds when you run the setup line yourself.
+An update first downloads everything, then turns the drive off for a moment, saves a copy of the database, and starts the new version. **If that does not start or cannot be reached, everything goes back to how it was:** version, settings, certificates and database. That version is not tried again, only the next one. If something else is in the way, such as no room for the copy of the database, the drive runs on as it was, and the update is tried again the next night. The apps of whoever manages the server then say that it could not update itself, and so does the server's email. The same holds when you run the setup line yourself.
 
 ```bash
 sudo bash /opt/opsdesk-drive/update.sh                  # look for a new version now
@@ -61,11 +91,19 @@ sudo journalctl -u opsdesk-drive-update.service         # what happened at night
 
 To decide yourself, run the setup line once with the name and `--no-auto-update`. Then the first screen of the Android app tells you about new versions, and the setup line installs them.
 
-An update also brings the current Caddy and PostgreSQL. The newest five copies of the database stay in `/opt/opsdesk-drive/backup`. They are no backup, as they are on the same disk and without the files. New versions come from the [releases](https://github.com/mrzta/opsdesk-drive/releases) of this project, over HTTPS, as with the setup line. They cannot read your files either way: those are encrypted on your devices.
+**Caddy and PostgreSQL** are made by others and get fixes of their own. In a night without a new version of the drive, the server looks for newer ones of these two, in the versions that go together with it (Caddy 2 and PostgreSQL 19). It installs them in the same careful way: first a copy of the database, and everything back if something does not run. If both are new and it does not work, each is tried alone in the nights after. Ones that did not work are not tried again, only the next ones.
+
+The newest five copies of the database stay in `/opt/opsdesk-drive/backup`. They are no backup, as they are on the same disk and without the files. New versions come from the [releases](https://github.com/mrzta/opsdesk-drive/releases) of this project, over HTTPS, as with the setup line. They cannot read your files either way: those are encrypted on your devices.
+
+The server's own image holds the server and nothing else: no shell, no package manager and no tools. So there is little in it that can have a hole. `docker exec ... sh` does not work there for that reason. The server's own commands do, such as `docker exec opsdesk-drive-drive-server-1 drive-server backup`.
 
 ## Where the files are
 
-Without options, the installer asks for a folder and suggests the largest disk. Pressing Enter without a larger disk keeps them in Docker's own folder. It says at the end where they are. To move them later, run the line again with the name and `--data-dir FOLDER`: the drive is off while they are copied, and the old copy stays until you delete it. The folder needs a Linux disk format, such as ext4, and must be a folder on the disk instead of the whole disk. If the disk is missing, the server does not start, instead of going on without the files. The database with the encrypted names stays in Docker's folder.
+Without options, the installer asks for a folder and suggests the largest disk. Pressing Enter without a larger disk keeps them in Docker's own folder. It says at the end where they are. To move them later, run the line again with the name and `--data-dir FOLDER`: the drive is off while they are copied, and the old copy stays until you delete it. The folder needs a Linux disk format, such as ext4, and must be a folder on the disk instead of the whole disk. The database with the encrypted names stays in Docker's folder.
+
+**If the disk is missing,** the server does not start, instead of going on without the files. An update, or another folder with `--data-dir`, waits for the disk as well. Connect it again, and run the setup line. If the disk is broken for good, the files are only in your [backup](#backups): take the server off with [uninstall.sh](#take-it-off), and set it up again with `--restore-from`.
+
+To go back to a folder where the files were before, give that one to `--data-dir`. What is new since then is added to it. This also helps if an older version of the setup (up to 1.3.0) went on with an empty folder while the disk was missing: connect the disk, and give the old folder.
 
 ## Backups
 
@@ -88,9 +126,27 @@ sudo docker exec opsdesk-drive-drive-server-1 drive-server backup-check   # read
 
 `backup-check` reads every piece and compares it with what was copied. A damaged one is set aside, and the next backup copies it again.
 
-To put it back, run the installer on the new machine with `--restore-from /mnt/backup/opsdesk`. It only fills an empty server and never overwrites one that is in use.
+To put it back, run the installer on the new machine with `--restore-from /mnt/backup/opsdesk`. It only fills an empty server and never overwrites one that is in use. Before it begins, it looks whether the disk has room for all of it. The settings for the server's email have to be typed in again on a new server.
 
 Everybody then signs in again, and the apps say that the server went back in time: they have seen something newer. Nothing is synced, changed or backed up until you choose **Go on with the older copy**. After that, photo backup and the backup of PC folders send again what the restored server lacks. Files in the synced folder of a PC that are newer than the restored ones stay and go back to the server, and files that are kept on a phone stay as they are.
+
+### Backups to a bucket
+
+A second disk does not help when there is a fire, or when the provider loses the whole machine. A bucket in S3 storage at another provider does, or on a machine of your own, such as with Garage or RustFS. Make an empty bucket and a key that may list, read, write and delete in it, and run the installer once:
+
+```bash
+curl -fsSL https://github.com/mrzta/opsdesk-drive/releases/latest/download/install.sh | sudo bash -s -- drive.example.com --backup-to s3://my-backup
+```
+
+It asks for the address and the key, and tries them before it changes anything. The first backup starts right away. Everything above holds for a bucket too: once a day, 30 days, `backup-check`, the warnings, and `--restore-from s3://my-backup` on a new machine. Each piece is only sent once, so after the first time a backup is quick.
+
+- **What the provider sees** is encrypted, as on your server: how many files there are, how large, and account details such as usernames, but no names of files and no contents.
+- **It has to be another bucket** than the one with the files, if those are in S3 storage. The server refuses the same one. Best is another provider.
+- **Whoever breaks into the server** could delete the backups with its key. Many providers can keep deleted or replaced objects for some days (versioning, or a lock). Turn that on for the bucket of the backups.
+- `backup-check` reads everything, which some providers charge for.
+- There is one place for backups. Choosing another one leaves the old one as it is, and the new one starts with a full copy.
+
+Without the installer, set `BACKUP_S3_ENDPOINT`, `BACKUP_S3_BUCKET`, `BACKUP_S3_REGION`, `BACKUP_S3_ACCESS_KEY` and `BACKUP_S3_SECRET_KEY` instead of `BACKUP_DIR`.
 
 ## What is deleted and when
 
@@ -131,17 +187,17 @@ Whatever the S3 storage gets is encrypted on the devices already. Whoever runs i
 
 ## Several machines
 
-With Kubernetes, the drive goes on when a machine breaks. There is a Helm chart, and [a guide](kubernetes.md).
+With Kubernetes, the drive goes on when a machine breaks. There is a Helm chart, and [a guide](kubernetes.md). Everything above about the setup line, the page in the browser and updates at night is for a single machine.
 
 ## Without the installer
 
-The server is published ready built, for amd64 and arm64: `ghcr.io/mrzta/opsdesk-drive-server:latest`, or with a version, such as `:v1.1.2`. `docker compose exec drive-server drive-server new-admin-login` makes an admin login.
+The server is published ready built, for amd64 and arm64: `ghcr.io/mrzta/opsdesk-drive-server:2` is always the newest version 2, and `:v2.0.0` is exactly that one. `:latest` is not renewed any more and stays at version 1.3.0, so write `:2` in a compose file of your own. `docker compose exec drive-server drive-server new-admin-login` makes an admin login.
 
 `docker-compose.yml` in the root of this repository is for [development](development.md), and only answers on the same computer. `install.sh` moves the data to a newer PostgreSQL by itself. For the development setup, `scripts/upgrade-postgres.sh` does it once: it writes a dump to `backup/`, moves the data, compares the number of rows in every table, and keeps the old files.
 
 ## Take it off
 
-It asks whether to keep the files, and also takes its lines out of a Caddy in a container. Everything else on the machine stays. The setup line then brings everything back, or starts from nothing.
+It asks whether to keep the files, and also takes its lines out of a Caddy in a container. Everything else on the machine stays. The setup line then brings everything back, or starts from nothing. What is in [S3 storage](#files-in-s3-storage) or in a place for backups stays there, encrypted, until you delete it yourself.
 
 ```bash
 curl -fsSL https://github.com/mrzta/opsdesk-drive/releases/latest/download/uninstall.sh | sudo bash

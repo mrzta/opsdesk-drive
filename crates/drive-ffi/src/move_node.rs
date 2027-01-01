@@ -47,6 +47,8 @@ impl DriveClient {
             Some(id) if !id.trim().is_empty() => Some(parse_move_uuid(&id, "parent_id")?),
             _ => None,
         };
+        // First, as it goes on by itself if the keys were replaced.
+        self.list_known()?;
         let vault = self.fetch_and_unlock_vault()?;
         let nodes: Vec<NodeResponse> = self
             .get_json("nodes")?;

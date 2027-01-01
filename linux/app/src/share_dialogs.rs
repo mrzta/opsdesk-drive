@@ -233,7 +233,7 @@ fn show(dialog: &adw::Dialog, parent: &impl IsA<gtk::Widget>, form: Rc<Form>, fi
 }
 
 /// Takes the place of the form.
-fn here_it_is(dialog: &adw::Dialog, title: &str, link: &str, about: &str) {
+pub fn here_it_is(dialog: &adw::Dialog, title: &str, link: &str, about: &str) {
     let detail = gtk::Label::builder().label(about).wrap(true).justify(gtk::Justification::Center).build();
     let copy = copy_button("Copy the Link", {
         let link = link.to_string();

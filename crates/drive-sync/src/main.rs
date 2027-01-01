@@ -62,7 +62,7 @@ mod app {
         status,
         vault::Vault,
         windows::{
-            account::{data_dir, folder_for, known_vaults, selection_path, start_with_windows, Account},
+            account::{data_dir, folder_for, known_vaults, selection_path, shared_places, start_with_windows, Account},
             folder, leave, menu,
             runner::{self, Event, Shared},
             backup::Request,
@@ -145,7 +145,7 @@ mod app {
             }
             Some("uninstall") => {
                 sign_out()?;
-                for fingerprint in known_vaults() {
+                for fingerprint in known_vaults().into_iter().chain(shared_places().into_keys()) {
                     // Not registered any more if the user removed the folder.
                     let _ = folder::unregister(&fingerprint);
                 }

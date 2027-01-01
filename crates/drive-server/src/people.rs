@@ -19,7 +19,7 @@ use std::{
 
 use axum::{
     body::{to_bytes, Body, HttpBody},
-    extract::{Path, Request, State},
+    extract::{DefaultBodyLimit, Path, Request, State},
     http::{header, HeaderMap, HeaderValue, Method, StatusCode},
     middleware::{self, Next},
     response::{IntoResponse, Response},
@@ -42,6 +42,7 @@ use crate::{
     admin_login::random_password,
     backup::last_backup_of_everybody,
     copies::{self, one_at_a_time, Duty},
+    device_links,
     dto::{AdminLoginRequest, RegisterRequest},
     error::AppError,
     events, gc,
@@ -53,19 +54,19 @@ use crate::{
     pieces,
     recovery::user_with_password,
     routes::{
-        at_most, build_router_with, fill_random, protect_response, require_api_token,
-        validate_account_id, Access, AppState, BODY_STALL, MAX_AT_ONCE, MAX_JSON_BODY_BYTES,
-        MAX_PUBLIC_AT_ONCE, SESSION_TOKEN_PREFIX,
+        at_most, build_router_with, fill_random, hash_session_token, protect_response, require_api_token,
+        takes_lists, validate_account_id, Access, AppState, BODY_STALL, MAX_AT_ONCE, MAX_COMMIT_BODY_BYTES,
+        MAX_JSON_BODY_BYTES, MAX_PUBLIC_AT_ONCE, SESSION_TOKEN_PREFIX,
     },
-    run_migrations,
-    storage::run_blocking,
+    run_migrations, shared_folders,
+    storage::{run_blocking, ADMIN},
     two_step::CHALLENGE_PREFIX,
     usage::{space, VERSION},
     warnings,
     tables::{Shared, Tables},
 };
 
-const SCHEMA: &str = "person_";
+pub(crate) const SCHEMA: &str = "person_";
 const INVITE_CONTEXT: &str = "opsdesk-drive 2026-12-29 invitation v1";
 /// How long somebody has to join.
 const INVITE_DAYS: i32 = 7;
@@ -107,7 +108,19 @@ pub(crate) async fn create_schema(main: &Tables, id: Uuid) -> Result<(), sqlx::E
 }
 
 async fn drop_schema(main: &Tables, id: Uuid) -> Result<(), sqlx::Error> {
-    run_sql(main, format!("DROP SCHEMA IF EXISTS {} CASCADE", schema(id))).await
+    const DEADLOCK: &str = "40P01";
+    let mut tries = 0;
+    loop {
+        tries += 1;
+        match run_sql(main, format!("DROP SCHEMA IF EXISTS {} CASCADE", schema(id))).await {
+            // Something that still read there held one table and wanted the next, as this did the other way
+            // round. PostgreSQL ends one of the two. The other is done by now.
+            Err(sqlx::Error::Database(err)) if tries < 5 && err.code().as_deref() == Some(DEADLOCK) => {
+                tracing::debug!(person = %id, "deleting the tables of a drive is tried again");
+            }
+            done => return done,
+        }
+    }
 }
 
 /// Only for statements made here from an id, which has nothing but digits and letters.
@@ -136,7 +149,7 @@ pub(crate) async fn token_part(conn: &mut PgConnection) -> Result<String, sqlx::
 }
 
 /// It only decides who checks the token, not whether it is right.
-fn person_in_token(token: &str) -> Option<Uuid> {
+pub(crate) fn person_in_token(token: &str) -> Option<Uuid> {
     let rest = token
         .strip_prefix(CHALLENGE_PREFIX)
         .or_else(|| token.strip_prefix(SESSION_TOKEN_PREFIX))?;
@@ -144,7 +157,7 @@ fn person_in_token(token: &str) -> Option<Uuid> {
     (id.len() == 32).then(|| Uuid::try_parse(id).ok()).flatten()
 }
 
-fn bearer(headers: &HeaderMap) -> Option<&str> {
+pub(crate) fn bearer(headers: &HeaderMap) -> Option<&str> {
     headers.get(header::AUTHORIZATION)?.to_str().ok()?.strip_prefix("Bearer ")
 }
 
@@ -183,12 +196,22 @@ struct Counts {
     all: AtomicU64,
 }
 
+/// Somebody who is signed in.
+pub(crate) struct Who {
+    /// Whose drive it is, and in a way the person: the id in "people", or that of nobody for the admin.
+    pub(crate) drive: Uuid,
+    /// The account in it.
+    pub(crate) user: Uuid,
+    /// The hash of the session's token.
+    pub(crate) session: Vec<u8>,
+}
+
 /// A drive that is ready. What the admin decided about it is not here but in the database, as another copy
 /// of the server may have been told.
 #[derive(Clone)]
-struct Home {
-    state: AppState,
-    router: Router,
+pub(crate) struct Home {
+    pub(crate) state: AppState,
+    pub(crate) router: Router,
     live: Live,
 }
 
@@ -259,19 +282,23 @@ fn is_gone(err: &sqlx::Error) -> bool {
 
 /// How much a request puts into the tables of a drive, at most. What goes into files counts where it is
 /// stored.
-fn details_in(req: &Request) -> Option<usize> {
+pub(crate) fn details_in(req: &Request) -> Option<usize> {
     const FILES: [&str; 3] = ["/api/v1/blobs/", "/api/v1/photo-", "/api/v1/request/"];
     let path = req.uri().path();
     let into_files = FILES.iter().any(|files| path.starts_with(files)) && !path.ends_with("/uploads");
-    if into_files || [Method::GET, Method::HEAD, Method::DELETE].contains(req.method()) {
+    // It only asks, and somebody who may only look can send it too.
+    let only_asks = path == "/api/v1/nodes/whole";
+    if into_files || only_asks || [Method::GET, Method::HEAD, Method::DELETE].contains(req.method()) {
         return None;
     }
-    // One that does not say how long it is counts as the longest there can be.
-    Some(req.body().size_hint().exact().map_or(MAX_JSON_BODY_BYTES, |size| size as usize))
+    // A longer one is refused, whatever it says. One that does not say how long it is counts as a long one.
+    let most = if takes_lists(path) { MAX_COMMIT_BODY_BYTES } else { MAX_JSON_BODY_BYTES };
+    let says = req.headers().get(header::CONTENT_LENGTH).and_then(|size| size.to_str().ok()?.parse::<u64>().ok());
+    Some(says.map_or(MAX_JSON_BODY_BYTES, |size| size.min(most as u64) as usize))
 }
 
 /// Refuses what would fill the database of everybody.
-async fn take_details(home: &Home, size: Option<usize>) -> Result<(), AppError> {
+pub(crate) async fn take_details(home: &Home, size: Option<usize>) -> Result<(), AppError> {
     if let Some(size) = size {
         home.state.blobs.room().take_details(&home.state.pool, size).await?;
     }
@@ -317,6 +344,18 @@ impl People {
         &self.0.main
     }
 
+    /// Somebody's own drive, also the admin's.
+    pub(crate) async fn drive(&self, id: Uuid) -> Result<Option<AppState>, AppError> {
+        Ok(match id {
+            ADMIN => Some(self.main().clone()),
+            id => self.home(id).await?.map(|(home, _)| home.state),
+        })
+    }
+
+    pub(crate) fn limiter(&self) -> &SignInLimiter {
+        &self.0.limiter
+    }
+
     pub(crate) fn id(&self) -> Uuid {
         self.0.id
     }
@@ -332,7 +371,7 @@ impl People {
 
     /// Somebody's drive, and whether the admin has paused it. The database is asked each time, so that what
     /// one copy of the server was told holds for all of them from that moment on.
-    async fn home(&self, id: Uuid) -> Result<Option<(Home, bool)>, AppError> {
+    pub(crate) async fn home(&self, id: Uuid) -> Result<Option<(Home, bool)>, AppError> {
         let paused: Option<bool> = sqlx::query_scalar(
             "SELECT paused FROM people WHERE id = $1 AND joined_at IS NOT NULL AND removed_at IS NULL",
         )
@@ -347,7 +386,7 @@ impl People {
     }
 
     /// The drive of somebody who has joined, perhaps just now and through another copy of the server.
-    async fn opened(&self, id: Uuid) -> Result<Home, AppError> {
+    pub(crate) async fn opened(&self, id: Uuid) -> Result<Home, AppError> {
         if let Some(home) = self.known(id) {
             return Ok(home);
         }
@@ -375,7 +414,7 @@ impl People {
         }
     }
 
-    async fn make_home(&self, id: Uuid) -> Result<Home, AppError> {
+    pub(crate) async fn make_home(&self, id: Uuid) -> Result<Home, AppError> {
         let inner = &self.0;
         let pool = inner.shared.tables(&schema(id));
         run_migrations(&pool).await.map_err(|err| AppError::Database(sqlx::Error::from(err)))?;
@@ -395,8 +434,53 @@ impl People {
         Ok(Home { router: build_router_with(state.clone(), access), state, live })
     }
 
-    /// Takes somebody's drive away with everything in it.
-    async fn remove(&self, id: Uuid) -> Result<(), AppError> {
+    /// Who asks, from the session that comes along. Not the token for scripts, which is nobody.
+    pub(crate) async fn who(&self, headers: &HeaderMap) -> Result<Who, AppError> {
+        let token = bearer(headers).ok_or(AppError::Unauthorized)?;
+        let (drive, tables) = match person_in_token(token) {
+            Some(id) => {
+                let (home, paused) = self.home(id).await?.ok_or(AppError::Unauthorized)?;
+                if paused {
+                    return Err(AppError::Forbidden(PAUSED.to_string()));
+                }
+                (id, home.state.pool)
+            }
+            None => (ADMIN, self.0.main.pool.clone()),
+        };
+        let session = hash_session_token(token).to_vec();
+        let user: Option<Uuid> = sqlx::query_scalar(
+            "SELECT user_id FROM sessions WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > NOW()",
+        )
+        .bind(&session)
+        .fetch_optional(&tables)
+        .await?;
+        Ok(Who { drive, user: user.ok_or(AppError::Unauthorized)?, session })
+    }
+
+    /// One that was just made.
+    pub(crate) fn keep(&self, id: Uuid, home: Home) {
+        self.0.homes.write().unwrap().insert(id, home);
+    }
+
+    /// Ends what is waiting for changes in a drive, so that each asks again and is looked at anew.
+    pub(crate) fn wake(&self, id: Uuid) {
+        self.close(id);
+    }
+
+    /// Takes somebody's drive away with everything in it, and the folders that they shared with others.
+    pub(crate) async fn remove(&self, id: Uuid) -> Result<(), AppError> {
+        // What the admin shares has this id as its owner, and would go too.
+        if id == ADMIN {
+            return Err(AppError::Forbidden("the admin's drive cannot be removed like this".to_string()));
+        }
+        for folder in shared_folders::owned_by(self, id).await? {
+            self.remove_drive(folder).await?;
+        }
+        shared_folders::leave_all(self, id).await?;
+        self.remove_drive(id).await
+    }
+
+    async fn remove_drive(&self, id: Uuid) -> Result<(), AppError> {
         let found = sqlx::query("UPDATE people SET removed_at = NOW(), account_id = NULL WHERE id = $1")
             .bind(id)
             .execute(&self.0.main.pool)
@@ -590,6 +674,7 @@ impl People {
     async fn tidy(&self) {
         let main = &self.0.main.pool;
         for (what, done) in [
+            ("unfinished folders", shared_folders::tidy(main).await),
             ("removed drives", self.finish_removing().await),
             ("lost copies", copies::miss_others(main).await),
             ("old failures", limits::forget_old_failures(main).await),
@@ -616,7 +701,10 @@ impl People {
     pub async fn look_for_problems(&self) {
         let sizes: Vec<(i64, i64)> = sqlx::query_as(
             r#"
-            SELECT size.used_bytes, person.limit_bytes FROM people person JOIN drive_sizes size USING (id)
+            SELECT (
+                SELECT COALESCE(SUM(size.used_bytes), 0)::BIGINT FROM drive_sizes size JOIN people drive USING (id)
+                WHERE drive.id = person.id OR drive.owner = person.id
+            ), person.limit_bytes FROM people person
             WHERE person.limit_bytes IS NOT NULL AND person.removed_at IS NULL
             "#,
         )
@@ -831,6 +919,24 @@ pub fn build_server(people: People) -> Router {
         .layer(at_most(60))
         .layer(middleware::from_fn_with_state(requests, limit_requests))
         .with_state(people.clone());
+    // The new device has no session yet, and asks every two seconds whether somebody said yes.
+    let asking = RequestLimiter::new(people.0.limiter.clone(), 60, 1);
+    let device_links = Router::new()
+        .route("/api/v1/device-links", post(device_links::ask))
+        .route("/api/v1/device-links/offer", post(device_links::offer))
+        .route(
+            "/api/v1/device-links/{id}",
+            get(device_links::look).put(device_links::answer).delete(device_links::refuse),
+        )
+        .route("/api/v1/device-links/{id}/collect", post(device_links::collect))
+        .layer(DefaultBodyLimit::max(16 * 1024))
+        .layer(at_most(60))
+        .layer(middleware::from_fn_with_state(asking, limit_requests))
+        .with_state(people.clone());
+    let shared_folders = shared_folders::routes(people.clone())
+        .layer(DefaultBodyLimit::max(256 * 1024))
+        .layer(at_most(60))
+        .merge(shared_folders::key_routes(people.clone()));
     let for_admin = Router::new()
         .route("/api/v1/people", get(list_people).post(add_person))
         .route("/api/v1/people/{id}", put(change_person))
@@ -845,7 +951,10 @@ pub fn build_server(people: People) -> Router {
         .layer(middleware::from_fn_with_state(people.0.main.clone(), require_api_token))
         .layer(middleware::from_fn(admin_only));
     Router::new()
-        .route("/join", get(join_page))
+        .route("/join", get(async || page(include_str!("../static/join.html"))))
+        .route("/shared", get(async || page(include_str!("../static/shared.html"))))
+        .merge(device_links)
+        .merge(shared_folders)
         .merge(for_admin)
         .fallback(pass_on)
         .layer(RequestBodyTimeoutLayer::new(BODY_STALL))
@@ -870,7 +979,7 @@ impl axum::extract::FromRef<Door> for People {
     }
 }
 
-async fn ask(router: Router, req: Request) -> Response {
+pub(crate) async fn ask(router: Router, req: Request) -> Response {
     match router.oneshot(req).await {
         Ok(response) => response,
         Err(never) => match never {},
@@ -887,6 +996,9 @@ async fn pass_on(State(door): State<Door>, req: Request) -> Result<Response, App
     if JOINING.contains(&path.as_str()) {
         let router = if people.admin_is_here().await? { door.joining } else { main };
         return Ok(ask(router, req).await);
+    }
+    if let Some(folder) = shared_folders::folder_of(req.headers())? {
+        return shared_folders::pass_on(people, folder, req).await;
     }
     if let Some(id) = bearer(req.headers()).and_then(person_in_token) {
         let (home, paused) = people.home(id).await?.ok_or(AppError::Unauthorized)?;
@@ -920,7 +1032,7 @@ async fn pass_on(State(door): State<Door>, req: Request) -> Result<Response, App
         });
     }
     if leaving {
-        let others: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM people WHERE removed_at IS NULL)")
+        let others: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM people WHERE removed_at IS NULL AND owner IS NULL)")
             .fetch_one(&people.0.main.pool)
             .await?;
         if others {
@@ -929,6 +1041,14 @@ async fn pass_on(State(door): State<Door>, req: Request) -> Result<Response, App
                     .to_string(),
             ));
         }
+        let response = ask(main, req).await;
+        if response.status() == StatusCode::NO_CONTENT {
+            // Nobody else is there, so nobody shares them any more.
+            for folder in shared_folders::owned_by(people, ADMIN).await? {
+                people.remove(folder).await?;
+            }
+        }
+        return Ok(response);
     }
     if req.method() != Method::POST {
         return Ok(ask(main, req).await);
@@ -1032,9 +1152,9 @@ async fn admin_only(req: Request, next: Next) -> Result<Response, AppError> {
     Ok(next.run(req).await)
 }
 
-/// Where an invitation leads. The starting password is behind the `#`, which browsers keep to
-/// themselves.
-async fn join_page() -> Response {
+/// Where an invitation leads, or the code of another device. What is secret in it is behind the `#`, which
+/// browsers keep to themselves.
+fn page(text: &str) -> Response {
     let mut nonce = [0u8; 16];
     fill_random(&mut nonce);
     let nonce = B64.encode(nonce);
@@ -1044,7 +1164,7 @@ async fn join_page() -> Response {
     );
     let mut response = (
         [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
-        include_str!("../static/join.html").replace("__CSP_NONCE__", &nonce),
+        text.replace("__CSP_NONCE__", &nonce),
     )
         .into_response();
     response.headers_mut().insert(
@@ -1195,8 +1315,11 @@ async fn list_people(State(people): State<People>) -> Result<Json<Vec<Person>>, 
     let main = &people.0.main.pool;
     let rows: Vec<Row> = sqlx::query_as(
         r#"
-        SELECT id, encrypted_label, limit_bytes, used_bytes, created_at, joined_at, invite_expires_at, paused
-        FROM people LEFT JOIN drive_sizes USING (id) WHERE removed_at IS NULL ORDER BY created_at, id
+        SELECT id, encrypted_label, limit_bytes, created_at, joined_at, invite_expires_at, paused,
+               -- With the folders that they share, as those count for them.
+               (SELECT SUM(used_bytes)::BIGINT FROM drive_sizes JOIN people drive USING (id)
+                WHERE drive.id = person.id OR drive.owner = person.id) AS used_bytes
+        FROM people person WHERE removed_at IS NULL AND owner IS NULL ORDER BY created_at, id
         "#,
     )
     .fetch_all(main)
@@ -1271,7 +1394,7 @@ async fn add_person(
         ON CONFLICT (id) DO NOTHING
         "#,
     )
-    .bind(req.id)
+    .bind(new_id(req.id)?)
     .bind(label(&req.encrypted_label_b64)?)
     .bind(limit(req.limit_bytes)?)
     .execute(&people.0.main.pool)
@@ -1282,12 +1405,18 @@ async fn add_person(
     Ok((StatusCode::CREATED, Json(new_invite(&people.0.main.pool, req.id).await?)))
 }
 
+/// An id that an app made for somebody or something new. That of the admin's drive is not in "people", so nothing
+/// else would say that it is taken.
+pub(crate) fn new_id(id: Uuid) -> Result<Uuid, AppError> {
+    if id == ADMIN { Err(AppError::BadRequest("this id cannot be used".to_string())) } else { Ok(id) }
+}
+
 async fn new_invite(main: &Tables, id: Uuid) -> Result<Invitation, AppError> {
     let starting_password = random_password();
     let expires_at: DateTime<Utc> = sqlx::query_scalar(
         r#"
         UPDATE people SET invite_hash = $2, invite_expires_at = NOW() + make_interval(days => $3)
-        WHERE id = $1 AND joined_at IS NULL AND removed_at IS NULL
+        WHERE id = $1 AND joined_at IS NULL AND removed_at IS NULL AND owner IS NULL
         RETURNING invite_expires_at
         "#,
     )
@@ -1327,7 +1456,7 @@ async fn change_person(
     let changed = sqlx::query(
         r#"
         UPDATE people SET encrypted_label = $2, limit_bytes = $3, paused = $4
-        WHERE id = $1 AND removed_at IS NULL
+        WHERE id = $1 AND removed_at IS NULL AND owner IS NULL
         "#,
     )
     .bind(id)
@@ -1358,6 +1487,14 @@ async fn remove_person(
     let mut conn = people.0.main.pool.acquire().await?;
     user_with_password(&mut conn, &headers, &req.auth_key_b64).await?;
     drop(conn);
+    // A shared folder belongs to its owner, and goes with them.
+    let is_person: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM people WHERE id = $1 AND owner IS NULL)")
+        .bind(id)
+        .fetch_one(&people.0.main.pool)
+        .await?;
+    if !is_person {
+        return Err(AppError::NotFound("nobody like that is on this server".to_string()));
+    }
     people.remove(id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -1456,7 +1593,7 @@ async fn server_stats(State(people): State<People>) -> Result<Json<ServerStats>,
                COUNT(*) FILTER (WHERE joined_at IS NULL),
                pg_database_size(current_database()),
                EXISTS (SELECT 1 FROM mail_settings)
-        FROM people WHERE removed_at IS NULL
+        FROM people WHERE removed_at IS NULL AND owner IS NULL
         "#,
     )
     .fetch_one(&main.pool)
@@ -1472,7 +1609,7 @@ async fn server_stats(State(people): State<People>) -> Result<Json<ServerStats>,
     .await?;
     let (disk_free, disk_total) = space(main).await?;
     let machine = run_blocking(|| Ok(Machine::look())).await?;
-    let backups = main.blobs.backup_dir();
+    let backups = main.blobs.backups();
     Ok(Json(ServerStats {
         server_version: VERSION.clone(),
         uptime_seconds: people.0.started.elapsed().as_secs(),
@@ -1544,6 +1681,39 @@ mod tests {
         assert_eq!(person_in_token(&format!("opsd_2fa_{hex}_abc")), Some(id));
         for other in ["opsd_abc_def", "opsd_2fa_abc", "opsd_", "", "secret", "opsd_2fa_"] {
             assert_eq!(person_in_token(other), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn nobody_gets_the_id_of_the_admins_drive() {
+        assert!(new_id(ADMIN).is_err());
+        let id = Uuid::new_v4();
+        assert_eq!(new_id(id).unwrap(), id);
+    }
+
+    #[test]
+    fn only_what_is_stored_takes_room() {
+        let says = |length: Option<&str>, method: Method, path: &str| {
+            let request = Request::builder().method(method).uri(path);
+            let request = length.into_iter().fold(request, |request, length| request.header("content-length", length));
+            details_in(&request.body(Body::empty()).unwrap())
+        };
+        let size = |method: Method, path: &str| says(Some("5"), method, path);
+        assert_eq!(size(Method::POST, "/api/v1/nodes"), Some(5));
+        // What nobody would take is not counted, as anybody can say it.
+        for (path, most) in [
+            ("/api/v1/nodes", MAX_COMMIT_BODY_BYTES),
+            ("/api/v1/auth/new-keys", MAX_COMMIT_BODY_BYTES),
+            ("/api/v1/shares", MAX_JSON_BODY_BYTES),
+            ("/api/v1/request/x/uploads", MAX_JSON_BODY_BYTES),
+        ] {
+            assert_eq!(says(Some("18446744073709551615"), Method::POST, path), Some(most), "{path}");
+            for unknown in [None, Some("-1"), Some("a lot")] {
+                assert_eq!(says(unknown, Method::POST, path), Some(MAX_JSON_BODY_BYTES), "{path}");
+            }
+        }
+        for (method, path) in [(Method::POST, "/api/v1/nodes/whole"), (Method::POST, "/api/v1/photo-previews"), (Method::GET, "/api/v1/nodes")] {
+            assert_eq!(size(method, path), None, "{path}");
         }
     }
 

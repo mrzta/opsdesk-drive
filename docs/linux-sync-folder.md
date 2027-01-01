@@ -112,6 +112,20 @@ The folder has to be on a disk that can swap two files in one step, tells one fi
 changes: ext4, Btrfs, XFS, F2FS, ZFS and tmpfs. The app tries it before it turns syncing on. Network drives, and
 disks in a format from Windows such as FAT, exFAT and NTFS, are refused with a reason.
 
+## Shared folders
+
+Each has a folder of its own in `~/OpsDesk Drive Shared`, and everything above holds for it too, with these differences:
+
+| What happens | What the program does |
+|---|---|
+| Many files are deleted at once, here | They come back. Use the app to delete that much for everybody |
+| Many files are deleted at once, by others | They go to the trash of this computer. They are in the trash of the shared folder too |
+| You delete the folder itself, such as `Family` | Nothing is deleted for the others, and the folder comes back |
+| You may only look at it | Nothing is sent. What you delete, rename or move comes back, and what you write stays here only, which the app tells you |
+| You leave it, or are taken out | Its files go to the trash of this computer. What was never sent stays |
+| You choose **Do Not Keep on This Computer** | The folder goes once the server has everything in it |
+| It does not fit on this computer | It is not downloaded, and the app says so |
+
 ## How it runs
 
 A program of its own, `opsdesk-drive-sync`, does the work. The desktop (systemd) starts it at login, starts it

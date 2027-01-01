@@ -184,7 +184,8 @@ fun GalleryScreen(model: DriveModel, gallery: Gallery) {
     }
     LightStatusBar()
     val pages = rememberPagerState(gallery.start) { gallery.nodes.size }
-    val byId = remember(model.nodes) { model.nodes.associateBy { it.nodeId } }
+    val there = if (gallery.inShared) model.shared?.nodes.orEmpty() else model.nodes
+    val byId = remember(there) { there.associateBy { it.nodeId } }
     // As it is now, as its star or albums may have changed since the gallery opened.
     val current = { at: Int -> gallery.nodes[at.coerceIn(gallery.nodes.indices)].let { byId[it.nodeId] ?: it } }
     val now = current(pages.settledPage)
@@ -264,7 +265,7 @@ fun GalleryScreen(model: DriveModel, gallery: Gallery) {
                 },
                 navigationIcon = { IconButton(close) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
                 actions = {
-                    IconButton({ model.star(now) }) {
+                    if (!gallery.inShared) IconButton({ model.star(now) }) {
                         if (now.starred) Icon(Icons.Filled.Star, "Remove from Starred")
                         else Icon(Icons.Outlined.StarOutline, "Add to Starred")
                     }
@@ -278,10 +279,10 @@ fun GalleryScreen(model: DriveModel, gallery: Gallery) {
                                 })
                             }
                             if (gallery.nodes.size > 1) item("Slideshow") { slides = true }
-                            item("Share a link") { link = true }
+                            if (!gallery.inShared) item("Share a link") { link = true }
                             item("Save to this phone") { model.saveToPhone(listOf(now)) }
                             item("Open in another app") { model.openElsewhere(now) }
-                            item("Show in Files") { model.showInFiles(now) }
+                            if (!gallery.inShared) item("Show in Files") { model.showInFiles(now) }
                         }
                     }
                 },
@@ -294,9 +295,10 @@ fun GalleryScreen(model: DriveModel, gallery: Gallery) {
         AnimatedVisibility(bars, Modifier.align(Alignment.BottomCenter), enter = fadeIn(), exit = fadeOut()) {
             Row(Modifier.fillMaxWidth().background(SHADE).navigationBarsPadding().height(ACTIONS)) {
                 Tool(Icons.Outlined.Share, "Share") { model.sendFiles(listOf(now)) }
-                Tool(Icons.Outlined.PhotoAlbum, "Album") { album = true }
+                if (!gallery.inShared) Tool(Icons.Outlined.PhotoAlbum, "Album") { album = true }
                 Tool(Icons.Outlined.Info, "Details") { details = true }
-                Tool(Icons.Outlined.Delete, "Delete") {
+                // In a shared folder that is done from its list, where it is clear whose files these are.
+                if (!gallery.inShared) Tool(Icons.Outlined.Delete, "Delete") {
                     val id = now.nodeId
                     if (gallery.take(id)) model.moveToTrash(setOf(id)) {
                         // Undone, or it did not work.
@@ -313,7 +315,7 @@ fun GalleryScreen(model: DriveModel, gallery: Gallery) {
             TransferBar(model.transfers)
         }
     }
-    if (details) Details(model, now) { details = false }
+    if (details) Details(model, now, gallery.inShared) { details = false }
     if (link) ShareDialog(now, { link = false }) { days, password -> model.share(now, days, password) }
     if (album) AlbumDialog(model, { album = false }) { model.addToAlbum(setOf(now.nodeId), it) }
 }
@@ -689,7 +691,7 @@ private fun Time(milliseconds: Int) = Text(
 /** What the photo says about itself, and where it is in the drive. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Details(model: DriveModel, node: NodeSummary, close: () -> Unit) {
+private fun Details(model: DriveModel, node: NodeSummary, inShared: Boolean, close: () -> Unit) {
     val found by produceState<PhotoDetails?>(null, node.contentId) { model.photoDetails(node).onSuccess { value = it } }
     val context = LocalContext.current
     var picking by remember { mutableStateOf(false) }
@@ -703,7 +705,7 @@ private fun Details(model: DriveModel, node: NodeSummary, close: () -> Unit) {
                 taken?.format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT))
                     ?: "Added on ${Instant.ofEpochSecond(node.addedAt).atZone(ZoneId.systemDefault()).toLocalDate()
                         .format(DateTimeFormatter.ofLocalizedDate(FormatStyle.LONG))}",
-                "Change",
+                if (inShared) null else "Change",
             ) { picking = true }
             found?.let { photo ->
                 val numbers = listOfNotNull(
@@ -726,10 +728,10 @@ private fun Details(model: DriveModel, node: NodeSummary, close: () -> Unit) {
                 }
             }
             Line(Icons.Outlined.InsertDriveFile, node.name, size(node.sizeBytes))
-            Line(Icons.Outlined.Folder, node.path.trim('/').substringBeforeLast('/', "").ifEmpty { "Files" }, "Folder", "Show") {
+            Line(Icons.Outlined.Folder, node.path.trim('/').substringBeforeLast('/', "").ifEmpty { if (inShared) "Shared folder" else "Files" }, "Folder", if (inShared) null else "Show") {
                 model.showInFiles(node)
             }
-            node.albums.forEach { album ->
+            if (!inShared) node.albums.forEach { album ->
                 Line(Icons.Outlined.PhotoAlbum, album, "Album", "Take out") { model.removeFromAlbum(setOf(node.nodeId), album) }
             }
             Spacer(Modifier.height(24.dp))

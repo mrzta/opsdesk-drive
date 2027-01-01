@@ -1,0 +1,8 @@
+# Holes that scripts/scan.sh lets through in our images, each with a reason and a last day. Only for what somebody
+# else has to fix and that cannot be used against us. For example:
+#
+# vulnerabilities:
+#   - id: CVE-2026-00000
+#     statement: In Docker's own program, which the setup page only uses for this machine. Waiting for Docker.
+#     expired_at: 2026-02-01
+vulnerabilities: []

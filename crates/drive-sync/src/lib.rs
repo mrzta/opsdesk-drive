@@ -20,6 +20,7 @@ pub mod redact;
 pub mod report;
 pub mod selective;
 pub mod settings;
+pub mod shared;
 pub mod status;
 pub mod throttle;
 pub mod transfer;

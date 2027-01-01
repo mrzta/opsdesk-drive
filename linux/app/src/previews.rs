@@ -109,6 +109,13 @@ impl Previews {
         self.without.take();
     }
 
+    /// The same, unless it is this one already.
+    pub fn follow(&self, drive: &Arc<DriveClient>) {
+        if !self.is_here(drive) {
+            self.set_drive(Some(drive.clone()));
+        }
+    }
+
     pub fn ready(&self, photo: &Photo, size: Size) -> Option<gdk::Texture> {
         let kept = self.kept.borrow();
         kept.pictures.get(&key(photo, size)).or_else(|| kept.pictures.get(&key(photo, Size::Normal))).cloned()

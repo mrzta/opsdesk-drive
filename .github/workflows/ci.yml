@@ -80,16 +80,28 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - run: shellcheck deploy/*.sh scripts/test-guide.sh scripts/test-update.sh scripts/test-copies.sh
+      - run: shellcheck deploy/*.sh scripts/test-guide.sh scripts/test-update.sh scripts/test-copies.sh scripts/test-setup.sh
       - run: bash scripts/test-guide.sh
-      - run: docker build -t drive-server:test .
+      - run: docker build -t drive-server:test . && docker build --target setup -t drive-setup:test .
       # First, as the other one leaves a web server and changed DNS settings behind.
       - run: |
           for storage in folder s3 move; do
             sudo DRIVE_IMAGE=drive-server:test STORAGE="$storage" bash scripts/test-copies.sh
           done
+      - run: sudo DRIVE_IMAGE=drive-server:test SETUP_IMAGE=drive-setup:test bash scripts/test-setup.sh
       - run: sudo DRIVE_IMAGE=drive-server:test bash scripts/test-update.sh
       - run: sudo DRIVE_IMAGE=drive-server:test scripts/test-install.sh
+
+  scan:
+    name: Holes, secrets and unsafe settings
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: shellcheck scripts/scan.sh .github/scripts/*.sh
+      - run: scripts/scan.sh project
 
   kubernetes:
     name: Kubernetes

@@ -67,14 +67,16 @@ compose() {
   docker compose -p opsdesk-drive --project-directory "$INSTALL_DIR" --env-file "$ENV_FILE" "${files[@]}" "$@"
 }
 
-# Everybody's files together: people besides the admin have tables of their own.
+# Everybody's files together: people besides the admin have tables of their own, and so do shared folders, which have
+# no account.
 everybody() {
   cat <<'EOF'
 SELECT SUM((xpath('/row/n/text()', query_to_xml(format(
          'SELECT COUNT(*) AS n FROM %I.nodes WHERE NOT is_dir AND purged_at IS NULL', schemaname), false, true, '')))[1]::text::BIGINT),
        SUM((xpath('/row/n/text()', query_to_xml(format(
          'SELECT COALESCE(SUM(size_bytes), 0)::BIGINT AS n FROM %I.file_chunks', schemaname), false, true, '')))[1]::text::BIGINT),
-       COUNT(*)
+       SUM((xpath('/row/n/text()', query_to_xml(format(
+         'SELECT COUNT(*) AS n FROM %I.users', schemaname), false, true, '')))[1]::text::BIGINT)
 FROM pg_tables WHERE tablename = 'nodes' AND (schemaname = 'public' OR schemaname LIKE 'person\_%')
 EOF
 }
@@ -196,8 +198,9 @@ remove_timer() {
 }
 
 remove_server() {
-  local blobs images
+  local blobs images bucket
   blobs="$(get_env_value BLOBS_PATH)"
+  bucket="$(get_env_value S3_BUCKET)"
   images="$(compose config --images 2> /dev/null | sort -u || true)"
   echo "==> Stopping and removing it..."
   if [ "$FILES" = keep ]; then
@@ -208,7 +211,7 @@ remove_server() {
   compose --progress quiet down --remove-orphans --volumes
   # In a folder of their own only what the server made there.
   if [[ "$blobs" == /* ]] && [ -d "$blobs" ]; then
-    rm -rf "${blobs:?}/blobs" "${blobs:?}/photo-model" "${blobs:?}/people" "${blobs:?}/database.txt"
+    rm -rf "${blobs:?}/blobs" "${blobs:?}/photo-model" "${blobs:?}/people" "${blobs:?}/database.txt" "${blobs:?}"/before-[0-9]*-[0-9]*
     rmdir "$blobs" 2> /dev/null || true
   fi
   # Docker keeps those that something else uses.
@@ -216,7 +219,12 @@ remove_server() {
     if [ -n "$image" ]; then docker image rm "$image" > /dev/null 2>&1 || true; fi
   done <<< "$images"
   rm -rf "${INSTALL_DIR:?}"
-  NOTES+=("The files are deleted. Sign out in the apps on your phone and PC, too.")
+  if [ -n "$bucket" ]; then
+    NOTES+=("The database is deleted. The encrypted pieces of the files in the bucket ${bucket} stay, and take room there until you delete them yourself.")
+  else
+    NOTES+=("The files are deleted.")
+  fi
+  NOTES+=("Sign out in the apps on your phone and PC, too.")
 }
 
 main() {
@@ -238,8 +246,9 @@ main() {
   fi
   docker compose version > /dev/null 2>&1 || fail "Docker does not answer. Nothing was changed."
   DOMAIN="$(get_env_value DOMAIN)"
-  local backups
+  local backups bucket
   backups="$(get_env_value BACKUP_PATH)"
+  bucket="$(get_env_value BACKUP_S3_BUCKET)"
   if [ -z "$FILES" ]; then
     { exec 3< "$TERMINAL"; } 2> /dev/null ||
       fail "There is nobody to ask. Nothing was changed." "Add --keep-files or --delete-files."
@@ -250,6 +259,7 @@ main() {
   remove_timer
   remove_from_proxy
   remove_server
+  if [ -n "$bucket" ]; then NOTES+=("The backups in the bucket ${bucket} stay. Delete them yourself if you do not want them."); fi
   if [ -n "$backups" ]; then NOTES+=("The backups in ${backups} stay. Delete them yourself if you do not want them."); fi
   if [ -f /etc/systemd/resolved.conf.d/opsdesk-drive.conf ]; then
     NOTES+=("The DNS lookups of this machine stay encrypted, as --private-dns set them up.")

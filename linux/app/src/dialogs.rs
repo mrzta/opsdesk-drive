@@ -14,7 +14,19 @@ use crate::{APP_ID, APP_NAME, WEBSITE};
 
 /// Whether the person is sure about something that cannot be taken back.
 pub async fn confirm(parent: &impl IsA<gtk::Widget>, title: &str, text: &str, go: &str) -> bool {
+    confirm_with(parent, title, text, go, None::<&gtk::Widget>).await
+}
+
+/// [`confirm`] with something to choose below the text.
+pub async fn confirm_with(
+    parent: &impl IsA<gtk::Widget>,
+    title: &str,
+    text: &str,
+    go: &str,
+    choice: Option<&impl IsA<gtk::Widget>>,
+) -> bool {
     let dialog = adw::AlertDialog::new(Some(title), Some(text));
+    dialog.set_extra_child(choice);
     dialog.add_responses(&[("cancel", "Cancel"), ("go", go)]);
     dialog.set_response_appearance("go", adw::ResponseAppearance::Destructive);
     dialog.set_default_response(Some("cancel"));
@@ -109,6 +121,8 @@ pub async fn ask_folder(
     library: Arc<Library>,
     moving: Vec<String>,
     from: Option<String>,
+    // What the top is called.
+    top: String,
 ) -> Option<Option<String>> {
     let (send, answer) = futures_channel::oneshot::channel();
     let send = Rc::new(RefCell::new(Some(send)));
@@ -196,7 +210,7 @@ pub async fn ask_folder(
             *shown.borrow_mut() = folders.iter().map(|folder| folder.node_id.clone()).collect();
             pages.set_visible_child_name(if folders.is_empty() { "empty" } else { "list" });
             back.set_sensitive(at.is_some());
-            let name = at.as_deref().and_then(|id| library.get(id)).map_or("Files", |node| &node.name);
+            let name = at.as_deref().and_then(|id| library.get(id)).map_or(top.as_str(), |node| &node.name);
             title.set_subtitle(name);
             go.set_sensitive(library.can_move(&moving, at.as_deref()));
         }
@@ -384,6 +398,7 @@ pub fn shortcuts(parent: &impl IsA<gtk::Window>) {
                 ("Starred", "<Alt>3"),
                 ("Shared", "<Alt>4"),
                 ("Trash", "<Alt>5"),
+                ("Shared folders", "<Alt>6"),
             ],
         ),
         (

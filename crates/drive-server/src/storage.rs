@@ -12,6 +12,7 @@ use tokio_util::io::ReaderStream;
 use uuid::Uuid;
 
 use crate::{
+    backup::Place,
     pieces::{Object, Pieces},
     s3::S3Error,
     tables::Tables,
@@ -69,7 +70,7 @@ impl From<S3Error> for StorageError {
 }
 
 /// The admin's drive is counted under this id, those of the others under theirs.
-const ADMIN: Uuid = Uuid::nil();
+pub(crate) const ADMIN: Uuid = Uuid::nil();
 
 /// How much a drive holds, and how much it may hold. That is in the database and nowhere else, as all
 /// copies of the server have to count together.
@@ -84,6 +85,8 @@ pub(crate) struct Room {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct Size {
     pub used: u64,
+    /// In the other drives that count for the same person: their own, and the folders that they share.
+    pub beside: u64,
     pub limit: Option<u64>,
 }
 
@@ -95,8 +98,17 @@ impl Room {
         // One statement, so that two uploads at once cannot both take the last of it.
         let taken = sqlx::query(
             r#"
-            WITH most AS (
-                SELECT COALESCE((SELECT limit_bytes FROM public.people WHERE id = $1), $3) AS bytes
+            WITH who AS (
+                -- What is in a shared folder counts for its owner.
+                SELECT COALESCE((SELECT owner FROM public.people WHERE id = $1), $1) AS id
+            ), most AS (
+                SELECT COALESCE(person.limit_bytes - (
+                    SELECT COALESCE(SUM(other.used_bytes), 0) FROM public.drive_sizes other
+                    WHERE other.id <> $1 AND (
+                        other.id = person.id OR other.id IN (SELECT id FROM public.people WHERE owner = person.id)
+                    )
+                ), $3)::BIGINT AS bytes
+                FROM who LEFT JOIN public.people person ON person.id = who.id
             )
             INSERT INTO public.drive_sizes AS size (id, used_bytes)
             SELECT $1, $2 FROM most
@@ -143,7 +155,10 @@ impl Room {
             SELECT $1, $2 FROM set_config('synchronous_commit', 'off', TRUE)
             ON CONFLICT (id) DO UPDATE SET details_bytes = size.details_bytes + $2
             WHERE size.details_bytes + $2 <=
-                COALESCE((SELECT limit_bytes / 10 + $3 FROM public.people WHERE id = $1), $4)
+                COALESCE((
+                    SELECT person.limit_bytes / 10 + $3 FROM public.people person WHERE person.id =
+                        COALESCE((SELECT owner FROM public.people WHERE id = $1), $1)
+                ), $4)
             "#,
         )
         .bind(drive)
@@ -157,16 +172,26 @@ impl Room {
 
     pub(crate) async fn look(self, pool: &Tables) -> Result<Size, sqlx::Error> {
         let Some(drive) = self.drive else { return Ok(Size::default()) };
-        let (used, limit): (Option<i64>, Option<i64>) = sqlx::query_as(
+        let (used, beside, limit): (Option<i64>, i64, Option<i64>) = sqlx::query_as(
             r#"
+            WITH who AS (SELECT COALESCE((SELECT owner FROM public.people WHERE id = $1), $1) AS id)
             SELECT (SELECT used_bytes FROM public.drive_sizes WHERE id = $1),
-                   (SELECT limit_bytes FROM public.people WHERE id = $1)
+                   (SELECT COALESCE(SUM(other.used_bytes), 0)::BIGINT FROM public.drive_sizes other
+                    WHERE other.id <> $1 AND (
+                        other.id = who.id OR other.id IN (SELECT id FROM public.people WHERE owner = who.id)
+                    )),
+                   (SELECT limit_bytes FROM public.people WHERE id = who.id)
+            FROM who
             "#,
         )
         .bind(drive)
         .fetch_one(pool)
         .await?;
-        Ok(Size { used: used.unwrap_or_default().unsigned_abs(), limit: limit.map(i64::unsigned_abs) })
+        Ok(Size {
+            used: used.unwrap_or_default().unsigned_abs(),
+            beside: beside.unsigned_abs(),
+            limit: limit.map(i64::unsigned_abs),
+        })
     }
 
     /// Writes down what was `found`, by looking at everything that is there. What came in since there were
@@ -269,7 +294,7 @@ pub struct BlobStore {
     blobs_dir: PathBuf,
     tmp_dir: PathBuf,
     max_blob_bytes: u64,
-    backup_dir: Option<PathBuf>,
+    backups: Option<Place>,
     /// The files with which the apps find photos by what they show, the same for everybody.
     model_dir: PathBuf,
     room: Room,
@@ -291,7 +316,7 @@ impl BlobStore {
             tmp_dir: blobs_dir.join("tmp"),
             blobs_dir,
             max_blob_bytes: self.max_blob_bytes,
-            backup_dir: self.backup_dir.as_deref().map(|dir| crate::people::folder(dir, id)),
+            backups: self.backups.as_ref().map(|place| place.of_person(id)),
             model_dir: self.model_dir.clone(),
             room: Room { drive: Some(id), ..self.room },
             s3: self.s3.as_ref().map(|pieces| pieces.of(tables)),
@@ -334,13 +359,13 @@ impl BlobStore {
     }
 
     /// Where copies of the blobs go, to tell people when the last one was made.
-    pub fn with_backups(mut self, dir: Option<PathBuf>) -> Self {
-        self.backup_dir = dir;
+    pub fn with_backups(mut self, place: Option<Place>) -> Self {
+        self.backups = place;
         self
     }
 
-    pub(crate) fn backup_dir(&self) -> Option<&Path> {
-        self.backup_dir.as_deref()
+    pub(crate) fn backups(&self) -> Option<&Place> {
+        self.backups.as_ref()
     }
 
     /// The folder on disk that holds the blobs, unless they are in S3 storage.
@@ -357,7 +382,7 @@ impl BlobStore {
             blobs_dir,
             tmp_dir,
             max_blob_bytes,
-            backup_dir: None,
+            backups: None,
             model_dir,
             room: Room::default(),
             s3: None,
@@ -423,6 +448,29 @@ impl BlobStore {
         file.flush().await?;
         file.sync_data().await?;
         Ok(Staged(Saved::File(staged)))
+    }
+
+    /// Save a blob of another drive on this server a second time.
+    pub(crate) async fn stage_from(&self, other: &Self, blob_id: Uuid) -> Result<Staged, StorageError> {
+        if self.s3.is_none() && other.s3.is_none() {
+            let (from, path) = (other.paths_for(blob_id).1, self.tmp_dir.join(format!("{}.tmp", Uuid::new_v4().simple())));
+            let linked = run_blocking(move || {
+                // Blobs never change, so both can be the same place on the disk. It takes no time and no space.
+                if std::fs::hard_link(&from, &path).is_err() {
+                    return Ok(None);
+                }
+                let staged = TmpFile { path, size_bytes: std::fs::metadata(&from)?.len() };
+                // A full garbage collection grace period, as if it had just come.
+                std::fs::File::options().read(true).write(cfg!(windows)).open(&staged.path)?.set_modified(std::time::SystemTime::now())?;
+                Ok(Some(staged))
+            })
+            .await?;
+            if let Some(staged) = linked {
+                return Ok(Staged(Saved::File(staged)));
+            }
+        }
+        // Not every filesystem has hard links.
+        self.stage(other.get(blob_id).await?.0).await
     }
 
     /// Give staged bytes their final name, never replacing a blob that is already there. They count for the
@@ -632,6 +680,19 @@ impl BlobStore {
         .await
     }
 
+    /// Which of the `(blob_id, expected_size)` pairs still have to be stored. Unlike [`Self::unusable_blobs`],
+    /// this takes the word of the database for what is in S3 storage.
+    pub(crate) async fn not_noted(
+        &self,
+        conn: &mut PgConnection,
+        expected: Vec<(Uuid, i64)>,
+    ) -> Result<HashSet<Uuid>, StorageError> {
+        match &self.s3 {
+            Some(pieces) => pieces.not_noted(conn, expected).await,
+            None => self.unusable_blobs(conn, expected).await,
+        }
+    }
+
     /// Delete a blob. Returns `Ok(true)` if removed or `Ok(false)` if absent.
     pub async fn delete(&self, conn: &mut PgConnection, blob_id: Uuid) -> Result<bool, StorageError> {
         if let Some(pieces) = &self.s3 {
@@ -811,7 +872,7 @@ mod tests {
             taken
         });
         let taken = futures_util::future::join_all(tries).await.into_iter().filter(|taken| *taken).count();
-        assert_eq!((taken, room.look(&pool).await.unwrap()), (10, Size { used: 1000, limit: Some(1000) }));
+        assert_eq!((taken, room.look(&pool).await.unwrap()), (10, Size { used: 1000, limit: Some(1000), beside: 0 }));
 
         // What was not stored after all does not count.
         let mut conn = pool.acquire().await.unwrap();
@@ -842,7 +903,7 @@ mod tests {
             let room = Room { drive: Some(id), in_s3: false };
             room.take(&mut conn, u64::MAX / 4).await.unwrap();
             room.take_details(&pool, most * 2).await.unwrap();
-            assert_eq!(room.look(&pool).await.unwrap(), Size { used: u64::MAX / 4, limit: None });
+            assert_eq!(room.look(&pool).await.unwrap(), Size { used: u64::MAX / 4, limit: None, beside: 0 });
         }
     }
 }

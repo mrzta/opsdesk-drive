@@ -282,7 +282,7 @@ impl DriveClient {
         };
         let url = format!("{}/api/v1/nodes", self.base_url);
         let resp = self
-            .with_auth(self.http.post(&url))
+            .with_auth_for(&vault, self.http.post(&url))
             .json(&req)
             .timeout(NODE_REQUEST_TIMEOUT)
             .send()?;
@@ -323,6 +323,7 @@ mod tests {
     #[test]
     fn file_and_folder_stars_round_trip_and_need_authentication() {
         let vault = UnlockedVault {
+            folder_key: None,
             keys: VaultKeys {
                 master_key: generate_key(),
                 pq_keypair: Some(generate_pq_keypair()),

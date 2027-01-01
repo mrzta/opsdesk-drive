@@ -4,7 +4,7 @@
 # Run it before installing, and again when a machine joins. Needs kubectl with the right to label machines.
 # With names, only those are tried. IMAGE is the server image, NAMESPACE where the tests run.
 set -euo pipefail
-image="${IMAGE:-ghcr.io/mrzta/opsdesk-drive-server:latest}"
+image="${IMAGE:-ghcr.io/mrzta/opsdesk-drive-server:2}"
 namespace="${NAMESPACE:-default}"
 
 machines=("$@")

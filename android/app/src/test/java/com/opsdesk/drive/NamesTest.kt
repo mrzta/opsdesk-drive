@@ -30,6 +30,16 @@ class NamesTest {
     }
 
     @Test
+    fun anInvitationIsForThisServerHoweverItsAddressWasTyped() {
+        for (typed in listOf("drive.example.com", "Drive.Example.com", "drive.example.com:443")) {
+            assertEquals(true, samePlace(typed, "drive.example.com"))
+        }
+        for (other in listOf("", "drive.example.com:8443", "drive.example.co", "evil.example")) {
+            assertEquals(false, samePlace("drive.example.com", other))
+        }
+    }
+
+    @Test
     fun filesThatArriveTogetherDoNotReplaceEachOther() {
         // The first of a name keeps it, and so becomes the next version of what the drive has.
         assertEquals(

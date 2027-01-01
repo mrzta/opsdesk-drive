@@ -8,7 +8,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    backup::{last_backup_of_everybody, BACKUP_LOCK_KEY},
+    backup::{last_backup_of_everybody, Place, BACKUP_LOCK_KEY},
     error::AppError,
     events, mail,
     routes::AppState,
@@ -204,7 +204,7 @@ pub(crate) async fn look(main: &AppState, seen: Seen) {
     let full = |(free, total): (u64, u64)| {
         nearly_full(free, total).then(|| format!("{} of {} are free.", size(free), size(total)))
     };
-    let backups = main.blobs.backup_dir();
+    let backups = main.blobs.backups();
     let running = backups.is_some() && backup_is_running(&main.pool).await;
     let old = match backups {
         Some(dir) if !running => {
@@ -216,7 +216,7 @@ pub(crate) async fn look(main: &AppState, seen: Seen) {
         }
         _ => None,
     };
-    let backup_disk = match backups {
+    let backup_disk = match backups.and_then(Place::disk) {
         Some(dir) => full(free_of(dir).await),
         None => None,
     };

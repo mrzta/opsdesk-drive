@@ -5,7 +5,7 @@
 //! when they were replaced, and they count for nothing else: without it, that person and the server
 //! together could pass off anything new as the owner's.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -39,6 +39,9 @@ pub struct OlderKeys {
     /// The details of each earlier version that was still there. None in a list from before 1.0.1, which
     /// lacks them. Such a list has to trust anything that says it is earlier.
     earlier: Option<BTreeMap<(Uuid, u64), [u8; DIGEST_LEN]>>,
+    /// The shared folders that there were. `None` from an app that did not know of any, which has to be trusted too:
+    /// otherwise somebody who still has one would lose all of them.
+    folders: Option<BTreeSet<Uuid>>,
 }
 
 impl OlderKeys {
@@ -54,7 +57,18 @@ impl OlderKeys {
         let items = items.into_iter().filter(own).map(|(of, raw)| (of.node_id, (of.version, digest(raw)))).collect();
         let earlier =
             earlier.into_iter().filter(own).map(|(of, raw)| ((of.node_id, of.version), digest(raw))).collect();
-        Self { keys, items, earlier: Some(earlier) }
+        Self { keys, items, earlier: Some(earlier), folders: None }
+    }
+
+    /// Note the shared folders that are still sealed with these keys.
+    pub fn with_folders(mut self, folders: impl IntoIterator<Item = Uuid>) -> Self {
+        self.folders = Some(folders.into_iter().collect());
+        self
+    }
+
+    /// Whether these keys may still open what this vault keeps of a shared folder.
+    pub fn knew_folder(&self, folder: Uuid) -> bool {
+        self.folders.as_ref().is_none_or(|folders| folders.contains(&folder))
     }
 
     /// Give a list from before 1.0.1 the earlier versions that it lacks, of those that the server has.
@@ -103,6 +117,9 @@ struct Stored {
     /// do not look there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     earlier: Option<usize>,
+    /// Since version 2. Apps from before leave it out when they seal the list again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    folders: Option<BTreeSet<Uuid>>,
 }
 
 /// Seal `older`, newest first, under the current master key.
@@ -118,6 +135,7 @@ pub fn seal_older_keys(current: &SecretKey, older: &[OlderKeys]) -> Result<Vec<u
                 .map(|pair| Zeroizing::new(encode_b64(pair.secret.to_bytes().as_ref()))),
             items: older.items.len(),
             earlier: older.earlier.as_ref().map(BTreeMap::len),
+            folders: older.folders.clone(),
         })
         .collect();
     let json = Zeroizing::new(serde_json::to_vec(&stored)?);
@@ -173,7 +191,7 @@ pub fn open_older_keys(current: &SecretKey, sealed: &[u8]) -> Result<Vec<OlderKe
                 return Err(damaged());
             }
             let keys = VaultKeys { master_key: stored.master_key, pq_keypair };
-            Ok(OlderKeys { keys, items, earlier: None })
+            Ok(OlderKeys { keys, items, earlier: None, folders: stored.folders })
         })
         .collect::<Result<Vec<_>, CoreError>>()?;
     for (older, count) in opened.iter_mut().zip(earlier) {
@@ -259,6 +277,20 @@ mod tests {
             );
         }
         assert!(open_older_keys(&current, &seal_older_keys(&current, &[]).unwrap()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn older_keys_open_only_the_shared_folders_that_there_were() {
+        let (current, there, later) = (generate_key(), Uuid::new_v4(), Uuid::new_v4());
+        let again = |older: OlderKeys| {
+            let sealed = seal_older_keys(&current, &[older]).unwrap();
+            open_older_keys(&current, &sealed).unwrap().remove(0)
+        };
+        let noted = again(OlderKeys::new(keys(false), [], []).with_folders([there]));
+        assert!(noted.knew_folder(there) && !noted.knew_folder(later));
+        assert!(!again(OlderKeys::new(keys(false), [], []).with_folders([])).knew_folder(later));
+        // From an app that knew nothing of shared folders.
+        assert!(again(OlderKeys::new(keys(false), [], [])).knew_folder(there));
     }
 
     #[test]

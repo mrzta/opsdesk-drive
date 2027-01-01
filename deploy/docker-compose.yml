@@ -35,7 +35,7 @@ services:
     logging: *default-logging
 
   drive-server:
-    image: ${DRIVE_IMAGE:-ghcr.io/mrzta/opsdesk-drive-server:latest}
+    image: ${DRIVE_IMAGE:-ghcr.io/mrzta/opsdesk-drive-server:2}
     restart: unless-stopped
     # Give in-flight chunk writes and graceful shutdown time to finish on updates.
     stop_grace_period: 30s
@@ -57,6 +57,12 @@ services:
       # Empty: no backups. install.sh --backup-to fills in both.
       BACKUP_DIR: ${BACKUP_DIR:-}
       BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-30}
+      # Or a bucket in S3 storage somewhere else, with install.sh --backup-to s3://BUCKET.
+      BACKUP_S3_ENDPOINT: ${BACKUP_S3_ENDPOINT:-}
+      BACKUP_S3_BUCKET: ${BACKUP_S3_BUCKET:-}
+      BACKUP_S3_REGION: ${BACKUP_S3_REGION:-}
+      BACKUP_S3_ACCESS_KEY: ${BACKUP_S3_ACCESS_KEY:-}
+      BACKUP_S3_SECRET_KEY: ${BACKUP_S3_SECRET_KEY:-}
       # Empty: files are in the folder above. S3 storage is only used after "drive-server move-to-s3",
       # or from the start by a new server. See docs/server.md.
       S3_ENDPOINT: ${S3_ENDPOINT:-}
@@ -76,7 +82,7 @@ services:
     networks:
       - opsdesk
     healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8080/healthz || exit 1"]
+      test: ["CMD", "drive-server", "healthy"]
       interval: 15s
       timeout: 5s
       start_period: 15s

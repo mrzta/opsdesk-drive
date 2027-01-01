@@ -74,6 +74,15 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "s3": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "endpoint": { "type": "string", "pattern": "^(https?://.+)?$" },
+            "bucket": { "type": "string" },
+            "region": { "type": "string" }
+          }
+        },
         "volume": { "type": "object" },
         "keepDays": { "type": "integer", "minimum": 1, "maximum": 3650 }
       }

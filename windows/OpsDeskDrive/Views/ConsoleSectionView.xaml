@@ -43,12 +43,14 @@
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <views:StateIcon x:Name="Icon" IconSize="20" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" />
                 <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
                     <TextBlock x:Name="TitleText" TextWrapping="Wrap" />
                     <TextBlock x:Name="DetailText" Style="{StaticResource FaintTextStyle}" />
                 </StackPanel>
+                <Button x:Name="SetUpButton" Grid.Column="2" Content="Set up" VerticalAlignment="Center" Visibility="Collapsed" Click="OnSetUpClick" />
             </Grid>
         </Border>
     </Grid>

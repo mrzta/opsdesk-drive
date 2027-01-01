@@ -52,7 +52,7 @@ services:
       # Point BLOBS_PATH to your mounted 2 TB disk (e.g. /mnt/tank/opsdesk-drive)
       - ${BLOBS_PATH:-./data}:/data
     healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8080/healthz || exit 1"]
+      test: ["CMD", "drive-server", "healthy"]
       interval: 15s
       timeout: 5s
       start_period: 10s

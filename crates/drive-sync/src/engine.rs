@@ -104,6 +104,8 @@ pub trait LocalFolder {
     /// Store an item's tag. With a stamp, also clear its edited state if it still matches the
     /// stamp; without one, an edited file stays edited.
     fn mark_synced(&self, path: &Path, tag: &Tag, stamp: Option<Stamp>) -> Result<()>;
+    /// From now on a file counts as changed here, although it came from the vault: that has other contents again.
+    fn mark_edited(&self, path: &Path) -> Result<()>;
     fn rename(&self, from: &Path, to: &Path) -> Result<()>;
     /// Remove a file, or a folder if it is empty.
     fn remove(&self, path: &Path, tag: &Tag) -> Result<()>;
@@ -158,6 +160,9 @@ pub struct Report {
     pub leave_out_later: bool,
     /// Deletions held back because too many were made at once, here or elsewhere.
     pub held_deletions: Option<Held>,
+    /// Files that are only on this device, or were changed only here, because the person may look at the folder and
+    /// no more.
+    pub only_here: Vec<PathBuf>,
     /// Safe numeric counters for Event Viewer reporting.
     pub stats: SyncStats,
 }
@@ -192,6 +197,10 @@ struct Run<'a, F> {
     /// Built-in and user patterns for files that are not uploaded.
     rules: &'a Rules,
     uploads: Vec<PendingUpload>,
+    /// Moved or renamed here by somebody who may not, so these go back to where they belong.
+    undo: HashSet<Uuid>,
+    /// Edited here by somebody who may not. They stay as they are.
+    stay: HashSet<Uuid>,
     report: Report,
 }
 
@@ -262,6 +271,8 @@ impl<F: LocalFolder> Engine<'_, F> {
             hidden_nodes: HashSet::new(),
             rules,
             uploads: Vec::new(),
+            undo: HashSet::new(),
+            stay: HashSet::new(),
             report: Report::default(),
         };
         if skipped > 0 {
@@ -275,8 +286,11 @@ impl<F: LocalFolder> Engine<'_, F> {
             ));
         }
 
-        run.rescue_orphans();
-        run.break_loops();
+        let only_looks = self.vault.only_looks();
+        if !only_looks {
+            run.rescue_orphans();
+            run.break_loops();
+        }
 
         let mut untagged = Vec::new();
         let mut gone = Vec::new();
@@ -323,6 +337,13 @@ impl<F: LocalFolder> Engine<'_, F> {
         run.hidden_nodes = choice.hidden_nodes.clone();
         selective::forget_hidden_deletes(deleted, &choice.hidden_nodes);
         run.hide_locally(&choice);
+
+        if only_looks {
+            // What was deleted here comes back.
+            deleted.clear();
+            run.only_look(untagged, guard, went_back);
+            return Ok(run.report);
+        }
 
         // Something still present was moved or restored, not deleted.
         deleted.retain(|id| !run.local.contains_key(id) && run.remote.contains_key(id));
@@ -387,6 +408,68 @@ impl<F: LocalFolder> Engine<'_, F> {
 }
 
 impl<F: LocalFolder> Run<'_, F> {
+    /// For somebody who may look and no more: the folder becomes as it is on the server, but for what the person
+    /// has written in it. That stays, and is told, as nobody else has it.
+    fn only_look(&mut self, untagged: Vec<LocalItem>, guard: &DeleteGuard, went_back: bool) {
+        let mut gone = Vec::new();
+        for item in self.local.values().cloned().collect::<Vec<_>>() {
+            let tag = item.tag.clone().expect("only tagged items are known");
+            let node = self.remote.get(&tag.id).cloned();
+            let same = |run: &Self, node: &Node| run.has_contents_of(&item.path, node);
+            // After the server was put back from a backup, what is here can be newer, whatever the versions say.
+            let is_newer = went_back
+                && !item.edited
+                && !item.is_dir
+                && self.folder.is_here(&item.path)
+                && node.as_ref().is_none_or(|node| tag.version >= node.version && !same(self, node));
+            if is_newer {
+                // Noted for the time after that, when the versions have gone on.
+                let result = self.folder.mark_edited(&item.path);
+                self.report.again |= self.attempt("keep", &item.path, result).is_none();
+            }
+            if item.edited || is_newer {
+                // Somebody who may change files has stored the same.
+                let stamp = self.folder.stamp(&item.path).ok();
+                if let Some(node) = node.filter(|node| !is_newer && same(self, node)) {
+                    let tag = Tag { content_version: node.content_version(), ..tag.clone() };
+                    let result = self.folder.mark_synced(&item.path, &tag, stamp);
+                    self.report.again |= self.attempt("link", &item.path, result).is_some();
+                    self.stay.insert(tag.id);
+                    continue;
+                }
+                self.report.only_here.push(item.path.clone());
+                self.stay.insert(tag.id);
+            } else if node.is_none() {
+                gone.push((item, tag));
+            } else if file_name(&item.path) != tag.name || self.parent_of(&item.path) != Some(tag.parent) {
+                self.undo.insert(tag.id);
+            }
+        }
+        for item in untagged.into_iter().filter(|item| !self.rules.should_skip(&item.path, item.is_dir, false)) {
+            let name = file_name(&item.path);
+            let same = self.parent_of(&item.path).and_then(|parent| self.same_item_in_vault(&item, parent, &name));
+            if let Some(node) = same.filter(|node| item.is_dir || self.has_contents_of(&item.path, node)) {
+                // Such as after installing again.
+                let tag = Tag::new(&node, &name);
+                let stamp = self.folder.stamp(&item.path).ok().filter(|_| !item.is_dir);
+                let result = self.folder.mark_synced(&item.path, &tag, stamp);
+                if self.attempt("link", &item.path, result).is_some() {
+                    self.remember(&item, tag);
+                }
+            } else if !item.is_dir {
+                self.report.only_here.push(item.path);
+            }
+        }
+        self.report.only_here.sort();
+        // Deepest first, so that folders are empty by the time they are removed.
+        gone.sort_by_key(|(item, _)| std::cmp::Reverse(item.path.components().count()));
+        // One with something in it that only this device has stays with that.
+        let only_here = &self.report.only_here;
+        gone.retain(|(item, _)| !item.is_dir || !only_here.iter().any(|path| path.starts_with(&item.path)));
+        self.remove_guarded(gone, guard);
+        self.pull_changes(&HashSet::new());
+    }
+
     /// The stored folder containing `path`: `Some(None)` at the top level, `None` if that folder
     /// is not stored yet.
     fn parent_of(&self, path: &Path) -> Option<Option<Uuid>> {
@@ -1313,7 +1396,8 @@ impl<F: LocalFolder> Run<'_, F> {
                     }
                     Some(item) => {
                         let tag = item.tag.clone().expect("known items have tags");
-                        if tag.version == node.version {
+                        let as_stored = tag.version == node.version && !self.undo.contains(&node.id);
+                        if as_stored || self.stay.contains(&node.id) {
                             item.path
                         } else {
                             match self.pull_one(&item, &tag, &node, &dir, names) {

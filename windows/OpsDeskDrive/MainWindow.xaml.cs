@@ -75,6 +75,8 @@ public sealed partial class MainWindow : Window
         SharedLinksPage.Initialize(_vault, OnSessionEnded);
         FileRequestsPageControl.Initialize(_vault, OnSessionEnded);
         StarredPageControl.Initialize(_vault, OnSessionEnded);
+        SharedFoldersPageControl.Initialize(
+            _vault, TransfersPanelControl, AppWindow.Id, () => _settings.ServerUrl, OnSessionEnded);
         InitializeRecentPage();
         InitializePhotos();
         Activated += (_, e) =>
@@ -191,6 +193,7 @@ public sealed partial class MainWindow : Window
         ImportPageControl.CancelImport();
         FileRequestsPageControl.ResetSession();
         TransfersPanelControl.StopAll();
+        SharedFoldersPageControl.ResetSession();
         AuthPasswordBox.Password = string.Empty;
         SetStatus(null);
         ClearUndoState();
@@ -444,6 +447,7 @@ public sealed partial class MainWindow : Window
         RecentPageControl.Visibility = VisibleIf(page == "Recent");
         FilesGrid.SetPageVisible(page == "Files");
         StarredPageControl.Visibility = VisibleIf(page == "Starred");
+        SharedFoldersPageControl.Visibility = VisibleIf(page == "SharedFolders");
         SharedLinksPage.Visibility = VisibleIf(page == "SharedLinks");
         FileRequestsPageControl.Visibility = VisibleIf(page == "FileRequests");
         DevicesPageControl.Visibility = VisibleIf(page == "Devices");
@@ -477,6 +481,9 @@ public sealed partial class MainWindow : Window
                 break;
             case "Starred":
                 _ = StarredPageControl.LoadAsync();
+                break;
+            case "SharedFolders":
+                _ = SharedFoldersPageControl.LoadAsync();
                 break;
             case "SharedLinks":
                 _ = SharedLinksPage.LoadAsync();
@@ -642,6 +649,52 @@ public sealed partial class MainWindow : Window
     }
 
     private async void OnAuthSubmitClick(object sender, RoutedEventArgs e) => await SignInAsync();
+
+    /// <summary>Without the password: another device that is signed in says yes.</summary>
+    private async void OnLinkSignInClick(object sender, RoutedEventArgs e)
+    {
+        var serverUrl = ServerAddress.WithTrust(AuthServerUrlBox.Text, _trustedServer);
+        if (!DriveVaultService.CheckServerUrl(serverUrl).IsValid)
+        {
+            ServerPanel.Visibility = Visibility.Visible;
+            SetAuthStatus(InfoBarSeverity.Warning, "Which server?", "Type the address of your server first, such as drive.example.com.");
+            AuthServerUrlBox.Focus(FocusState.Programmatic);
+            return;
+        }
+        SetAuthBusy(true);
+        LinkedSignIn? linked = null;
+        try
+        {
+            if (await ConfirmCertificateAsync(serverUrl) is not { } confirmed)
+            {
+                return;
+            }
+            linked = await new DeviceLinkDialog().SignInAsync(
+                Content.XamlRoot, ServerAddress.Shown(confirmed), () => DriveVaultService.AskToSignInAsync(confirmed));
+            if (linked is null)
+            {
+                return;
+            }
+            var signedIn = await _vault.UseLinkedSignInAsync(confirmed, linked);
+            await CompleteSignInAsync(confirmed, signedIn, KeepSignedInCheckBox.IsChecked == true);
+            AppEventLog.Current.LogSignInResult(SignInOutcome.Succeeded, SignInFlow.Password);
+        }
+        catch (Exception ex)
+        {
+            AppEventLog.Current.LogSignInResult(SignInOutcome.Failed, SignInFlow.Password);
+            SetAuthStatus(InfoBarSeverity.Error, "Could not sign in", ErrorText.FormatError(ex));
+            if (linked is not null && VaultView.Visibility == Visibility.Collapsed)
+            {
+                // Nothing is saved yet, and the code is used up, so this PC would only stay in the list of devices.
+                // Not waited for, as that can take a minute without a connection.
+                _ = _vault.SignOutAsync();
+            }
+        }
+        finally
+        {
+            SetAuthBusy(false);
+        }
+    }
 
     private async Task SignInAsync()
     {
@@ -887,6 +940,9 @@ public sealed partial class MainWindow : Window
                 _vault.SignedInEmail ?? _settings.Email,
                 dialog.CurrentPassword,
                 dialog.NewPassword);
+            // Both still have the sign-in that has just ended.
+            SharedFoldersPageControl.ResetSession();
+            await TransfersPanelControl.StopAllAsync();
             await CompleteSignInAsync(_settings.ServerUrl, signedIn, _settings.KeepSignedIn);
         }))
         {
@@ -1064,8 +1120,8 @@ public sealed partial class MainWindow : Window
                 SetAuthStatus(
                     InfoBarSeverity.Warning,
                     $"{title}, but files may be left",
-                    "Look for the OpsDesk Drive folder in your user folder, and delete it if it is still there. That does " +
-                    "not touch your drive. " + explorerProblem);
+                    "Look for the folders OpsDesk Drive and OpsDesk Drive Shared in your user folder, and delete what is " +
+                    "still there from this account. That does not touch your drive. " + explorerProblem);
             }
         }
         finally
@@ -1079,6 +1135,7 @@ public sealed partial class MainWindow : Window
         AuthBusyRing.IsActive = busy;
         AuthBusyRing.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
         AuthSubmitButton.IsEnabled = !busy;
+        LinkSignInButton.IsEnabled = !busy;
         ForgotPasswordButton.IsEnabled = !busy;
         AuthCheckServerButton.IsEnabled = !busy;
     }

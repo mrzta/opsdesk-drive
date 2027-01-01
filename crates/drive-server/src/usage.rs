@@ -2,13 +2,14 @@
 
 use std::sync::LazyLock;
 
-use axum::{extract::State, Json};
+use axum::{extract::State, Extension, Json};
 
 use crate::{
     backup::{last_backup, last_backup_of_everybody},
     dto::UsageResponse,
     error::AppError,
     routes::AppState,
+    shared_folders::Role,
     storage::{run_blocking, StorageError},
     warnings,
 };
@@ -26,6 +27,7 @@ pub(crate) static UPDATES_ITSELF: LazyLock<bool> =
 /// received files still need, item counts, and free space on the server's disk.
 pub(crate) async fn get_usage(
     State(state): State<AppState>,
+    role: Option<Extension<Role>>,
 ) -> Result<Json<UsageResponse>, AppError> {
     let (used, reclaimable, files, folders): (i64, i64, i64, i64) = sqlx::query_as(
         r#"
@@ -58,14 +60,14 @@ pub(crate) async fn get_usage(
     let (mut free_bytes, total) = space(&state).await?;
     let room = state.blobs.room().look(&state.pool).await?;
     if let Some(limit) = room.limit {
-        let left = limit.saturating_sub(room.used);
+        let left = limit.saturating_sub(room.used).saturating_sub(room.beside);
         free_bytes = if total == 0 { left } else { free_bytes.min(left) };
     }
     let guest = state.blobs.is_guest();
-    let backup_dir = state.blobs.backup_dir();
-    let last_backup_at = match backup_dir {
-        Some(dir) if guest => last_backup(dir).await.map(|at| at.timestamp_millis()),
-        Some(dir) => last_backup_of_everybody(&state.pool, dir).await.map(|at| at.timestamp_millis()),
+    let backups = state.blobs.backups();
+    let last_backup_at = match backups {
+        Some(place) if guest => last_backup(place).await.map(|at| at.timestamp_millis()),
+        Some(place) => last_backup_of_everybody(&state.pool, place).await.map(|at| at.timestamp_millis()),
         None => None,
     };
     // What is wrong with the server is for the one who can do something about it.
@@ -76,13 +78,14 @@ pub(crate) async fn get_usage(
         file_count: files as u64,
         folder_count: folders as u64,
         free_bytes,
-        backups_on: backup_dir.is_some(),
+        backups_on: backups.is_some(),
         last_backup_at,
         // Only the admin can update the server.
         server_version: VERSION.clone().filter(|_| !guest),
         updates_itself: *UPDATES_ITSELF && warnings.as_deref().is_some_and(|all| !warnings::update_failed(all)),
         is_admin: !guest,
-        limit_bytes: room.limit,
+        // Of the owner of a shared folder, which is not for its other members.
+        limit_bytes: room.limit.filter(|_| role.is_none_or(|Extension(role)| role == Role::Owner)),
         warnings,
     }))
 }

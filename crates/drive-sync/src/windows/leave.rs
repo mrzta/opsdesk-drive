@@ -21,13 +21,13 @@ use windows::Win32::Storage::FileSystem::{
 };
 
 use super::{
-    account::{data_dir, known_folder, known_vaults, log, Account},
+    account::{data_dir, known_folder, known_vaults, log, shared_places, Account},
     folder::{synced_state, unregister, ExplorerFolder},
     reach, recycle_bin,
 };
 use crate::{
     engine::{LocalFolder, Stamp},
-    freshness::{self, Freshness, FreshnessError, Shown},
+    freshness::{self, FreshnessError, Shown},
     leave, status,
     vault::{Node, Vault},
 };
@@ -88,17 +88,21 @@ fn files(folder: &ExplorerFolder) -> Result<Vec<PathBuf>> {
 
 fn see(folder: &ExplorerFolder) -> Result<Seen> {
     // One that went meanwhile cannot be lost any more.
-    let seen = |path: PathBuf| Some((code(&path), as_noted(folder.stamp(&path).ok()?)));
+    let seen = |path: PathBuf| Some((code(&folder.full(&path)), as_noted(folder.stamp(&path).ok()?)));
     Ok(files(folder)?.into_iter().filter_map(seen).collect())
 }
 
 /// Look for files that exist only on this PC, without changing anything.
 pub fn look(account: &Account) -> Result<Before> {
     let (fingerprint, stored) = ask(account);
-    let folder = fingerprint.and_then(|vault| known_folder(&vault)).filter(|root| root.is_dir());
+    let folder = fingerprint.as_deref().and_then(known_folder).filter(|root| root.is_dir());
     let folder = folder.map(|root| ExplorerFolder::unconnected(&root));
     // Before looking for what is only here, so that a change from now on shows.
-    let seen = folder.as_ref().map(see).transpose()?.unwrap_or_default();
+    let mut seen = folder.as_ref().map(see).transpose()?.unwrap_or_default();
+    let shared = fingerprint.map(|owner| shared_ones(account, &owner)).unwrap_or_default();
+    for one in shared.iter().filter(|one| one.root.is_dir()) {
+        seen.extend(see(&ExplorerFolder::unconnected(&one.root))?);
+    }
     fs::write(data_dir()?.join(SEEN), serde_json::to_vec(&seen)?)?;
 
     let nothing = |state| Before { state, only_here: 0, names: Vec::new() };
@@ -110,8 +114,16 @@ pub fn look(account: &Account) -> Result<Before> {
             return Ok(nothing("unreachable"));
         }
     };
-    let Some(folder) = folder else { return Ok(nothing("ready")) };
-    let mut only = leave::only_here(&folder, &stored)?;
+    let mut only = folder.map(|folder| leave::only_here(&folder, &stored)).transpose()?.unwrap_or_default();
+    for one in shared.iter().filter(|one| one.root.is_dir()) {
+        let folder = ExplorerFolder::unconnected(&one.root);
+        only.extend(match &one.stored {
+            Stored::Now(stored) => leave::only_here(&folder, stored)?,
+            Stored::AsNoted => leave::never_sent(&folder)?,
+            Stored::OlderCopy => return Ok(nothing("older_copy")),
+            Stored::Unknown => return Ok(nothing("unreachable")),
+        });
+    }
     only.retain(|path| !is_nobodys_work(path));
     let name = |path: &PathBuf| Some(path.file_name()?.to_string_lossy().into_owned());
     Ok(Before { state: "ready", only_here: only.len(), names: only.iter().filter_map(name).take(NAMES).collect() })
@@ -144,30 +156,111 @@ pub fn remove(account: &Account, everything: bool) -> Result<Left> {
     let agreed = agreed.transpose()?;
     // Another account may have left a folder here too, about which nobody was asked.
     let fingerprint = fingerprint.context("could not tell which folder belongs to this account")?;
-    let Some(root) = known_folder(&fingerprint) else { return Ok(Left::default()) };
+    let (mut all, mut problem) = (Left::default(), None);
+    for one in shared_ones(account, &fingerprint) {
+        let left = if matches!(one.stored, Stored::OlderCopy | Stored::Unknown) && !everything {
+            Err(anyhow!("nobody can tell whether a shared folder is stored"))
+        } else {
+            remove_one(&one.root, &one.fingerprint, &one.stored, agreed.as_ref())
+        };
+        match left {
+            Ok(left) => {
+                let name = one.root.file_name().unwrap_or_default().to_owned();
+                all.add(left, |path| Path::new(&name).join(path));
+                let _ = one.root.parent().map(fs::remove_dir);
+            }
+            // One that is stuck, such as with a program open in it, does not keep the others here.
+            Err(err) => problem = problem.or(Some(err)),
+        }
+    }
+    if let Some(root) = known_folder(&fingerprint) {
+        let stored = stored.map_or(Stored::Unknown, Stored::Now);
+        match remove_one(&root, &fingerprint, &stored, agreed.as_ref()) {
+            Ok(left) => all.add(left, |path| path),
+            Err(err) => problem = problem.or(Some(err)),
+        }
+    }
+    problem.map_or(Ok(all), Err)
+}
+
+impl Left {
+    fn add(&mut self, (left, in_bin): (Vec<PathBuf>, usize), name: impl Fn(PathBuf) -> PathBuf) {
+        self.left.extend(left.into_iter().map(|path| name(path).to_string_lossy().into_owned()));
+        self.in_bin += in_bin;
+    }
+}
+
+/// Removes one folder. Returns the files that are still in it, and how many items are in the Recycle Bin.
+fn remove_one(root: &Path, fingerprint: &str, stored: &Stored, agreed: Option<&Seen>) -> Result<(Vec<PathBuf>, usize)> {
     let is_there = root.is_dir();
     if is_there {
-        remove_known(&ExplorerFolder::unconnected(&root), stored.as_ref(), agreed.as_ref())?;
+        remove_known(&ExplorerFolder::unconnected(root), stored, agreed)?;
     }
     // An ordinary folder from now on. Not registered any more if somebody removed it.
-    let _ = unregister(&fingerprint);
-    let left = if is_there { remove_rest(&root)? } else { Vec::new() };
-    let in_bin = recycle_bin::forget(&root).unwrap_or_else(|err| {
+    let _ = unregister(fingerprint);
+    let left = if is_there { remove_rest(root)? } else { Vec::new() };
+    let in_bin = recycle_bin::forget(root).unwrap_or_else(|err| {
         log(&format!("could not look into the Recycle Bin: {err:#}"));
         1
     });
-    Ok(Left { left: left.iter().map(|path| path.to_string_lossy().into_owned()).collect(), in_bin })
+    Ok((left, in_bin))
+}
+
+/// What is known about what the server has of a folder.
+enum Stored {
+    Now(HashMap<Uuid, Node>),
+    /// The person is not in a shared folder any more, so nobody can ask. What came from there is no loss, as far as
+    /// this PC noted it.
+    AsNoted,
+    OlderCopy,
+    Unknown,
+}
+
+struct SharedOne {
+    fingerprint: String,
+    root: PathBuf,
+    stored: Stored,
+}
+
+/// The shared folders that whoever has this drive has had here. Those of other accounts are nobody's business, and
+/// may be the last copies.
+fn shared_ones(account: &Account, owner: &str) -> Vec<SharedOne> {
+    let places: Vec<_> = shared_places().into_iter().filter(|(_, place)| place.owner == owner).collect();
+    if places.is_empty() {
+        return Vec::new();
+    }
+    let vault = Vault::from_session(&account.server, &account.session_token, &account.kek);
+    let folders = vault.and_then(|vault| Ok((vault.shared_folders()?, vault)));
+    let ask = |place: &super::account::SharedPlace| -> Result<Stored> {
+        let (folders, vault) = folders.as_ref().map_err(|err| anyhow!("{err:#}"))?;
+        let folders = folders.as_ref().context("the server knows no shared folders")?;
+        let Some(folder) = folders.iter().find(|folder| folder.id == place.id) else {
+            if place.went_back && !place.gone && place.path.is_dir() {
+                leave::keep_all(&ExplorerFolder::unconnected(&place.path))?;
+            }
+            return Ok(Stored::AsNoted);
+        };
+        Ok(stored_now(&vault.open_shared(folder)?)?.map_or(Stored::OlderCopy, Stored::Now))
+    };
+    let one = |(fingerprint, place): (String, super::account::SharedPlace)| {
+        let stored = ask(&place).unwrap_or_else(|err| {
+            log(&format!("could not ask about a shared folder before signing out: {err:#}"));
+            Stored::Unknown
+        });
+        SharedOne { fingerprint, root: place.path, stored }
+    };
+    places.into_iter().map(one).collect()
 }
 
 /// Remove what is safely `stored`, and what the person `agreed` to lose just as it was. What cannot go, because
 /// it was changed or a program has it open, is still there afterwards.
-fn remove_known(folder: &ExplorerFolder, stored: Option<&HashMap<Uuid, Node>>, agreed: Option<&Seen>) -> Result<()> {
+fn remove_known(folder: &ExplorerFolder, stored: &Stored, agreed: Option<&Seen>) -> Result<()> {
     if let Some(agreed) = agreed {
         for path in files(folder)? {
             // Contents that never were on this PC are nowhere but in the vault.
             let is_only_there =
                 || !folder.is_here(&path) && matches!(synced_state(&folder.full(&path)), Ok(Some((_, true))));
-            let gone = match agreed.get(&code(&path)) {
+            let gone = match agreed.get(&code(&folder.full(&path))) {
                 Some(seen) => remove_as_seen(folder, &path, Some(seen)),
                 None => Err(anyhow!("nobody was asked about it")),
             };
@@ -177,8 +270,10 @@ fn remove_known(folder: &ExplorerFolder, stored: Option<&HashMap<Uuid, Node>>, a
             }
         }
     }
-    if let Some(stored) = stored {
-        leave::remove_stored(folder, stored)?;
+    match stored {
+        Stored::Now(stored) => drop(leave::remove_stored(folder, stored)?),
+        Stored::AsNoted => drop(leave::remove_sent(folder)?),
+        Stored::OlderCopy | Stored::Unknown => {}
     }
     Ok(())
 }
@@ -220,7 +315,7 @@ fn ask(account: &Account) -> (Option<String>, Result<Option<HashMap<Uuid, Node>>
     }
 }
 
-fn stored_now(vault: &Vault) -> Result<Option<HashMap<Uuid, Node>>> {
+pub(super) fn stored_now(vault: &Vault) -> Result<Option<HashMap<Uuid, Node>>> {
     let (fingerprint, data) = (vault.fingerprint(), data_dir()?);
     if data.join(format!("went-back-{fingerprint}")).exists() {
         return Ok(None);
@@ -232,10 +327,7 @@ fn stored_now(vault: &Vault) -> Result<Option<HashMap<Uuid, Node>>> {
     let (change, history) = vault.history()?;
     let (stored, _) = vault.list()?;
     let seen: Vec<_> = stored.values().map(|node| (node.id, node.version)).collect();
-    let freshness = Freshness::open(
-        data.join(format!("freshness-{fingerprint}.bin")),
-        vault.local_state_key(freshness::KEY_CONTEXT),
-    )?;
+    let freshness = vault.freshness(data.join(format!("freshness-{fingerprint}.bin")), &data)?;
     let shown = Shown { change, history, older_keys: vault.older_keys(), items: &seen };
     Ok(freshness.check(shown).is_none().then_some(stored))
 }
@@ -343,7 +435,7 @@ mod tests {
 
         let folder = ExplorerFolder::unconnected(&dir);
         let seen = see(&folder).unwrap();
-        remove_known(&folder, None, Some(&seen)).unwrap();
+        remove_known(&folder, &Stored::Unknown, Some(&seen)).unwrap();
         assert_eq!(remove_rest(&dir).unwrap(), Vec::<PathBuf>::new());
         assert!(!dir.exists());
         assert_eq!(fs::read_to_string(other.join("mine.txt")).unwrap(), "not of the drive");
@@ -367,7 +459,7 @@ mod tests {
         fs::write(dir.join("Work/new.part"), "a download").unwrap();
         let open = fs::File::options().append(true).open(dir.join("open.txt")).unwrap();
 
-        remove_known(&folder, None, Some(&seen)).unwrap();
+        remove_known(&folder, &Stored::Unknown, Some(&seen)).unwrap();
         let mut left = remove_rest(&dir).unwrap();
         left.sort();
         assert_eq!(left, ["Work/new.part", "changed.txt", "open.txt"].map(|path| path.split('/').collect::<PathBuf>()));
@@ -377,7 +469,7 @@ mod tests {
 
         // Without anybody's yes, nothing goes.
         drop(open);
-        remove_known(&folder, None, None).unwrap();
+        remove_known(&folder, &Stored::Unknown, None).unwrap();
         assert_eq!(remove_rest(&dir).unwrap().len(), 3);
         fs::remove_dir_all(dir).unwrap();
     }

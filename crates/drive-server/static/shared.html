@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>A shared folder - OpsDesk Drive</title>
+  <style nonce="__CSP_NONCE__">
+    :root { --bg: #f5f6f8; --panel: #fff; --text: #1c1d21; --muted: #575c69; --line: #d9dce3; --accent: #2257d6; --accent-text: #fff; }
+    @media (prefers-color-scheme: dark) {
+      :root { --bg: #17181b; --panel: #232529; --text: #eee; --muted: #b9bdc8; --line: #3b3f47; --accent: #6d9dff; --accent-text: #10131a; }
+    }
+    * { box-sizing: border-box; }
+    body { font: 16px/1.5 system-ui, sans-serif; margin: 0; background: var(--bg); color: var(--text); }
+    main { width: min(100% - 2rem, 36rem); margin: 6vh auto 2rem; padding: 2rem; background: var(--panel); border-radius: 12px; }
+    h1 { font-size: 1.5rem; margin: 0 0 .5rem; }
+    h2 { font-size: 1.1rem; margin: 1.75rem 0 .5rem; }
+    p { margin: .5rem 0; }
+    .buttons { display: flex; flex-wrap: wrap; gap: .75rem; margin: .75rem 0; }
+    a.button { flex: 1 1 12rem; padding: .75rem 1rem; border-radius: 8px; background: var(--accent); color: var(--accent-text); font-weight: 600; text-align: center; text-decoration: none; }
+    a.quiet { background: none; color: var(--accent); border: 1px solid var(--line); }
+    a { color: var(--accent); }
+    a:focus-visible, button:focus-visible { outline: 3px solid #d97706; outline-offset: 2px; }
+    dl { display: grid; grid-template-columns: auto 1fr auto; gap: .5rem 1rem; align-items: center; margin: .75rem 0; }
+    dt { color: var(--muted); }
+    dd { margin: 0; overflow-wrap: anywhere; }
+    dd.code { font: 600 1.1rem/1.4 ui-monospace, Consolas, monospace; }
+    button { font: inherit; padding: .35rem .8rem; border-radius: 6px; border: 1px solid var(--line); background: none; color: var(--accent); cursor: pointer; }
+    .small { color: var(--muted); font-size: .9rem; }
+    details { margin: 1.5rem 0 .5rem; border-top: 1px solid var(--line); padding-top: 1rem; }
+    summary { cursor: pointer; color: var(--accent); }
+    .problem { border-left: 4px solid #d97706; padding-left: 1rem; }
+    code { font: .9rem/1.5 ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
+    .logo { display: block; margin-bottom: 1rem; }
+    [hidden] { display: none; }
+  </style>
+</head>
+<body>
+  <main>
+    <svg class="logo" width="72" height="50" viewBox="0 0 100 70" aria-hidden="true"><defs><linearGradient id="sky" x1=".3" y1="0" x2=".7" y2="1"><stop stop-color="#38bdf8"/><stop offset="1" stop-color="#4338ca"/></linearGradient></defs><path fill="url(#sky)" d="M23 70A21 21 0 0 1 21 28 29 29 0 0 1 76 23 23.5 23.5 0 0 1 76 70Z"/><path fill="#fff" d="M46 27a7 7 0 0 1 3.5 13L52 55H40l2.5-15A7 7 0 0 1 46 27Z"/></svg>
+    <h1>You are invited to a shared folder</h1>
+    <div id="complete">
+      <p>Somebody on <strong class="host"></strong> wants to share a folder with you. The app shows its name and asks before you join.</p>
+      <div class="buttons"><a class="button" id="open">Open OpsDesk Drive</a></div>
+      <p class="small">The invitation works once, and for a week. Keep it to yourself: whoever opens it first gets in.</p>
+      <h2>You are not on this server yet?</h2>
+      <p>First ask its admin for an invitation to the server. Then open this link again.</p>
+      <h2>You don't have the app on this device?</h2>
+      <div class="buttons">
+        <a class="button quiet" href="https://github.com/mrzta/opsdesk-drive/releases/latest/download/OpsDeskDrive-android.apk">Get it for Android</a>
+        <a class="button quiet" href="https://apps.microsoft.com/detail/9NJK8L97RDM1">Get it for Windows</a>
+      </div>
+    </div>
+    <p id="missing" class="problem" hidden>This link is not complete. Open the whole link from your invitation.</p>
+    <noscript><p class="problem">This page needs JavaScript to open the app.</p></noscript>
+  </main>
+  <script nonce="__CSP_NONCE__">
+    const code = location.hash.slice(1);
+    const kind = /^(folder)\.[0-9a-f]{32}\.[A-Za-z0-9_-]{43}$/.exec(code)?.[1];
+    document.getElementById('complete').hidden = !kind;
+    document.getElementById('missing').hidden = Boolean(kind);
+    for (const place of document.querySelectorAll('.host')) place.textContent = location.host;
+    if (kind) {
+      const link = `opsdeskdrive://shared?server=${encodeURIComponent(location.host)}#${code}`;
+      document.getElementById('open').href = link;
+      // At once, without another tap. Not again after going back to this page.
+      const fresh = performance.getEntriesByType('navigation')[0]?.type === 'navigate';
+      if (fresh) setTimeout(() => { location.href = link; }, 300);
+    }
+  </script>
+</body>
+</html>

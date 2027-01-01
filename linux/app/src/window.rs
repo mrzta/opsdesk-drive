@@ -16,7 +16,7 @@ use drive_desktop::{
     service,
     session::Session,
     settings::Settings,
-    sign_in::Invitation,
+    sign_in::{FolderLink, Invitation},
     snap::Snap,
     sync::{account_of, known_folders, Choices},
 };
@@ -231,6 +231,9 @@ impl Main {
 
     /// The link holds what is needed to join, so it is never written anywhere.
     pub fn open_invitation(self: &Rc<Self>, link: &str) {
+        if let Some(link) = FolderLink::read(link) {
+            return self.open_folder_link(link);
+        }
         let Some(invitation) = Invitation::read(link) else {
             return self.ui.say("This invitation is not complete. Open the whole link again.");
         };
@@ -249,6 +252,24 @@ impl Main {
                     main.ui.say("You are signed in already. Sign out first, then open the invitation again.");
                 } else {
                     main.sign_in.accept(invitation);
+                }
+            }
+        ));
+    }
+
+    /// Asks before it joins, as anybody can put such a link on a page.
+    fn open_folder_link(self: &Rc<Self>, link: FolderLink) {
+        glib::spawn_future_local(clone!(
+            #[strong(rename_to = main)]
+            self,
+            async move {
+                while ["opening", "leaving"].contains(&main.part().as_str()) || main.entering.get() {
+                    glib::timeout_future(Duration::from_millis(50)).await;
+                }
+                if main.part() == "drive" {
+                    main.drive.join_folder(link).await;
+                } else {
+                    main.ui.say("Sign in first. Then open the invitation to the shared folder again.");
                 }
             }
         ));
@@ -547,6 +568,7 @@ pub fn set_shortcuts(app: &adw::Application) {
         ("win.show('starred')", &["<Alt>3"]),
         ("win.show('shared')", &["<Alt>4"]),
         ("win.show('trash')", &["<Alt>5"]),
+        ("win.show('folders')", &["<Alt>6"]),
         ("win.preferences", &["<Control>comma"]),
         ("win.larger", &["<Control>plus", "<Control>equal", "<Control>KP_Add"]),
         ("win.smaller", &["<Control>minus", "<Control>KP_Subtract"]),

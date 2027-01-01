@@ -9,9 +9,12 @@ internal sealed record ConsoleFact(string Label, string Value, double? Fraction 
 /// <summary>Facts that belong together, such as those of one copy of the server.</summary>
 internal sealed record ConsoleGroup(string? Title, HealthState? State, string? Note, IReadOnlyList<ConsoleFact> Facts);
 
-/// <summary>One thing the server checks, with what there is to see when somebody looks closer.</summary>
+/// <summary>
+/// One thing the server checks, with what there is to see when somebody looks closer, or whether it can be set
+/// up right there.
+/// </summary>
 internal sealed record ConsoleSection(
-    string Id, string Title, HealthState State, string Detail, IReadOnlyList<ConsoleGroup> Groups);
+    string Id, string Title, HealthState State, string Detail, IReadOnlyList<ConsoleGroup> Groups, bool CanSetUp = false);
 
 /// <summary>The one answer at the top. Without a state when the server did not say, or could not be asked.</summary>
 internal sealed record ConsoleVerdict(HealthState? State, string Title, string Detail, bool Reached = true);
@@ -152,7 +155,8 @@ internal static class ServerConsole
                 ]),
                 _ => Array.Empty<ConsoleGroup>(),
             };
-            sections.Add(new(check.Id, check.Title, check.State, check.Detail, groups));
+            var canSetUp = check is { Id: "mail", State: HealthState.Off } && mail is null;
+            sections.Add(new(check.Id, check.Title, check.State, check.Detail, groups, canSetUp));
         }
         return sections;
     }

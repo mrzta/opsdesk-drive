@@ -103,6 +103,26 @@ public sealed partial class DevicesPage : UserControl
         }
     }
 
+    private async void OnAddClick(object sender, RoutedEventArgs e)
+    {
+        if (_vault is null)
+        {
+            return;
+        }
+        var added = await new DeviceLinkDialog().AddAsync(XamlRoot, _vault.OfferToSignIn());
+        if (added is false)
+        {
+            return;
+        }
+        await LoadAsync();
+        PageStatus.Severity = added is true ? InfoBarSeverity.Success : InfoBarSeverity.Warning;
+        PageStatus.Title = added is true ? "The new device is signed in" : "The device may be signed in already";
+        PageStatus.Message = added is true
+            ? "It says its name here as soon as it has opened your drive."
+            : "If you do not want it, sign it out here.";
+        PageStatus.IsOpen = true;
+    }
+
     private async void OnSignOutDeviceClick(object sender, RoutedEventArgs e)
     {
         if (sender is not Button button ||

@@ -43,9 +43,12 @@ expect "it needs a name" "$(says 'Set host' --set host=)" 1
 expect "a certificate" "$(says 'needs a certificate' --set gateway.clusterIssuer=)" 1
 expect "one way in" "$(says 'not both' --set ingress.enabled=true)" 1
 expect "and more than two machines for the database, or one" "$(says 'database/instances\|database.instances' --set database.instances=2)" 1
-expect "the same photo search files as with install.sh" \
-  "$(grep -oE '[0-9a-f]{64} +[a-z]+\.[a-z]+' "$chart/templates/photo-search.yaml" | tr -s ' ' | sort)" \
-  "$(grep -oE '[0-9a-f]{64} +[a-z]+\.[a-z]+' "$here/../deploy/install.sh" | tr -s ' ' | sort)"
+# A Job cannot be changed, so it needs another name as soon as something in it is different.
+job() { helm template x "$chart" "${settings[@]}" "$@" | sed -n 's/^  name: \(.*-photos-.*\)$/\1/p'; }
+expect "the same settings give the same job" "$([ -n "$(job)" ] && [ "$(job)" = "$(job)" ] && echo same)" same
+for other in s3.limitGB=5 secretName=y nodeSelector.disk=fast image.tag=v9.0.2; do
+  expect "$other gives another" "$([ "$(job)" = "$(job --set "$other")" ] && echo same)" ""
+done
 [ "$failed" -eq 0 ]
 
 if [ -z "${CLUSTER:-}" ]; then
@@ -100,7 +103,7 @@ docker tag "$image" drive-chart:v9.0.1
 docker tag "${NEWER_IMAGE:-$image}" drive-chart:v9.0.2
 docker build -q -t drive-chart:v9.0.3 - > /dev/null << END
 FROM $image
-ENTRYPOINT ["false"]
+ENTRYPOINT ["/usr/local/bin/drive-server", "no-such-command"]
 END
 kind load docker-image -q --name "$cluster" drive-chart:v9.0.1 drive-chart:v9.0.2 drive-chart:v9.0.3
 
@@ -174,14 +177,15 @@ spec:
   securityContext: { runAsNonRoot: true, runAsUser: 10001, seccompProfile: { type: RuntimeDefault } }
   containers:
     - name: stranger
-      image: drive-chart:v9.0.1
+      image: $(sed -n 's/^  image: \(.*postgresql:.*\)$/\1/p' "$chart/values.yaml")
       securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: [ALL] } }
       command: [bash, -c]
       args:
         - |
-          if curl -s -m 5 -o /dev/null "$endpoint"; then echo storage; fi
-          if curl -s -m 5 -o /dev/null http://opsdesk-drive/healthz; then echo server; fi
-          if timeout 5 bash -c 'echo > /dev/tcp/opsdesk-drive-db-rw/5432' 2> /dev/null; then echo database; fi
+          reach() { if timeout 5 bash -c "echo > /dev/tcp/\$2" 2> /dev/null; then echo "\$1"; fi; }
+          reach storage "$(sed 's#^https*://##; s#/$##; s#:#/#' <<< "$endpoint")"
+          reach server opsdesk-drive/80
+          reach database opsdesk-drive-db-rw/5432
 END
 kube wait --for=jsonpath='{.status.phase}'=Succeeded pod/stranger --timeout=60s > /dev/null || true
 expect "strangers in the cluster are kept out" "$(kube logs stranger | xargs)" storage

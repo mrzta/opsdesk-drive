@@ -17,6 +17,8 @@ TMP_ENV=""
 OFF=""
 # What of an update can be undone now: nothing, the "files" with the settings, or "all".
 UNDO=""
+# Set once something new is being started. What goes wrong before that is not its fault.
+STARTED=""
 # The settings, certificates and images from before an update, until the new version answers.
 BEFORE="${INSTALL_DIR}/before-update"
 CHANGED_FILES=(.env docker-compose.yml docker-compose.proxy.yml docker-compose.data.yml Caddyfile
@@ -26,6 +28,10 @@ LOCK="${LOCK:-/run/opsdesk-drive.lock}"
 BACKUP_MARKER=opsdesk-backup.txt
 # In a folder that the files are being copied to, until all of them are there.
 COPY_MARKER=opsdesk-copy-not-finished.txt
+# There until a new server answers for the first time. What was chosen for it does not bind the next try.
+SETUP_MARK="${INSTALL_DIR}/setup-not-finished"
+# There until a backup is back, or somebody does without it: the place that it comes from.
+RESTORE_MARK="${INSTALL_DIR}/restore-not-finished"
 # The recognition model that the apps get from the server, with the SHA-256 of each file. The apps check
 # them once more.
 MODEL_VERSION=1
@@ -45,6 +51,11 @@ Installs or updates an OpsDesk Drive server on Debian or Ubuntu.
 The easy way asks for everything it needs, and changes nothing before you agree:
 
   curl -fsSL https://github.com/mrzta/opsdesk-drive/releases/latest/download/install.sh | sudo bash
+
+The same on a page in the browser, which also looks after the server later:
+
+  curl -fsSL https://github.com/mrzta/opsdesk-drive/releases/latest/download/install.sh \
+    | sudo bash -s -- --browser
 
 Or without questions. First point a DNS name at this machine and open ports 80 and 443. Then:
 
@@ -73,14 +84,20 @@ Options, after the name:
                            too, with --port (default 9443) and a certificate made here.
                            For a proxy in a Docker container on this machine: docker:NAME, with the
                            name that "docker ps" shows. Nothing is opened to the outside then.
+                           "off" goes back to a server of its own.
   --data-dir FOLDER        Keep the encrypted files in this folder, such as /mnt/data/opsdesk-drive. On a
                            server that runs already, they are copied there first. Without this, a new
                            server has them in Docker's own folder.
   --backup-to FOLDER       Copy the database and the encrypted files there once a day, and keep 30 days.
-                           Use a folder on another disk, or one that another machine shares. "off"
-                           stops it.
+                           Use an empty folder on another disk, or one that another machine shares.
+                           "off" stops it.
+  --backup-to s3://BUCKET  The same, to a bucket in S3 storage somewhere else, bought or your own. The
+                           address and the key are asked for once and kept.
   --restore-from FOLDER    Fill this new, empty server from such a backup, the newest one. Everybody
-                           has to sign in again afterwards.
+                           has to sign in again afterwards. s3://BUCKET works here too. If one could not be
+                           put back, "same" takes the same place again.
+  --without-restore        If a backup could not be put back: give that up, and go on with what is there, or
+                           with an empty drive. The backup itself stays as it is.
   --no-auto-update         Do not update by itself. Otherwise the server looks for a new version every
                            night. --auto-update turns it on again.
   --no-photo-search        Leave out the files with which the apps find photos by what they show (390 MB).
@@ -103,6 +120,8 @@ Used by the first install only:
   POSTGRES_USER, POSTGRES_DB, MAX_BLOB_BYTES, GC_INTERVAL_SECS, GC_GRACE_SECS,
   UNFINISHED_UPLOAD_HOURS, RUST_LOG
 BACKUP_KEEP_DAYS changes the 30 days, whenever it is given.
+For a bucket, instead of being asked: BACKUP_S3_ENDPOINT, BACKUP_S3_REGION, BACKUP_S3_ACCESS_KEY,
+BACKUP_S3_SECRET_KEY
 EOF
 }
 
@@ -123,6 +142,17 @@ ask() {
   ANSWER=""
   IFS= read -r ANSWER <&3 || fail "No answer. Nothing more was changed."
   ANSWER="$(tr -d '\r' <<< "$ANSWER" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+}
+
+# The same for something that nobody should see on the screen.
+ask_secret() {
+  stty -echo < "$TERMINAL" 2> /dev/null || true
+  # Whatever happens, typing has to be seen again.
+  trap 'stty echo < "$TERMINAL" 2> /dev/null || true; cleanup' EXIT
+  ask "$1"
+  stty echo < "$TERMINAL" 2> /dev/null || true
+  trap cleanup EXIT
+  echo ""
 }
 
 # A question to answer with yes or no. The second argument is what just pressing Enter means.
@@ -150,15 +180,15 @@ stop_here() {
   exit 1
 }
 
-# Exits with 3 if an update was undone, which update.sh wants to know.
+# Exits with 3 if what is new was started and undone. update.sh does not try that again, other than what failed before.
 cleanup() {
   local code=$?
   if [ -n "$TMP_ENV" ]; then rm -f "$TMP_ENV"; fi
   if [ -n "$UNDO" ]; then
     # Whoever stopped it, or closed the window, does not stop this too.
     trap '' INT TERM HUP PIPE
-    if go_back; then code=3; else code=1; fi
-  elif [ -n "$OFF" ]; then
+    if go_back && [ -n "$STARTED" ]; then code=3; else code=1; fi
+  elif [ -n "$OFF" ] && [ ! -f "$RESTORE_MARK" ]; then
     echo "==> Starting the drive again, as it was..." >&2
     compose --progress quiet start drive-server > /dev/null 2>&1 || true
   fi
@@ -207,6 +237,24 @@ check_system() {
     fail "${INSTALL_DIR} holds an install that was not made with this script." \
       "Nothing was changed. Set INSTALL_DIR to use another folder."
   fi
+  check_elsewhere
+}
+
+# A machine has one OpsDesk Drive. With settings of its own, a second one would take over the containers of the first
+# and lock them out of their database.
+check_elsewhere() {
+  if [ -f "$ENV_FILE" ]; then return 0; fi
+  local id dir
+  id="$(docker ps -aq --filter label=com.docker.compose.project=opsdesk-drive 2> /dev/null | head -n 1 || true)"
+  if [ -z "$id" ]; then return 0; fi
+  dir="$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' "$id" 2> /dev/null || true)"
+  if [ -z "$dir" ] || [ "$dir" = "$INSTALL_DIR" ]; then
+    fail "OpsDesk Drive is on this server already, but its settings are gone: ${ENV_FILE}" \
+      "Nothing was changed. Put that file back first. Only it has the password of the database."
+  fi
+  fail "OpsDesk Drive is on this server already, with its settings in ${dir}." \
+    "Nothing was changed. Run the same line again with INSTALL_DIR=${dir} right after 'sudo'," \
+    "or with '-e INSTALL_DIR=${dir}' right after 'docker run'."
 }
 
 install_basics() {
@@ -214,7 +262,7 @@ install_basics() {
     return 0
   fi
   echo "==> Installing curl and openssl..."
-  export DEBIAN_FRONTEND=noninteractive
+  export DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1
   apt-get update -qq
   apt-get install -y -qq ca-certificates curl openssl > /dev/null
 }
@@ -225,7 +273,14 @@ has_docker() {
 
 # Docker's terms are for the person to accept, not for this script.
 accept_docker() {
-  if [ -n "$DOCKER_ACCEPTED" ] || has_docker; then return 0; fi
+  if has_docker; then return 0; fi
+  # Docker brings its own containerd, which would take the place of the one that the cluster runs on.
+  if has_kubernetes; then
+    fail "This machine belongs to a Kubernetes cluster, and installing Docker could break that." \
+      "Use the Helm chart there: https://github.com/mrzta/opsdesk-drive/blob/main/docs/kubernetes.md" \
+      "Or set the drive up on a machine of its own."
+  fi
+  if [ -n "$DOCKER_ACCEPTED" ]; then return 0; fi
   has_terminal || fail "Docker is missing, and there is nobody to ask whether to install it." \
     "Run this again with --accept-docker-terms, or install Docker first."
   [ -n "$GUIDED" ] || exec 3< "$TERMINAL"
@@ -247,7 +302,7 @@ EOF
 install_docker() {
   if ! has_docker; then
     echo "==> Installing Docker..."
-    export DEBIAN_FRONTEND=noninteractive
+    export DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1
     install -m 0755 -d /etc/apt/keyrings
     curl -fsSL "https://download.docker.com/linux/${DISTRO_ID}/gpg" -o /etc/apt/keyrings/docker.asc
     chmod a+r /etc/apt/keyrings/docker.asc
@@ -276,7 +331,7 @@ private_dns() {
     if systemctl is-active -q systemd-resolved; then had_resolved=1; fi
   fi
   if ! command -v resolvectl > /dev/null || ! systemctl cat systemd-resolved > /dev/null 2>&1; then
-    export DEBIAN_FRONTEND=noninteractive
+    export DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1
     apt-get update -qq
     apt-get install -y -qq systemd-resolved > /dev/null
   fi
@@ -553,6 +608,18 @@ full_path() {
   if [[ "$1" == /* ]]; then realpath -m -- "$1"; else echo "$1"; fi
 }
 
+# A folder that is not empty, but was made for this drive: by a try that did not work, or before its files were moved.
+# The server notes there which database they belong to, see crates/drive-server/src/data_folder.rs.
+is_our_folder() {
+  if [ -e "${1}/${COPY_MARKER}" ]; then return 0; fi
+  if [ ! -f "$ENV_FILE" ]; then return 1; fi
+  local now
+  now="$(files_folder)"
+  if [ -z "$now" ]; then return 1; fi
+  [ "$1" = "$now" ] || { [[ "$(cat "${now}/database.txt" 2> /dev/null)" =~ ^[0-9a-f-]{36}$ ]] &&
+    cmp -s "${now}/database.txt" "${1}/database.txt"; }
+}
+
 # Why the files cannot go into a folder. Says nothing if they can.
 folder_problem() {
   local dir="$1" kind
@@ -570,7 +637,7 @@ folder_problem() {
     echo "${dir} is a whole disk. Choose a folder on it, such as ${dir}/opsdesk-drive."
   elif [[ "$kind" =~ ^(vfat|msdos|exfat|ntfs|ntfs3|fuseblk)$ ]]; then
     echo "The disk of ${dir} has a format for Windows (${kind}), which the server cannot use. It needs one for Linux, such as ext4."
-  elif [ -d "$dir" ] && [ ! -e "${dir}/${COPY_MARKER}" ] && [ -n "$(ls -A "$dir")" ]; then
+  elif [ -d "$dir" ] && [ -n "$(ls -A "$dir")" ] && ! is_our_folder "$dir"; then
     echo "There is something in ${dir} already. Choose a new folder, such as ${dir}/opsdesk-drive."
   fi
 }
@@ -620,11 +687,25 @@ guide() {
 
 EOF
   if [ -f "$ENV_FILE" ] && [ -n "$(get_env_value DOMAIN)" ]; then
+    local usual=yes
     DOMAIN="$(get_env_value DOMAIN)"
     echo "OpsDesk Drive is already on this server, as ${DOMAIN}."
-    echo "It will be updated to the newest version. Your files and settings stay."
-    if [ "$(get_env_value AUTO_UPDATE)" != off ]; then echo "After that, it updates itself at night."; fi
-    agree "Shall it start?" yes ||
+    if restore_pending; then
+      only_one
+      settle_restore
+    fi
+    if [ -n "$EMPTY" ]; then
+      echo "Its backup is not put back. It begins with an EMPTY drive, and the backup stays as it is."
+      usual=""
+    elif [ -n "$NO_RESTORE" ]; then
+      echo "It goes on with what is there, and the backup stays as it is."
+    elif [ -n "$RESTORE" ]; then
+      echo "Its backup in ${RESTORE} is not back yet, and is put back first."
+    else
+      echo "It will be updated to the newest version. Your files and settings stay."
+      if [ "$(get_env_value AUTO_UPDATE)" != off ]; then echo "After that, it updates itself at night."; fi
+    fi
+    agree "Shall it start?" "$usual" ||
       stop_here "Stopped. Nothing was changed."
     return 0
   fi
@@ -723,23 +804,30 @@ find_proxy_network() {
     "and connect it with 'docker network connect proxy ${name}'. Then run this again."
 }
 
+# The same, but the web server of the drive itself does not count.
+other_on_port() {
+  local user
+  user="$(port_user "$1")"
+  if [ "$user" != docker:opsdesk-drive-caddy-1 ]; then echo "$user"; fi
+}
+
 check_ports() {
-  if [ -n "$(docker ps -q --filter label=com.docker.compose.project=opsdesk-drive \
-    --filter label=com.docker.compose.service=caddy)" ]; then
-    return 0
-  fi
   local port user ports=("$PORT")
   if needs_port_80; then ports+=(80); fi
   for port in "${ports[@]}"; do
-    user="$(port_user "$port")"
+    user="$(other_on_port "$port")"
     case "$user" in
       "") ;;
+      "?") fail "Port ${port} is already used." "Stop the other program, or choose another port with --port." ;;
       docker:*)
+        # Nothing that could be shared, such as a page to look after containers.
+        if [ "$port" != 443 ] && [ "$port" != 80 ]; then
+          fail "Port ${port} is already used by the container '${user#docker:}'." "Choose another one with --port."
+        fi
         fail "Port ${port} is already used by the container '${user#docker:}'." \
           "If that is a web server such as Caddy, nginx or Traefik, the two can share:" \
           "run this again with ${DOMAIN} --behind-proxy ${user}"
         ;;
-      "?") fail "Port ${port} is already used." "Stop the other program, or choose another port than 443 with --port." ;;
       *)
         fail "Port ${port} is already used by ${user}." \
           "Stop it, or choose another port than 443 with --port. If it is a web server, the two can also share:" \
@@ -754,15 +842,24 @@ needs_port_80() {
   [ -z "$PROXY" ] && { [ "$TLS" = auto ] || [ "$PORT" = 443 ]; }
 }
 
+# Whether there are choices from before that still count. Not those of a new server that did not get ready.
+has_choices() {
+  [ -f "$ENV_FILE" ] && [ -z "$NEW" ]
+}
+
 # What was chosen now, or else at the last install.
 choose() {
-  if [ -z "$TLS" ] && [ -f "$ENV_FILE" ]; then
+  if [ -z "$TLS" ] && has_choices; then
     case "$(get_env_value TLS_MODE)" in
       own) TLS=own ;;
       self-signed) TLS=self-signed ;;
     esac
   fi
-  if [ -z "$PROXY" ] && [ "$TLS" != auto ] && [ -f "$ENV_FILE" ]; then
+  if [ "$PROXY" = off ]; then
+    PROXY=""
+    OWN_SERVER=1
+  fi
+  if [ -z "${PROXY}${OWN_SERVER}" ] && [ "$TLS" != auto ] && has_choices; then
     PROXY="$(get_env_value BEHIND_PROXY)"
   fi
   if [ -n "$PROXY" ]; then
@@ -774,7 +871,7 @@ choose() {
   fi
   TLS="${TLS:-auto}"
   # A proxy in front takes over the port that this server had so far.
-  if [ -z "$PORT" ] && [ -f "$ENV_FILE" ] &&
+  if [ -z "$PORT" ] && has_choices &&
     { [ -z "$PROXY" ] || [ -n "$(get_env_value BEHIND_PROXY)" ]; }; then 
     PORT="$(get_env_value HTTPS_PORT)"
   fi
@@ -824,7 +921,7 @@ get_files() {
     if [ -f "${here}/docker-compose.yml" ] && [ -f "$from" ] && [ "$here" != "$INSTALL_DIR" ]; then
       cp "$from" "${INSTALL_DIR}/$(basename "$name").new"
     else
-      curl -fsSL "${SOURCE}/${VERSION}/${name}" \
+      curl -fsSL --retry 3 "${SOURCE}/${VERSION}/${name}" \
         -o "${INSTALL_DIR}/$(basename "$name").new" || fail "Could not download ${name} of ${VERSION}."
     fi
   done
@@ -858,6 +955,14 @@ set_env_value() {
 }
 
 write_settings() {
+  # Both before there are settings, as with those somebody could start the server.
+  if ! has_choices; then touch "$SETUP_MARK"; fi
+  if [ -n "$RESTORE" ]; then
+    # In one step and on the disk, so that not even a power cut leaves it without the place.
+    echo "$RESTORE" > "${RESTORE_MARK}.new"
+    sync "${RESTORE_MARK}.new"
+    mv "${RESTORE_MARK}.new" "$RESTORE_MARK"
+  fi
   if [ -f "$ENV_FILE" ]; then
     UPDATE=1
     chmod 600 "$ENV_FILE"
@@ -866,6 +971,9 @@ write_settings() {
       [ -n "$(get_env_value "$key")" ] || fail "${key} is missing in ${ENV_FILE}. Nothing was changed."
     done
     set_env_value DOMAIN "$DOMAIN"
+    # Of a try before this one, only the passwords count, as the database may have been made with them.
+    if [ -n "$NEW" ]; then UPDATE=0; fi
+    if [ -n "$NOTHING_TO_MOVE" ]; then set_env_value BLOBS_PATH "${DATA_DIR:-drive_blobs}"; fi
   else
     UPDATE=0
     local name
@@ -1026,28 +1134,37 @@ files_folder() {
 # Looks at --data-dir before anything is changed.
 check_data_dir() {
   MOVE_TO=""
+  NOTHING_TO_MOVE=""
   local problem old
-  if [ -f "$ENV_FILE" ]; then
+  DATA_DIR="$(full_path "$DATA_DIR")"
+  if has_choices; then
     old="$(get_env_value BLOBS_PATH)"
-    DATA_DIR="$(full_path "$DATA_DIR")"
-    if [ -z "$DATA_DIR" ] || [ "$DATA_DIR" = "$old" ]; then
-      if [[ "$old" == /* ]] && [ ! -d "$old" ]; then
+    if [[ "$old" == /* ]] && [ ! -d "$old" ]; then
+      # Never without the files, as it would look as if they were gone. Only a server that is not used yet has none.
+      if [ ! -f "$SETUP_MARK" ] && ! restore_pending; then
         fail "The folder with your files is not there: ${old}" \
-          "Is its disk connected? Nothing was changed."
+          "Is its disk connected? Nothing was changed. Your files are on that disk, so the drive waits for it."
       fi
+      if [ -z "$DATA_DIR" ] || [ "$DATA_DIR" = "$old" ] || [ "$(in_use)" != no ]; then
+        fail "The folder for the files is not there: ${old}" \
+          "Is its disk connected? Nothing was changed." "To take another folder, add --data-dir."
+      fi
+      NOTHING_TO_MOVE=1
+    elif [ -z "$DATA_DIR" ] || [ "$DATA_DIR" = "$old" ]; then
       DATA_DIR=""
       return 0
-    fi
-    MOVE_TO="$DATA_DIR"
-    old="$(files_folder)"
-    if [ -n "$old" ] && [[ "$DATA_DIR/" == "$old"/* ]]; then
-      fail "${DATA_DIR} is inside the folder where your files are now. Choose one outside of ${old}." \
-        "Nothing was changed."
+    else
+      MOVE_TO="$DATA_DIR"
+      old="$(files_folder)"
+      if [ -n "$old" ] && [[ "$DATA_DIR/" == "$old"/* ]]; then
+        fail "${DATA_DIR} is inside the folder where your files are now. Choose one outside of ${old}." \
+          "Nothing was changed."
+      fi
     fi
   else
-    if [ -z "$DATA_DIR" ] && [ "${BLOBS_PATH:-drive_blobs}" != drive_blobs ]; then DATA_DIR="$BLOBS_PATH"; fi
+    NOTHING_TO_MOVE=1
+    if [ -z "$DATA_DIR" ] && [ "${BLOBS_PATH:-drive_blobs}" != drive_blobs ]; then DATA_DIR="$(full_path "$BLOBS_PATH")"; fi
     if [ -z "$DATA_DIR" ]; then return 0; fi
-    DATA_DIR="$(full_path "$DATA_DIR")"
   fi
   problem="$(folder_problem "$DATA_DIR")"
   [ -z "$problem" ] || fail "$problem" "Nothing was changed."
@@ -1056,15 +1173,29 @@ check_data_dir() {
   fi
 }
 
-# One line that is only the same if all files are there, with the same names and sizes.
+# The files in a folder with their sizes, one in each line.
 list_files() {
-  (cd "$1" && find . -type f ! -name "$COPY_MARKER" -printf '%s %P\n' | LC_ALL=C sort | sha256sum)
+  (cd "$1" && find . -type f ! -name "$COPY_MARKER" -printf '%s %P\n' | LC_ALL=C sort)
+}
+
+# Whether everything in the first folder is in the second one too. There may be more, see is_our_folder.
+is_all_there() {
+  local lists
+  lists="$(mktemp -d)"
+  if list_files "$1" > "${lists}/from" && list_files "$2" > "${lists}/to" &&
+    [ -z "$(LC_ALL=C comm -23 "${lists}/from" "${lists}/to")" ]; then
+    rm -rf "$lists"
+    return 0
+  fi
+  rm -rf "$lists"
+  return 1
 }
 
 # Until it is started again. Docker would otherwise leave it off after a power cut in between.
 turn_off() {
   OFF=1
-  docker update --restart always "$(container drive-server)" > /dev/null 2>&1 || true
+  # Not before a backup is back, see settle_restore.
+  if [ ! -f "$RESTORE_MARK" ]; then docker update --restart always "$(container drive-server)" > /dev/null 2>&1 || true; fi
   compose --progress quiet stop drive-server > /dev/null 2>&1 || fail "The server did not stop."
 }
 
@@ -1087,7 +1218,7 @@ move_files() {
     if ! mkdir -p "$MOVE_TO" || ! echo "Not all files are here yet." > "${MOVE_TO}/${COPY_MARKER}"; then
       fail "Cannot write to ${MOVE_TO}."
     fi
-    if ! cp -a "$from/." "$MOVE_TO/" || [ "$(list_files "$from")" != "$(list_files "$MOVE_TO")" ]; then
+    if ! cp -a "$from/." "$MOVE_TO/" || ! is_all_there "$from" "$MOVE_TO"; then
       fail "Not all files were copied. They stay where they were: ${from}" \
         "Run the same line again to go on."
     fi
@@ -1114,39 +1245,179 @@ data_line() {
     echo "The copy from before is still in ${MOVED_FROM}. When your files open fine in the app, delete it with:"
     echo "  ${MOVED_DELETE}"
   fi
+  if [ -n "$PIECES_ASIDE" ]; then
+    echo "The files that were there before are in ${PIECES_ASIDE} now ($(size_text "$(du -sk "$PIECES_ASIDE" | cut -f 1)")). This drive does not"
+    echo "use them. Only if nobody needs that folder any more, for example to put a backup back, delete it with:"
+    echo "  rm -rf ${PIECES_ASIDE}"
+  fi
+}
+
+# Why backups cannot go into a folder. Says nothing if they can.
+backup_problem() {
+  local dir="$1"
+  if ! [[ "$dir" =~ ^/[a-zA-Z0-9_./-]+$ ]]; then
+    echo "Give the full path of the folder for backups, without spaces."
+  elif [ -d "$dir" ] && [ -f "$ENV_FILE" ] && [ "$dir" = "$(full_path "$(get_env_value BACKUP_PATH)")" ]; then
+    # The one that is used already stays.
+    return 0
+  elif [ -f "${dir}/${BACKUP_MARKER}" ] && is_whole_disk "$dir"; then
+    # Also if the disk is at /mnt itself.
+    return 0
+  elif is_system_folder "$dir"; then
+    echo "${dir} is for the system itself. Choose another folder, or connect the disk at one, such as /mnt/backup."
+  elif [ ! -d "$dir" ]; then
+    echo "The folder ${dir} does not exist. Connect the disk, make the folder on it, and run this again."
+  elif [ ! -f "${dir}/${BACKUP_MARKER}" ] && [ -n "$(find "$dir" -mindepth 1 -maxdepth 1 ! -name lost+found -print -quit)" ] &&
+    { ! is_whole_disk "$dir" || [ -e "${dir}/blobs" ] || [ -e "${dir}/databases" ] || [ -e "${dir}/people" ]; }; then
+    echo "There is something in ${dir} already. Make an empty folder, such as ${dir}/opsdesk-backup, and choose that one."
+  fi
+}
+
+# Something in the folder for backups that the server did not put there, if there is any.
+others_in_backup() {
+  find "$1" -mindepth 1 -maxdepth 1 ! -name "$BACKUP_MARKER" ! -name blobs ! -name databases ! -name people \
+    ! -name lost+found -print -quit
 }
 
 # The disk has to be there before anything is changed.
 check_backup() {
+  local problem
   if [ -n "$RESTORE" ]; then
-    if [ ! -f "${RESTORE}/${BACKUP_MARKER}" ] || [ ! -d "${RESTORE}/databases" ]; then
+    RESTORE="$(full_path "${RESTORE%/}")"
+    if [[ "$RESTORE" != s3://* ]] && { [ ! -f "${RESTORE}/${BACKUP_MARKER}" ] || [ ! -d "${RESTORE}/databases" ]; }; then
       fail "There is no OpsDesk Drive backup in ${RESTORE}."
     fi
-    BACKUP="${BACKUP:-$RESTORE}"
+    BACKUP="$(full_path "${BACKUP:-$RESTORE}")"
     [ "$BACKUP" = "$RESTORE" ] || fail "Restore first, and set another folder for backups afterwards."
   fi
   if [ -z "$BACKUP" ] || [ "$BACKUP" = off ]; then return 0; fi
-  [[ "$BACKUP" =~ ^/[a-zA-Z0-9_./-]+$ ]] || fail "Give the full path of the folder for backups, without spaces."
-  [ -d "$BACKUP" ] || fail "The folder ${BACKUP} does not exist." \
-    "Connect the disk, make the folder on it, and run this again."
+  if [[ "$BACKUP" == s3://* ]]; then
+    choose_bucket
+    return 0
+  fi
+  BACKUP="$(full_path "$BACKUP")"
+  problem="$(backup_problem "$BACKUP")"
+  [ -z "$problem" ] || fail "$problem" "Nothing was changed."
+}
+
+s3_host() {
+  sed 's#^[a-z]*://##; s#[:/].*##' <<< "${1,,}"
+}
+
+# What the server needs for a bucket: given, or known from before, or asked for.
+choose_bucket() {
+  BUCKET="${BACKUP#s3://}"
+  BUCKET="${BUCKET%/}"
+  if ! [[ "$BUCKET" =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]+$ ]] || [[ "$BUCKET" == *..* ]]; then
+    fail "Give the name of a bucket, such as s3://my-backup. Folders in it cannot be used."
+  fi
+  local key same=""
+  if has_choices && [ "$(get_env_value BACKUP_S3_BUCKET)" = "$BUCKET" ]; then same=1; fi
+  for key in BACKUP_S3_ENDPOINT BACKUP_S3_REGION BACKUP_S3_ACCESS_KEY BACKUP_S3_SECRET_KEY; do
+    if [ -z "${!key:-}" ] && [ -n "$same" ]; then printf -v "$key" '%s' "$(get_env_value "$key")"; fi
+  done
+  complete_bucket
+  if [ -f "$ENV_FILE" ] && [ -n "$(get_env_value S3_BUCKET)" ] &&
+    [ "$(s3_host "$(get_env_value S3_ENDPOINT)")" = "$(s3_host "$BACKUP_S3_ENDPOINT")" ]; then
+    echo "    WARNING: the files are on the same S3 server. If it breaks, both are gone. Better use another one."
+  fi
+}
+
+# Asks for what is missing about the bucket.
+complete_bucket() {
+  local key
+  if [ -z "${BACKUP_S3_ENDPOINT:-}" ] || [ -z "${BACKUP_S3_ACCESS_KEY:-}" ] || [ -z "${BACKUP_S3_SECRET_KEY:-}" ]; then
+    has_terminal || fail "Set BACKUP_S3_ENDPOINT, BACKUP_S3_ACCESS_KEY and BACKUP_S3_SECRET_KEY for the bucket."
+    exec 3< "$TERMINAL"
+    echo ""
+    echo "Your provider shows these when you make the bucket ${BUCKET} and a key for it."
+    if [ -z "${BACKUP_S3_ENDPOINT:-}" ]; then
+      ask "Its address, such as https://s3.example.com:"
+      BACKUP_S3_ENDPOINT="$ANSWER"
+    fi
+    if [ -z "${BACKUP_S3_REGION:-}" ]; then
+      ask "Its region (just Enter for us-east-1):"
+      BACKUP_S3_REGION="$ANSWER"
+    fi
+    if [ -z "${BACKUP_S3_ACCESS_KEY:-}" ]; then
+      ask "The access key:"
+      BACKUP_S3_ACCESS_KEY="$ANSWER"
+    fi
+    if [ -z "${BACKUP_S3_SECRET_KEY:-}" ]; then
+      ask_secret "The secret key (it is not shown while you type or paste it):"
+      BACKUP_S3_SECRET_KEY="$ANSWER"
+    fi
+  fi
+  BACKUP_S3_REGION="${BACKUP_S3_REGION:-us-east-1}"
+  [[ "$BACKUP_S3_ENDPOINT" =~ ^https?://. ]] || fail "The address of the bucket has to start with https://."
+  for key in BACKUP_S3_ENDPOINT BACKUP_S3_REGION BACKUP_S3_ACCESS_KEY BACKUP_S3_SECRET_KEY; do
+    # In the settings they are in quotes, which a backslash at the end would leave open.
+    if [[ "${!key}" == *[[:space:]\'\\]* ]]; then
+      fail "The address, the region and both keys of the bucket have no spaces, quotes or backslashes." "Look at them once more."
+    fi
+  done
+  if [[ "$BACKUP_S3_ENDPOINT" == http://* ]]; then
+    echo "    WARNING: the way to ${BACKUP_S3_ENDPOINT} is not encrypted. Use this only in your own network."
+  fi
+}
+
+# Before anything else is changed, as a wrong key is easily typed.
+try_bucket() {
+  if [ -z "$BUCKET" ]; then return 0; fi
+  echo "==> Trying the bucket ${BUCKET}..."
+  local said
+  # The database need not run for this.
+  until said="$(compose --progress quiet run --rm --no-deps -T drive-server backup-prepare 2>&1)"; do
+    said="The bucket cannot be used: $(tail -n 1 <<< "$said" | sed 's/^Error: //; s/^"//; s/"$//')"
+    if [ -n "$AUTOMATIC" ] || ! has_terminal; then
+      fail "$said" "Check the address, the region, the name of the bucket and the key, and run this again."
+    fi
+    echo "$said" >&2
+    echo "Type its address and key once more, or end this with Ctrl+C." >&2
+    BACKUP_S3_ENDPOINT="" BACKUP_S3_REGION="" BACKUP_S3_ACCESS_KEY="" BACKUP_S3_SECRET_KEY=""
+    complete_bucket
+    write_bucket
+    echo "==> Trying the bucket ${BUCKET}..."
+  done
+}
+
+write_bucket() {
+  local key
+  for key in BACKUP_S3_ENDPOINT BACKUP_S3_REGION BACKUP_S3_ACCESS_KEY BACKUP_S3_SECRET_KEY; do
+    # In these quotes nothing has a special meaning.
+    set_env_value "$key" "'${!key}'"
+  done
 }
 
 # Tells the server where backups go. It makes the first one as soon as it starts.
 write_backup_settings() {
   if [ -n "${BACKUP_KEEP_DAYS:-}" ]; then set_env_value BACKUP_KEEP_DAYS "$BACKUP_KEEP_DAYS"; fi
-  if [ "$BACKUP" = off ]; then
-    set_env_value BACKUP_DIR ""
+  if [ -z "$BACKUP" ]; then return 0; fi
+  # Only one of the two is used, and nothing stays of the one before. Docker would want its folder to be there.
+  local key
+  for key in BACKUP_DIR BACKUP_PATH BACKUP_S3_ENDPOINT BACKUP_S3_REGION BACKUP_S3_ACCESS_KEY BACKUP_S3_SECRET_KEY; do
+    set_env_value "$key" ""
+  done
+  set_env_value BACKUP_S3_BUCKET "$BUCKET"
+  if [ "$BACKUP" = off ]; then return 0; fi
+  if [ -n "$BUCKET" ]; then
+    write_bucket
     return 0
   fi
-  if [ -z "$BACKUP" ]; then return 0; fi
   local blobs
   blobs="${MOVE_TO:-$(get_env_value BLOBS_PATH)}"
   if [[ "$blobs" != /* ]]; then blobs="$(docker_folder)"; fi
   if [ "$(stat -c %d "$BACKUP")" = "$(stat -c %d "$(existing_part "$blobs")")" ]; then
     echo "    WARNING: ${BACKUP} is on the same disk as the files. If that disk breaks, both are gone."
   fi
+  # On a disk with other things on it, only folders of its own become the server's.
+  local own=("$BACKUP")
+  if [ -n "$(others_in_backup "$BACKUP")" ]; then
+    own=("${BACKUP}/blobs" "${BACKUP}/databases" "${BACKUP}/people")
+    mkdir -p "${own[@]}" || fail "Cannot write to ${BACKUP}."
+  fi
   # A shared folder may decide by itself who owns what; then writing is what counts.
-  chown 10001:10001 "$BACKUP" 2> /dev/null || true
+  chown 10001:10001 "${own[@]}" 2> /dev/null || true
   if [ ! -f "${BACKUP}/${BACKUP_MARKER}" ]; then
     echo "OpsDesk Drive keeps its backups here. Without this file it makes none, because the disk is then probably not connected." \
       > "${BACKUP}/${BACKUP_MARKER}" || fail "Cannot write to ${BACKUP}."
@@ -1156,25 +1427,195 @@ write_backup_settings() {
   set_env_value BACKUP_DIR /backup
 }
 
+# Whether anybody has an account or files: yes, no, or nothing if the server does not say. It is about the database in
+# use, or another one.
+in_use() {
+  local said="" running
+  docker info > /dev/null 2>&1 || return 0
+  # Nothing ran here so far.
+  if ! docker volume inspect opsdesk-drive_pgdata > /dev/null 2>&1; then echo no; return 0; fi
+  running="$(compose ps -q --status running postgres 2> /dev/null || true)"
+  if [ -n "$running" ] || compose --progress quiet up -d --wait --quiet-pull postgres > /dev/null 2>&1; then
+    # Without the folders and the bucket in the settings. They are not needed for this, and may be what is wrong.
+    said="$(WITHOUT_FOLDERS=1 BLOBS_PATH="" BACKUP_PATH="" BACKUP_DIR="" BACKUP_S3_BUCKET="" \
+      POSTGRES_DB="${1:-$(get_env_value POSTGRES_DB)}" \
+      compose --progress quiet run --rm --no-deps -T drive-server in-use 2> /dev/null | tail -n 1 | tr -d '\r' || true)"
+  fi
+  # As it was.
+  if [ -z "$running" ]; then compose --progress quiet stop postgres > /dev/null 2>&1 || true; fi
+  case "$said" in yes | no) echo "$said" ;; esac
+}
+
+# Whether a backup still has to be put back. Nothing starts before it is settled what becomes of it: the server would be
+# an empty one, and its owner would begin with a new account, which cannot open the files from before.
+restore_pending() {
+  [ -f "$RESTORE_MARK" ] && [ -f "$ENV_FILE" ]
+}
+
+# What may be done here at all, before anything is changed. Where somebody has an account or files, no new server is
+# set up, and a backup only replaces them if somebody says so.
+settle_restore() {
+  local used place=""
+  if restore_pending; then
+    place="$(head -n 1 "$RESTORE_MARK")"
+    if [ -n "$AUTOMATIC" ]; then
+      echo "A backup still has to be put back here, so nothing is updated."
+      exit 0
+    fi
+    [ -z "$NEW" ] || fail "A backup still has to be put back here." "Nothing was changed. Open this page again, and it asks what to do."
+    if [ -n "$RESTORE" ] && [ -n "$NO_RESTORE" ]; then fail "Give either --restore-from or --without-restore."; fi
+  else
+    NO_RESTORE=""
+    [ "$RESTORE" != same ] || fail "No backup has to be put back here." "Nothing was changed."
+    if [ ! -f "$ENV_FILE" ] || [ -z "${NEW}${RESTORE}" ]; then return 0; fi
+  fi
+
+  used="$(in_use)"
+  [ -n "$used" ] || fail "There is a server here already, and it does not say whether somebody uses it." \
+    "Nothing was changed. What its database says: docker logs --tail 20 opsdesk-drive-postgres-1"
+  if ! restore_pending; then
+    [ "$used" = no ] || fail "Somebody uses this server already. It is not set up anew, and no backup is put in its place." "Nothing was changed."
+    return 0
+  fi
+  if [ -n "$NO_RESTORE" ]; then
+    if [ "$used" = no ]; then
+      EMPTY=1
+      # The new drive keeps out of the backup of the one before.
+      BACKUP="${BACKUP:-off}"
+    fi
+    return 0
+  fi
+  if [ -z "$RESTORE" ] && [ "$used" = yes ]; then
+    fail "A backup still has to be put back here, but the drive is not empty: a part of the backup is back, or somebody used it since then." \
+      "Nothing was changed." "To go on with what is there, add --without-restore." \
+      "To put the backup in its place, add --restore-from same."
+  fi
+  if [ -z "$RESTORE" ] || [ "$RESTORE" = same ]; then RESTORE="$place"; fi
+  [ -n "$RESTORE" ] || fail "A backup still has to be put back here, but it is not known any more from where." \
+    "Nothing was changed." "Add --restore-from with its place, or --without-restore to do without it."
+}
+
+# What the newest backup in a folder needs, from its lists of pieces. Each piece has 40 bytes there, and its size is the
+# third number of 8 bytes. See crates/drive-server/src/backup.rs.
+backup_kb() {
+  local place list newest
+  for place in "$1" "$1"/people/*; do
+    newest=""
+    for list in "$place"/databases/*/blobs.list; do
+      if [ -f "${list%/*}/backup.json" ]; then newest="$list"; fi
+    done
+    if [ -n "$newest" ]; then cat "$newest"; fi
+  done | od -An -v -t u8 -w40 | awk '{ sum += $3 } END { printf "%.0f\n", sum / 1024 }'
+}
+
+# Before a backup is put back, as it would break off after hours otherwise. How large one in a bucket is, nobody knows yet.
+check_room() {
+  if [ -z "$RESTORE" ] || [[ "$RESTORE" == s3://* ]]; then return 0; fi
+  local to="$DATA_DIR" need free there=0
+  if [ -z "$to" ] && [ -f "$ENV_FILE" ]; then
+    if [ -n "$(get_env_value S3_BUCKET)" ]; then return 0; fi
+    to="$(files_folder)"
+  fi
+  to="${to:-$(docker_folder)}"
+  need="$(backup_kb "$RESTORE")"
+  free="$(free_kb "$to")"
+  if [ -d "${to}/blobs" ]; then there="$(du -sk "${to}/blobs" | cut -f 1)"; fi
+  if [ $((free + there)) -lt $((need + need / 50 + 102400)) ]; then
+    fail "There is not enough room for the backup in ${to}: $(size_text "$free") free, and it needs $(size_text "$need")." \
+      "Nothing was changed." "Choose a folder on a larger disk with --data-dir."
+  fi
+}
+
+# Puts a backup into a database of its own, beside the one in use. That one is only replaced when all of the backup is
+# back, or if it is empty. So nothing is lost if this breaks off, at whatever moment.
 restore_backup() {
   echo "==> Putting the backup back. This takes as long as copying all files..."
+  local name new old used reason log="${INSTALL_DIR}/start.log"
+  name="$(get_env_value POSTGRES_DB)"
+  new="${name}_restored"
+  old="${name}_$(date +%Y%m%d_%H%M%S)"
   compose --progress quiet stop drive-server > /dev/null 2>&1 || true
   compose --progress quiet up -d --wait --quiet-pull postgres > /dev/null 2>&1 || fail "The database did not start."
-  compose --progress quiet run --rm --no-deps -T drive-server restore && return 0
-  # It may be a server that is in use, which was right to refuse.
-  if [ "$(compose --progress quiet run --rm --no-deps -T drive-server in-use 2> /dev/null | tail -n 1 | tr -d '\r')" = yes ]; then
-    compose --progress quiet up -d --quiet-pull > /dev/null 2>&1 || true
-    fail "The backup was not put back. Nothing was changed, and the server runs as before."
+  used="$(in_use)"
+  # One that a try before has left is only of use as long as it is empty.
+  if [ "$(in_use "$new")" != no ] && { ! sql "DROP DATABASE IF EXISTS \"${new}\"" || ! sql "CREATE DATABASE \"${new}\""; }; then
+    fail "There is no room for the database of the backup. Is the disk full?" "The drive stays off. The backup is as it was."
   fi
-  fail "The backup was not put back, and the server is not running. Your files in the data folder and the backup are as they were." \
-    "See above for what is wrong, and run this again. Do not start with a new account: the files from before would not open with it."
+  reason=""
+  if ! POSTGRES_DB="$new" compose --progress quiet run --rm --no-deps -T drive-server restore 2>&1 | tee "$log"; then
+    reason="$(grep '^Error: ' "$log" | tail -n 1 | sed 's/^Error: //; s/^"//; s/"$//' || true)"
+    reason="${reason:-see above}"
+    if [ "$used" != no ]; then
+      fail "The backup was not put back: ${reason}" "What was there before is as it was. The drive stays off until you decide." \
+        "To go on with what is there, add --without-restore. To try again, add --restore-from same, or another place."
+    elif [ "$(in_use "$new")" != yes ]; then
+      fail "The backup was not put back: ${reason}" "The drive stays off until you decide. The backup is as it was." \
+        "Run the same line again to try it once more, or add --restore-from with another place." \
+        "To begin with an empty drive instead, add --without-restore."
+    fi
+  fi
+  # Both at once, so that there is always one of this name.
+  sql "ALTER DATABASE \"${name}\" RENAME TO \"${old}\"; ALTER DATABASE \"${new}\" RENAME TO \"${name}\"" ||
+    fail "The database of the backup could not be put in place." "The drive stays off. Run the same line again."
+  if [ "$used" = no ]; then
+    sql "DROP DATABASE \"${old}\"" || true
+  else
+    echo "    The database from before is kept in PostgreSQL, as ${old}."
+  fi
+  [ -z "$reason" ] || fail "Only a part of the backup was put back: ${reason}" \
+    "The drive stays off until you decide. The backup is as it was." \
+    "To go on with what is back, add --without-restore. To try again, add --restore-from same, or another place."
+}
+
+# An empty drive begins with an empty folder. The server deletes no pieces that it does not know, so those of a backup
+# that was given up would stay for ever, and it would not clean up after itself either. Nor are they deleted here.
+put_pieces_aside() {
+  local dir one
+  dir="$(files_folder)"
+  if [ -z "$dir" ] || [ -z "$(find "${dir}/blobs" "${dir}/people" -type f -print -quit 2> /dev/null || true)" ]; then return 0; fi
+  PIECES_ASIDE="${dir}/before-$(date +%Y%m%d-%H%M%S)"
+  mkdir "$PIECES_ASIDE"
+  for one in blobs people; do
+    if [ -e "${dir}/${one}" ]; then mv "${dir}/${one}" "${PIECES_ASIDE}/" || fail "Cannot move ${dir}/${one}."; fi
+  done
+  prepare_data_dir
 }
 
 compose() {
   local files=(-f "${INSTALL_DIR}/docker-compose.yml")
   if [ -n "$PROXY_NETWORK" ]; then files+=(-f "${INSTALL_DIR}/docker-compose.proxy.yml"); fi
-  if [ -f "${INSTALL_DIR}/docker-compose.data.yml" ]; then files+=(-f "${INSTALL_DIR}/docker-compose.data.yml"); fi
+  if [ -f "${INSTALL_DIR}/docker-compose.data.yml" ] && [ -z "${WITHOUT_FOLDERS:-}" ]; then
+    files+=(-f "${INSTALL_DIR}/docker-compose.data.yml")
+  fi
   docker compose -p opsdesk-drive --project-directory "$INSTALL_DIR" --env-file "$ENV_FILE" "${files[@]}" "$@"
+}
+
+# A Caddy or PostgreSQL that did not work here stays out of an update too. update.sh writes them down, and tries them
+# by themselves.
+leave_out_broken() {
+  local name id image new
+  if [ -n "${SAME_VERSION:-}" ] || [ ! -s "${INSTALL_DIR}/images-tried" ]; then return 0; fi
+  for name in postgres caddy; do
+    id="$(container "$name")"
+    if [ -z "$id" ]; then continue; fi
+    image="$(docker inspect -f '{{.Config.Image}}' "$id")"
+    new="$(docker image inspect -f '{{.Id}}' "$image" 2> /dev/null || true)"
+    if [ -n "$new" ] && grep -qF -- "$new" "${INSTALL_DIR}/images-tried"; then
+      docker tag "$(docker inspect -f '{{.Image}}' "$id")" "$image"
+    fi
+  done
+}
+
+# Before the drive is turned off for it. The indexes are not in the copy.
+check_copy_room() {
+  local need free
+  need="$(compose exec -T postgres psql -U "$(get_env_value POSTGRES_USER)" -d "$(get_env_value POSTGRES_DB)" -Atc \
+    "SELECT (SUM(pg_table_size(oid)) / 1024)::BIGINT FROM pg_class WHERE relkind = 'r'" 2> /dev/null | tr -d '\r' || true)"
+  free="$(free_kb "${INSTALL_DIR}/backup")"
+  if [[ "$need" =~ ^[0-9]+$ ]] && [ "$free" -lt $((need + 102400)) ]; then
+    fail "There is not enough room to save a copy of the database first: $(size_text "$free") free, and it can need $(size_text "$need")." \
+      "Make room on the disk of ${INSTALL_DIR}, and run this again."
+  fi
 }
 
 start() {
@@ -1182,20 +1623,34 @@ start() {
   echo "==> Downloading ${VERSION}..."
   # An image given by hand may only exist on this machine.
   local services=(postgres caddy)
+  # Those that update.sh wants to have newer, which may be only one of the two.
+  if [ -n "${SAME_VERSION:-}" ]; then read -ra services <<< "$SAME_VERSION"; fi
   if [ -z "${DRIVE_IMAGE:-}" ]; then services+=(drive-server); fi
   compose --progress quiet pull -q "${services[@]}" ||
     fail "Could not download the server." "A release needs a few minutes to be complete. Try again soon."
+  leave_out_broken
 
-  if [ "$UPDATE" = 1 ] && [ -n "$(compose ps -q --status running postgres)" ]; then
+  try_bucket
+  local save="" dump
+  # While it is about a backup, there is nothing to save yet, and nothing to start again if something fails.
+  if [ "$UPDATE" = 1 ] && [ -z "${RESTORE}${NO_RESTORE}" ] && [ -n "$(compose ps -q --status running postgres)" ]; then
+    save=1
+    check_copy_room
+  fi
+  # From here on, going back is more than putting the files back.
+  if [ -n "$UNDO" ]; then UNDO=all; fi
+  if [ -n "$save" ]; then
     echo "==> Saving a copy of the database. The drive is off for a moment..."
-    local dump
     dump="${INSTALL_DIR}/backup/before-${VERSION}-$(date +%Y%m%d-%H%M%S).dump"
     mkdir -p "${INSTALL_DIR}/backup"
     # Off already, so that nothing is missing in the copy.
-    if [ -n "$UNDO" ]; then UNDO=all; fi
     turn_off
     compose exec -T postgres pg_dump -U "$(get_env_value POSTGRES_USER)" -Fc \
-      "$(get_env_value POSTGRES_DB)" > "$dump" || fail "The database could not be saved."
+      "$(get_env_value POSTGRES_DB)" > "$dump" || {
+      # Half a copy is of no use, and going back needs the room.
+      rm -f "$dump" || true
+      fail "The database could not be saved." "Is the disk of ${INSTALL_DIR} full?"
+    }
     if [ -n "$UNDO" ]; then echo "$dump" > "${BEFORE}/dump"; fi
     echo "    ${dump}"
   fi
@@ -1203,6 +1658,7 @@ start() {
   settle_network
 
   echo "==> Starting..."
+  STARTED=1
   # Does nothing unless the database is from an older PostgreSQL.
   COMPOSE_PROJECT_NAME=opsdesk-drive COMPOSE_ENV_FILES="$ENV_FILE" \
     bash "${INSTALL_DIR}/upgrade-postgres.sh" "$INSTALL_DIR" > "${INSTALL_DIR}/start.log" 2>&1 || {
@@ -1210,6 +1666,8 @@ start() {
     fail "The database could not be moved to the new PostgreSQL."
   }
   if [ -n "$RESTORE" ]; then restore_backup; fi
+  if [ -n "$EMPTY" ]; then put_pieces_aside; fi
+  rm -f "$RESTORE_MARK"
   OFF=""
   if ! start_all 2> "${INSTALL_DIR}/start.log"; then
     cat "${INSTALL_DIR}/start.log" >&2
@@ -1263,14 +1721,29 @@ wait_for_server() {
   return 1
 }
 
+# By hand, as it starts again by itself otherwise. An update that was cut off only leaves it off, and is done again.
+is_turned_off() {
+  [ ! -f "${BEFORE}/images" ] &&
+    [ "$(docker inspect -f '{{.State.Status}}' "$(container caddy)" 2> /dev/null || true)" = exited ]
+}
+
 # Keeps what an update changes, so that one that does not work can be undone. Only for a server that runs, as
 # there is nothing to go back to otherwise.
 remember() {
-  if [ ! -f "$ENV_FILE" ] || [ -n "$RESTORE" ]; then return 0; fi
+  if ! has_choices || [ -n "${RESTORE}${NO_RESTORE}" ]; then return 0; fi
   local name id
-  # After one that was cut off, such as by a power cut. The database stays as it is, since people may have gone
-  # on with the old version.
-  if [ -f "${BEFORE}/images" ]; then put_files_back; fi
+  if [ -f "${BEFORE}/images" ]; then
+    # After one that was cut off, such as by a power cut. The database stays as it is, since people may have gone
+    # on with the old version.
+    put_files_back
+    if [ -f "${BEFORE}/answered" ] && ! answers_as_set; then
+      # So what runs now may be what did not work. The images from before are still the ones to go back to.
+      rm -f "${BEFORE}/dump"
+      ANSWERED=1
+      UNDO=files
+      return 0
+    fi
+  fi
   id="$(container drive-server)"
   if [ -z "$id" ] || [ "$(docker inspect -f '{{.State.Health.Status}}' "$id")" != healthy ]; then return 0; fi
   rm -rf "${BEFORE:?}"
@@ -1288,7 +1761,10 @@ remember() {
     echo "${name} $(docker inspect -f '{{.Config.Image}}' "$id")" >> "${BEFORE}/images"
   done
   ANSWERED=""
-  if answers_as_set; then ANSWERED=1; fi
+  if answers_as_set; then
+    ANSWERED=1
+    touch "${BEFORE}/answered"
+  fi
   UNDO=files
 }
 
@@ -1364,23 +1840,36 @@ go_back() {
   echo "The update was undone. $(get_env_value DRIVE_VERSION) runs as before, and nothing is lost." >&2
 }
 
+# One thing to do for PostgreSQL, outside of the database of the drive.
+sql() {
+  compose exec -T -e PGOPTIONS="-c client_min_messages=warning" postgres \
+    psql -U "$(get_env_value POSTGRES_USER)" -d postgres -v ON_ERROR_STOP=1 -qc "$1" > /dev/null
+}
+
 # Into a database of its own first, so that the one there stays if this fails.
 put_tables_back() {
   local user name
   user="$(get_env_value POSTGRES_USER)"
   name="$(get_env_value POSTGRES_DB)"
-  sql() { compose exec -T -e PGOPTIONS="-c client_min_messages=warning" postgres psql -U "$user" -d postgres -v ON_ERROR_STOP=1 -qc "$1" > /dev/null; }
   sql "DROP DATABASE IF EXISTS \"${name}_before\"" && sql "CREATE DATABASE \"${name}_before\"" &&
     compose exec -T postgres pg_restore -U "$user" -d "${name}_before" --exit-on-error < "$1" &&
     sql "ALTER DATABASE \"${name}\" RENAME TO \"${name}_undone\"; ALTER DATABASE \"${name}_before\" RENAME TO \"${name}\"" &&
     sql "DROP DATABASE \"${name}_undone\""
 }
 
-# What was kept for going back.
+# What was kept for going back. Not before the new version answers, or the old one is back.
 forget() {
+  local id kept
+  kept="$(docker image ls -q --no-trunc opsdesk-drive-before 2> /dev/null | sort -u || true)"
   rm -rf "${BEFORE:?}"
   docker image rm opsdesk-drive-before:postgres opsdesk-drive-before:drive-server opsdesk-drive-before:caddy \
     > /dev/null 2>&1 || true
+  # Docker keeps what it once downloaded also without a name. It refuses to delete what still runs.
+  for id in $kept; do
+    if [ "$(docker image inspect -f '{{len .RepoTags}}' "$id" 2> /dev/null || true)" = 0 ]; then
+      docker image rm "$id" > /dev/null 2>&1 || true
+    fi
+  done
 }
 
 # With an update every few days, nothing may pile up: the image in use and the newest five copies of the
@@ -1452,7 +1941,8 @@ EOF
 get_photo_model() {
   if [ "$(get_env_value PHOTO_SEARCH)" = off ]; then return 0; fi
   local mark="/data/photo-model/version-${MODEL_VERSION}" dir hash name
-  if compose exec -T drive-server test -f "$mark" 2> /dev/null; then return 0; fi
+  # There is no program in the container that could look.
+  if compose cp "drive-server:$mark" - > /dev/null 2>&1; then return 0; fi
   echo "==> Getting the files for photo search (390 MB)..."
   dir="${INSTALL_DIR}/photo-model"
   mkdir -p "$dir"
@@ -1496,13 +1986,17 @@ check_https() {
   echo "==> Waiting for the certificate and a first answer over HTTPS..."
   local answer="" healthy="" plain
   # If it did not answer before either, the new version is not to blame.
-  if [ -z "$ANSWERED" ]; then UNDO=""; forget; fi
+  if [ -n "$UNDO" ] && [ -z "$ANSWERED" ]; then
+    UNDO=""
+    rm -rf "${BEFORE:?}"
+  fi
   for _ in $(seq "${WAIT_TRIES:-60}"); do
     if answer="$(local_curl -f "https://${DOMAIN}:${PORT}/healthz" 2>&1)" && [[ "$answer" == *'"ok"'* ]]; then
       healthy=1
       # From here on people use it, so there is no way back.
       UNDO=""
       forget
+      rm -f "$SETUP_MARK"
       break
     fi
     sleep 3
@@ -1575,20 +2069,22 @@ add_to_caddy() {
   if [[ "$(docker inspect -f '{{json .Config.Cmd}}' "$container")" != *"$inside"* ]]; then return 1; fi
   block="$(caddy_block)"
   if grep -qE "(^|[[:space:],/])${DOMAIN//./\\.}([[:space:],:{]|\$)" "$file"; then
-    # From an earlier time, unless it is something of their own.
-    if grep -qF "$(grep trust_der <<< "$block")" "$file"; then return 0; fi
-    return 1
+    # From an earlier time, unless it is something of their own, or for another port.
+    grep -qF "$(grep trust_der <<< "$block")" "$file" && grep -qF "https://opsdesk-drive:${PORT} {" "$file"
+    return
   fi
-  has_terminal || return 1
-  [ -n "$GUIDED" ] || exec 3< "$TERMINAL"
-  cat <<EOF
+  if [ -z "$EDIT_PROXY" ]; then
+    has_terminal || return 1
+    [ -n "$GUIDED" ] || exec 3< "$TERMINAL"
+    cat <<EOF
 OpsDesk Drive runs. The last step is that Caddy, in the container '${container}', passes on ${DOMAIN}.
 It needs these lines at the end of ${file}:
 
 ${block}
 
 EOF
-  agree "Shall they be added now? Caddy checks them first, and a copy of the file is kept." || return 1
+    agree "Shall they be added now? Caddy checks them first, and a copy of the file is kept." || return 1
+  fi
   copy="${file}.before-opsdesk-$(date +%Y%m%d-%H%M%S)"
   cp -p "$file" "$copy" || return 1
   # Added to the same file, since the container would not notice a new one in its place.
@@ -1655,17 +2151,224 @@ update_line() {
 }
 
 backup_line() {
-  if [ -n "$(get_env_value BACKUP_DIR)" ]; then
+  if [ -n "$(get_env_value BACKUP_S3_BUCKET)" ]; then
+    echo "Everything is copied to the bucket $(get_env_value BACKUP_S3_BUCKET) once a day. The app shows when it last was."
+  elif [ -n "$(get_env_value BACKUP_DIR)" ]; then
     echo "Everything is copied to $(get_env_value BACKUP_PATH) once a day. The app shows when it last was."
   else
-    echo "Back it up: connect another disk and run this again with --backup-to FOLDER."
+    echo "Back it up: connect another disk and run this again with --backup-to FOLDER,"
+    echo "or use a bucket in S3 storage somewhere else with --backup-to s3://BUCKET."
   fi
+}
+
+# --- For the setup page, see crates/drive-setup ---
+
+# Gets Docker, and starts the page. It is there until somebody ends it, and nothing of it stays.
+open_browser_page() {
+  local port="" one options=()
+  check_system
+  accept_docker
+  install_basics
+  install_docker
+  for one in 8443 8444 8445; do
+    if [ -z "$(port_user "$one")" ]; then port="$one"; break; fi
+  done
+  [ -n "$port" ] || fail "Ports 8443 to 8445 are all used by other programs." "One of them has to be free for the page."
+  # Only tests have an image of their own.
+  if [ -z "${SETUP_IMAGE:-}" ]; then options+=(--pull always); fi
+  for one in VERSION DRIVE_IMAGE OPSDESK_RELEASES OPSDESK_SOURCE OPSDESK_IMAGE INSTALL_DIR UNIT_DIR LOCK WAIT_TRIES \
+    MODEL_URL MODEL_FILES SKIP_DNS_CHECK; do
+    # What was given to this script, and not what it chose itself.
+    if grep -qz "^${one}=" "/proc/$$/environ"; then options+=(-e "$one"); fi
+  done
+  # Its password is only for this terminal, and not for a log, which may even go to another machine.
+  options+=(--log-driver none)
+  options+=(-p "${port}:8443" -v /var/run/docker.sock:/var/run/docker.sock "${SETUP_IMAGE:-${IMAGE}:setup}")
+  echo "==> Opening the setup page..."
+  if has_terminal; then
+    docker run --rm -it "${options[@]}" < "$TERMINAL"
+  else
+    docker run --rm "${options[@]}"
+  fi
+}
+
+fact() {
+  printf '%s=%s\n' "$1" "$2"
+}
+
+# What the page shows and suggests. Changes nothing but to get curl, like the questions in the terminal.
+page_facts() {
+  check_system
+  install_basics
+  fact compose "$(has_docker && echo yes || echo no)"
+  fact public_ip "$(public_ip)"
+  # Without those that only containers and the machines of a cluster use among themselves.
+  fact local_ips "$(ip -4 -o addr show scope global 2> /dev/null |
+    awk '$2 !~ /^(docker|br-|veth|virbr|cni|flannel|cali|cilium|kube)/ { split($4, one, "/"); printf "%s ", one[1] }' || true)"
+  fact newest "$(curl -fsSI --max-time 10 "${RELEASES}/latest" 2> /dev/null | tr -d '\r' | sed -n 's#^[Ll]ocation: .*/tag/##p' || true)"
+  local port used="" disk folder=""
+  for port in 443 80; do fact "port_${port}" "$(other_on_port "$port")"; done
+  for port in 9443 9444 9445 9446 9447; do
+    if [ -z "$(other_on_port "$port")" ]; then fact port_free "$port"; break; fi
+  done
+  # It may have got its certificate since then.
+  if [ -f "$SETUP_MARK" ] && [ -f "$ENV_FILE" ] && answers_as_set 1; then rm -f "$SETUP_MARK"; fi
+  if restore_pending || [ -f "$SETUP_MARK" ]; then
+    if [ -f "$ENV_FILE" ]; then used="$(in_use)"; else used=no; fi
+    fact used "$used"
+    if restore_pending; then
+      fact restore_pending yes
+      fact restore "$(head -n 1 "$RESTORE_MARK")"
+    else
+      fact unfinished yes
+    fi
+  fi
+  # A new server that did not get ready begins with the questions again, as nobody uses it.
+  if [ -f "$ENV_FILE" ] && [ -n "$(get_env_value DOMAIN)" ] && { restore_pending || [ "$used" != no ]; }; then
+    page_server
+    return 0
+  fi
+  fact kubernetes "$(has_kubernetes && echo yes || echo no)"
+  disk="$(bigger_disk)"
+  if [ -n "$disk" ] && [ -z "$(folder_problem "${disk}/opsdesk-drive")" ]; then folder="${disk}/opsdesk-drive"; fi
+  fact folder "$folder"
+  if [ -n "$folder" ]; then fact folder_free "$(size_text "$(free_kb "$folder")")"; fi
+  fact docker_folder "$(docker_folder)"
+  fact docker_free "$(size_text "$(free_kb "$(docker_folder)")")"
+}
+
+# A machine of a cluster, where the Helm chart is the better way.
+has_kubernetes() {
+  local place
+  for place in /etc/kubernetes/kubelet.conf /var/lib/rancher/k3s/agent /var/lib/rancher/rke2/agent /var/snap/microk8s/current; do
+    if [ -e "$place" ]; then return 0; fi
+  done
+  return 1
+}
+
+# The server that is here already.
+page_server() {
+  local name running="" part dir
+  fact name "$(get_env_value DOMAIN)"
+  fact port "$(get_env_value HTTPS_PORT)"
+  fact proxy "$(get_env_value BEHIND_PROXY)"
+  fact version "$(get_env_value DRIVE_VERSION)"
+  fact updates_itself "$(get_env_value UPDATES_ITSELF)"
+  for name in postgres drive-server caddy; do
+    part="$(container "$name")"
+    if [ -n "$part" ] && [ "$(docker inspect -f '{{.State.Running}}' "$part")" = true ]; then running+="$name "; fi
+  done
+  fact running "$running"
+  part="$(container drive-server)"
+  if [ -n "$part" ]; then fact health "$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{end}}' "$part")"; fi
+  dir="$(files_folder)"
+  fact files "$dir"
+  if [ -d "$dir" ]; then fact files_free "$(size_text "$(free_kb "$dir")")"; fi
+  if [ -n "$(get_env_value BACKUP_S3_BUCKET)" ]; then fact backup "s3://$(get_env_value BACKUP_S3_BUCKET)"
+  elif [ -n "$(get_env_value BACKUP_DIR)" ]; then fact backup "$(get_env_value BACKUP_PATH)"; fi
+  if [ "$(get_env_value TLS_MODE)" = self-signed ]; then
+    DOMAIN="$(get_env_value DOMAIN)" TLS=self-signed
+    fact fingerprint "$(fingerprint)"
+  fi
+  if [ -s "${INSTALL_DIR}/update-failed" ]; then fact update_failed "$(cat "${INSTALL_DIR}/update-failed")"; fi
+}
+
+page_name() {
+  PUBLIC_IP="$(public_ip)"
+  DOMAIN="$1"
+  is_dns_name "$DOMAIN" || fail "'${DOMAIN}' is not a full name. It has at least one dot and no spaces, like drive.example.com"
+  look_up_name || fail "The name could not be looked up just now. Try again in a moment."
+  fact public_ip "$PUBLIC_IP"
+  # Unquoted, to have all on one line.
+  # shellcheck disable=SC2086,SC2116
+  fact found "$(echo $DNS_FOUND)"
+  fact wrong "$DNS_WRONG"
+}
+
+page_folder() {
+  local folder problem
+  folder="$(full_path "$1")"
+  problem="$(folder_problem "$folder")"
+  [ -z "$problem" ] || fail "$problem"
+  fact folder "$folder"
+  fact free "$(size_text "$(free_kb "$folder")")"
+}
+
+# For the server that is here, with the settings it has.
+page_ready() {
+  check_system
+  [ -f "$ENV_FILE" ] || fail "OpsDesk Drive is not on this server yet."
+  only_one
+  DOMAIN="$(get_env_value DOMAIN)"
+  PROXY_NETWORK="$(get_env_value PROXY_NETWORK)"
+  choose
+}
+
+# Not before it is settled what becomes of the backup, see settle_restore.
+page_restored() {
+  if restore_pending; then
+    fail "A backup still has to be put back here, so the drive stays off." "Open this page again, and it asks what to do."
+  fi
+}
+
+# The server's own commands, and why one did not work in its own words.
+page_runs() {
+  local said
+  said="$(compose exec -T drive-server drive-server "$1" 2>&1)" && return 0
+  fail "$2" "$(grep '^Error: ' <<< "$said" | tail -n 1 | sed 's/^Error: //; s/^"//; s/"$//')"
+}
+
+for_page() {
+  # The same answer twice is no update, so there is nothing to go back to.
+  UPDATE=1
+  case "${1:-}" in
+    facts) page_facts ;;
+    name) page_name "${2:-}" ;;
+    folder) page_folder "${2:-}" ;;
+    stop)
+      page_ready
+      echo "==> Turning the drive off..."
+      compose --progress quiet stop
+      echo "The drive is off, also after this machine was started again. Your files stay as they are."
+      ;;
+    start)
+      page_ready
+      page_restored
+      check_data_dir
+      echo "==> Starting..."
+      start_all || fail "The server did not start."
+      check_https
+      echo "The drive is on."
+      ;;
+    backup)
+      page_ready
+      echo "==> Making a backup. The first one takes as long as copying all files..."
+      page_runs backup "The backup did not work."
+      echo "Everything is copied."
+      ;;
+    backup-check)
+      page_ready
+      echo "==> Reading the newest backup in full and comparing it..."
+      page_runs backup-check "The backup cannot be used as it is."
+      echo "It is complete, and each piece in it is as it should be."
+      ;;
+    login)
+      page_ready
+      page_restored
+      make_admin_login
+      if [ -z "$ADMIN_PASSWORD" ]; then
+        echo "Somebody has signed in already, so there is no starting password any more."
+      fi
+      show_admin_login
+      ;;
+    *) fail "Unknown request of the setup page." ;;
+  esac
 }
 
 main() {
   trap cleanup EXIT
   umask 077
-  local name=""
+  local name="" browser=""
   CERT=""
   KEY=""
   PORT=""
@@ -1674,6 +2377,7 @@ main() {
   PROXY_NETWORK=""
   PRIVATE_DNS=""
   BACKUP=""
+  BUCKET=""
   DATA_DIR=""
   MOVED_FROM=""
   RESTORE=""
@@ -1685,6 +2389,18 @@ main() {
   AUTOMATIC=""
   ANSWERED=""
   ADMIN_PASSWORD=""
+  EDIT_PROXY=""
+  NEW=""
+  NO_RESTORE=""
+  EMPTY=""
+  OWN_SERVER=""
+  NOTHING_TO_MOVE=""
+  PIECES_ASIDE=""
+  if [ "${1:-}" = --for-page ]; then
+    shift
+    for_page "$@"
+    exit 0
+  fi
   while [ "$#" -gt 0 ]; do
     case "$1" in
       -h | --help) usage; exit 0 ;;
@@ -1697,12 +2413,17 @@ main() {
       --data-dir) DATA_DIR="${2:-}"; [ -n "$DATA_DIR" ] || fail "Give a folder for --data-dir."; shift ;;
       --backup-to) BACKUP="${2:-}"; [ -n "$BACKUP" ] || fail "Give a folder for --backup-to."; shift ;;
       --restore-from) RESTORE="${2:-}"; [ -n "$RESTORE" ] || fail "Give a folder for --restore-from."; shift ;;
+      --without-restore) NO_RESTORE=1 ;;
       --auto-cert) TLS=auto ;;
       --accept-docker-terms) DOCKER_ACCEPTED=1 ;;
+      --browser) browser=1 ;;
       --photo-search) PHOTO_SEARCH=on ;;
       --no-photo-search) PHOTO_SEARCH=off ;;
       --auto-update) AUTO_UPDATE=on ;;
       --no-auto-update) AUTO_UPDATE=off ;;
+      # Only for the setup page, which has asked already, and always says all that was chosen for a new server.
+      --edit-proxy) EDIT_PROXY=1 ;;
+      --new) NEW=1 ;;
       # Only for update.sh.
       --automatic) AUTOMATIC=1 ;;
       -*) fail "Unknown option $1. Use --help to see what there is." ;;
@@ -1712,6 +2433,12 @@ main() {
   done
   if [ "$TLS" = own ] && { [ -z "$CERT" ] || [ -z "$KEY" ]; }; then
     fail "Give both --cert and --key."
+  fi
+
+  if [ -n "$browser" ]; then
+    [ -z "${name}${TLS}${PROXY}${PORT}${BACKUP}${RESTORE}${DATA_DIR}" ] || fail "With --browser, the page asks for everything else."
+    open_browser_page
+    exit 0
   fi
 
   if [ -z "$name" ]; then
@@ -1729,12 +2456,20 @@ main() {
     exec 3< "$TERMINAL"
     share_ports
   fi
+  only_one
+  # The update.sh of older versions does not look.
+  if [ -n "$AUTOMATIC" ] && is_turned_off; then
+    echo "The drive is turned off, so it stays as it is."
+    exit 0
+  fi
   DOMAIN="${name,,}"
+  settle_restore
   choose
   check_domain "$name"
   choose
   check_backup
   check_data_dir
+  check_room
   accept_docker
   install_basics
   if [ -n "$PRIVATE_DNS" ]; then private_dns; fi
@@ -1748,7 +2483,6 @@ main() {
   install_docker
   find_proxy_network
   check_ports
-  only_one
   find_version
   remember
   get_files
@@ -1759,9 +2493,11 @@ main() {
   tidy
   set_timer
   get_photo_model
-  # Of an update that failed earlier.
-  rm -f "${INSTALL_DIR}/update-failed"
-  compose exec -T drive-server drive-server update-worked > /dev/null 2>&1 || true
+  # Of an update that failed earlier. If only Caddy and PostgreSQL are new, the version that failed still does.
+  if [ -z "${SAME_VERSION:-}" ] || [ ! -s "${INSTALL_DIR}/update-failed" ]; then
+    rm -f "${INSTALL_DIR}/update-failed"
+    compose exec -T drive-server drive-server update-worked > /dev/null 2>&1 || true
+  fi
   if [ -n "$AUTOMATIC" ]; then
     # Nobody is there to read a new admin login, and it would end up in the system's log.
     echo "OpsDesk Drive is up to date (${VERSION})."

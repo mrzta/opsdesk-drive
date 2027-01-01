@@ -15,6 +15,7 @@
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
             <TextBlock
                 Text="Devices"
@@ -26,6 +27,13 @@
                 AutomationProperties.Name="Refresh devices"
                 AccessKey="R"
                 Click="OnRefreshClick" />
+            <Button
+                x:Name="AddButton"
+                Grid.Column="2"
+                Content="Add a device"
+                AccessKey="A"
+                Style="{StaticResource AccentButtonStyle}"
+                Click="OnAddClick" />
         </Grid>
 
         <Border

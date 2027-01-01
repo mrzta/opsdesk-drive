@@ -2,7 +2,7 @@ use std::path::Path;
 
 use axum::serve::ListenerExt;
 use drive_server::{
-    admin_login, backup, build_server, copies, limits::SignInLimiter, live::Live, lost::notice_lost_connections, machine, note_update, run_migrations,
+    admin_login, backup, build_server, commands, copies, limits::SignInLimiter, live::Live, lost::notice_lost_connections, machine, note_update, run_migrations,
     settle_data_folder, store, tables::PATIENCE, Access, AppState, BlobStore, Config, People, Tables,
 };
 use sqlx::postgres::PgPoolOptions;
@@ -27,6 +27,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // As a string, because `main` prints errors with `Debug`, which would hide the explanation.
     let cfg = Config::from_env().map_err(|err| err.to_string())?;
 
+    if std::env::args().nth(1).as_deref() == Some("healthy") {
+        std::process::exit(i32::from(!commands::is_healthy(cfg.bind_addr).await));
+    }
+
+    // The installer tries a bucket with it, before there is a database.
+    if std::env::args().nth(1).as_deref() == Some("backup-prepare") {
+        let place = backup_place(&cfg)?.ok_or(NO_PLACE)?;
+        backup::prepare(&place).await.map_err(|err| err.to_string())?;
+        println!("Backups go to {place}.");
+        return Ok(());
+    }
+
     tracing::info!("connecting to PostgreSQL");
     let place = copies::connect_options(&cfg.database_url)?;
     tokio::spawn(notice_lost_connections(place.get_port()));
@@ -45,8 +57,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing::info!("running PostgreSQL migrations");
     run_migrations(&pool).await?;
 
-    let folder = BlobStore::new(&cfg.data_dir, cfg.max_blob_bytes)
-        .with_backups(cfg.backup_dir.clone());
+    let backups = backup_place(&cfg)?;
+    let folder = BlobStore::new(&cfg.data_dir, cfg.max_blob_bytes).with_backups(backups.clone());
     let blobs = store::open(&pool, folder, cfg.s3.clone()).await.map_err(|err| err.to_string())?;
     blobs.init().await?;
 
@@ -77,11 +89,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let people = People::open(state, access).await?;
     let (duty, duty_handle) = people.seek_duty(copies::LOOK_EVERY, shutdown_rx.clone());
-    let backup_handle = cfg.backup_dir.clone().map(|dir| {
+    let backup_handle = backups.map(|place| {
         backup::spawn_backup_worker(
             pool,
             blobs,
-            dir,
+            place,
             BACKUP_EVERY,
             cfg.backup_keep_days,
             duty.clone(),
@@ -134,6 +146,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+const NO_PLACE: &str = "Neither BACKUP_DIR nor BACKUP_S3_BUCKET is set.";
+
+/// A folder on another disk, or a bucket somewhere else. None without either.
+fn backup_place(cfg: &Config) -> Result<Option<backup::Place>, String> {
+    match (&cfg.backup_dir, &cfg.backup_s3) {
+        (Some(dir), _) => Ok(Some(dir.into())),
+        (None, Some(bucket)) => backup::Place::in_bucket(bucket.clone()).map(Some).map_err(|err| err.to_string()),
+        (None, None) => Ok(None),
+    }
+}
+
 /// A little under a day, so that it does not get later every day.
 const BACKUP_EVERY: std::time::Duration = std::time::Duration::from_secs(23 * 60 * 60 + 45 * 60);
 
@@ -142,6 +165,7 @@ const BACKUP_EVERY: std::time::Duration = std::time::Duration::from_secs(23 * 60
 /// `drive-server move-to-s3`, which moves the files out of the data folder,
 /// `drive-server has-photo-model`, which says whether the files for the photo search are there,
 /// `drive-server add-photo-model DIR`, which puts them into S3 storage,
+/// `drive-server get-photo-model`, which downloads them for that first,
 /// `drive-server update-failed WHY | update-worked`, for the owner to be told, or
 /// `drive-server backup-prepare | backup | backup-check [NAME] | restore [NAME]`
 async fn run_command(
@@ -188,23 +212,23 @@ async fn run_command(
         println!("The apps can find photos by what they show.");
         return Ok(());
     }
-    let dir = cfg.backup_dir.as_deref().ok_or("BACKUP_DIR is not set.")?;
+    if command == "get-photo-model" {
+        let new = commands::get_photo_model(&store().await?).await.map_err(|err| err.to_string())?;
+        println!("{}", if new { "The apps can find photos by what they show." } else { "The files are there already." });
+        return Ok(());
+    }
+    let place = backup_place(cfg)?.ok_or(NO_PLACE)?;
     let checked = match command {
-        "backup-prepare" => {
-            backup::prepare(dir).await.map_err(|err| err.to_string())?;
-            println!("Backups go to {}.", dir.display());
-            return Ok(());
-        }
         "backup" => {
-            let made = backup::make_all(pool, &store().await?, dir, cfg.backup_keep_days)
+            let made = backup::make_all(pool, &store().await?, &place, cfg.backup_keep_days)
                 .await
                 .map_err(|err| err.to_string())?;
             println!("Backup {} made: {} new file pieces.", made.name, made.copied);
-            backup::check_all(pool, dir).await
+            backup::check_all(pool, &place).await
         }
-        "backup-check" if name.is_none() => backup::check_all(pool, dir).await,
-        "backup-check" => backup::check(dir, name.as_deref()).await,
-        "restore" => backup::restore_all(pool, &store().await?, dir, name.as_deref()).await,
+        "backup-check" if name.is_none() => backup::check_all(pool, &place).await,
+        "backup-check" => backup::check(&place, name.as_deref()).await,
+        "restore" => backup::restore_all(pool, &store().await?, &place, name.as_deref()).await,
         _ => return Err(format!("Unknown command {command}.").into()),
     }
     .map_err(|err| err.to_string())?;

@@ -214,6 +214,11 @@ fn owner_mark(folder: &Path) -> PathBuf {
     mark.into()
 }
 
+/// Which vault the files in a folder belong to, if that was noted.
+pub fn owner_of(folder: &Path) -> Option<String> {
+    fs::read_to_string(owner_mark(folder)).ok()
+}
+
 /// Remember which vault the files in a folder belong to.
 pub fn mark_folder(folder: &Path, fingerprint: &str) -> Result<()> {
     let mark = owner_mark(folder);
@@ -242,9 +247,67 @@ pub fn known_vaults() -> Vec<String> {
     known_folders().into_keys().collect()
 }
 
-/// The folders of all vaults, which must not be backed up.
+/// The folders of all vaults and of shared folders, which must not be backed up. Also where those will be that are
+/// not there yet.
 pub fn drive_folders() -> Vec<PathBuf> {
-    known_folders().into_values().collect()
+    let to_come = std::env::var_os("USERPROFILE").map(|home| PathBuf::from(home).join(crate::shared::PLACE));
+    let shared = shared_places().into_values().map(|place| place.path);
+    known_folders().into_values().chain(shared).chain(to_come).collect()
+}
+
+/// Where a shared folder is on this PC.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SharedPlace {
+    pub path: PathBuf,
+    pub id: Uuid,
+    /// The vault of the drive of whoever is in it here.
+    pub owner: String,
+    /// The person is not in it any more. Something from it can still be in the Recycle Bin, or was never sent.
+    #[serde(default)]
+    pub gone: bool,
+    /// The server was put back from a backup, which may not know this folder. Until it lists it again.
+    #[serde(default)]
+    pub went_back: bool,
+}
+
+fn shared_file() -> Result<PathBuf> {
+    Ok(data_dir()?.join("shared-folders.json"))
+}
+
+/// The shared folders of whoever is signed in, by the fingerprint of each. Signing out forgets them.
+pub fn shared_places() -> BTreeMap<String, SharedPlace> {
+    let read = shared_file().ok().and_then(|file| fs::read(file).ok());
+    read.and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default()
+}
+
+pub fn shared_place(fingerprint: &str, change: impl FnOnce(&mut SharedPlace)) -> Result<()> {
+    let mut places = shared_places();
+    if let Some(place) = places.get_mut(fingerprint) {
+        change(place);
+        write_atomically(&shared_file()?, &serde_json::to_vec_pretty(&places)?)?;
+    }
+    Ok(())
+}
+
+/// The place of a shared folder, which stays the same as long as the person is in it, whatever it is called.
+pub fn take_shared_place(fingerprint: &str, owner: &str, id: Uuid, name: &str) -> Result<PathBuf> {
+    let mut places = shared_places();
+    if let Some(place) = places.get(fingerprint)
+        && (!place.gone || !place.path.exists() || fs::read_to_string(owner_mark(&place.path)).is_ok_and(|owner| owner == fingerprint))
+    {
+        shared_place(fingerprint, |place| (place.gone, place.owner) = (false, owner.to_string()))?;
+        return Ok(place.path.clone());
+    }
+    let home = PathBuf::from(std::env::var_os("USERPROFILE").context("no USERPROFILE")?);
+    let is_free = |path: &Path| {
+        !places.values().any(|place| place.path == path)
+            && (!path.exists() || fs::read_to_string(owner_mark(path)).is_ok_and(|owner| owner == fingerprint))
+    };
+    let path = crate::shared::place_for(&home, name, is_free);
+    let place = SharedPlace { path: path.clone(), id, owner: owner.to_string(), gone: false, went_back: false };
+    places.insert(fingerprint.to_string(), place);
+    write_atomically(&shared_file()?, &serde_json::to_vec_pretty(&places)?)?;
+    Ok(path)
 }
 
 /// Folder ids hidden on this PC for a vault. Kept apart from the vault, so other PCs are unchanged.
@@ -272,6 +335,15 @@ impl PendingDeletes {
             ids.into_iter().map(|id| (id, None)).collect()
         };
         serde_json::from_slice(&bytes).unwrap_or_else(without_contents)
+    }
+
+    /// For the folder at `root`, before that is made again if it is gone. Whoever deletes the folder itself wants it
+    /// away from this PC, and not its files from the server.
+    pub fn load_for(&self, root: &Path) -> Result<HashMap<Uuid, Option<u64>>> {
+        if !root.is_dir() {
+            self.save(&HashSet::new(), |_| None)?;
+        }
+        Ok(self.load())
     }
 
     pub fn save(&self, ids: &HashSet<Uuid>, contents: impl Fn(Uuid) -> Option<u64>) -> Result<()> {
@@ -344,7 +416,17 @@ mod tests {
         assert_eq!(pending.load(), HashMap::from([(file, Some(7)), (folder, None)]));
         fs::write(&pending.0, serde_json::to_vec(&[file]).unwrap()).unwrap();
         assert_eq!(pending.load(), HashMap::from([(file, None)]));
+        // Nothing counts as deleted with the folder itself.
+        assert_eq!(pending.load_for(&dir).unwrap().len(), 1);
+        assert!(pending.load_for(&dir.join("gone")).unwrap().is_empty());
+        assert!(pending.load_for(&dir).unwrap().is_empty());
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_shared_folder_that_comes_later_is_not_backed_up_either() {
+        let home = PathBuf::from(std::env::var_os("USERPROFILE").unwrap());
+        assert!(drive_folders().contains(&home.join("OpsDesk Drive Shared")));
     }
 
     #[test]

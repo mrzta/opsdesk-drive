@@ -84,6 +84,17 @@ impl FakeS3 {
         self.inside.lock().unwrap().uploads
     }
 
+    fn names(&self, of: &str) -> Vec<String> {
+        let inside = self.inside.lock().unwrap();
+        let mut names: Vec<_> = inside.objects.keys().filter(|name| name.contains(of)).cloned().collect();
+        names.sort();
+        names
+    }
+
+    fn change(&self, name: &str, contents: &[u8]) {
+        self.inside.lock().unwrap().objects.insert(name.to_string(), Bytes::copy_from_slice(contents));
+    }
+
     /// The names of all pieces.
     fn pieces(&self) -> Vec<String> {
         let inside = self.inside.lock().unwrap();
@@ -112,6 +123,26 @@ async fn answer(State(s3): State<FakeS3>, request: Request) -> Response {
     }
     let name = parts.uri.path().strip_prefix("/drive/").expect("in the bucket").to_string();
     match parts.method {
+        Method::GET if name.is_empty() => {
+            let asked = |what: &str| {
+                let query = parts.uri.query().unwrap_or_default().split('&').find_map(|part| part.strip_prefix(what));
+                query.map(|text| text.replace("%2F", "/"))
+            };
+            assert_eq!(asked("list-type=").as_deref(), Some("2"));
+            let (prefix, after) = (asked("prefix=").unwrap(), asked("continuation-token=").unwrap_or_default());
+            let mut names: Vec<_> = inside.objects.keys().filter(|key| key.starts_with(&prefix) && **key > after).collect();
+            names.sort();
+            // Far fewer at a time than a real one.
+            let more = names.len() > 3;
+            names.truncate(3);
+            let next = names.last().filter(|_| more).map(|last| format!("<NextContinuationToken>{last}</NextContinuationToken>"));
+            let objects: String = names
+                .iter()
+                .map(|key| format!("<Contents><Key>{key}</Key><Size>{}</Size></Contents>", inside.objects[*key].len()))
+                .collect();
+            let next = next.unwrap_or_default();
+            format!("<ListBucketResult><IsTruncated>{more}</IsTruncated>{next}{objects}</ListBucketResult>").into_response()
+        }
         Method::PUT => {
             let new = inside.objects.insert(name.clone(), body).is_none();
             assert!(new || !name.contains("/pieces/"), "a piece was replaced");
@@ -275,6 +306,27 @@ async fn a_server_without_a_folder_gets_the_photo_search_files(pool: PgPool) {
     assert!(store::add_photo_model(&place.folder(), &place.0).await.is_err());
 }
 
+/// Otherwise a database that is killed right after the answer has forgotten the piece.
+#[sqlx::test]
+#[ignore = "needs PostgreSQL (set DATABASE_URL)"]
+async fn a_piece_is_confirmed_only_once_the_database_has_it_on_its_disk(pool: PgPool) {
+    let s3 = FakeS3::start().await;
+    let (server, _) = new_server(&pool, &s3).await;
+    let admin = server.admin().await;
+    sqlx::raw_sql(
+        "CREATE TABLE waits (setting TEXT);
+         CREATE FUNCTION note() RETURNS TRIGGER LANGUAGE plpgsql AS
+         $$ BEGIN INSERT INTO waits VALUES (current_setting('synchronous_commit')); RETURN NEW; END $$;
+         CREATE TRIGGER note AFTER INSERT ON pieces FOR EACH ROW EXECUTE FUNCTION note();",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(server.upload(&admin, b"a piece").await.0, StatusCode::CREATED);
+    let settings: Vec<String> = sqlx::query_scalar("SELECT setting FROM waits").fetch_all(&pool).await.unwrap();
+    assert_eq!(settings, ["on"]);
+}
+
 #[sqlx::test]
 #[ignore = "needs PostgreSQL (set DATABASE_URL)"]
 async fn what_nobody_needs_goes_late_and_nothing_else(pool: PgPool) {
@@ -374,21 +426,8 @@ async fn a_backup_is_made_from_s3_and_put_back_there(pool: PgPool) {
     assert_eq!((made.blobs, made.copied, made.missing), (2, 2, 0));
     assert_eq!(backup::check_all(&pool, &dir).await.unwrap().damaged, 0);
 
-    let sql = async |text: &'static str| sqlx::raw_sql(text).execute(&pool).await.unwrap();
-    let lose_everything = async || {
-        let drives: Vec<String> =
-            sqlx::query_scalar("SELECT nspname::text FROM pg_namespace WHERE nspname LIKE 'person\\_%'")
-                .fetch_all(&pool)
-                .await
-                .unwrap();
-        for drive in drives {
-            sqlx::raw_sql(sqlx::AssertSqlSafe(format!("DROP SCHEMA {drive} CASCADE"))).execute(&pool).await.unwrap();
-        }
-        sql("DROP SCHEMA public CASCADE; CREATE SCHEMA public").await;
-        run_migrations(&pool).await.unwrap();
-    };
     // To another, empty S3 storage, which breaks down in the middle.
-    lose_everything().await;
+    lose_everything(&pool).await;
     let other = FakeS3::start().await;
     let (new, there) = (Place::new(), async |new: &Place| {
         store::open(&pool, new.folder(), Some(other.settings())).await.unwrap()
@@ -410,13 +449,147 @@ async fn a_backup_is_made_from_s3_and_put_back_there(pool: PgPool) {
     assert_eq!(other.pieces().len(), 2);
 
     // And to a folder, which is the way out of S3.
-    lose_everything().await;
+    lose_everything(&pool).await;
     let folder = Place::new();
     backup::restore_all(&pool, &folder.folder(), &dir, None).await.unwrap();
     let blobs = store::open(&pool, folder.folder(), None).await.unwrap();
     let back = open_with(&pool, blobs, folder.0.clone()).await;
     let anna = sign_in(&back, "anna").await;
     assert_eq!(back.piece(&anna, second).await.1, b"of anna");
+}
+
+async fn lose_everything(pool: &PgPool) {
+    let drives: Vec<String> =
+        sqlx::query_scalar("SELECT nspname::text FROM pg_namespace WHERE nspname LIKE 'person\\_%'")
+            .fetch_all(pool)
+            .await
+            .unwrap();
+    for drive in drives {
+        sqlx::raw_sql(sqlx::AssertSqlSafe(format!("DROP SCHEMA {drive} CASCADE"))).execute(pool).await.unwrap();
+    }
+    sqlx::raw_sql("DROP SCHEMA public CASCADE; CREATE SCHEMA public").execute(pool).await.unwrap();
+    run_migrations(pool).await.unwrap();
+}
+
+/// Two backups are never made within the same second.
+async fn a_second_later() {
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+}
+
+#[sqlx::test]
+#[ignore = "needs PostgreSQL (set DATABASE_URL)"]
+async fn a_backup_goes_to_a_bucket_and_comes_back(pool: PgPool) {
+    let (far, place) = (FakeS3::start().await, Place::new());
+    let folder = place.folder();
+    settle_data_folder(&pool, &folder).await;
+    let server = open_with(&pool, folder.clone(), place.0.clone()).await;
+    let admin = server.admin().await;
+    let (_, anna) = server.join(&admin, "anna", None).await;
+    let mut files = Vec::new();
+    for n in 0..9 {
+        let whose = if n % 3 == 0 { "anna" } else { "admin" };
+        let contents = format!("file {n}").into_bytes();
+        files.push((whose, server.file(if n % 3 == 0 { &anna } else { &admin }, &contents).await.1, contents));
+    }
+    let bucket = backup::Place::in_bucket(far.settings()).unwrap();
+    assert!(backup::last_backup(&bucket).await.is_none());
+
+    // The line breaks in the middle: that is no backup, and the next one goes on with the pieces that are there.
+    far.set(Mood::BreaksAfter(30));
+    assert!(backup::make_all(&pool, &folder, &bucket, 30).await.is_err());
+    far.set(Mood::Fine);
+    let there = far.names("/blobs/").len();
+    assert!(there > 0 && there < 9, "{there}");
+    assert!(backup::last_backup(&bucket).await.is_none());
+    a_second_later().await;
+    let made = backup::make_all(&pool, &folder, &bucket, 30).await.unwrap();
+    assert_eq!((made.blobs, made.copied, made.missing), (9, 9 - there as u64, 0));
+    assert!(backup::last_backup(&bucket).await.is_some());
+    assert_eq!(far.names("backup.json").len(), 2, "what broke off is gone");
+    assert!(!place.0.join("backup-tmp").exists());
+    let found = backup::check_all(&pool, &bucket).await.unwrap();
+    assert_eq!((found.blobs, found.damaged), (9, 0));
+
+    // One that does not answer says nothing about what is in it.
+    far.set(Mood::Broken);
+    assert!(backup::check_all(&pool, &bucket).await.is_err());
+    assert!(backup::last_backup(&bucket).await.is_some());
+    far.set(Mood::Fine);
+    // What went bad there is found, set aside, and copied again.
+    let bad = far.names("/blobs/")[4].clone();
+    let good = far.inside.lock().unwrap().objects[&bad].clone();
+    far.change(&bad, &vec![b'?'; good.len()]);
+    assert_eq!(backup::check_all(&pool, &bucket).await.unwrap().damaged, 1);
+    a_second_later().await;
+    assert_eq!(backup::make_all(&pool, &folder, &bucket, 30).await.unwrap().copied, 1);
+    assert_eq!(backup::check_all(&pool, &bucket).await.unwrap().damaged, 0);
+
+    // Another server with the same bucket, a new folder and nothing in its database.
+    lose_everything(&pool).await;
+    let new = Place::new();
+    let fresh = backup::Place::in_bucket(far.settings()).unwrap();
+    far.set(Mood::WrongKey);
+    assert!(backup::restore_all(&pool, &new.folder(), &fresh, None).await.is_err());
+    far.set(Mood::Fine);
+    // A damaged table of the admin is noticed before anything is changed.
+    let table = far.names("/nodes.copy").into_iter().rfind(|name| !name.contains("/people/")).unwrap();
+    let good = far.inside.lock().unwrap().objects[&table].clone();
+    far.change(&table, &good[1..]);
+    let refused = backup::restore_all(&pool, &new.folder(), &fresh, None).await.unwrap_err();
+    assert!(refused.to_string().contains("nodes"), "{refused}");
+    far.change(&table, &good);
+    backup::restore_all(&pool, &new.folder(), &fresh, None).await.unwrap();
+    assert!(!new.0.join("backup-tmp").exists());
+    let again = open_with(&pool, new.folder(), new.0.clone()).await;
+    for (whose, piece, contents) in &files {
+        let (status, back) = again.post("/api/v1/auth/login", "", common::login(whose)).await;
+        assert_eq!(status, StatusCode::OK, "{back}");
+        assert_eq!(&again.piece(back["session_token"].as_str().unwrap(), *piece).await.1, contents);
+    }
+}
+
+#[sqlx::test]
+#[ignore = "needs PostgreSQL (set DATABASE_URL)"]
+async fn old_backups_in_a_bucket_go_with_their_own_pieces(pool: PgPool) {
+    let (far, place) = (FakeS3::start().await, Place::new());
+    let folder = place.folder();
+    settle_data_folder(&pool, &folder).await;
+    let server = open_with(&pool, folder.clone(), place.0.clone()).await;
+    let admin = server.admin().await;
+    let (old, old_piece) = server.file(&admin, b"old").await;
+    let (_, kept_piece) = server.file(&admin, b"kept").await;
+    let make = async || {
+        a_second_later().await;
+        // As a server that was started anew, which remembers nothing.
+        let bucket = backup::Place::in_bucket(far.settings()).unwrap();
+        backup::make(&pool, &folder, &bucket, 30).await.unwrap()
+    };
+    make().await;
+    let notes = far.names("backup.json").remove(0);
+    let mut json: serde_json::Value = serde_json::from_slice(&far.inside.lock().unwrap().objects[&notes]).unwrap();
+    json["created_at"] = "2020-01-01T00:00:00Z".into();
+    far.change(&notes, json.to_string().as_bytes());
+    sqlx::query("DELETE FROM nodes WHERE id = $1").bind(old).execute(&pool).await.unwrap();
+    let there = |piece: Uuid| far.names(&piece.simple().to_string()).len();
+    // The three newest stay whatever their age.
+    for removed in [0, 0, 1] {
+        assert_eq!(there(old_piece), 1);
+        let made = make().await;
+        assert_eq!((made.removed_copies, made.removed_blobs), (removed, removed));
+    }
+    assert_eq!((there(old_piece), there(kept_piece)), (0, 1));
+    assert_eq!(far.names(notes.strip_suffix("backup.json").unwrap()).len(), 0);
+    // While one cannot be read, nobody knows what it needs.
+    far.change("opsdesk-backup/databases/20200101-000000/backup.json", b"{}");
+    let notes = far.names("backup.json").remove(1);
+    let mut json: serde_json::Value = serde_json::from_slice(&far.inside.lock().unwrap().objects[&notes]).unwrap();
+    json["created_at"] = "2020-01-01T00:00:00Z".into();
+    far.change(&notes, json.to_string().as_bytes());
+    far.change(&format!("opsdesk-backup/blobs/aa/{}", Uuid::new_v4().simple()), b"whose?");
+    let pieces = far.names("/blobs/").len();
+    let made = make().await;
+    assert_eq!((made.removed_copies, made.removed_blobs), (1, 0));
+    assert_eq!(far.names("/blobs/").len(), pieces);
 }
 
 #[sqlx::test]
@@ -540,4 +713,47 @@ async fn a_deleted_account_leaves_nothing_in_s3(pool: PgPool) {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     panic!("still there: {:?}", s3.pieces());
+}
+
+/// Each of the two drives has its own objects, so that neither takes away what the other one needs.
+#[sqlx::test]
+#[ignore = "needs PostgreSQL (set DATABASE_URL)"]
+async fn a_folder_that_is_shared_gets_pieces_of_its_own(pool: PgPool) {
+    let s3 = FakeS3::start().await;
+    let (server, _) = new_server(&pool, &s3).await;
+    let admin = server.admin().await;
+    let (root, id) = (server.folder(&admin).await, Uuid::new_v4());
+    let (file, piece) = server.file(&admin, b"shared").await;
+    let within = json!({
+        "id": file, "parent_id": root, "is_dir": false, "encrypted_meta_b64": "bWV0YQ==", "version": 2,
+        "chunks": [{ "chunk_index": 0, "blob_id": piece, "size_bytes": 6 }],
+    });
+    assert_eq!(server.post("/api/v1/nodes", &admin, within).await.0, StatusCode::OK);
+    let new = json!({
+        "id": id, "encrypted_name_b64": "bmFtZQ==", "member_key_b64": "bmFtZQ==", "sealed_key_b64": "bmFtZQ==", "encrypted_member_b64": "bmFtZQ==",
+        "owners_name_b64": "bmFtZQ==", "guests_b64": "bmFtZQ==",
+        "keystore": { "cipher_suite": "test", "salt_b64": "AAAAAAAAAAAAAAAAAAAAAA==", "wrapped_master_key_b64": "bmFtZQ==" },
+        "from_existing": true,
+    });
+    assert_eq!(server.post("/api/v1/shared-folders", &admin, new).await.0, StatusCode::CREATED);
+    let item = json!({ "id": file, "parent_id": null, "version": 2, "encrypted_meta_b64": "bWV0YQ==" });
+    let path = format!("/api/v1/shared-folders/{id}");
+    s3.set(Mood::Broken);
+    assert!(server.post(&format!("{path}/items"), &admin, item.clone()).await.0.is_server_error());
+    s3.set(Mood::Fine);
+    for _ in 0..2 {
+        assert_eq!(server.post(&format!("{path}/items"), &admin, item.clone()).await, (StatusCode::OK, json!({ "left": 0 })));
+    }
+    assert_eq!(s3.pieces().len(), 2);
+    // As after a move to S3 storage in the middle of this, which knows nothing of a folder that is not finished. The
+    // own one then stays where it is, and the piece comes over once more.
+    let forget = format!("DELETE FROM person_{}.pieces", id.simple());
+    sqlx::raw_sql(sqlx::AssertSqlSafe(forget)).execute(&pool).await.unwrap();
+    assert_eq!(server.post(&format!("{path}/finish"), &admin, json!({ "from": root })).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(server.get("/api/v1/trash", &admin).await.1, json!([]));
+    assert_eq!(server.post(&format!("{path}/items"), &admin, item).await, (StatusCode::OK, json!({ "left": 0 })));
+    assert_eq!(server.post(&format!("{path}/finish"), &admin, json!({ "from": root })).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(server.send(Method::DELETE, "/api/v1/trash", &admin, json!(null)).await.0, StatusCode::OK);
+    let read = server.in_folder(id, Method::GET, &format!("/api/v1/blobs/{piece}"), &admin, Vec::new()).await;
+    assert_eq!(read, (StatusCode::OK, b"shared".to_vec()));
 }

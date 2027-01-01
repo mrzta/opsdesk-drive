@@ -72,6 +72,12 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     implementation("net.java.dev.jna:jna:5.19.1@aar")
+    // The scanner for the QR code of another device. It works without Google's services and asks nobody.
+    implementation("androidx.camera:camera-camera2:1.7.0")
+    implementation("androidx.camera:camera-view:1.7.0")
+    implementation("com.google.zxing:core:3.6.0")
+    // The camera library asks for an older one with a known hole.
+    constraints { implementation("com.google.guava:guava:33.8.0-android") }
     // Runs the recognition model for photo search on the phone.
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.32.0")
     // Only for the tests, which run on the PC: ./gradlew :app:testGithubDebugUnitTest

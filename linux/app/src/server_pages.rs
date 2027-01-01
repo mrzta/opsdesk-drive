@@ -285,8 +285,8 @@ impl ServerPages {
         let form = Form::new(
             &format!("Remove {name}"),
             &format!(
-                "{name} and everything they stored are deleted from the server for good. To only keep them out for \
-                 a while, choose Pause instead."
+                "{name} and everything they stored are deleted from the server for good. Folders that they share go \
+                 too, for everybody in them. To only keep them out for a while, choose Pause instead."
             ),
             "Remove and Delete",
             &[password.upcast_ref()],

@@ -28,7 +28,7 @@ docker network create copies-net > /dev/null
 docker volume create copies-data > /dev/null
 docker run -d --name copies-pg --network copies-net \
   -e POSTGRES_USER=drive -e POSTGRES_PASSWORD=test -e POSTGRES_DB=drive postgres:19-alpine > /dev/null
-docker run --rm -v copies-data:/data --user 0 --entrypoint chown "$image" -R 10001:10001 /data
+docker run --rm -v copies-data:/data --entrypoint chown postgres:19-alpine -R 10001:10001 /data
 settings=()
 if [ "$storage" != folder ]; then
   key=copies-test-key

@@ -10,13 +10,14 @@ use adw::prelude::*;
 use drive_desktop::{
     account::{recover, Recovery},
     session::{shown, Session},
-    sign_in::{self, Challenge, Details, Invitation, Step, Welcome},
+    sign_in::{self, Challenge, CodeStep, Details, Invitation, Step, Welcome},
     words::in_lines,
 };
 use drive_ffi::trust::UnknownCertificate;
 use gtk::glib::{self, clone};
 
 use crate::{
+    device_link,
     form::{copy_button, to_keep, Form},
     window::Ui,
     work, WEBSITE,
@@ -105,6 +106,9 @@ impl SignInPages {
             .wrap(true)
             .css_classes(["caption"])
             .build();
+        let with_phone = gtk::Button::builder().label("Sign In With Your Phone").halign(gtk::Align::Center).build();
+        with_phone.add_css_class("pill");
+        first.add_below(&with_phone);
         first.add_below(&forgot);
         first.add_below(&new_here);
         first.add_below(&no_server);
@@ -204,6 +208,11 @@ impl SignInPages {
             #[weak]
             this,
             move |_| this.forgot()
+        ));
+        with_phone.connect_clicked(clone!(
+            #[weak]
+            this,
+            move |_| this.sign_in_with_phone()
         ));
         this
     }
@@ -330,6 +339,33 @@ impl SignInPages {
             |this| &this.first,
             move || sign_in::sign_in(details),
             |this, step| this.go_on(step, Self::sign_in),
+        );
+    }
+
+    /// Without the password: a code to scan, and a yes on the phone.
+    fn sign_in_with_phone(self: &Rc<Self>) {
+        let server = self.typed_server();
+        if server.is_empty() {
+            self.first.show_problem(Some("Type the address of your server first."));
+            self.server.grab_focus();
+            return;
+        }
+        self.link.take();
+        let asked = server.clone();
+        self.wait_for(
+            |this| &this.first,
+            move || sign_in::ask_with_code(&asked),
+            move |this, step| match step {
+                CodeStep::Certificate(found) => this.compare(found, Self::sign_in_with_phone),
+                CodeStep::Waiting(waiting) => {
+                    let after = Rc::downgrade(this);
+                    device_link::wait(&this.pages, server, waiting, move |session| {
+                        if let Some(this) = after.upgrade() {
+                            this.finish(session);
+                        }
+                    });
+                }
+            },
         );
     }
 

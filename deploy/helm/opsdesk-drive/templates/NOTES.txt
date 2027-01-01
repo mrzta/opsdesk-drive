@@ -15,7 +15,7 @@ for once:
   kubectl -n {{ .Release.Namespace }} get gateway {{ $name }}
 
 {{ end }}{{ end -}}
-{{ if not .Values.backup.volume }}NO BACKUP is set up. Several copies help when a machine breaks, not when something is deleted. See backup.volume.
+{{ if not (or .Values.backup.volume .Values.backup.s3.bucket) }}NO BACKUP is set up. Several copies help when a machine breaks, not when something is deleted. See backup.s3.
 
 {{ end -}}
 Nothing updates itself. A newer version comes with "helm upgrade --version ...".

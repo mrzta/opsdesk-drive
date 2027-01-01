@@ -1,5 +1,6 @@
 pub mod chunker;
 pub mod crypto;
+pub mod device_link;
 pub mod error;
 pub mod freshness;
 pub mod gc;
@@ -18,6 +19,7 @@ pub mod recovery;
 pub mod request;
 pub mod server_url;
 pub mod share;
+pub mod shared_folder;
 pub mod storage;
 pub mod sync;
 pub mod tree;
@@ -35,6 +37,7 @@ pub use crypto::{
     ARGON2_ITERATIONS, ARGON2_MEMORY_KIB, ARGON2_PARALLELISM, ENVELOPE_VERSION_AES256_GCM,
     KEY_LEN, MIN_BLOB_LEN, MIN_SALT_LEN, NONCE_LEN, SALT_LEN, TAG_LEN, VERSION_LEN,
 };
+pub use device_link::{open_for_device, seal_for_device, DeviceLinkCode, DeviceLinkSecret};
 pub use error::CoreError;
 pub use gc::{
     collect_grace_period_refs, find_orphaned_blobs, mark_and_sweep, DeletedManifestRef, GcReport,
@@ -82,6 +85,10 @@ pub use request::{
     RequestUploadMetadata, REQUEST_CHUNK_VERSION, REQUEST_META_AAD_DOMAIN,
 };
 pub use server_url::{validate_server_url, ServerUrlError, ServerUrlKind, ValidatedServerUrl};
+pub use shared_folder::{
+    key_mark, open_folder_key, open_folder_name, open_guests, seal_folder_key, seal_folder_name, seal_guests,
+    FolderInvite, Guest, KeyMark,
+};
 pub use share::{
     open_link_secret, seal_folder_share, seal_folder_share_with_password, seal_link_secret, seal_share,
     seal_share_with_password, LinkSecret,

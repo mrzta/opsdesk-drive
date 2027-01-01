@@ -14,6 +14,7 @@ pub mod power;
 pub mod recycle_bin;
 pub mod report;
 pub mod runner;
+pub mod shared;
 pub mod tray;
 pub mod update;
 

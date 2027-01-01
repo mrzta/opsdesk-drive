@@ -59,7 +59,7 @@ namespace OpsDeskDrive.Views
             _transferFinished = transferFinished;
             _service = new TransferService(
                 Post,
-                async (request, progress, token) => (await vault.UploadFileWithProgressAsync(
+                async (request, progress, token) => (await (request.Drive as DriveVaultService ?? vault).UploadFileWithProgressAsync(
                     request.LocalPath,
                     request.FileName,
                     request.MimeType,
@@ -87,7 +87,9 @@ namespace OpsDeskDrive.Views
         }
 
         /// <param name="there">The names that the folder in the drive holds already.</param>
-        public void EnqueueUploadPaths(IReadOnlyList<string> paths, string? parentId, IEnumerable<string> there)
+        /// <param name="drive">A shared folder, if it goes into one.</param>
+        public void EnqueueUploadPaths(
+            IReadOnlyList<string> paths, string? parentId, IEnumerable<string> there, DriveVaultService? drive = null)
         {
             if (!_accepting || _vault is not { IsConnected: true } || _service is null)
             {
@@ -100,7 +102,7 @@ namespace OpsDeskDrive.Views
             {
                 if (Directory.Exists(path))
                 {
-                    TrackFolderTask(UploadFolderAsync(path, parentId, _folderCts.Token));
+                    TrackFolderTask(UploadFolderAsync(path, parentId, drive, _folderCts.Token));
                 }
                 else
                 {
@@ -111,7 +113,7 @@ namespace OpsDeskDrive.Views
             var names = UploadNames.Distinct(files.Select(NameOf).ToList(), there);
             for (var index = 0; index < files.Count; index++)
             {
-                EnqueueUploadFile(files[index], names[index], parentId);
+                EnqueueUploadFile(files[index], names[index], parentId, drive);
             }
         }
 
@@ -176,13 +178,13 @@ namespace OpsDeskDrive.Views
             _accepting = true;
         }
 
-        private void EnqueueUploadFile(string path, string name, string? parentId)
+        private void EnqueueUploadFile(string path, string name, string? parentId, DriveVaultService? drive)
         {
             if (!_accepting || _vault is not { IsConnected: true } || _service is null)
             {
                 return;
             }
-            _service.EnqueueUpload(new TransferUploadRequest(path, name, string.Empty, parentId, Resume: true));
+            _service.EnqueueUpload(new TransferUploadRequest(path, name, string.Empty, parentId, Resume: true, drive));
         }
 
         private void TrackFolderTask(Task task)
@@ -204,7 +206,8 @@ namespace OpsDeskDrive.Views
                 TaskScheduler.Default);
         }
 
-        private async Task UploadFolderAsync(string path, string? parentId, CancellationToken cancellationToken)
+        private async Task UploadFolderAsync(
+            string path, string? parentId, DriveVaultService? drive, CancellationToken cancellationToken)
         {
             if (_vault is null || _service is null)
             {
@@ -226,7 +229,7 @@ namespace OpsDeskDrive.Views
                     return;
                 }
 
-                var folderId = await _vault.CreateFolderAsync(name, parentId);
+                var folderId = await (drive ?? _vault).CreateFolderAsync(name, parentId);
                 cancellationToken.ThrowIfCancellationRequested();
                 var entries = await Task.Run(
                     () => Directory.GetFileSystemEntries(path),
@@ -237,12 +240,12 @@ namespace OpsDeskDrive.Views
                     cancellationToken.ThrowIfCancellationRequested();
                     if (Directory.Exists(entry))
                     {
-                        await UploadFolderAsync(entry, folderId, cancellationToken);
+                        await UploadFolderAsync(entry, folderId, drive, cancellationToken);
                     }
                     else
                     {
                         cancellationToken.ThrowIfCancellationRequested();
-                        EnqueueUploadFile(entry, NameOf(entry), folderId);
+                        EnqueueUploadFile(entry, NameOf(entry), folderId, drive);
                     }
                 }
             }

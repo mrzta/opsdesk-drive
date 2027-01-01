@@ -105,7 +105,9 @@ pub fn look_after(places: &Places, version: &str) -> Result<(), String> {
             }
             Snap::here().map_or(Ok(()), |snap| snap.start_at_login(true)).map_err(|error| error.to_string())
         }
-        Ok(_) if is_known() => systemd(&["restart", UNIT]).map(drop).map_err(|error| error.to_string()),
+        // One of another version, whose answer may not even be readable.
+        Ok(_) if is_known() => restart(),
+        Err(error) if is_known() && error.kind() == io::ErrorKind::InvalidData => restart(),
         Ok(_) => {
             let _ = talk::ask(places, Request::Quit);
             wait_until(|| !is_running(places));
@@ -113,6 +115,10 @@ pub fn look_after(places: &Places, version: &str) -> Result<(), String> {
         }
         Err(_) => start(places),
     }
+}
+
+fn restart() -> Result<(), String> {
+    systemd(&["restart", UNIT]).map(drop).map_err(|error| error.to_string())
 }
 
 /// Once the choices say that nothing is to be synced. It ends by itself then, and does not start again.

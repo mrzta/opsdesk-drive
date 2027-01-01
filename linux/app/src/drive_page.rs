@@ -18,8 +18,9 @@ use drive_desktop::{
     photos::{belongs, days_of, Day, Photo},
     settings::Sort,
     transfers::{self, at_once, plan_download, plan_upload, Download, DownloadPlan, Outcome, SmallPictures, Upload},
+    sign_in::FolderLink,
     words::plain,
-    DriveClient, DriveError, NodeSummary, TrashItem, UsageSummary,
+    DriveClient, DriveError, FolderRole, NodeSummary, SharedFolder, TrashItem, UsageSummary,
     sync,
 };
 use gtk::{
@@ -30,6 +31,8 @@ use gtk::{
 use crate::{
     dialogs, file_dialogs,
     files_page::{self, FilesPage, Kind, Row},
+    folder_dialogs,
+    folders_page::FoldersPage,
     form::open_dialog,
     photos_page::{self, day_here, photos, PhotosPage},
     pictures::{decode, preview_of, PREVIEW},
@@ -54,19 +57,30 @@ enum Place {
     /// Links for people without an account.
     Shared,
     Trash,
+    /// The list of folders that several people share.
+    Folders,
+    /// In one of them.
+    Folder,
+    FolderTrash,
 }
 
 impl Place {
     /// Whether there is something of the drive to search, sort and select.
     fn has_files(self) -> bool {
-        !matches!(self, Self::Shared | Self::Trash)
+        !matches!(self, Self::Shared | Self::Trash | Self::Folders | Self::FolderTrash)
+    }
+
+    /// Whether this is a shared folder and not the person's own drive.
+    fn is_inside(self) -> bool {
+        matches!(self, Self::Folder | Self::FolderTrash)
     }
 }
 
 /// Name, title, icon.
-const PLACES: [(Place, &str, &str, &str); 5] = [
+const PLACES: [(Place, &str, &str, &str); 6] = [
     (Place::Files, "files", "Files", "folder-symbolic"),
     (Place::Photos, "photos", "Photos", "folder-pictures-symbolic"),
+    (Place::Folders, "folders", "Shared Folders", "system-users-symbolic"),
     (Place::Starred, "starred", "Starred", "starred-symbolic"),
     (Place::Shared, "shared", "Shared", "emblem-shared-symbolic"),
     (Place::Trash, "trash", "Trash", "user-trash-symbolic"),
@@ -78,7 +92,32 @@ const OLD: Duration = Duration::from_secs(60);
 type Left = Box<dyn Fn(Option<&str>)>;
 type Renewed = Box<dyn Fn(Session)>;
 
+/// A shared folder that is open. It is a drive of its own.
+struct Inside {
+    folder: SharedFolder,
+    drive: Arc<DriveClient>,
+    library: Arc<Library>,
+    trash: Vec<TrashItem>,
+    loaded: bool,
+}
+
+impl Inside {
+    fn name(&self) -> &str {
+        self.folder.name.as_deref().unwrap_or("Shared Folder")
+    }
+
+    fn may_change(&self) -> bool {
+        self.folder.role != FolderRole::Viewer
+    }
+
+    fn is_mine(&self) -> bool {
+        self.folder.role == FolderRole::Owner
+    }
+}
+
 struct State {
+    /// The shared folder that is open, or was the last.
+    inside: Option<Inside>,
     drive: Option<Arc<DriveClient>>,
     session: Option<Session>,
     usage: Option<UsageSummary>,
@@ -99,6 +138,7 @@ struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
+            inside: None,
             drive: None,
             session: None,
             usage: None,
@@ -112,6 +152,31 @@ impl Default for State {
             again: false,
             refreshed: None,
         }
+    }
+}
+
+impl State {
+    /// The shared folder that the person is in.
+    fn inside(&self) -> Option<&Inside> {
+        self.inside.as_ref().filter(|_| self.place.is_inside())
+    }
+
+    /// What is on screen: the drive of the person, or the shared folder.
+    fn drive_now(&self) -> Option<Arc<DriveClient>> {
+        self.inside().map(|inside| inside.drive.clone()).or_else(|| self.drive.clone())
+    }
+
+    fn library_now(&self) -> Arc<Library> {
+        self.inside().map_or(&self.library, |inside| &inside.library).clone()
+    }
+
+    /// What the top of it is called.
+    fn top(&self) -> String {
+        self.inside().map_or("Files", Inside::name).to_string()
+    }
+
+    fn may_change(&self) -> bool {
+        self.inside().is_none_or(Inside::may_change)
     }
 }
 
@@ -148,6 +213,9 @@ pub struct DrivePage {
     photos: Rc<PhotosPage>,
     viewer: Rc<Viewer>,
     shared: Rc<SharedPage>,
+    folders: Rc<FoldersPage>,
+    /// The newest question about shared folders. Answers to earlier ones come too late.
+    asked: Cell<u64>,
     trash: Rc<TrashPage>,
     transfers: Rc<TransferBar>,
     preferences: RefCell<Option<Rc<Preferences>>>,
@@ -237,6 +305,8 @@ impl DrivePage {
             viewer: Viewer::new(&previews),
             previews,
             shared: SharedPage::new(),
+            folders: FoldersPage::new(),
+            asked: Cell::new(0),
             trash: TrashPage::new(),
             transfers: TransferBar::new(),
             preferences: RefCell::default(),
@@ -369,6 +439,7 @@ impl DrivePage {
         self.body.add_named(self.files.widget(), Some("files"));
         self.body.add_named(self.photos.widget(), Some("photos"));
         self.body.add_named(self.shared.widget(), Some("shared"));
+        self.body.add_named(self.folders.widget(), Some("folders"));
         self.body.add_named(self.trash.widget(), Some("trash"));
         let again = gtk::Button::builder()
             .label("Try Again")
@@ -519,10 +590,35 @@ impl DrivePage {
         action("smaller", |this| this.resize_photos(false));
         action("trash", |this| this.move_to_trash());
         action("share", |this| this.share());
+        action("share-with-people", |this| this.spawn(|this| async move { this.share_with_people().await }));
         action("request-files", |this| this.request_files());
         action("versions", |this| this.spawn(|this| async move { this.earlier_versions().await }));
         action("change-date", |this| this.spawn(|this| async move { this.change_date().await }));
         action("preferences", |this| this.open_preferences());
+        action("new-shared-folder", |this| this.spawn(|this| async move { this.new_shared_folder().await }));
+        action("join-folder", |this| {
+            this.spawn(|this| async move {
+                let Some(link) = folder_dialogs::ask_link(&this.ui.window).await else { return };
+                match FolderLink::read(&link) {
+                    Some(link) => this.join_folder(link).await,
+                    None => this.ui.say("This is not a whole invitation link. Copy it again."),
+                }
+            });
+        });
+        action("folder-people", |this| this.show_people());
+        action("folder-trash", |this| this.go(Place::FolderTrash, None));
+        action("open-shared-here", |this| {
+            let id = this.state.borrow().inside().map(|inside| inside.folder.folder_id.clone());
+            if let Some(path) = id.and_then(|id| this.sync().place_of_shared(&id)) {
+                this.sync().open_path(path);
+            } else {
+                this.ui.say("It is not on this computer yet");
+            }
+        });
+        action("keep-shared-here", |this| this.keep_shared_here(true));
+        action("leave-shared-out", |this| this.keep_shared_here(false));
+        action("rename-shared-folder", |this| this.spawn(|this| async move { this.rename_shared_folder().await }));
+        action("leave-shared-folder", |this| this.spawn(|this| async move { this.leave_shared_folder().await }));
         action("show-folder", |this| {
             if let [node] = this.chosen().as_slice() {
                 this.show_folder(node);
@@ -678,6 +774,11 @@ impl DrivePage {
                 shared_page::Wish::Stop(request) => this.spawn(|this| async move { this.stop_request(request).await }),
             }
         ));
+        self.folders.connect_open(clone!(
+            #[weak(rename_to = this)]
+            self,
+            move |folder| this.spawn(move |this| async move { this.enter_folder(folder).await })
+        ));
         self.trash.connect_wish(clone!(
             #[weak(rename_to = this)]
             self,
@@ -709,8 +810,9 @@ impl DrivePage {
             #[weak(rename_to = this)]
             self,
             move |_, row| {
-                if row.index() == 0 {
-                    this.go(Place::Files, None);
+                let place = usize::try_from(row.index()).ok().and_then(|at| PLACES.get(at));
+                if let Some((place @ (Place::Files | Place::Folders), ..)) = place {
+                    this.go(*place, None);
                 }
                 if this.split.is_collapsed() {
                     this.split.set_show_sidebar(false);
@@ -826,7 +928,17 @@ impl DrivePage {
             menu.append_section(None, &section);
         };
         let selected = self.chosen();
-        let on_photos = self.state.borrow().place == Place::Photos;
+        let (on_photos, is_inside, may_change) = {
+            let state = self.state.borrow();
+            (state.place == Place::Photos, state.place.is_inside(), state.may_change())
+        };
+        if !may_change {
+            if selected.len() == 1 {
+                section(&[("Open", "win.open")]);
+            }
+            section(if selected.is_empty() { &[("Refresh", "win.refresh")] } else { &[("Download…", "win.save")] });
+            return menu;
+        }
         if selected.is_empty() {
             section(&[
                 ("Upload Files…", "win.upload-files"),
@@ -844,10 +956,11 @@ impl DrivePage {
         } else {
             ("Add to Starred", "win.star")
         };
-        section(&[("Download…", "win.save"), star]);
-        if let [node] = selected.as_slice() {
+        if is_inside { section(&[("Download…", "win.save")]) } else { section(&[("Download…", "win.save"), star]) }
+        if let ([node], false) = (selected.as_slice(), is_inside) {
             let mut share = vec![("Share a Link…", "win.share")];
             if node.is_dir {
+                share.push(("Share With People…", "win.share-with-people"));
                 share.push(("Ask for Files…", "win.request-files"));
             }
             section(&share);
@@ -883,6 +996,7 @@ impl DrivePage {
         let selected = chosen.len();
         let only = |right: fn(&NodeSummary) -> bool| matches!(chosen.as_slice(), [node] if right(node));
         self.enable("request-files", only(|node| node.is_dir));
+        self.enable("share-with-people", only(|node| node.is_dir));
         self.enable("versions", only(|node| !node.is_dir));
         self.enable("change-date", selected > 0 && chosen.iter().all(belongs));
         self.enable("copy", selected > 0 && chosen.iter().all(|node| !node.is_dir));
@@ -896,6 +1010,18 @@ impl DrivePage {
         for action in ["rename-album", "delete-album"] {
             self.enable(action, own_album);
         }
+        let state = self.state.borrow();
+        if state.place.is_inside() {
+            // About the own drive only: links, stars and albums.
+            for action in ["star", "unstar", "share", "share-with-people", "request-files", "add-to-album", "take-out", "change-date"] {
+                self.enable(action, false);
+            }
+        }
+        if !state.may_change() {
+            for action in ["rename", "move", "copy", "trash", "versions"] {
+                self.enable(action, false);
+            }
+        }
     }
 
     /// What the person means: the photo as large as the window, or what is selected.
@@ -904,9 +1030,9 @@ impl DrivePage {
             return vec![NodeSummary::clone(&photo)];
         }
         match self.state.borrow().place {
-            Place::Shared | Place::Trash => Vec::new(),
+            Place::Shared | Place::Trash | Place::Folders | Place::FolderTrash => Vec::new(),
             Place::Photos => self.photos.selected().iter().map(|photo| NodeSummary::clone(photo)).collect(),
-            Place::Files | Place::Starred => self.files.selected(),
+            Place::Files | Place::Starred | Place::Folder => self.files.selected(),
         }
     }
 
@@ -926,12 +1052,12 @@ impl DrivePage {
     fn go(self: &Rc<Self>, place: Place, folder: Option<String>) {
         {
             let mut state = self.state.borrow_mut();
+            let was = std::mem::replace(&mut state.place, place);
             let way: Vec<String> =
-                state.library.path(folder.as_deref()).iter().map(|folder| folder.node_id.clone()).collect();
-            if (state.place, &state.way) != (place, &way) {
-                let before = (state.place, std::mem::replace(&mut state.way, way));
+                state.library_now().path(folder.as_deref()).iter().map(|folder| folder.node_id.clone()).collect();
+            if (was, &state.way) != (place, &way) {
+                let before = (was, std::mem::replace(&mut state.way, way));
                 state.before.push(before);
-                state.place = place;
                 drop(state);
                 self.files.unselect();
             }
@@ -944,8 +1070,11 @@ impl DrivePage {
         self.show();
         match place {
             Place::Photos => self.photos.begin(),
-            Place::Files | Place::Starred if self.files.focus() => {}
+            Place::Files | Place::Starred | Place::Folder if self.files.focus() => {}
             _ => self.focus_page(),
+        }
+        if place == Place::Folders {
+            self.ask_for_folders();
         }
     }
 
@@ -960,30 +1089,33 @@ impl DrivePage {
         if let Some((place, way)) = before {
             {
                 let mut state = self.state.borrow_mut();
-                let still = state.library.still_there(&way);
-                state.way = state.library.path(still.as_deref()).iter().map(|folder| folder.node_id.clone()).collect();
-                state.place = place;
+                // The shared folder may be gone meanwhile.
+                let gone = place.is_inside() && state.inside.is_none();
+                state.place = if gone { Place::Folders } else { place };
+                let library = state.library_now();
+                let still = library.still_there(&way);
+                state.way = library.path(still.as_deref()).iter().map(|folder| folder.node_id.clone()).collect();
             }
             self.files.unselect();
             self.show();
             // Photos stay where they were scrolled to.
-            if !matches!(place, Place::Files | Place::Starred) || !self.files.focus() {
+            if !matches!(place, Place::Files | Place::Starred | Place::Folder) || !self.files.focus() {
                 self.focus_page();
             }
         }
     }
 
     fn go_up(self: &Rc<Self>) {
-        let above = {
+        let (place, above) = {
             let state = self.state.borrow();
-            if state.place != Place::Files || state.way.is_empty() {
+            if !matches!(state.place, Place::Files | Place::Folder) || state.way.is_empty() {
                 return;
             }
             // The folder that was open is easy to find again.
             self.files.select_later(state.way[state.way.len() - 1].clone());
-            state.way.iter().rev().nth(1).cloned()
+            (state.place, state.way.iter().rev().nth(1).cloned())
         };
-        self.go(Place::Files, above);
+        self.go(place, above);
     }
 
     fn folder(&self) -> Option<String> {
@@ -1025,31 +1157,50 @@ impl DrivePage {
         let kind = self.kind();
         let state = self.state.borrow();
         let place = state.place;
-        let library = state.library.clone();
+        let library = state.library_now();
         let folder = state.way.last().cloned();
+        let may_add = matches!(place, Place::Files | Place::Folder) && state.may_change();
+        // The small pictures are where the files are.
+        if let Some(drive) = state.drive_now() {
+            self.previews.follow(&drive);
+        }
         let in_album = place == Place::Photos && self.photos.album().is_some();
         self.back.set_visible(!state.before.is_empty() || self.search_button.is_active() || in_album);
-        self.trash.show(&state.trash);
-        let loaded = state.loaded;
+        let (trash, only_restores) = match state.inside() {
+            Some(inside) => (&inside.trash, !inside.is_mine()),
+            None => (&state.trash, false),
+        };
+        self.trash.show(trash, only_restores);
+        let loaded = state.inside().map_or(state.loaded, |inside| inside.loaded);
         drop(state);
 
-        let row = PLACES.iter().position(|one| one.0 == place).and_then(|at| i32::try_from(at).ok());
+        let on_list = if place.is_inside() { Place::Folders } else { place };
+        let row = PLACES.iter().position(|one| one.0 == on_list).and_then(|at| i32::try_from(at).ok());
         self.settling.set(true);
         self.places.select_row(row.and_then(|at| self.places.row_at_index(at)).as_ref());
         self.settling.set(false);
 
         self.top.set_visible_child_name(if self.search_button.is_active() { "search" } else { "path" });
         self.show_path(place, &library, folder.as_deref());
-        let hint = if place == Place::Photos { "Search your photos" } else { "Search your drive" };
+        let hint = match place {
+            Place::Photos => "Search your photos",
+            Place::Folder => "Search this folder",
+            _ => "Search your drive",
+        };
         self.search.set_placeholder_text(Some(hint));
         self.fit_view_menu(place);
         self.search_button.set_sensitive(place.has_files());
-        self.add.set_visible(place == Place::Files);
+        self.add.set_visible(may_add);
         for action in ["upload-files", "upload-folder", "new-folder"] {
-            self.enable(action, place == Place::Files);
+            self.enable(action, may_add);
         }
 
-        if loaded && place == Place::Photos {
+        if place == Place::Folders {
+            // It says itself whether it waits for something.
+            self.body.set_visible_child_name("folders");
+        } else if !loaded && place.is_inside() {
+            self.body.set_visible_child_name("loading");
+        } else if loaded && place == Place::Photos {
             let words = if self.search_button.is_active() { self.search.text() } else { "".into() };
             self.photos.search(&words);
             self.body.set_visible_child_name("photos");
@@ -1063,7 +1214,7 @@ impl DrivePage {
             self.files.show(kind, rows);
             self.body.set_visible_child_name(match place {
                 Place::Shared => "shared",
-                Place::Trash => "trash",
+                Place::Trash | Place::FolderTrash => "trash",
                 _ => "files",
             });
         }
@@ -1102,26 +1253,36 @@ impl DrivePage {
             self.path.remove(&child);
         }
         let way = library.path(folder);
-        let title = PLACES.iter().find(|one| one.0 == place).map_or("", |one| one.2);
+        let title_of = |place| PLACES.iter().find(|one| one.0 == place).map_or("", |one| one.2);
         let album = self.photos.album().filter(|_| place == Place::Photos);
-        let inside = way.len() + usize::from(album.is_some());
-        let steps = std::iter::once((None, title))
-            .chain(way.iter().map(|folder| (Some(folder.node_id.clone()), folder.name.as_str())))
-            .chain(album.iter().map(|album| (None, album.name.as_str())));
-        for (at, (id, name)) in steps.enumerate() {
+        let mut steps = match self.state.borrow().inside() {
+            Some(inside) => vec![
+                (Place::Folders, None, title_of(Place::Folders).to_string()),
+                (Place::Folder, None, inside.name().to_string()),
+            ],
+            None => vec![(place, None, title_of(place).to_string())],
+        };
+        let files = if place.is_inside() { Place::Folder } else { place };
+        steps.extend(way.iter().map(|folder| (files, Some(folder.node_id.clone()), folder.name.clone())));
+        steps.extend(album.iter().map(|album| (place, None, album.name.clone())));
+        if place == Place::FolderTrash {
+            steps.push((place, None, title_of(Place::Trash).to_string()));
+        }
+        let inside = steps.len() - 1;
+        for (at, (leads_to, id, name)) in steps.into_iter().enumerate() {
             if at > 0 {
                 let between = gtk::Label::builder().label("/").css_classes(["dim-label"]).build();
                 between.set_accessible_role(gtk::AccessibleRole::Presentation);
                 self.path.append(&between);
             }
             let label = gtk::Label::builder()
-                .label(name)
+                .label(&name)
                 .ellipsize(gtk::pango::EllipsizeMode::Middle)
                 .max_width_chars(28)
                 .build();
             let step = gtk::Button::builder().child(&label).css_classes(["flat"]).build();
             if name.chars().count() > 28 {
-                step.set_tooltip_text(Some(name));
+                step.set_tooltip_text(Some(&name));
             }
             if at == inside {
                 step.add_css_class("here");
@@ -1136,7 +1297,7 @@ impl DrivePage {
                             this.photos.open_album(None);
                         }
                     } else {
-                        this.go(place, id.clone());
+                        this.go(leads_to, id.clone());
                     }
                 }
             ));
@@ -1185,8 +1346,10 @@ impl DrivePage {
         self.photos.forget();
         self.files.show(Kind::Folder, Vec::new());
         self.shared.forget();
+        self.folders.forget();
+        self.asked.set(self.asked.get() + 1);
         self.show_waiting(0);
-        self.trash.show(&[]);
+        self.trash.show(&[], false);
         // Before it is gone from here, as closing it looks for it.
         let preferences = self.preferences.borrow().clone();
         if let Some(preferences) = preferences {
@@ -1201,7 +1364,9 @@ impl DrivePage {
 
     /// Whether this is still the drive on screen, after waiting for it.
     fn is_here(&self, drive: &Arc<DriveClient>) -> bool {
-        self.state.borrow().drive.as_ref().is_some_and(|here| Arc::ptr_eq(here, drive))
+        let state = self.state.borrow();
+        let inside = state.inside.as_ref().map(|inside| &inside.drive);
+        state.drive.iter().chain(inside).any(|here| Arc::ptr_eq(here, drive))
     }
 
     /// This page, unless it is gone or somebody signed out by the time that it is asked for.
@@ -1218,6 +1383,13 @@ impl DrivePage {
     }
 
     fn refresh(self: &Rc<Self>) {
+        let place = self.state.borrow().place;
+        if place == Place::Folders || place.is_inside() {
+            self.ask_for_folders();
+        }
+        if place.is_inside() {
+            return;
+        }
         {
             let mut state = self.state.borrow_mut();
             if state.drive.is_none() {
@@ -1308,14 +1480,19 @@ impl DrivePage {
             let mut state = self.state.borrow_mut();
             // Another device may have moved or removed the open folder.
             let still = library.still_there(&state.way);
-            state.way = library.path(still.as_deref()).iter().map(|folder| folder.node_id.clone()).collect();
+            // In a shared folder, it is the way in there.
+            if !state.place.is_inside() {
+                state.way = library.path(still.as_deref()).iter().map(|folder| folder.node_id.clone()).collect();
+            }
             state.library = library.clone();
             state.refreshed = Some(Instant::now());
             !std::mem::replace(&mut state.loaded, true)
         };
         self.photos.set_days(Rc::new(days), today);
         self.show();
-        self.viewer.update(library);
+        if !self.state.borrow().place.is_inside() {
+            self.viewer.update(library);
+        }
         if first && !self.search_button.is_active() {
             self.files.focus();
         }
@@ -1333,7 +1510,10 @@ impl DrivePage {
             state.loaded &= !matches!(error, DriveError::OlderCopy);
             state.loaded
         };
-        if matches!(error, DriveError::OlderCopy) {
+        let place = self.state.borrow().place;
+        if place == Place::Folders || place.is_inside() {
+            // About what is not on screen. It is said when the person goes there.
+        } else if matches!(error, DriveError::OlderCopy) {
             self.body.set_visible_child_name("older");
         } else if loaded {
             self.ui.say(&plain(error));
@@ -1383,7 +1563,7 @@ impl DrivePage {
         done: Option<&str>,
         change: impl FnOnce(&DriveClient) -> Result<T, DriveError> + Send + 'static,
     ) -> Option<T> {
-        let drive = self.state.borrow().drive.clone()?;
+        let drive = self.state.borrow().drive_now()?;
         let result = work::run({
             let drive = drive.clone();
             move || change(&drive)
@@ -1414,7 +1594,16 @@ impl DrivePage {
         ids: Vec<String>,
         change: impl Fn(&DriveClient, &str) -> Result<(), DriveError> + Send + Sync + 'static,
     ) -> Vec<String> {
-        let Some(drive) = self.state.borrow().drive.clone() else { return Vec::new() };
+        let Some(drive) = self.state.borrow().drive_now() else { return Vec::new() };
+        self.change_each_in(drive, ids, change).await
+    }
+
+    async fn change_each_in(
+        self: &Rc<Self>,
+        drive: Arc<DriveClient>,
+        ids: Vec<String>,
+        change: impl Fn(&DriveClient, &str) -> Result<(), DriveError> + Send + Sync + 'static,
+    ) -> Vec<String> {
         let all = ids.len();
         let results = work::run({
             let drive = drive.clone();
@@ -1435,7 +1624,7 @@ impl DrivePage {
 
     async fn new_folder(self: Rc<Self>) {
         let folder = self.folder();
-        let library = self.state.borrow().library.clone();
+        let library = self.state.borrow().library_now();
         let problem = {
             let folder = folder.clone();
             move |name: &str| name_problem(&library, folder.as_deref(), name, None)
@@ -1450,7 +1639,7 @@ impl DrivePage {
 
     async fn rename(self: Rc<Self>) {
         let Ok([node]) = <[NodeSummary; 1]>::try_from(self.chosen()) else { return };
-        let library = self.state.borrow().library.clone();
+        let library = self.state.borrow().library_now();
         let problem = {
             let (parent, id) = (node.parent_id.clone(), node.node_id.clone());
             move |name: &str| name_problem(&library, parent.as_deref(), name, Some(&id))
@@ -1467,11 +1656,14 @@ impl DrivePage {
         if ids.is_empty() {
             return;
         }
-        let library = self.state.borrow().library.clone();
+        let (library, top) = {
+            let state = self.state.borrow();
+            (state.library_now(), state.top())
+        };
         let from = selected[0].parent_id.clone().filter(|id| library.get(id).is_some());
-        let to = dialogs::ask_folder(&self.ui.window, library.clone(), ids.clone(), from).await;
+        let to = dialogs::ask_folder(&self.ui.window, library.clone(), ids.clone(), from, top.clone()).await;
         let Some(to) = to else { return };
-        let name = to.as_deref().and_then(|id| library.get(id)).map_or("Files", |node| &node.name).to_string();
+        let name = to.as_deref().and_then(|id| library.get(id)).map_or(&top, |node| &node.name).to_string();
         let worked = self.change_each(ids, move |drive, id| drive.move_node(id.to_string(), to.clone())).await;
         if !worked.is_empty() {
             let names: Vec<&str> = selected
@@ -1526,7 +1718,302 @@ impl DrivePage {
 
     fn show_folder(self: &Rc<Self>, node: &NodeSummary) {
         self.files.select_later(node.node_id.clone());
-        self.go(Place::Files, node.parent_id.clone());
+        let place = if self.state.borrow().place.is_inside() { Place::Folder } else { Place::Files };
+        self.go(place, node.parent_id.clone());
+    }
+
+    // --- Shared folders ---
+
+    /// Asks which there are, and what is in the one that is open.
+    fn ask_for_folders(self: &Rc<Self>) {
+        let round = self.asked.get() + 1;
+        self.asked.set(round);
+        self.spawn(move |this| async move {
+            let (own, open) = {
+                let state = this.state.borrow();
+                let Some(own) = state.drive.clone() else { return };
+                (own, state.inside().map(|inside| (inside.folder.folder_id.clone(), inside.drive.clone())))
+            };
+            let found = work::run(move || {
+                let folders = own.list_shared_folders()?;
+                let Some((id, drive)) = open else { return Ok((folders, None)) };
+                let Some(folder) = folders.iter().find(|folder| folder.folder_id == id).cloned() else {
+                    return Ok((folders, None));
+                };
+                let library = drive.list_nodes().map(Library::new);
+                let trash = drive.list_trash().map(trash_shown).unwrap_or_default();
+                Ok::<_, DriveError>((folders, Some((folder, library, trash))))
+            })
+            .await;
+            if this.asked.get() != round {
+                return;
+            }
+            match found {
+                Ok((folders, open)) => {
+                    this.folders.show(folders);
+                    this.found_inside(open).await;
+                }
+                Err(error @ DriveError::Unauthorized { .. }) => this.not_found(&error),
+                Err(error) if this.state.borrow().place.is_inside() => this.ui.say(&plain(&error)),
+                Err(error) => this.folders.show_problem(&plain(&error)),
+            }
+        });
+    }
+
+    async fn found_inside(self: &Rc<Self>, open: Option<(SharedFolder, Result<Library, DriveError>, Vec<TrashItem>)>) {
+        if !self.state.borrow().place.is_inside() {
+            return;
+        }
+        let Some((folder, library, trash)) = open else {
+            self.ui.say("This shared folder is not there any more, or not for you");
+            return self.close_folder();
+        };
+        let library = match library {
+            Ok(library) => Arc::new(library),
+            Err(DriveError::OlderCopy) => {
+                let sure = dialogs::confirm(
+                    &self.ui.window,
+                    "The Server Went Back in Time",
+                    "It is showing an older copy of this shared folder than this computer has seen, so newer files \
+                     may be missing. Go on only if you know that the server was restored from a backup.",
+                    "Go On With the Older Copy",
+                );
+                if sure.await {
+                    self.change(None, |drive| drive.accept_older_copy()).await;
+                } else {
+                    self.close_folder();
+                }
+                return;
+            }
+            Err(error) => {
+                self.ui.say(&plain(&error));
+                if !self.state.borrow().inside().is_some_and(|inside| inside.loaded) {
+                    self.close_folder();
+                }
+                return;
+            }
+        };
+        let first = {
+            let mut state = self.state.borrow_mut();
+            // Somebody else may have moved or removed the folder that is open in it.
+            let still = library.still_there(&state.way);
+            state.way = library.path(still.as_deref()).iter().map(|folder| folder.node_id.clone()).collect();
+            let Some(inside) = &mut state.inside else { return };
+            // With other rights, the menu has other lines.
+            if inside.folder.role != folder.role {
+                self.menu_is_for.set(None);
+            }
+            (inside.folder, inside.library, inside.trash) = (folder, library.clone(), trash);
+            !std::mem::replace(&mut inside.loaded, true)
+        };
+        self.show();
+        self.viewer.update(library);
+        if first {
+            self.files.focus();
+        }
+    }
+
+    async fn enter_folder(self: Rc<Self>, folder: SharedFolder) {
+        let Some(own) = self.state.borrow().drive.clone() else { return };
+        let id = folder.folder_id.clone();
+        let opened = work::run({
+            let own = own.clone();
+            move || own.open_shared_folder(id)
+        })
+        .await;
+        if !self.is_here(&own) {
+            return;
+        }
+        match opened {
+            Ok(drive) => {
+                {
+                    let mut state = self.state.borrow_mut();
+                    // Going back leads to this one, and no longer to the last.
+                    state.before.retain(|before| !before.0.is_inside());
+                    if state.place.is_inside() {
+                        (state.place, state.way) = (Place::Folders, Vec::new());
+                    }
+                    state.inside = Some(Inside { folder, drive, library: Arc::default(), trash: Vec::new(), loaded: false });
+                }
+                self.menu_is_for.set(None);
+                self.go(Place::Folder, None);
+                self.ask_for_folders();
+            }
+            Err(error) => {
+                self.ui.say(&plain(&error));
+                self.ask_for_folders();
+            }
+        }
+    }
+
+    /// Back to the list, with nothing left of it.
+    fn close_folder(self: &Rc<Self>) {
+        {
+            let mut state = self.state.borrow_mut();
+            state.inside = None;
+            state.before.retain(|before| !before.0.is_inside());
+            (state.place, state.way) = (Place::Files, Vec::new());
+        }
+        self.go(Place::Folders, None);
+    }
+
+    /// Asks the own drive for something about shared folders.
+    async fn about_folders<T: Send + 'static>(
+        self: &Rc<Self>,
+        ask: impl FnOnce(&DriveClient) -> Result<T, DriveError> + Send + 'static,
+    ) -> Option<T> {
+        let own = self.state.borrow().drive.clone()?;
+        let answer = work::run({
+            let own = own.clone();
+            move || ask(&own)
+        })
+        .await;
+        if !self.is_here(&own) {
+            return None;
+        }
+        answer.map_err(|error| self.ui.say(&plain(&error))).ok()
+    }
+
+    fn my_name(&self) -> String {
+        self.session().map(|session| session.username).filter(|name| !name.is_empty()).unwrap_or("Somebody".to_string())
+    }
+
+    /// Opens one that was just made or joined.
+    async fn enter_by_id(self: Rc<Self>, id: String) {
+        let found = self.about_folders(move |own| Ok(own.list_shared_folders()?.into_iter().find(|one| one.folder_id == id)));
+        if let Some(Some(folder)) = found.await {
+            self.enter_folder(folder).await;
+        }
+    }
+
+    async fn new_shared_folder(self: Rc<Self>) {
+        let Some(name) = dialogs::ask_name(&self.ui.window, "New Shared Folder", "", "Create", |_| None).await else {
+            return;
+        };
+        let me = self.my_name();
+        if let Some(id) = self.about_folders(move |own| own.create_shared_folder(name, me)).await {
+            self.clone().enter_by_id(id).await;
+            // Nobody else is in it yet, and that is what it is for.
+            self.show_people();
+        }
+    }
+
+    fn keep_shared_here(self: &Rc<Self>, keep: bool) {
+        let Some(id) = self.state.borrow().inside().map(|inside| inside.folder.folder_id.clone()) else { return };
+        self.sync().keep_shared(&id, keep);
+        self.menu_is_for.set(None);
+        self.show();
+        self.ui.say(if keep { "It comes to this computer now" } else { "It leaves this computer, and stays for everybody" });
+    }
+
+    /// Makes a shared folder of the selected one, which may take a while.
+    async fn share_with_people(self: Rc<Self>) {
+        let chosen = self.chosen();
+        let ([folder], Some(drive)) = (chosen.as_slice(), self.state.borrow().drive.clone()) else { return };
+        if !folder.is_dir || !folder_dialogs::ask_to_share(&self.ui.window, &folder.name).await || !self.is_here(&drive) {
+            return;
+        }
+        let (folder, me) = (folder.clone(), self.my_name());
+        let bytes = self.state.borrow().library.bytes_in(&folder.node_id);
+        let this = self.for_now(&drive);
+        let made: Arc<Mutex<Option<String>>> = Arc::default();
+        self.transfers.add(Batch {
+            doing: "Sharing",
+            files: vec![(folder.name.clone(), bytes)],
+            work: Box::new({
+                let made = made.clone();
+                move |meter| {
+                    transfers::run_share(&drive, &folder, bytes, &me, meter, |id| {
+                        *made.lock().unwrap_or_else(PoisonError::into_inner) = Some(id);
+                    })
+                }
+            }),
+            then: Box::new(move |outcome, stopped| {
+                let Some(this) = this() else { return };
+                this.refresh();
+                let Some(id) = made.lock().unwrap_or_else(PoisonError::into_inner).take() else {
+                    match outcome.problems.first() {
+                        Some((name, error)) => this.ui.say(&format!("{name}: {}", plain(error))),
+                        None if stopped => this.ui.say("Stopped. The folder is where it was."),
+                        None => {}
+                    }
+                    return;
+                };
+                this.spawn(|this| async move {
+                    this.clone().enter_by_id(id.clone()).await;
+                    // Nobody else is in it yet, and that is what it is for.
+                    if this.state.borrow().inside().is_some_and(|inside| inside.folder.folder_id == id) {
+                        this.show_people();
+                    }
+                });
+            }),
+        });
+    }
+
+    pub async fn join_folder(self: &Rc<Self>, link: FolderLink) {
+        if !self.session().is_some_and(|session| session.is_at(&link.server)) {
+            return self.ui.say(&format!("This invitation is for {}. Sign in there first.", link.server));
+        }
+        let code = link.code.clone();
+        let Some(offered) = self.about_folders(move |own| own.look_at_folder_invitation(code)).await else { return };
+        let me = self.my_name();
+        if !folder_dialogs::ask_to_join(&self.ui.window, &offered, &me).await {
+            return;
+        }
+        if let Some(id) = self.about_folders(move |own| own.accept_folder_invitation(link.code, me)).await {
+            self.clone().enter_by_id(id).await;
+        }
+    }
+
+    fn show_people(&self) {
+        let state = self.state.borrow();
+        if let (Some(own), Some(inside)) = (state.drive.clone(), state.inside()) {
+            folder_dialogs::people(&self.ui.window, own, inside.folder.clone());
+        }
+    }
+
+    async fn rename_shared_folder(self: Rc<Self>) {
+        let Some(folder) = self.state.borrow().inside().map(|inside| inside.folder.clone()) else { return };
+        let before = folder.name.clone().unwrap_or_default();
+        let name = dialogs::ask_name(&self.ui.window, "Rename Shared Folder", &before, "Rename", |_| None).await;
+        let Some(name) = name else { return };
+        if self.about_folders(move |own| own.rename_shared_folder(folder.folder_id, name)).await.is_some() {
+            self.ask_for_folders();
+        }
+    }
+
+    async fn leave_shared_folder(self: Rc<Self>) {
+        let Some(folder) = self.state.borrow().inside().map(|inside| inside.folder.clone()) else { return };
+        let (name, mine) = (folder.name.clone().unwrap_or_default(), folder.role == FolderRole::Owner);
+        let (title, text, go) = if mine {
+            (
+                format!("Delete \"{name}\" for Everybody?"),
+                "Everything in it is deleted for good, for everybody in it. This can't be undone. Download first what \
+                 somebody still needs.",
+                "Delete for Good",
+            )
+        } else {
+            (
+                format!("Leave \"{name}\"?"),
+                "You will not see it any more. To come back, you need a new invitation. What you added stays in the \
+                 folder.",
+                "Leave",
+            )
+        };
+        if !dialogs::confirm(&self.ui.window, &title, text, go).await {
+            return;
+        }
+        let left = self.about_folders(move |own| {
+            let id = folder.folder_id;
+            if mine {
+                return own.delete_shared_folder(id);
+            }
+            let me = own.list_folder_members(id.clone())?.into_iter().find(|member| member.is_me);
+            me.map_or(Ok(()), |me| own.remove_folder_member(id, me.member_id, false))
+        });
+        if left.await.is_some() {
+            self.close_folder();
+        }
     }
 
     // --- Photos ---
@@ -1534,7 +2021,7 @@ impl DrivePage {
     fn look_at(self: &Rc<Self>, photos: Vec<Photo>, at: usize) {
         let (drive, library) = {
             let state = self.state.borrow();
-            (state.drive.clone(), state.library.clone())
+            (state.drive_now(), state.library_now())
         };
         if let (Some(drive), false) = (drive, photos.is_empty()) {
             self.root.set_visible_child_name("viewer");
@@ -1588,6 +2075,28 @@ impl DrivePage {
                 section(None, &[("Rename Album…", "win.rename-album"), ("Delete Album…", "win.delete-album")]);
             }
         } else if place.has_files() {
+            if let Some(inside) = self.state.borrow().inside() {
+                let people = if inside.is_mine() { "Share This Folder…" } else { "Who Is in This Folder…" };
+                let mut about = vec![(people, "win.folder-people")];
+                if inside.may_change() {
+                    about.push(("Trash of This Folder", "win.folder-trash"));
+                }
+                match self.sync().keeps_shared(&inside.folder.folder_id) {
+                    Some(true) => {
+                        about.push(("Open on This Computer", "win.open-shared-here"));
+                        about.push(("Do Not Keep on This Computer", "win.leave-shared-out"));
+                    }
+                    Some(false) => about.push(("Keep on This Computer", "win.keep-shared-here")),
+                    None => {}
+                }
+                if inside.is_mine() {
+                    about.push(("Rename This Shared Folder…", "win.rename-shared-folder"));
+                    about.push(("Delete This Shared Folder…", "win.leave-shared-folder"));
+                } else {
+                    about.push(("Leave This Shared Folder…", "win.leave-shared-folder"));
+                }
+                section(None, &about);
+            }
             let sorts = [("Name", "win.sort::name"), ("Last Changed", "win.sort::changed"), ("Size", "win.sort::size")];
             section(Some("Sort By"), &sorts);
             section(None, &[("Reverse Order", "win.descending")]);
@@ -1706,10 +2215,14 @@ impl DrivePage {
         undo: impl Fn(&DriveClient, &str) -> Result<(), DriveError> + Send + Sync + 'static,
     ) {
         let (back, undo) = (Rc::downgrade(self), Arc::new(undo));
+        // Where it was done, wherever the person is by the time that they want it back.
+        let Some(drive) = self.state.borrow().drive_now() else { return };
         self.ui.say_with(text, "Undo", move || {
-            let (Some(this), ids, undo) = (back.upgrade(), ids.clone(), undo.clone()) else { return };
+            let (Some(this), drive, ids, undo) = (back.upgrade(), drive.clone(), ids.clone(), undo.clone()) else {
+                return;
+            };
             this.spawn(move |this| async move {
-                this.change_each(ids, move |drive, id| undo(drive, id)).await;
+                this.change_each_in(drive, ids, move |drive, id| undo(drive, id)).await;
             });
         });
     }
@@ -1749,7 +2262,7 @@ impl DrivePage {
 
     async fn earlier_versions(self: Rc<Self>) {
         let Ok([file]) = <[NodeSummary; 1]>::try_from(self.chosen()) else { return };
-        let Some(drive) = self.state.borrow().drive.clone() else { return };
+        let Some(drive) = self.state.borrow().drive_now() else { return };
         let Some(version) = file_dialogs::ask_version(&self.ui.window, drive, &file).await else { return };
         let done = format!("\"{}\" is as it was {}", file.name, when::moment(version.created_at));
         self.files.select_later(file.node_id.clone());
@@ -1972,6 +2485,11 @@ impl DrivePage {
             state.session = Some(session.clone());
         }
         self.previews.set_drive(Some(drive.clone()));
+        // An open shared folder still has the sign-in from before, which may have ended.
+        let was_inside = self.state.borrow().place.is_inside();
+        if self.state.borrow_mut().inside.take().is_some() && was_inside {
+            self.close_folder();
+        }
         let preferences = self.preferences.borrow().clone();
         if let Some(preferences) = preferences {
             preferences.renewed(session, drive);
@@ -1984,7 +2502,7 @@ impl DrivePage {
     /// Next to each file, a second one.
     fn copy(self: &Rc<Self>) {
         let files = self.chosen();
-        let Some(drive) = self.state.borrow().drive.clone() else { return };
+        let Some(drive) = self.state.borrow().drive_now() else { return };
         if files.is_empty() || files.iter().any(|node| node.is_dir) {
             return;
         }
@@ -2039,10 +2557,12 @@ impl DrivePage {
     }
 
     async fn upload(self: Rc<Self>, files: Vec<PathBuf>, unreadable: usize) {
-        let Some(drive) = self.state.borrow().drive.clone() else { return };
+        let Some(drive) = self.state.borrow().drive_now().filter(|_| self.state.borrow().may_change()) else {
+            return self.ui.say("You can look at what is in this folder. Its owner can let you add files, too.");
+        };
         let into = self.folder();
         let there: Vec<String> =
-            self.state.borrow().library.inside(into.as_deref()).map(|node| node.name.clone()).collect();
+            self.state.borrow().library_now().inside(into.as_deref()).map(|node| node.name.clone()).collect();
         let plan = work::run(move || plan_upload(&files, &there)).await;
         let skipped = plan.skipped + unreadable;
         if skipped > 0 {
@@ -2078,7 +2598,8 @@ impl DrivePage {
 
     fn open(self: &Rc<Self>, node: &NodeSummary) {
         if node.is_dir {
-            return self.go(Place::Files, Some(node.node_id.clone()));
+            let place = if self.state.borrow().place.is_inside() { Place::Folder } else { Place::Files };
+            return self.go(place, Some(node.node_id.clone()));
         }
         if belongs(node) {
             // With those around it, in the order on screen.
@@ -2108,7 +2629,7 @@ impl DrivePage {
     }
 
     fn fetch_to_open(self: &Rc<Self>, node: &NodeSummary, copy: PathBuf) {
-        let Some(drive) = self.state.borrow().drive.clone() else { return };
+        let Some(drive) = self.state.borrow().drive_now() else { return };
         let file = Download {
             node_id: node.node_id.clone(),
             name: node.name.clone(),
@@ -2151,8 +2672,8 @@ impl DrivePage {
 
     async fn save(self: Rc<Self>) {
         let selected = self.chosen();
-        let Some(drive) = self.state.borrow().drive.clone() else { return };
-        let library = self.state.borrow().library.clone();
+        let Some(drive) = self.state.borrow().drive_now() else { return };
+        let library = self.state.borrow().library_now();
         let dialog = gtk::FileDialog::builder().title("Download").accept_label("Download").modal(true).build();
         if let Some(downloads) = glib::user_special_dir(glib::UserDirectory::Downloads) {
             dialog.set_initial_folder(Some(&gio::File::for_path(downloads)));

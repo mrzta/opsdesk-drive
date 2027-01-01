@@ -1,7 +1,7 @@
 //! What the app shows about syncing: the contents of `status.json`.
 //!
 //! The file stays on this device. It can name the user's files, so it is removed on sign-out,
-//! and it never holds keys, tokens, ids or server replies.
+//! and it never holds keys, tokens or server replies, nor any ids but those of shared folders.
 
 use std::{
     cell::RefCell,
@@ -39,6 +39,9 @@ pub struct StatusFile<'a> {
     pub files_left: usize,
     /// `None` until backups have started.
     pub backup: Option<BackupStatus<'a>>,
+    /// Each with its `id`, `name`, `folder`, `state` and `message`.
+    #[cfg(windows)]
+    pub shared: &'a [crate::windows::shared::FolderStatus],
 }
 
 #[derive(Serialize)]
@@ -198,6 +201,10 @@ impl<F: LocalFolder, R: Fn(usize)> LocalFolder for Progress<'_, F, R> {
         Ok(())
     }
 
+    fn mark_edited(&self, path: &Path) -> Result<()> {
+        self.folder.mark_edited(path)
+    }
+
     fn rename(&self, from: &Path, to: &Path) -> Result<()> {
         self.folder.rename(from, to)?;
         self.change(|waiting| {
@@ -338,6 +345,9 @@ mod tests {
             unimplemented!()
         }
         fn mark_synced(&self, _: &Path, _: &Tag, _: Option<Stamp>) -> Result<()> {
+            Ok(())
+        }
+        fn mark_edited(&self, _: &Path) -> Result<()> {
             Ok(())
         }
         fn rename(&self, _: &Path, _: &Path) -> Result<()> {

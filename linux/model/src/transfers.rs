@@ -479,6 +479,26 @@ pub fn run_copy(
     )
 }
 
+/// Makes a shared folder of one in the own drive. `bytes` is how much is in it, and `made` hears the new id.
+pub fn run_share(
+    drive: &DriveClient,
+    folder: &NodeSummary,
+    bytes: u64,
+    my_name: &str,
+    meter: &Arc<Meter>,
+    made: impl Fn(String) + Sync,
+) -> Outcome {
+    each(
+        meter,
+        std::slice::from_ref(folder),
+        |folder| (&folder.name, bytes),
+        |folder, progress| {
+            made(drive.share_existing_folder(folder.node_id.clone(), my_name.to_string(), Some(progress))?);
+            Ok(())
+        },
+    )
+}
+
 /// Small pictures of photos that were just uploaded, for the other devices. The client library takes them
 /// only for files that it has listed, so they wait for the next look at the list, some at a time.
 #[derive(Default)]

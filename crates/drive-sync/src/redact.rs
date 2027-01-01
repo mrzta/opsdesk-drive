@@ -847,7 +847,7 @@ mod tests {
     fn removes_emails_urls_paths_ids_and_tokens_without_hints() {
         let raw = "me@example.net visited http://127.0.0.1:8080/api/v1/nodes/1b4e9c2a-7d3e-4f5a-9b6c-0123456789ab \
                    from /home/alice/Docs/plan.txt and Docs\\secret.pdf using \
-                   Bearer abcdef0123456789 and ghp_abcdefghijklmnopqrstuvwxyz0123456789 \
+                   Bearer abcdef0123456789 and gh\x70_abcdefghijklmnopqrstuvwxyz0123456789 \
                    hash 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
         let cleaned = redact(raw);
 

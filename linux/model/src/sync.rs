@@ -127,6 +127,8 @@ pub struct Question {
 
 /// How the program is doing. Never written to a file, as it names the person's files.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+// A program from before an update says less, and has to be understood to be started again.
+#[serde(default)]
 pub struct Status {
     /// Of the program, which goes on running when the package is updated.
     pub program: String,
@@ -143,6 +145,17 @@ pub struct Status {
     pub problems: Vec<String>,
     /// What in the folder is not stored, and why.
     pub left_out: Vec<(String, WhyLeftOut)>,
+    pub shared: Vec<SharedStatus>,
+}
+
+/// How one shared folder is doing, which has a folder of its own beside that of the drive.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SharedStatus {
+    pub id: String,
+    pub name: String,
+    pub folder: Option<PathBuf>,
+    pub state: State,
+    pub message: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -297,6 +310,8 @@ pub fn summary(status: &Status) -> String {
         State::Busy if status.to_fetch > 0 => format!("Downloading {}", files(status.to_fetch)),
         State::Busy if status.to_send > 0 => format!("Uploading {}", files(status.to_send)),
         State::Busy => "Syncing".into(),
+        State::InSync if status.shared.iter().any(|one| one.state == State::Problem) => "Needs your attention".into(),
+        State::InSync if status.shared.iter().any(|one| one.state == State::Busy) => "Syncing".into(),
         State::InSync => "In sync".into(),
         State::Paused => "Paused".into(),
         State::Question => "Waiting for your answer".into(),
@@ -328,6 +343,48 @@ pub fn remember_folder(places: &Places, vault: &str, folder: &Path) -> io::Resul
     store_folders(places, &known)
 }
 
+/// Where a shared folder is, or was, on this computer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SharedPlace {
+    pub path: PathBuf,
+    pub id: String,
+    /// The vault of the drive of whoever is in it here.
+    pub owner: String,
+    /// It is not synced here any more. Something from it can still be in the trash, or was never sent.
+    #[serde(default)]
+    pub gone: bool,
+    /// The server was put back from a backup, which may not know this folder. Until it lists it again.
+    #[serde(default)]
+    pub went_back: bool,
+}
+
+/// By the fingerprint of each shared folder.
+pub fn shared_places(places: &Places) -> BTreeMap<String, SharedPlace> {
+    let read = fs::read(shared_file(places)).ok();
+    read.and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default()
+}
+
+pub fn set_shared_place(places: &Places, vault: &str, place: SharedPlace) -> io::Result<()> {
+    let mut known = shared_places(places);
+    if known.get(vault) != Some(&place) {
+        known.insert(vault.to_string(), place);
+        store_json(&shared_file(places), &known)?;
+    }
+    Ok(())
+}
+
+pub fn forget_shared_place(places: &Places, vault: &str) -> io::Result<()> {
+    let mut known = shared_places(places);
+    if known.remove(vault).is_none() {
+        return Ok(());
+    }
+    if known.is_empty() { fs::remove_file(shared_file(places)) } else { store_json(&shared_file(places), &known) }
+}
+
+fn shared_file(places: &Places) -> PathBuf {
+    places.data.join("sync").join("shared-folders.json")
+}
+
 /// Once the folder is gone, after signing out.
 pub fn forget_folder(places: &Places, vault: &str) -> io::Result<()> {
     let mut known = known_folders(places);
@@ -338,10 +395,13 @@ pub fn forget_folder(places: &Places, vault: &str) -> io::Result<()> {
 }
 
 fn store_folders(places: &Places, known: &BTreeMap<String, PathBuf>) -> io::Result<()> {
-    let path = folders_file(places);
-    fs::create_dir_all(path.parent().unwrap_or(&places.data))?;
+    store_json(&folders_file(places), known)
+}
+
+fn store_json(path: &Path, what: &impl Serialize) -> io::Result<()> {
+    path.parent().map_or(Ok(()), fs::create_dir_all)?;
     let next = path.with_extension("tmp");
-    fs::write(&next, serde_json::to_vec_pretty(known)?)?;
+    fs::write(&next, serde_json::to_vec_pretty(what)?)?;
     fs::rename(next, path)
 }
 
@@ -419,6 +479,11 @@ mod tests {
         assert!(talk::ask(&places, Request::Status).is_err());
         fs::create_dir_all(places.sync_socket().parent().unwrap()).unwrap();
         let listener = std::os::unix::net::UnixListener::bind(places.sync_socket()).unwrap();
+        // What version 1.3.0 says, which goes on running when the package is updated.
+        let before = r#"{"program":"1.3.0","state":"InSync","message":"","folder":null,"question":null,"to_send":0,
+            "to_fetch":0,"bytes_to_fetch":0,"activity":[],"problems":[],"left_out":[]}"#;
+        assert_eq!(serde_json::from_str::<Status>(before).unwrap().program, "1.3.0");
+
         let status = Status { state: State::Busy, to_fetch: 2, ..Status::default() };
         let told = status.clone();
         let program = std::thread::spawn(move || {

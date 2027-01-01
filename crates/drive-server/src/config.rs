@@ -47,6 +47,8 @@ pub struct Config {
     pub trust_proxy: usize,
     /// Where a copy of everything goes once a day. None without it.
     pub backup_dir: Option<PathBuf>,
+    /// Or this bucket, which is another one than that of the pieces.
+    pub backup_s3: Option<S3Settings>,
     pub backup_keep_days: u32,
     /// Where the encrypted pieces go instead of the data folder, see [`crate::store`].
     pub s3: Option<S3Settings>,
@@ -65,6 +67,7 @@ impl fmt::Debug for Config {
             .field("unfinished_upload_hours", &self.unfinished_upload_hours)
             .field("trust_proxy", &self.trust_proxy)
             .field("backup_dir", &self.backup_dir)
+            .field("backup_s3", &self.backup_s3)
             .field("backup_keep_days", &self.backup_keep_days)
             .field("s3", &self.s3)
             .finish()
@@ -135,6 +138,16 @@ impl Config {
             message: "must be a number of hours, at least 1".to_string(),
         })?;
         let gc_grace_secs = parse_u64_env(&lookup, "GC_GRACE_SECS", DEFAULT_GC_GRACE_SECS)?;
+        let backup_dir = lookup("BACKUP_DIR").filter(|v| !v.trim().is_empty()).map(PathBuf::from);
+        let (s3, backup_s3) = (s3_settings(&lookup, &PIECES)?, s3_settings(&lookup, &BACKUPS)?);
+        let no_backup_there = |why: &str| ConfigError::InvalidEnv { var: "BACKUP_S3_BUCKET", message: why.to_string() };
+        if backup_dir.is_some() && backup_s3.is_some() {
+            return Err(no_backup_there("BACKUP_DIR is set too. Backups go to one of the two"));
+        }
+        let place = |s3: &S3Settings| (s3.endpoint.trim_end_matches('/').to_lowercase(), s3.bucket.clone());
+        if s3.as_ref().zip(backup_s3.as_ref()).is_some_and(|(a, b)| place(a) == place(b)) {
+            return Err(no_backup_there("is the bucket with the files. A backup there would be gone together with them"));
+        }
 
         Ok(Self {
             database_url,
@@ -146,7 +159,8 @@ impl Config {
             gc_grace_secs,
             unfinished_upload_hours,
             trust_proxy: parse_proxies(&lookup, "TRUST_PROXY")?,
-            backup_dir: lookup("BACKUP_DIR").filter(|v| !v.trim().is_empty()).map(PathBuf::from),
+            backup_dir,
+            backup_s3,
             backup_keep_days: u32::try_from(parse_u64_env(
                 &lookup,
                 "BACKUP_KEEP_DAYS",
@@ -158,37 +172,66 @@ impl Config {
                 var: "BACKUP_KEEP_DAYS",
                 message: "must be a number of days from 1 to 3650".to_string(),
             })?,
-            s3: s3_settings(&lookup)?,
+            s3,
         })
     }
 }
 
-/// None without `S3_BUCKET`. The others have to be there with it.
-fn s3_settings<F>(lookup: &F) -> Result<Option<S3Settings>, ConfigError>
+/// How the settings of a bucket are called.
+struct S3Names {
+    endpoint: &'static str,
+    bucket: &'static str,
+    region: &'static str,
+    access_key: &'static str,
+    secret_key: &'static str,
+    limit_gb: Option<&'static str>,
+}
+
+const PIECES: S3Names = S3Names {
+    endpoint: "S3_ENDPOINT",
+    bucket: "S3_BUCKET",
+    region: "S3_REGION",
+    access_key: "S3_ACCESS_KEY",
+    secret_key: "S3_SECRET_KEY",
+    limit_gb: Some("S3_LIMIT_GB"),
+};
+
+const BACKUPS: S3Names = S3Names {
+    endpoint: "BACKUP_S3_ENDPOINT",
+    bucket: "BACKUP_S3_BUCKET",
+    region: "BACKUP_S3_REGION",
+    access_key: "BACKUP_S3_ACCESS_KEY",
+    secret_key: "BACKUP_S3_SECRET_KEY",
+    limit_gb: None,
+};
+
+/// None without a bucket. The others have to be there with it.
+fn s3_settings<F>(lookup: &F, names: &S3Names) -> Result<Option<S3Settings>, ConfigError>
 where
     F: Fn(&str) -> Option<String>,
 {
     let value = |var| lookup(var).map(|value| value.trim().to_string()).filter(|value| !value.is_empty());
     let needed = |var| value(var).ok_or(ConfigError::MissingEnv(var));
     let invalid = |var, message: &str| Err(ConfigError::InvalidEnv { var, message: message.to_string() });
-    let Some(bucket) = value("S3_BUCKET") else { return Ok(None) };
+    let Some(bucket) = value(names.bucket) else { return Ok(None) };
     if !bucket.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-._".contains(&byte)) || bucket.contains("..") {
-        return invalid("S3_BUCKET", "must only have letters, digits, dots and dashes");
+        return invalid(names.bucket, "must only have letters, digits, dots and dashes");
     }
-    let endpoint = needed("S3_ENDPOINT")?;
+    let endpoint = needed(names.endpoint)?;
     if !endpoint.starts_with("https://") && !endpoint.starts_with("http://") {
-        return invalid("S3_ENDPOINT", "must be an address that starts with https:// or http://");
+        return invalid(names.endpoint, "must be an address that starts with https:// or http://");
     }
-    let limit_bytes = match parse_u64_env(lookup, "S3_LIMIT_GB", 0)? {
+    let limit_gb = names.limit_gb.map_or(Ok(0), |var| parse_u64_env(lookup, var, 0))?;
+    let limit_bytes = match limit_gb {
         0 => None,
         gb => Some(gb.saturating_mul(1 << 30)),
     };
     Ok(Some(S3Settings {
         endpoint,
         bucket,
-        region: value("S3_REGION").unwrap_or_else(|| "us-east-1".to_string()),
-        access_key: needed("S3_ACCESS_KEY")?,
-        secret_key: needed("S3_SECRET_KEY")?,
+        region: value(names.region).unwrap_or_else(|| "us-east-1".to_string()),
+        access_key: needed(names.access_key)?,
+        secret_key: needed(names.secret_key)?,
         limit_bytes,
     }))
 }
@@ -226,6 +269,28 @@ mod tests {
     use std::collections::HashMap;
 
     use super::*;
+
+    #[test]
+    fn backups_go_to_one_place_that_is_not_the_one_of_the_files() {
+        let mut map = HashMap::from([("DATABASE_URL", "postgres://x"), ("API_TOKEN", "t")]);
+        for (pieces, backups) in [("S3_ENDPOINT", "BACKUP_S3_ENDPOINT"), ("S3_ACCESS_KEY", "BACKUP_S3_ACCESS_KEY"), ("S3_SECRET_KEY", "BACKUP_S3_SECRET_KEY")] {
+            map.insert(pieces, "https://s3.example.com/");
+            map.insert(backups, "https://S3.example.com");
+        }
+        map.insert("S3_BUCKET", "files");
+        let load = |map: &HashMap<&str, &str>| Config::from_lookup(|k| map.get(k).map(ToString::to_string));
+        assert!(load(&map).unwrap().backup_s3.is_none());
+        map.insert("BACKUP_S3_BUCKET", "files");
+        assert!(load(&map).unwrap_err().to_string().contains("gone together"));
+        map.insert("BACKUP_S3_BUCKET", "copies");
+        let cfg = load(&map).unwrap();
+        assert_eq!(cfg.backup_s3.unwrap().bucket, "copies");
+        map.insert("BACKUP_DIR", "/backup");
+        assert!(load(&map).unwrap_err().to_string().contains("one of the two"));
+        map.remove("BACKUP_DIR");
+        map.remove("BACKUP_S3_SECRET_KEY");
+        assert!(matches!(load(&map), Err(ConfigError::MissingEnv("BACKUP_S3_SECRET_KEY"))));
+    }
 
     #[test]
     fn config_loads_defaults_and_overrides() {

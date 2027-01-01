@@ -99,6 +99,36 @@ impl Server {
         (status, response.into_body().collect().await.unwrap().to_bytes().to_vec())
     }
 
+    /// In a shared folder.
+    pub async fn in_folder(&self, folder: Uuid, method: Method, path: &str, token: &str, body: Vec<u8>) -> (StatusCode, Vec<u8>) {
+        self.with_key(1, folder, method, path, token, body).await
+    }
+
+    /// For an app that knows this one of the keys that the folder has had.
+    pub async fn with_key(
+        &self,
+        key: i64,
+        folder: Uuid,
+        method: Method,
+        path: &str,
+        token: &str,
+        body: Vec<u8>,
+    ) -> (StatusCode, Vec<u8>) {
+        let mut request = Request::builder()
+            .method(method)
+            .uri(path)
+            .header("content-length", body.len())
+            .header("authorization", format!("Bearer {token}"))
+            .header("x-opsdesk-folder", folder.to_string())
+            .header("x-opsdesk-folder-key", key);
+        if body.first() == Some(&b'{') {
+            request = request.header("content-type", "application/json");
+        }
+        let app = self.copies[self.next.fetch_add(1, Relaxed) % self.copies.len()].0.clone();
+        let response = app.oneshot(request.body(Body::from(body)).unwrap()).await.unwrap();
+        (response.status(), response.into_body().collect().await.unwrap().to_bytes().to_vec())
+    }
+
     pub async fn send(&self, method: Method, path: &str, token: &str, body: Value) -> (StatusCode, Value) {
         let body = if body.is_null() { Vec::new() } else { body.to_string().into_bytes() };
         let (status, bytes) = self.raw(method, path, token, body).await;

@@ -15,7 +15,10 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use uuid::Uuid;
 
-use crate::crypto::{decrypt_bytes_with_aad, encrypt_bytes_with_aad, SecretKey};
+use crate::{
+    crypto::{decrypt_bytes_with_aad, encrypt_bytes_with_aad, SecretKey},
+    shared_folder::KeyMark,
+};
 
 /// Domain for the local state key. The record is usable by this vault only.
 pub const KEY_CONTEXT: &str = "opsdesk-drive 2026-12 sync freshness v1";
@@ -45,6 +48,8 @@ type Result<T> = std::result::Result<T, FreshnessError>;
 pub enum Rollback {
     /// The server gave the vault's keys from before a device was locked out.
     Keys { seen: u32, now: u32 },
+    /// The newest keys of a shared folder that this device has seen are not among those that the server gave.
+    OtherKeys,
     /// The server was filled from a backup.
     History,
     /// The server's latest change number is lower than one already seen.
@@ -90,6 +95,32 @@ pub struct Freshness {
     path: PathBuf,
     key: SecretKey,
     state: Snapshot,
+    folder: Option<OfFolder>,
+}
+
+/// The keys of a shared folder. Counting them is not enough: whoever was taken out knows those from before, and can
+/// make a set from them that looks like the next one, or like that of a folder which nobody here has seen.
+struct OfFolder {
+    path: PathBuf,
+    /// A mark of the newest key seen so far. Anything else in the file fits no key.
+    noted: Option<Vec<u8>>,
+    /// Of the keys that there are now, the newest first.
+    now: Vec<KeyMark>,
+}
+
+impl OfFolder {
+    fn is_other(&self) -> bool {
+        self.noted.as_ref().is_some_and(|noted| !self.now.iter().any(|mark| noted == mark))
+    }
+
+    fn note(&mut self) -> Result<()> {
+        let Some(newest) = self.now.first().filter(|newest| self.noted.as_deref() != Some(&newest[..])) else {
+            return Ok(());
+        };
+        write(&self.path, newest)?;
+        self.noted = Some(newest.to_vec());
+        Ok(())
+    }
 }
 
 impl Freshness {
@@ -108,7 +139,19 @@ impl Freshness {
                 return Err(FreshnessError::Io { path, error: err });
             }
         };
-        Ok(Self { path, key, state })
+        Ok(Self { path, key, state, folder: None })
+    }
+
+    /// For a shared folder, with marks of its master key and of those before, the newest first. What this device saw
+    /// last is noted in `dir` by the id of the folder, and by nothing that the server could make up.
+    pub fn of_folder(self, dir: &Path, id: Uuid, now: Vec<KeyMark>) -> Result<Self> {
+        let path = dir.join(format!("older-keys-{}", id.simple()));
+        let noted = match fs::read(&path) {
+            Ok(noted) => Some(noted),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => return Err(FreshnessError::Io { path, error }),
+        };
+        Ok(Self { folder: Some(OfFolder { path, noted, now }), ..self })
     }
 
     /// Where the record is kept.
@@ -119,6 +162,9 @@ impl Freshness {
     /// Whether the server's snapshot has gone backwards from what was already seen.
     pub fn check(&self, shown: Shown<'_>) -> Option<Rollback> {
         let Shown { change, history, older_keys, items } = shown;
+        if self.folder.as_ref().is_some_and(OfFolder::is_other) {
+            return Some(Rollback::OtherKeys);
+        }
         if older_keys < self.state.older_keys {
             return Some(Rollback::Keys { seen: self.state.older_keys, now: older_keys });
         }
@@ -147,6 +193,10 @@ impl Freshness {
     /// before returning so the caller can safely act on the snapshot afterwards.
     pub fn record(&mut self, shown: Shown<'_>) -> Result<()> {
         let Shown { change, history, older_keys, items } = shown;
+        // Another client may have seen newer ones since.
+        if let Some(folder) = self.folder.as_mut().filter(|folder| !folder.is_other()) {
+            folder.note()?;
+        }
         let mut next = self.state.clone();
         next.history = history.or(next.history);
         next.older_keys = next.older_keys.max(older_keys);
@@ -187,18 +237,22 @@ impl Freshness {
         let next = Snapshot { change, history, older_keys, versions };
         self.write(&next)?;
         self.state = next;
-        Ok(())
+        self.folder.as_mut().map_or(Ok(()), OfFolder::note)
     }
 
     fn write(&self, state: &Snapshot) -> Result<()> {
         let plain = serde_json::to_vec(state).map_err(|_| FreshnessError::Damaged)?;
         let sealed = encrypt_bytes_with_aad(&self.key, &plain, AAD)
             .map_err(|_| FreshnessError::Damaged)?;
-        let tmp = self.path.with_extension("new");
-        fs::write(&tmp, sealed)
-            .and_then(|()| fs::rename(&tmp, &self.path))
-            .map_err(|error| FreshnessError::Io { path: self.path.clone(), error })
+        write(&self.path, &sealed)
     }
+}
+
+fn write(path: &Path, bytes: &[u8]) -> Result<()> {
+    let tmp = path.with_extension("new");
+    fs::write(&tmp, bytes)
+        .and_then(|()| fs::rename(&tmp, path))
+        .map_err(|error| FreshnessError::Io { path: path.to_path_buf(), error })
 }
 
 /// Remember in `dir` that a vault with this current key also has older ones, and refuse the vault if
@@ -362,6 +416,44 @@ mod tests {
             Err(FreshnessError::KeysLeftOut)
         ));
         check_older_keys(&dir, &SecretKey::generate(), false).unwrap();
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_shared_folder_has_to_come_with_the_newest_key_seen() {
+        let dir = temp_dir();
+        let (own, id) = (SecretKey::generate(), Uuid::from_u128(5));
+        let [first, second, third, made_up] = [(); 4].map(|()| crate::shared_folder::key_mark(&SecretKey::generate()));
+        // By another name each time, as that comes from the keys that the server gives.
+        let open = |name: &str, folder: Uuid, now: &[KeyMark]| {
+            Freshness::open(dir.join(name), own.clone()).unwrap().of_folder(&dir, folder, now.to_vec()).unwrap()
+        };
+        let of = |older_keys: u32| Shown { older_keys, ..shown(1, &[]) };
+        for (older_keys, now) in [&[first][..], &[second, first]].into_iter().enumerate() {
+            let mut freshness = open("a", id, now);
+            assert_eq!(freshness.check(of(older_keys as u32)), None);
+            freshness.record(of(older_keys as u32)).unwrap();
+        }
+        for (name, now) in [("a", &[made_up, first][..]), ("b", &[first]), ("c", &[made_up]), ("d", &[])] {
+            let mut other = open(name, id, now);
+            assert_eq!(other.check(of(9)), Some(Rollback::OtherKeys), "{name}");
+            // Even from a client that did not hear of the newest one.
+            other.record(of(9)).unwrap();
+        }
+        // Two more at once, the same one again, and another folder.
+        for (folder, now) in [(id, &[third, made_up, second, first][..]), (id, &[third, made_up, second, first]), (Uuid::from_u128(6), &[first])] {
+            let mut freshness = open("e", folder, now);
+            assert_eq!(freshness.check(of(3)), None);
+            freshness.record(of(3)).unwrap();
+        }
+        assert_eq!(open("f", id, &[second, first]).check(of(1)), Some(Rollback::OtherKeys));
+
+        // Only the person can say that it is fine, such as after the server was restored.
+        open("f", id, &[second, first]).accept(of(1)).unwrap();
+        assert_eq!(open("f", id, &[second, first]).check(of(1)), None);
+        // One that was cut off is no reason to trust.
+        fs::write(dir.join(format!("older-keys-{}", id.simple())), [1, 2]).unwrap();
+        assert_eq!(open("f", id, &[second, first]).check(of(1)), Some(Rollback::OtherKeys));
         fs::remove_dir_all(dir).unwrap();
     }
 

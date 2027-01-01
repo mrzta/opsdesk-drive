@@ -315,7 +315,7 @@ public sealed partial class PeoplePage : UserControl
         Set(BackupText, !stats.BackupsOn ? "Off"
             : stats.LastBackupAt is { } at ? Sentence(PeopleFormat.Ago(DateTimeOffset.FromUnixTimeMilliseconds(at), now))
             : "None yet");
-        Set(BackupDetailText, stats.BackupsOn ? "Once a day, to another disk" : "Not set up. The guide of the server says how");
+        Set(BackupDetailText, stats.BackupsOn ? "Once a day, to another place" : "Not set up. The guide of the server says how");
 
         var copies = _health?.Copies.Length ?? 0;
         if (copies > 1)
@@ -347,6 +347,8 @@ public sealed partial class PeoplePage : UserControl
             if (!_sections.TryGetValue(sections[at].Id, out var view))
             {
                 view = _sections[sections[at].Id] = new ConsoleSectionView();
+                // Only email can be set up from here.
+                view.SetUpClick += OnMailClick;
                 SectionsPanel.Children.Insert(Math.Min(at, SectionsPanel.Children.Count), view);
             }
             else if (SectionsPanel.Children.IndexOf(view) is var was && was != at)

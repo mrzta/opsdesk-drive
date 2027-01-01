@@ -7,6 +7,7 @@
 - **Files** in a folder on your PC that is the same on all your devices, on Windows and Ubuntu
 - **Photos and videos** that your phone backs up by itself, sorted by day, with albums and memories
 - **Search** for "dog on a beach". Your own device looks at the photos, nobody else does
+- **Shared folders** for several people on the server, who can change files or only look
 - **Links** to share a file or folder, with a password and an end date, and links for others to send you files
 - **Family and friends** on the same server, each with a private drive of their own
 - **Earlier versions** and a trash, to get back what was changed or deleted
@@ -25,6 +26,14 @@ curl -fsSL https://github.com/mrzta/opsdesk-drive/releases/latest/download/insta
 ```
 
 It asks a few questions, gets a certificate, and shows **your admin login** at the end.
+
+**Rather click than type?** This line gets everything that is missing, and then asks the same [on a page in the browser](docs/server.md#in-the-browser). You can turn the drive off, update it and back it up there later:
+
+```bash
+curl -fsSL https://github.com/mrzta/opsdesk-drive/releases/latest/download/install.sh | sudo bash -s -- --browser
+```
+
+**Do you have a Kubernetes cluster?** Use the [Helm chart](docs/kubernetes.md).
 
 ### 2. The apps
 
@@ -68,10 +77,11 @@ New to all this? The [simple guide](docs/simple-guide.md) takes you through ever
   ```bash
   curl -fsSL https://github.com/mrzta/opsdesk-drive/releases/latest/download/install.sh | sudo bash -s -- drive.example.com --backup-to /mnt/backup/opsdesk
   ```
-- **Updates come by themselves.** The server looks for a new version every night, and goes back to the old one if the new one does not work. A server from before version 1.1.5 needs the setup line once more for this. The stores update the apps, and the Android app does it itself once you have tapped **Update** the first time. Only the `.deb` needs its line again. [What is new](https://github.com/mrzta/opsdesk-drive/releases)
+- **Updates come by themselves.** The server looks for a new version of itself, Caddy and PostgreSQL every night, and goes back to the old one if the new one does not work. A server from before version 1.1.5 needs the setup line once more for this. The stores update the apps, and the Android app does it itself once you have tapped **Update** the first time. Only the `.deb` needs its line again. [What is new](https://github.com/mrzta/opsdesk-drive/releases)
 
 ## Read more
 
+- [Onboarding](docs/onboarding.md): from an empty server to a drive that everybody uses, with checklists
 - [The server](docs/server.md): all options, where the files are, backups, taking it off
 - [On Kubernetes](docs/kubernetes.md): several machines, of which one may break
 - [How it works](docs/how-it-works.md): the encryption, and what the server can and can't see

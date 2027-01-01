@@ -4,7 +4,7 @@
 use axum::{
     extract::{Path, Query, State},
     http::{header, HeaderMap},
-    Json,
+    Extension, Json,
 };
 use base64::{engine::general_purpose::STANDARD as B64_STANDARD, Engine};
 use chrono::{DateTime, Duration, Utc};
@@ -17,6 +17,7 @@ use crate::{
     error::AppError,
     gc::GC_LOCK_KEY,
     routes::{build_node_response, fetch_chunks_of, hash_session_token, AppState, ChunkRow, NodeRow},
+    shared_folders::WithKey,
     tables::Tables,
 };
 
@@ -39,7 +40,7 @@ pub const TRASH_LOCK_KEY: i64 = 0x6f70_7364_7472;
 pub const EVENTS_LOCK_KEY: i64 = 0x6f70_7364_6576;
 
 /// How long an account keeps replaced versions and trashed items. `None` means forever.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, FromRow)]
 pub struct RetentionSettings {
     pub versions_days: Option<i32>,
     pub trash_days: Option<i32>,
@@ -82,11 +83,15 @@ fn validate_retention(settings: RetentionSettings) -> Result<(), AppError> {
 }
 
 /// The server's vault belongs to the owner account. A vault from before accounts existed has no
-/// row yet and keeps the previous default.
+/// row yet and keeps the previous default. A shared folder has no account, and says it itself.
 async fn load_retention(conn: &mut PgConnection) -> Result<RetentionSettings, sqlx::Error> {
-    let row: Option<(Option<i32>, Option<i32>)> = sqlx::query_as(
+    let of_folder = retention_of_folder(conn).await?;
+    if let Some(of_folder) = of_folder {
+        return Ok(of_folder);
+    }
+    let row: Option<RetentionSettings> = sqlx::query_as(
         r#"
-        SELECT version_retention_days, trash_retention_days
+        SELECT version_retention_days AS versions_days, trash_retention_days AS trash_days
         FROM users
         ORDER BY created_at ASC, id ASC
         LIMIT 1
@@ -94,12 +99,23 @@ async fn load_retention(conn: &mut PgConnection) -> Result<RetentionSettings, sq
     )
     .fetch_optional(conn)
     .await?;
-    Ok(row
-        .map(|(versions_days, trash_days)| RetentionSettings {
-            versions_days,
-            trash_days,
-        })
-        .unwrap_or_default())
+    Ok(row.unwrap_or_default())
+}
+
+/// None for a drive that is not a shared folder.
+async fn retention_of_folder(conn: &mut PgConnection) -> Result<Option<RetentionSettings>, sqlx::Error> {
+    sqlx::query_as("SELECT versions_days, trash_days FROM folder_retention").fetch_optional(conn).await
+}
+
+/// A new shared folder keeps things for as long as the drive of its `owner` does.
+pub(crate) async fn keep_as_long_as(owner: &Tables, folder: &Tables) -> Result<(), sqlx::Error> {
+    let owners = load_retention(&mut *owner.acquire().await?).await?;
+    sqlx::query("INSERT INTO folder_retention (versions_days, trash_days) VALUES ($1, $2)")
+        .bind(owners.versions_days)
+        .bind(owners.trash_days)
+        .execute(folder)
+        .await
+        .map(drop)
 }
 
 async fn signed_in_user_id(
@@ -133,6 +149,10 @@ pub(crate) async fn get_retention(
     headers: HeaderMap,
 ) -> Result<Json<RetentionSettings>, AppError> {
     let mut conn = state.pool.acquire().await?;
+    // Whoever gets here has been let in at the door of the folder.
+    if let Some(of_folder) = retention_of_folder(&mut conn).await? {
+        return Ok(Json(of_folder));
+    }
     let user_id = signed_in_user_id(&mut conn, &headers).await?;
     let (versions_days, trash_days): (Option<i32>, Option<i32>) = sqlx::query_as(
         r#"
@@ -159,6 +179,17 @@ pub(crate) async fn put_retention(
 ) -> Result<Json<RetentionSettings>, AppError> {
     validate_retention(settings)?;
     let mut conn = state.pool.acquire().await?;
+    // The door of a shared folder only lets its owner do this.
+    let of_folder = sqlx::query_as(
+        "UPDATE folder_retention SET versions_days = $1, trash_days = $2 RETURNING versions_days, trash_days",
+    )
+    .bind(settings.versions_days)
+    .bind(settings.trash_days)
+    .fetch_optional(&mut *conn)
+    .await?;
+    if let Some(of_folder) = of_folder {
+        return Ok(Json(of_folder));
+    }
     let user_id = signed_in_user_id(&mut conn, &headers).await?;
     let (versions_days, trash_days): (Option<i32>, Option<i32>) = sqlx::query_as(
         r#"
@@ -179,7 +210,7 @@ pub(crate) async fn put_retention(
     }))
 }
 
-async fn lock_trash(conn: &mut PgConnection) -> Result<(), sqlx::Error> {
+pub(crate) async fn lock_trash(conn: &mut PgConnection) -> Result<(), sqlx::Error> {
     sqlx::query("SELECT pg_advisory_xact_lock($1)")
         .bind(TRASH_LOCK_KEY)
         .execute(conn)
@@ -248,6 +279,7 @@ pub(crate) async fn restore_node(
     State(state): State<AppState>,
     Path(node_id): Path<Uuid>,
     Query(query): Query<RestoreQuery>,
+    in_folder: Option<Extension<WithKey>>,
 ) -> Result<Json<RestoreResponse>, AppError> {
     let mut tx = state.pool.begin().await?;
     // Held until this transaction ends, so GC cannot delete a blob between the check and commit.
@@ -308,6 +340,9 @@ pub(crate) async fn restore_node(
         .execute(&mut *tx)
         .await?;
     lock_events(&mut tx).await?;
+    if let Some(Extension(in_folder)) = in_folder {
+        in_folder.check(&mut tx).await?;
+    }
     sqlx::query(
         r#"
         INSERT INTO sync_events (node_id, action)

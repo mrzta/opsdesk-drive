@@ -96,7 +96,7 @@ public static class PeopleFormat
         }
         if (stats.LastBackupAt is not { } last || now - DateTimeOffset.FromUnixTimeMilliseconds(last) > TimeSpan.FromDays(3))
         {
-            return "The last backup is more than three days old. Is the backup disk connected?";
+            return "The last backup is more than three days old. Can the server reach the place for its backups?";
         }
         var failed = stats.Days.TakeLast(1).Sum(day => day.FailedSignIns);
         return failed > 100 ? $"There were {failed} wrong sign-ins today. Somebody may be guessing passwords." : null;

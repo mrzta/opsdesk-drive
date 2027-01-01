@@ -36,28 +36,30 @@ use uuid::Uuid;
 
 use crate::{
     desktop::{self, SignIn},
-    log, setup, words,
+    log, setup,
+    shared::Shared,
+    words,
 };
 
 /// Compare everything this often, even if nothing seems to have changed.
-const FULL_CHECK: Duration = Duration::from_secs(10 * 60);
+pub(crate) const FULL_CHECK: Duration = Duration::from_secs(10 * 60);
 /// The same if Linux does not tell about all changes in the folder.
-const OFTEN: Duration = Duration::from_secs(60);
+pub(crate) const OFTEN: Duration = Duration::from_secs(60);
 /// How often to ask a server that does not tell about changes by itself.
 const POLL: Duration = Duration::from_secs(30);
 /// Wait for the folder to be quiet this long, so that programs can finish saving.
-const QUIET: Duration = Duration::from_millis(1500);
+pub(crate) const QUIET: Duration = Duration::from_millis(1500);
 const LONGEST_WAIT: Duration = Duration::from_secs(20);
-const FIRST_RETRY: Duration = Duration::from_secs(2);
-const LAST_RETRY: Duration = Duration::from_secs(60);
+pub(crate) const FIRST_RETRY: Duration = Duration::from_secs(2);
+pub(crate) const LAST_RETRY: Duration = Duration::from_secs(60);
 /// For the keyring, if the person did not want to open it.
 const ASK_AGAIN: Duration = Duration::from_secs(4 * 60 * 60);
 /// How long the desktop waits for this when the person logs out.
 const LAST_MOMENTS: Duration = Duration::from_secs(5);
 /// The server is not being waited on.
-const NOT_LIVE: i64 = -1;
+pub(crate) const NOT_LIVE: i64 = -1;
 
-enum Event {
+pub(crate) enum Event {
     /// Something in the folder changed.
     Changed,
     /// The server has news.
@@ -70,7 +72,7 @@ enum Event {
 
 /// What the app gets to see.
 #[derive(Default)]
-struct Shown {
+pub(crate) struct Shown {
     status: Mutex<Status>,
     fetching: Mutex<Option<Fetching>>,
     /// Ends a run that is going on.
@@ -78,16 +80,25 @@ struct Shown {
 }
 
 impl Shown {
-    fn get(&self) -> Status {
+    /// Of the drive itself, whatever the shared folders do.
+    fn own_state(&self) -> State {
+        self.status.lock().unwrap_or_else(PoisonError::into_inner).state
+    }
+
+    pub(crate) fn get(&self) -> Status {
         let mut status = self.status.lock().unwrap_or_else(PoisonError::into_inner).clone();
         if let Some(fetching) = &*self.fetching.lock().unwrap_or_else(PoisonError::into_inner) {
             let left = fetching.left();
             (status.to_fetch, status.bytes_to_fetch) = (left.files, left.bytes);
         }
+        // The person has to decide about that, and does so for all of them at once.
+        if status.state == State::InSync && status.shared.iter().any(|one| one.state == State::OlderCopy) {
+            status.state = State::OlderCopy;
+        }
         status
     }
 
-    fn change(&self, change: impl FnOnce(&mut Status)) {
+    pub(crate) fn change(&self, change: impl FnOnce(&mut Status)) {
         change(&mut self.status.lock().unwrap_or_else(PoisonError::into_inner));
     }
 
@@ -315,14 +326,9 @@ impl Runner {
     }
 
     fn open_folder(&self, folder: &Path, vault: &str) -> Result<Local> {
-        let bin = match Snap::here() {
-            // The hidden folders of the person are out of its reach.
-            Some(_) => Bin::Desktop(desktop::ask_for_trash()),
-            None => Bin::In(self.places.data.parent().unwrap_or(&self.places.data).to_path_buf()),
-        };
         let events = self.events.clone();
         self.shown.change(|status| status.folder = Some(folder.to_path_buf()));
-        let local = Local::open(folder, vault, &sync::state_dir(&self.places, vault), bin, move || {
+        let local = Local::open(folder, vault, &sync::state_dir(&self.places, vault), bin(&self.places), move || {
             let _ = events.send(Event::Changed);
         })?;
         *self.shown.stopper.lock().unwrap_or_else(PoisonError::into_inner) = Some(local.stopper());
@@ -336,7 +342,7 @@ impl Runner {
             // Until told otherwise.
             return Ok(if self.rest(Duration::from_secs(60 * 60)) { Next::Quit } else { Next::Connect });
         }
-        if self.shown.get().state != State::InSync {
+        if self.shown.own_state() != State::InSync {
             self.set(State::Starting, "");
         }
         let vault = setup::connect(session)?;
@@ -373,6 +379,8 @@ impl Runner {
 
     fn keep_in_sync(&mut self, mirror: &mut Mirror, session: &Session, vault: &Arc<Vault>) -> Result<Next> {
         let remote = watch_server(vault.clone(), self.events.clone());
+        let settled = Arc::new(AtomicBool::new(false));
+        let shared = Shared::start(&self.places, vault.clone(), self.shown.clone(), self.left_out(session), settled.clone());
         let mut last_change = None;
         let mut last_poll = Instant::now();
         let mut retry = FIRST_RETRY;
@@ -417,10 +425,20 @@ impl Runner {
                 Ok(Event::Asked(request)) => {
                     match request {
                         Request::Status | Request::Quit => continue,
-                        Request::Now => mirror.try_again(),
+                        Request::Now => {
+                            shared.now();
+                            mirror.try_again();
+                        }
                         // The app passes on what was decided about its own view, which can differ.
                         Request::AcceptOlder if self.shown.get().state != State::OlderCopy => continue,
-                        Request::AcceptOlder => mirror.accept_older(),
+                        Request::AcceptOlder => {
+                            shared.accept_older();
+                            // It can be about a shared folder alone.
+                            if self.shown.own_state() != State::OlderCopy {
+                                continue;
+                            }
+                            mirror.accept_older();
+                        }
                         Request::DeleteEverywhere => mirror.answer(Answer::DeleteEverywhere)?,
                         Request::PutBack => mirror.answer(Answer::PutBack)?,
                         Request::RemoveHere => mirror.answer(Answer::RemoveHere)?,
@@ -434,6 +452,7 @@ impl Runner {
                                 let _ = mirror.look(&self.rules);
                                 return Ok(Next::Connect);
                             }
+                            shared.leave_out(self.left_out(session));
                         }
                     }
                     retry = FIRST_RETRY;
@@ -450,11 +469,10 @@ impl Runner {
             }
 
             let start = Instant::now();
-            if !matches!(self.shown.get().state, State::Question | State::OlderCopy) {
+            if !matches!(self.shown.own_state(), State::Question | State::OlderCopy) {
                 self.set(State::Busy, "");
             }
-            let hidden: HashSet<Uuid> =
-                self.choices.left_out(session).iter().filter_map(|id| Uuid::parse_str(id).ok()).collect();
+            let hidden = self.left_out(session);
             let shown = self.shown.clone();
             let result = mirror.run(&self.rules, &hidden, move |left| shown.change(|status| status.to_send = left));
             (last_end, last_took) = (Instant::now(), start.elapsed());
@@ -462,6 +480,7 @@ impl Runner {
             match result {
                 Ok(done) => {
                     last_change = Some(done.change);
+                    settled.store(!done.older_copy, Ordering::Release);
                     let is_fetching = mirror.downloading().files > 0;
                     let again = done.report.again;
                     let progress = !done.report.activity.is_empty();
@@ -495,6 +514,11 @@ impl Runner {
                 }
             }
         }
+    }
+
+    /// Folders of the drive, and shared ones.
+    fn left_out(&self, session: &Session) -> HashSet<Uuid> {
+        self.choices.left_out(session).iter().filter_map(|id| Uuid::parse_str(id).ok()).collect()
     }
 
     fn show(&mut self, mirror: &Mirror, done: Done, is_fetching: bool) {
@@ -548,7 +572,7 @@ fn why_in_words(why: LeftOut) -> WhyLeftOut {
 }
 
 /// Lets programs finish saving. Anything else that comes in is put back for later.
-fn wait_until_quiet(inbox: &Receiver<Event>, events: &Sender<Event>, quiet: Duration) {
+pub(crate) fn wait_until_quiet(inbox: &Receiver<Event>, events: &Sender<Event>, quiet: Duration) {
     let until = Instant::now() + LONGEST_WAIT;
     let mut others = Vec::new();
     while Instant::now() < until {
@@ -566,6 +590,15 @@ fn wait_until_quiet(inbox: &Receiver<Event>, events: &Sender<Event>, quiet: Dura
     }
     for other in others {
         let _ = events.send(other);
+    }
+}
+
+/// Where files go that were deleted elsewhere.
+pub(crate) fn bin(places: &Places) -> Bin {
+    match Snap::here() {
+        // The hidden folders of the person are out of its reach.
+        Some(_) => Bin::Desktop(desktop::ask_for_trash()),
+        None => Bin::In(places.data.parent().unwrap_or(&places.data).to_path_buf()),
     }
 }
 
@@ -600,7 +633,7 @@ pub fn account_file(places: &Places, account: &str) -> PathBuf {
 /// Waits on the server in the background, and sends [`Event::Remote`] when something changes there. Returns the
 /// number of the latest change, or [`NOT_LIVE`] while the server has to be asked instead. Stops some time
 /// after that is dropped.
-fn watch_server(vault: Arc<Vault>, events: Sender<Event>) -> Arc<AtomicI64> {
+pub(crate) fn watch_server(vault: Arc<Vault>, events: Sender<Event>) -> Arc<AtomicI64> {
     let latest = Arc::new(AtomicI64::new(NOT_LIVE));
     let shared = Arc::downgrade(&latest);
     thread::spawn(move || {

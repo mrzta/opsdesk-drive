@@ -5,6 +5,11 @@
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <!-- Only for scanning the QR code of another device, and asked for then. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <!-- Google Play would take the permission to mean that the app needs a camera on the back. -->
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Transfers in the background: the first before Android 14, the second from then on. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" android:maxSdkVersion="33" />
@@ -40,12 +45,14 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="*/*" />
             </intent-filter>
-            <!-- The button on the page of an invitation. It only fills in the sign-in page. -->
+            <!-- The button on the page of an invitation. It fills in the sign-in page, or asks. The QR code of another
+                 device never comes in like this, as anybody could send a link. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="opsdeskdrive" android:host="join" />
+                <data android:scheme="opsdeskdrive" android:host="shared" />
             </intent-filter>
         </activity>
         <!-- The name of the screen in earlier versions, so that icons on home screens keep working. -->

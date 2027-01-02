@@ -56,7 +56,7 @@ fn inside(nodes: &[NodeResponse], root: Uuid) -> Vec<&NodeResponse> {
 
 fn details(vault: &UnlockedVault, node: &NodeResponse) -> Result<NodeMetadata, DriveError> {
     if node.is_dir {
-        return open_verified_node_metadata(vault, node);
+        return Ok(open_verified_node_metadata(vault, node)?);
     }
     Ok(NodeMetadata::File(open_verified_file_metadata(vault, node)?))
 }

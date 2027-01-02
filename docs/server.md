@@ -51,7 +51,7 @@ On the page, you can set up a server or put one back from a backup, turn it off 
 
   If the settings of your drive are not in `/opt/opsdesk-drive`, add `-e INSTALL_DIR=/your/folder` after `docker run`.
 - **It behaves well beside others.** If a web server uses ports 80 and 443, the drive goes behind it. It is for Debian and Ubuntu, not for Docker Desktop.
-- `--cert`, `--private-dns`, moving the files and taking the drive off are only in the terminal. So is [Kubernetes](kubernetes.md), which has a Helm chart of its own.
+- `--cert`, `--private-dns`, moving the files and taking the drive off are only in the terminal.
 
 ## Options
 
@@ -72,10 +72,25 @@ They go after the name of the setup line:
 | `--without-restore` | After a backup that did not come back: goes on with what is there, or with an empty drive. The backup stays as it is. |
 | `--no-auto-update` | Does not [update by itself](#updates). `--auto-update` turns it on again. |
 | `--no-photo-search` | Leaves out the 390 MB with which the apps find photos by what they show. `--photo-search` gets them later. |
+| `--web-interface` | Lets people open their drive [in a browser](#drives-in-a-browser) too. `--no-web-interface` turns it off again. |
 | `--accept-docker-terms` | Installs Docker without asking, if it is missing. |
 | `--private-dns` | Encrypts the DNS lookups of the whole machine (DNS over TLS, to Quad9 and Cloudflare), so that the provider does not see them. Needs outgoing TCP port 853. |
 
 `install.sh --help` lists the rest.
+
+## Drives in a browser
+
+For a Mac, an iPhone, or a PC where nothing may be installed, people can open their drive at `https://ADDRESS/drive`. It is off until you turn it on:
+
+```sh
+curl -fsSL https://github.com/mrzta/opsdesk-drive/releases/latest/download/install.sh | sudo bash -s -- drive.example.com --web-interface
+```
+
+Or switch it on in [the setup page](#in-the-browser). In a compose file of your own it is `WEB_INTERFACE=on`.
+
+**Think about it first.** The page comes from this server each time. Somebody who breaks in here could change it and read the files of everybody who signs in there, and the folders that others share with them. The apps do not have this weakness. [More about it](how-it-works.md#in-the-browser).
+
+People can look at their files and photos there, save and add them, rename and move them, and get things back from the trash. With an invitation, they can also join. Shared folders, links, earlier versions and deleting for good are only in the apps.
 
 ## Updates
 
@@ -184,10 +199,6 @@ The server runs while the files are copied, and only takes no changes for the la
 **Keep a backup.** S3 storage without the database is of no use, and the names in the bucket say nothing. `--backup-to` works as before, and a backup can be put back into a folder or into S3, so that is also the way back.
 
 Whatever the S3 storage gets is encrypted on the devices already. Whoever runs it sees how many pieces there are, how large each is, and when it is stored and read. What is deleted leaves the bucket after two more days.
-
-## Several machines
-
-With Kubernetes, the drive goes on when a machine breaks. There is a Helm chart, and [a guide](kubernetes.md). Everything above about the setup line, the page in the browser and updates at night is for a single machine.
 
 ## Without the installer
 

@@ -2,7 +2,7 @@ use std::path::Path;
 
 use axum::serve::ListenerExt;
 use drive_server::{
-    admin_login, backup, build_server, commands, copies, limits::SignInLimiter, live::Live, lost::notice_lost_connections, machine, note_update, run_migrations,
+    admin_login, backup, build_server_with, commands, copies, limits::SignInLimiter, live::Live, lost::notice_lost_connections, machine, note_update, run_migrations,
     settle_data_folder, store, tables::PATIENCE, Access, AppState, BlobStore, Config, People, Tables,
 };
 use sqlx::postgres::PgPoolOptions;
@@ -107,7 +107,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         duty,
         shutdown_rx,
     );
-    let app = build_server(people.clone());
+    let app = build_server_with(people.clone(), cfg.web_interface);
 
     // Without TCP_NODELAY, the end of each response can wait ~40 ms for the client's delayed ACK,
     // which adds up to a severe slowdown when downloading a file chunk by chunk.

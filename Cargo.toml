@@ -8,6 +8,7 @@ members = [
     "crates/drive-ffi",
     "crates/drive-menu",
     "crates/drive-sync",
+    "crates/drive-web",
 ]
 
 [workspace.package]
@@ -39,3 +40,12 @@ opt-level = 3
 
 [profile.dev.package.ml-kem]
 opt-level = 3
+
+# What each visitor of the page in the browser gets, so small, and the same wherever it is built.
+[profile.web]
+inherits = "release"
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = "debuginfo"

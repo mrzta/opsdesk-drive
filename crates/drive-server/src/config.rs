@@ -50,6 +50,9 @@ pub struct Config {
     /// Or this bucket, which is another one than that of the pieces.
     pub backup_s3: Option<S3Settings>,
     pub backup_keep_days: u32,
+    /// Whether people can open their drive in a browser. Off unless the admin wants it, as the page comes from this
+    /// server each time, and whoever breaks in here could change it.
+    pub web_interface: bool,
     /// Where the encrypted pieces go instead of the data folder, see [`crate::store`].
     pub s3: Option<S3Settings>,
 }
@@ -69,6 +72,7 @@ impl fmt::Debug for Config {
             .field("backup_dir", &self.backup_dir)
             .field("backup_s3", &self.backup_s3)
             .field("backup_keep_days", &self.backup_keep_days)
+            .field("web_interface", &self.web_interface)
             .field("s3", &self.s3)
             .finish()
     }
@@ -159,6 +163,14 @@ impl Config {
             gc_grace_secs,
             unfinished_upload_hours,
             trust_proxy: parse_proxies(&lookup, "TRUST_PROXY")?,
+            web_interface: match lookup("WEB_INTERFACE").as_deref().map(str::trim) {
+                None | Some("" | "off") => false,
+                Some("on") => true,
+                Some(_) => {
+                    let message = "must be on or off".to_string();
+                    return Err(ConfigError::InvalidEnv { var: "WEB_INTERFACE", message });
+                }
+            },
             backup_dir,
             backup_s3,
             backup_keep_days: u32::try_from(parse_u64_env(

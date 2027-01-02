@@ -1048,8 +1048,8 @@ private fun LetInPage(model: DriveModel, page: Page.LetIn) {
     Title("Does the other device show the same digits?")
     Digits(shown)
     Explain(
-        "Only say yes if that device is in front of you, and you started this yourself. It then sees all of your " +
-            "files. You can sign it out under Devices at any time."
+        "Only say yes if this code is in the OpsDesk Drive app, on a device in front of you. It then sees all of " +
+            "your files. Never scan a code from a web page: whoever made that page could then read everything."
     )
     Input("Your password", password, fill = ContentType.Password) { password = it }
     Button(

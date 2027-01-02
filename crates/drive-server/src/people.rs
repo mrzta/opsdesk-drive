@@ -56,11 +56,12 @@ use crate::{
     routes::{
         at_most, build_router_with, fill_random, hash_session_token, protect_response, require_api_token,
         takes_lists, validate_account_id, Access, AppState, BODY_STALL, MAX_AT_ONCE, MAX_COMMIT_BODY_BYTES,
-        MAX_JSON_BODY_BYTES, MAX_PUBLIC_AT_ONCE, SESSION_TOKEN_PREFIX,
+        MAX_JSON_BODY_BYTES, MAX_PUBLIC_AT_ONCE, SESSION_TOKEN_PREFIX, BROWSER_TOKEN_PREFIX,
     },
     run_migrations, shared_folders,
     storage::{run_blocking, ADMIN},
     two_step::CHALLENGE_PREFIX,
+    web,
     usage::{space, VERSION},
     warnings,
     tables::{Shared, Tables},
@@ -152,7 +153,8 @@ pub(crate) async fn token_part(conn: &mut PgConnection) -> Result<String, sqlx::
 pub(crate) fn person_in_token(token: &str) -> Option<Uuid> {
     let rest = token
         .strip_prefix(CHALLENGE_PREFIX)
-        .or_else(|| token.strip_prefix(SESSION_TOKEN_PREFIX))?;
+        .or_else(|| token.strip_prefix(SESSION_TOKEN_PREFIX))
+        .or_else(|| token.strip_prefix(BROWSER_TOKEN_PREFIX))?;
     let (id, _) = rest.split_once('_')?;
     (id.len() == 32).then(|| Uuid::try_parse(id).ok()).flatten()
 }
@@ -360,9 +362,9 @@ impl People {
         self.0.id
     }
 
-    /// Tries to get the duty for this copy of the server, see [`copies`].
+    /// See [`copies::Duty`].
     pub fn seek_duty(&self, look_every: Duration, shutdown: watch::Receiver<bool>) -> (Duty, JoinHandle<()>) {
-        copies::seek_duty(&self.0.main.pool, self.0.id, look_every, shutdown)
+        copies::seek_duty(&self.0.main.pool, look_every, shutdown)
     }
 
     fn known(&self, id: Uuid) -> Option<Home> {
@@ -449,7 +451,8 @@ impl People {
         };
         let session = hash_session_token(token).to_vec();
         let user: Option<Uuid> = sqlx::query_scalar(
-            "SELECT user_id FROM sessions WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > NOW()",
+            "SELECT user_id FROM sessions WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > NOW()
+             AND NOT browser",
         )
         .bind(&session)
         .fetch_optional(&tables)
@@ -575,8 +578,8 @@ impl People {
         }
     }
 
-    /// What every copy of the server does in the background, and what only the one on duty does: cleaning up
-    /// everybody's drive, and looking for what the owner should hear of.
+    /// What the server does in the background: cleaning up everybody's drive, and looking for what the owner should
+    /// hear of.
     pub fn spawn_workers(
         &self,
         interval_secs: u64,
@@ -601,7 +604,7 @@ impl People {
             );
             people.save_counts().await;
             if let Err(err) = copies::leave(&people.0.main.pool, people.0.id).await {
-                tracing::warn!(error = %err, "the other copies of the server were not told that this one stops");
+                tracing::warn!(error = %err, "the stop was not written down");
             }
         })
     }
@@ -631,9 +634,8 @@ impl People {
                 beats.truncate(BEATS_COUNTED);
             }
             let report = serde_json::to_value(self.report()).unwrap_or_default();
-            let rank = self.0.machine.get().map(Tested::rank);
-            if let Err(err) = copies::beat(main, self.0.id, duty.is_on(), rank, report).await {
-                tracing::warn!(error = %err, "this copy of the server could not say that it is there");
+            if let Err(err) = copies::beat(main, self.0.id, duty.is_on(), report).await {
+                tracing::warn!(error = %err, "the server could not say that it is there");
             }
         }
     }
@@ -656,9 +658,6 @@ impl People {
             }
             if !measured {
                 measured = true;
-                if let Err(err) = copies::take_over(&self.0.main.pool, self.0.id).await {
-                    tracing::warn!(error = %err, "the new duty was not written down");
-                }
                 // How it was counted before may not be right after a power cut, or not be there at all.
                 let people = self.clone();
                 tokio::spawn(async move { people.measure_all().await });
@@ -676,7 +675,6 @@ impl People {
         for (what, done) in [
             ("unfinished folders", shared_folders::tidy(main).await),
             ("removed drives", self.finish_removing().await),
-            ("lost copies", copies::miss_others(main).await),
             ("old failures", limits::forget_old_failures(main).await),
             ("old events", events::forget_old(main).await),
             ("old counts", health::forget_old_traffic(main).await),
@@ -911,6 +909,20 @@ async fn every(times: &mut tokio::time::Interval, shutdown: &mut watch::Receiver
 
 /// The whole server: the door, and behind it everybody's drive.
 pub fn build_server(people: People) -> Router {
+    build_server_with(people, false)
+}
+
+/// Also with the page that opens a drive in the browser, if the admin wants it.
+pub fn build_server_with(people: People, web_interface: bool) -> Router {
+    let in_browser = match web_interface {
+        true => Router::new()
+            .route("/drive", get(web::page))
+            .route("/", get(async || crate::routes::front_page(true).await))
+            .layer(at_most(60))
+            // It is more than a megabyte, for anybody who asks.
+            .layer(middleware::from_fn_with_state(RequestLimiter::new(people.0.limiter.clone(), 60, 1), limit_requests)),
+        false => Router::new(),
+    };
     let requests = RequestLimiter::new(people.0.limiter.clone(), 60, 1);
     let joining = Router::new()
         .route(JOINING[0], post(join))
@@ -951,8 +963,9 @@ pub fn build_server(people: People) -> Router {
         .layer(middleware::from_fn_with_state(people.0.main.clone(), require_api_token))
         .layer(middleware::from_fn(admin_only));
     Router::new()
-        .route("/join", get(async || page(include_str!("../static/join.html"))))
+        .route("/join", get(async move || page(&join_page(web_interface))))
         .route("/shared", get(async || page(include_str!("../static/shared.html"))))
+        .merge(in_browser)
         .merge(device_links)
         .merge(shared_folders)
         .merge(for_admin)
@@ -963,6 +976,7 @@ pub fn build_server(people: People) -> Router {
         // Whether this copy is alive. It never waits for the database or a free place, as starting again
         // would help with neither. Whether it can be of use is what /healthz says.
         .route("/livez", get(async || Json(serde_json::json!({ "status": "ok" }))))
+        .layer(middleware::from_fn(web::end_service_workers))
         .layer(middleware::map_response(protect_response))
         .with_state(Door { people, joining })
 }
@@ -1154,6 +1168,16 @@ async fn admin_only(req: Request, next: Next) -> Result<Response, AppError> {
 
 /// Where an invitation leads, or the code of another device. What is secret in it is behind the `#`, which
 /// browsers keep to themselves.
+/// With a way to join without an app, if there is one.
+fn join_page(in_browser: bool) -> String {
+    let button = if in_browser {
+        r#"<p><a class="button quiet" id="browser" href="/drive">Use it in this browser</a></p>"#
+    } else {
+        ""
+    };
+    include_str!("../static/join.html").replace("<!-- browser -->", button)
+}
+
 fn page(text: &str) -> Response {
     let mut nonce = [0u8; 16];
     fill_random(&mut nonce);
@@ -1202,6 +1226,7 @@ async fn check_invite(
 /// new drive, and from then on the starting password is worth nothing.
 async fn join(
     State(people): State<People>,
+    headers: HeaderMap,
     Json(mut req): Json<RegisterRequest>,
 ) -> Result<Response, AppError> {
     let account_id = validate_account_id(&req.account_id)?;
@@ -1231,8 +1256,11 @@ async fn join(
     create_schema(main, id).await?;
     let home = people.make_home(id).await?;
     let body = serde_json::to_vec(&req).map_err(|err| AppError::BadRequest(err.to_string()))?;
-    let made = Request::post(JOINING[0])
-        .header(header::CONTENT_TYPE, "application/json")
+    let mut made = Request::post(JOINING[0]).header(header::CONTENT_TYPE, "application/json");
+    if web::is_browser(&headers) {
+        made = made.header(web::BROWSER_HEADER, "1");
+    }
+    let made = made
         .body(Body::from(body))
         .expect("a request like any other");
     let response = ask(home.router.clone(), made).await;

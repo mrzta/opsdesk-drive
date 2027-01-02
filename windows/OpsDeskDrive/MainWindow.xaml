@@ -533,6 +533,7 @@
                         x:Name="FilesPage"
                         Padding="24,16,24,20"
                         RowSpacing="12"
+                        Background="Transparent"
                         AllowDrop="True"
                         DragOver="OnFilesDragOver"
                         Drop="OnFilesDrop">

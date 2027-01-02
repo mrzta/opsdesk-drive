@@ -4,6 +4,7 @@
 use std::time::Duration;
 
 use drive_core::{
+    client::check_new_password,
     ValidatedServerUrl,
     decode_b64, derive_account_id, derive_split_auth_keys, encode_b64, encrypt_pq_secret_key,
     format_recovery_key, generate_key, generate_pq_keypair, generate_recovery_key, generate_salt, older_keys_for, parse_recovery_key,
@@ -504,21 +505,6 @@ fn client(server: &ValidatedServerUrl) -> Result<Client, DriveError> {
     Ok(crate::http_builder(server)
         .timeout(REQUEST_TIMEOUT)
         .build()?)
-}
-
-/// The one password that everything depends on: whoever gets hold of the server can guess at it for as
-/// long as they like.
-pub(crate) const SHORTEST_PASSWORD: usize = 12;
-
-pub(crate) fn check_new_password(password: &str) -> Result<(), DriveError> {
-    let refuse = |message: String| Err(DriveError::InvalidArgument { message });
-    if password.chars().count() < SHORTEST_PASSWORD {
-        return refuse(format!("use at least {SHORTEST_PASSWORD} characters, such as four random words"));
-    }
-    if password.chars().collect::<std::collections::HashSet<_>>().len() < 5 {
-        return refuse("that is too easy to guess; use four random words, for example".to_string());
-    }
-    Ok(())
 }
 
 fn decode_salt(value: &str) -> Result<[u8; SALT_LEN], DriveError> {

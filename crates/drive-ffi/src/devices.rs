@@ -2,15 +2,14 @@
 //! only the owner's devices can read them.
 
 use drive_core::{
-    decode_b64, decrypt_bytes_with_aad, encode_b64, encrypt_bytes_with_aad, pad_metadata,
-    unpad_metadata, SecretKey,
+    client::{open_device_info as open, seal_device_info as seal, DeviceInfo},
+    encode_b64,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::{check_response, parse_uuid, DriveClient, DriveError};
 
-const INFO_AAD_CONTEXT: &str = "opsdesk-drive v1 device-info:";
 const MAX_NAME_CHARS: usize = 100;
 const MAX_PLATFORM_CHARS: usize = 40;
 
@@ -27,11 +26,6 @@ pub struct DeviceSummary {
     pub is_current: bool,
 }
 
-#[derive(Serialize, Deserialize)]
-struct DeviceInfo {
-    name: String,
-    platform: String,
-}
 
 #[derive(Deserialize)]
 struct DeviceDto {
@@ -47,30 +41,9 @@ struct DeviceInfoRequest {
     encrypted_info_b64: String,
 }
 
-/// Binds sealed details to their device, so the server cannot show them as another one's.
-fn info_aad(id: Uuid) -> Vec<u8> {
-    format!("{INFO_AAD_CONTEXT}{id}").into_bytes()
-}
-
 fn clean(value: &str, max_chars: usize) -> String {
     let printable = value.trim().chars().filter(|c| !c.is_control());
     printable.take(max_chars).collect()
-}
-
-fn seal(key: &SecretKey, id: Uuid, info: &DeviceInfo) -> Result<Vec<u8>, DriveError> {
-    let json = serde_json::to_vec(info).map_err(|err| DriveError::InvalidArgument {
-        message: err.to_string(),
-    })?;
-    // Padded like other metadata, so the length of a name does not show.
-    Ok(encrypt_bytes_with_aad(key, &pad_metadata(&json)?, &info_aad(id))?)
-}
-
-/// `None` rather than an error: one unreadable entry must not hide a device the user may need to
-/// sign out.
-fn open(key: &SecretKey, id: Uuid, sealed_b64: &str) -> Option<DeviceInfo> {
-    let sealed = decode_b64(sealed_b64).ok()?;
-    let padded = decrypt_bytes_with_aad(key, &sealed, &info_aad(id)).ok()?;
-    serde_json::from_slice(unpad_metadata(&padded).ok()?).ok()
 }
 
 #[uniffi::export]

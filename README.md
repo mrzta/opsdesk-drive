@@ -11,6 +11,7 @@
 - **Links** to share a file or folder, with a password and an end date, and links for others to send you files
 - **Family and friends** on the same server, each with a private drive of their own
 - **Earlier versions** and a trash, to get back what was changed or deleted
+- **In a browser** too, for a Mac or an iPhone, if whoever runs the server [turns that on](docs/server.md#drives-in-a-browser)
 - **End-to-end encryption** that is also made to withstand quantum computers, and open source
 
 ![Files, photos and one of them on Android](docs/pictures/android.png)
@@ -32,8 +33,6 @@ It asks a few questions, gets a certificate, and shows **your admin login** at t
 ```bash
 curl -fsSL https://github.com/mrzta/opsdesk-drive/releases/latest/download/install.sh | sudo bash -s -- --browser
 ```
-
-**Do you have a Kubernetes cluster?** Use the [Helm chart](docs/kubernetes.md).
 
 ### 2. The apps
 
@@ -83,7 +82,6 @@ New to all this? The [simple guide](docs/simple-guide.md) takes you through ever
 
 - [Onboarding](docs/onboarding.md): from an empty server to a drive that everybody uses, with checklists
 - [The server](docs/server.md): all options, where the files are, backups, taking it off
-- [On Kubernetes](docs/kubernetes.md): several machines, of which one may break
 - [How it works](docs/how-it-works.md): the encryption, and what the server can and can't see
 - [Several people on one server](docs/several-people.md)
 - [Deleting an account](docs/delete-account.md)

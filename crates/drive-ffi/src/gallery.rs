@@ -8,8 +8,9 @@ use std::{
 };
 
 use drive_core::{
-    album_name, date_in_name, is_likely_date, mime_type_of, photo_facts, taken_at, video_recorded_at,
-    FileMetadata, NodeMetadata, PhotoFacts, MOST_ALBUMS, UNKNOWN_MIME_TYPE,
+    client::kind_of,
+    album_name, date_in_name, is_likely_date, photo_facts, taken_at, video_recorded_at,
+    FileMetadata, NodeMetadata, PhotoFacts, MOST_ALBUMS,
 };
 
 use super::{names::lock, DriveClient, DriveError, OpenFile};
@@ -31,23 +32,6 @@ pub struct PhotoDetails {
     pub longitude: Option<f64>,
 }
 
-pub(crate) fn is_media(mime_type: &str) -> bool {
-    mime_type.starts_with("image/") || mime_type.starts_with("video/")
-}
-
-/// When a photo or video was taken, from what is noted or else from its name.
-pub(crate) fn dated(taken_at: Option<i64>, name: &str, mime_type: &str) -> Option<i64> {
-    if !is_media(mime_type) {
-        return None;
-    }
-    taken_at.filter(|date| is_likely_date(*date)).or_else(|| date_in_name(name))
-}
-
-/// Files that earlier versions stored may not have their kind noted.
-fn kind_of<'a>(name: &str, mime_type: &'a str) -> &'a str {
-    if matches!(mime_type, "" | UNKNOWN_MIME_TYPE) { mime_type_of(name) } else { mime_type }
-}
-
 /// What the phone or computer knows of a photo that it uploads.
 #[derive(Debug, Clone, Default, uniffi::Record)]
 pub struct PhotoOrigin {
@@ -59,25 +43,6 @@ pub struct PhotoOrigin {
     pub albums: Vec<String>,
     /// A small picture of it, such as a JPEG, for the other devices.
     pub preview: Option<Vec<u8>>,
-}
-
-/// When a photo or video that is being uploaded was taken. A picture knows the time at the place where
-/// it was taken, which a phone that has come home since does not. A video only knows it in UTC, so there
-/// the phone knows better.
-pub(crate) fn first_date(
-    contents: &mut (impl Read + Seek),
-    name: &str,
-    mime_type: &str,
-    origin: &PhotoOrigin,
-) -> io::Result<Option<i64>> {
-    let kind = kind_of(name, mime_type);
-    let from_picture =
-        if kind.starts_with("image/") { photo_facts(contents)?.taken_at } else { None };
-    if let Some(date) = from_picture.or(origin.taken_at) {
-        return Ok(Some(date));
-    }
-    let known = taken_at(contents, name, kind)?;
-    Ok(if is_media(kind) { known.or(origin.changed_at) } else { None })
 }
 
 pub(crate) fn first_albums(names: &[String]) -> Vec<String> {
@@ -291,13 +256,18 @@ mod tests {
 
     use drive_core::generate_key;
 
+    use drive_core::{
+        client::{dated, first_date},
+        UNKNOWN_MIME_TYPE,
+    };
+
     use super::*;
 
     #[test]
     fn dates_come_from_the_contents_or_the_name() {
         let day = Some(1_798_329_600);
         let of = |name: &str, mime: &str| {
-            first_date(&mut Cursor::new(b"no date in here"), name, mime, &PhotoOrigin::default()).unwrap()
+            first_date(&mut Cursor::new(b"no date in here"), name, mime, None, None).unwrap()
         };
         assert_eq!(of("IMG-20261227-WA0001.jpg", "image/jpeg"), day);
         assert_eq!(of("VID-20261227-WA0001.mp4", UNKNOWN_MIME_TYPE), day);
@@ -313,8 +283,8 @@ mod tests {
     #[test]
     fn a_phone_fills_in_what_the_photo_does_not_say() {
         let origin = |taken_at, changed_at| PhotoOrigin { taken_at, changed_at, ..Default::default() };
-        let of = |name: &str, origin| {
-            first_date(&mut Cursor::new(b"no date in here"), name, "image/jpeg", &origin).unwrap()
+        let of = |name: &str, origin: PhotoOrigin| {
+            first_date(&mut Cursor::new(b"no date in here"), name, "image/jpeg", origin.taken_at, origin.changed_at).unwrap()
         };
         assert_eq!(of("IMG-20261227-WA0001.jpg", origin(Some(7), Some(9))), Some(7));
         assert_eq!(of("IMG-20261227-WA0001.jpg", origin(None, Some(9))), Some(1_798_329_600));

@@ -17,16 +17,18 @@ mod preview;
 pub use preview::FilePreview;
 
 use drive_core::{
-    authenticate_metadata, decode_b64, decrypt_metadata, decrypt_metadata_pq,
-    decrypt_node_metadata, decrypt_node_metadata_pq, decrypt_pq_secret_key, derive_account_id,
+    client::{
+        self, decrypt_node_summary, derive_resume_blob_id, derive_resume_plan, list_entry, node_binding,
+        open_verified_file_metadata, open_verified_node_metadata, rename_item, seal_file_details, seal_folder_details,
+        session_after_delete, shown_entry, unlock_vault_legacy, unlock_vault_with_kek, ChunkRefDto, CommitNodeRequest,
+        Details, KeyStoreDto, NodeResponse, UnlockedVault,
+    },
+    authenticate_metadata, decode_b64, derive_account_id,
     derive_kek, derive_split_auth_keys, encode_b64, encrypt_chunk, encrypt_metadata,
-    encrypt_metadata_pq, encrypt_node_metadata, encrypt_node_metadata_pq, encrypt_pq_secret_key,
-    generate_key, generate_pq_keypair, generate_salt, mime_type_of, node_metadata_aad, older_keys_for, open_older_keys,
-    read_chunk_into,
-    unwrap_master_key_with_kek, PieceHasher,
-    verify_metadata, wrap_master_key_with_kek, EncryptedMasterKey, FileMetadata,
-    DirectoryMetadata, LinkSecret, Marks, PreviewKey, FolderShareEntry, NodeBinding, NodeKind, NodeMetadata, PqKeyPair, PqPublicKey,
-    SealedMetadata, SecretKey, ValidatedServerUrl, OlderKeys, VaultKeys, UNKNOWN_MIME_TYPE, CHUNK_SIZE, KEY_LEN, PQ_CIPHER_SUITE, PQ_ENVELOPE_MAGIC, SALT_LEN,
+    encrypt_metadata_pq, encrypt_pq_secret_key,
+    generate_key, generate_pq_keypair, generate_salt, mime_type_of, node_metadata_aad,
+    read_chunk_into, PieceHasher, wrap_master_key_with_kek, FileMetadata,
+    DirectoryMetadata, LinkSecret, Marks, PreviewKey, FolderShareEntry, NodeBinding, NodeKind, NodeMetadata, SecretKey, ValidatedServerUrl, VaultKeys, CHUNK_SIZE, KEY_LEN, PQ_CIPHER_SUITE, SALT_LEN,
 };
 use reqwest::{
     blocking::{Client, RequestBuilder, Response},
@@ -141,6 +143,16 @@ impl From<drive_core::CoreError> for DriveError {
     fn from(err: drive_core::CoreError) -> Self {
         Self::Crypto {
             message: err.to_string(),
+        }
+    }
+}
+
+impl From<client::ClientError> for DriveError {
+    fn from(err: client::ClientError) -> Self {
+        match err {
+            client::ClientError::Crypto(err) => err.into(),
+            client::ClientError::Integrity { message } => Self::Integrity { message },
+            client::ClientError::Refused(message) => Self::InvalidArgument { message },
         }
     }
 }
@@ -340,56 +352,6 @@ struct LoginResponseDto {
     challenge_expires_at: Option<i64>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct KeyStoreDto {
-    cipher_suite: String,
-    salt_b64: String,
-    wrapped_master_key_b64: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pq_public_key_b64: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    wrapped_pq_secret_key_b64: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    wrapped_older_keys_b64: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct ChunkRefDto {
-    chunk_index: i32,
-    blob_id: Uuid,
-    size_bytes: i64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct CommitNodeRequest {
-    id: Uuid,
-    #[serde(default)]
-    parent_id: Option<Uuid>,
-    #[serde(default)]
-    is_dir: bool,
-    encrypted_meta_b64: String,
-    version: i64,
-    #[serde(default)]
-    chunks: Vec<ChunkRefDto>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct NodeResponse {
-    id: Uuid,
-    parent_id: Option<Uuid>,
-    is_dir: bool,
-    encrypted_meta_b64: String,
-    version: i64,
-    chunks: Vec<ChunkRefDto>,
-    /// Not from older servers, nor for versions.
-    #[serde(default)]
-    created_at: Option<i64>,
-    #[serde(default)]
-    contents_at: Option<i64>,
-    updated_at: i64,
-    deleted_at: Option<i64>,
-}
-
 #[derive(Debug, Clone, Deserialize)]
 struct TrashItemDto {
     id: Uuid,
@@ -399,13 +361,6 @@ struct TrashItemDto {
     version: i64,
     deleted_at: i64,
     expires_at: i64,
-}
-
-impl NodeResponse {
-    /// When a file's contents last changed. For folders, and from older servers, when anything did.
-    fn changed_at(&self) -> i64 {
-        self.contents_at.filter(|_| !self.is_dir).unwrap_or(self.updated_at)
-    }
 }
 
 impl TrashItemDto {
@@ -484,35 +439,6 @@ struct ChangesResponse {
 #[derive(Debug, Deserialize)]
 struct ErrorEnvelope {
     error: String,
-}
-
-struct UnlockedVault {
-    keys: VaultKeys,
-    /// Only for opening what was stored before the vault got its current keys. Newest first.
-    older: Vec<OlderKeys>,
-    /// Which of the keys that a shared folder has had opened this. `None` for somebody's own drive.
-    folder_key: Option<i64>,
-}
-
-/// Everything new is made with the current keys.
-impl std::ops::Deref for UnlockedVault {
-    type Target = VaultKeys;
-
-    fn deref(&self) -> &VaultKeys {
-        &self.keys
-    }
-}
-
-impl UnlockedVault {
-    /// Stays the same when the vault gets new keys.
-    fn first_master_key(&self) -> &SecretKey {
-        &self.older.last().map_or(&self.keys, |older| &older.keys).master_key
-    }
-
-    /// The keys that open an item's details: the current ones, unless older ones vouch for it.
-    fn keys_for(&self, binding: &NodeBinding, raw: &[u8]) -> &VaultKeys {
-        older_keys_for(&self.older, binding, raw).unwrap_or(&self.keys)
-    }
 }
 
 /// A file about to be stored. `size_bytes` is only for showing progress.
@@ -639,7 +565,7 @@ pub fn set_up_account(
             message: "choose a password of your own, not the starting password".to_string(),
         });
     }
-    account::check_new_password(&password)?;
+    client::check_new_password(&password)?;
     create_account(server_url, username, password, Some(starting_password))
 }
 
@@ -1012,7 +938,7 @@ impl DriveClient {
         let total = fs::metadata(path)?.len();
         report(progress.as_ref(), 0, total)?;
         // Whatever is wrong with a photo's details, the photo itself is stored.
-        let taken_at = gallery::first_date(&mut File::open(path)?, &file_name, &effective_mime, &origin)
+        let taken_at = client::first_date(&mut File::open(path)?, &file_name, &effective_mime, origin.taken_at, origin.changed_at)
             .unwrap_or(origin.taken_at.or(origin.changed_at));
 
         let vault = self.fetch_and_unlock_vault()?;
@@ -1316,24 +1242,19 @@ impl DriveClient {
             piece_hashes: hasher.finish(),
         };
 
-        let aad = node_metadata_aad(node_id, version, NodeKind::File.as_u8());
-        let sealed_meta = match &vault.pq_keypair {
-            Some(kp) => encrypt_metadata_pq(&kp.public, &metadata, &aad)?,
-            None => encrypt_metadata(&vault.master_key, &metadata, &aad)?,
-        };
         let binding = NodeBinding {
             node_id,
             parent_id: parsed_parent,
             version,
             kind: NodeKind::File,
         };
-        let encrypted_meta = authenticate_metadata(&vault.master_key, &binding, &sealed_meta);
+        let encrypted_meta_b64 = seal_file_details(vault, &binding, &metadata)?;
 
         let req = CommitNodeRequest {
             id: node_id,
             parent_id: parsed_parent,
             is_dir: false,
-            encrypted_meta_b64: encode_b64(&encrypted_meta),
+            encrypted_meta_b64,
             version: i64::try_from(version).map_err(|_| DriveError::Integrity {
                 message: "version overflow".to_string(),
             })?,
@@ -1984,23 +1905,13 @@ impl DriveClient {
         }
         let node_id = Uuid::new_v4();
         let version = DEFAULT_FILE_VERSION;
-        let now = i64::try_from(
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_secs(),
-        )
-        .unwrap_or(0);
+        let now = seconds_since_1970();
         let metadata = NodeMetadata::Directory(DirectoryMetadata {
             name,
             created_at: now,
             updated_at: now,
             starred: false,
         });
-        let sealed_meta = match &vault.pq_keypair {
-            Some(kp) => encrypt_node_metadata_pq(&kp.public, node_id, version, &metadata)?,
-            None => encrypt_node_metadata(&vault.master_key, node_id, version, &metadata)?,
-        };
         let binding = NodeBinding {
             node_id,
             parent_id: parsed_parent,
@@ -2011,11 +1922,7 @@ impl DriveClient {
             id: node_id,
             parent_id: parsed_parent,
             is_dir: true,
-            encrypted_meta_b64: encode_b64(&authenticate_metadata(
-                &vault.master_key,
-                &binding,
-                &sealed_meta,
-            )),
+            encrypted_meta_b64: seal_folder_details(&vault, &binding, &metadata)?,
             version: i64::try_from(version).map_err(|_| DriveError::InvalidArgument {
                 message: "version is out of range".to_string(),
             })?,
@@ -2052,110 +1959,7 @@ impl DriveClient {
                 message: "this item is in the trash; restore it first".to_string(),
             });
         }
-        let binding = node_binding(&current)?;
-        let new_version = current
-            .version
-            .checked_add(1)
-            .and_then(|v| u64::try_from(v).ok())
-            .ok_or_else(|| DriveError::Integrity {
-                message: "negative or overflowing node version".to_string(),
-            })?;
-        let raw = decode_b64(&current.encrypted_meta_b64)?;
-        let held_by = vault.keys_for(&binding, &raw);
-        let verified = match verify_metadata(&held_by.master_key, &binding, &raw)? {
-            SealedMetadata::Verified(sealed) => sealed,
-            SealedMetadata::Unverified(_) => {
-                return Err(DriveError::Integrity {
-                    message: "node has no authenticated details".to_string(),
-                });
-            }
-        };
-
-        let chunks = current.chunks.clone();
-        let sealed_meta = if current.is_dir {
-            let meta = if verified.starts_with(PQ_ENVELOPE_MAGIC) {
-                let kp = held_by.pq_keypair.as_ref().ok_or_else(|| DriveError::Integrity {
-                    message: "node metadata is PQ-sealed, but keystore has no PQ secret key"
-                        .to_string(),
-                })?;
-                let mut meta = decrypt_node_metadata_pq(
-                    &kp.secret,
-                    parsed_id,
-                    binding.version,
-                    NodeKind::Directory,
-                    verified,
-                )?;
-                if let NodeMetadata::Directory(dir) = &mut meta {
-                    dir.name = new_name;
-                    dir.updated_at = i64::try_from(
-                        std::time::SystemTime::now()
-                            .duration_since(std::time::UNIX_EPOCH)
-                            .unwrap_or_default()
-                            .as_secs(),
-                    )
-                    .unwrap_or(dir.updated_at);
-                }
-                meta
-            } else {
-                let mut meta = decrypt_node_metadata(
-                    &held_by.master_key,
-                    parsed_id,
-                    binding.version,
-                    NodeKind::Directory,
-                    verified,
-                )?;
-                if let NodeMetadata::Directory(dir) = &mut meta {
-                    dir.name = new_name;
-                    dir.updated_at = i64::try_from(
-                        std::time::SystemTime::now()
-                            .duration_since(std::time::UNIX_EPOCH)
-                            .unwrap_or_default()
-                            .as_secs(),
-                    )
-                    .unwrap_or(dir.updated_at);
-                }
-                meta
-            };
-            match &vault.pq_keypair {
-                Some(kp) => encrypt_node_metadata_pq(&kp.public, parsed_id, new_version, &meta)?,
-                None => encrypt_node_metadata(&vault.master_key, parsed_id, new_version, &meta)?,
-            }
-        } else {
-            let mut metadata = decrypt_node_file_metadata(
-                held_by,
-                parsed_id,
-                binding.version,
-                verified,
-            )?;
-            metadata.name = new_name;
-            // Renaming reuses the old chunks, so keep the version they were encrypted under.
-            metadata.content_version = Some(metadata.chunk_version(binding.version));
-            let aad = node_metadata_aad(parsed_id, new_version, NodeKind::File.as_u8());
-            match &vault.pq_keypair {
-                Some(kp) => encrypt_metadata_pq(&kp.public, &metadata, &aad)?,
-                None => encrypt_metadata(&vault.master_key, &metadata, &aad)?,
-            }
-        };
-        let new_binding = NodeBinding {
-            node_id: parsed_id,
-            parent_id: parsed_parent,
-            version: new_version,
-            kind: if current.is_dir { NodeKind::Directory } else { NodeKind::File },
-        };
-        let req = CommitNodeRequest {
-            id: parsed_id,
-            parent_id: parsed_parent,
-            is_dir: current.is_dir,
-            encrypted_meta_b64: encode_b64(&authenticate_metadata(
-                &vault.master_key,
-                &new_binding,
-                &sealed_meta,
-            )),
-            version: i64::try_from(new_version).map_err(|_| DriveError::InvalidArgument {
-                message: "version is out of range".to_string(),
-            })?,
-            chunks,
-        };
+        let req = rename_item(&vault, parsed_id, &current, new_name, parsed_parent, seconds_since_1970())?;
         let commit_url = format!("{}/api/v1/nodes", self.base_url);
         let resp = self
             .with_auth_for(&vault, self.http.post(&commit_url))
@@ -2345,164 +2149,6 @@ fn validate_email(email: &str) -> Result<String, DriveError> {
     Ok(normalized)
 }
 
-fn unlock_vault_legacy(record: &KeyStoreDto, password: &str) -> Result<UnlockedVault, DriveError> {
-    let salt_vec = decode_b64(&record.salt_b64)?;
-    let salt: [u8; SALT_LEN] = salt_vec.try_into().map_err(|_| DriveError::Integrity {
-        message: format!("keystore salt must be {SALT_LEN} bytes"),
-    })?;
-    unlock_vault_with_kek(record, &derive_kek(password, &salt)?)
-}
-
-fn unlock_vault_with_kek(
-    record: &KeyStoreDto,
-    kek: &SecretKey,
-) -> Result<UnlockedVault, DriveError> {
-    let salt_vec = decode_b64(&record.salt_b64)?;
-    let salt: [u8; SALT_LEN] = salt_vec.try_into().map_err(|_| DriveError::Integrity {
-        message: format!("keystore salt must be {SALT_LEN} bytes"),
-    })?;
-    let wrapped_key = decode_b64(&record.wrapped_master_key_b64)?;
-    let encrypted_mk = EncryptedMasterKey { salt, wrapped_key };
-
-    let master_key = unwrap_master_key_with_kek(kek, &encrypted_mk)?;
-    unlock_pq_with_kek(record, master_key, kek)
-}
-
-fn unlock_pq_with_kek(
-    record: &KeyStoreDto,
-    master_key: SecretKey,
-    kek: &SecretKey,
-) -> Result<UnlockedVault, DriveError> {
-    let pq_required =
-        record.cipher_suite.contains("ML-KEM") || record.cipher_suite.contains("PQ");
-    if pq_required
-        && (record.pq_public_key_b64.is_none()
-            || record.wrapped_pq_secret_key_b64.is_none())
-    {
-        return Err(DriveError::Integrity {
-            message: "key bundle cipher suite requires post-quantum keys".to_string(),
-        });
-    }
-
-    let pq_keypair = match (
-        record.pq_public_key_b64.as_deref(),
-        record.wrapped_pq_secret_key_b64.as_deref(),
-    ) {
-        (Some(pk_b64), Some(sk_b64)) => {
-            let pk_bytes = decode_b64(pk_b64)?;
-            let sk_bytes = decode_b64(sk_b64)?;
-            let public = PqPublicKey::from_bytes(&pk_bytes)?;
-            let secret = decrypt_pq_secret_key(&sk_bytes, kek)?;
-            if secret.public_key() != public {
-                return Err(DriveError::Integrity {
-                    message: "server pq_public_key does not match decrypted PQ secret key"
-                        .to_string(),
-                });
-            }
-            Some(PqKeyPair { public, secret })
-        }
-        _ => None,
-    };
-
-    let older = match &record.wrapped_older_keys_b64 {
-        Some(sealed) => open_older_keys(&master_key, &decode_b64(sealed)?)?,
-        None => Vec::new(),
-    };
-    Ok(UnlockedVault {
-        keys: VaultKeys { master_key, pq_keypair },
-        older,
-        folder_key: None,
-    })
-}
-
-fn decrypt_node_file_metadata(
-    vault: &VaultKeys,
-    node_id: Uuid,
-    version: u64,
-    raw_meta: &[u8],
-) -> Result<FileMetadata, DriveError> {
-    let aad = node_metadata_aad(node_id, version, NodeKind::File.as_u8());
-    if raw_meta.starts_with(PQ_ENVELOPE_MAGIC) {
-        let kp = vault
-            .pq_keypair
-            .as_ref()
-            .ok_or_else(|| DriveError::Integrity {
-                message: "node metadata is PQ-sealed, but keystore has no PQ secret key"
-                    .to_string(),
-            })?;
-        Ok(decrypt_metadata_pq(&kp.secret, raw_meta, &aad)?)
-    } else {
-        Ok(decrypt_metadata(&vault.master_key, raw_meta, &aad)?)
-    }
-}
-
-/// Fields of `node` that its metadata tag must match.
-fn node_binding(node: &NodeResponse) -> Result<NodeBinding, DriveError> {
-    Ok(NodeBinding {
-        node_id: node.id,
-        parent_id: node.parent_id,
-        version: u64::try_from(node.version).map_err(|_| DriveError::Integrity {
-            message: "negative node version from server".to_string(),
-        })?,
-        kind: if node.is_dir {
-            NodeKind::Directory
-        } else {
-            NodeKind::File
-        },
-    })
-}
-
-/// Decrypt and authenticate directory or file node metadata.
-fn open_verified_node_metadata(
-    vault: &UnlockedVault,
-    node: &NodeResponse,
-) -> Result<NodeMetadata, DriveError> {
-    let binding = node_binding(node)?;
-    let raw = decode_b64(&node.encrypted_meta_b64)?;
-    let vault = vault.keys_for(&binding, &raw);
-    let sealed = match verify_metadata(&vault.master_key, &binding, &raw)? {
-        SealedMetadata::Verified(sealed) => sealed,
-        SealedMetadata::Unverified(_) => return Err(DriveError::Integrity {
-            message: format!("node {} has no authenticated details", node.id),
-        }),
-    };
-    if sealed.starts_with(PQ_ENVELOPE_MAGIC) {
-        let kp = vault.pq_keypair.as_ref().ok_or_else(|| DriveError::Integrity {
-            message: "node metadata is PQ-sealed, but keystore has no PQ secret key".to_string(),
-        })?;
-        Ok(decrypt_node_metadata_pq(
-            &kp.secret, node.id, binding.version, binding.kind, sealed,
-        )?)
-    } else {
-        Ok(decrypt_node_metadata(
-            &vault.master_key, node.id, binding.version, binding.kind, sealed,
-        )?)
-    }
-}
-
-/// Decrypt a file's details, refusing any that are not authenticated.
-fn open_verified_file_metadata(
-    vault: &UnlockedVault,
-    node: &NodeResponse,
-) -> Result<FileMetadata, DriveError> {
-    let binding = node_binding(node)?;
-    let raw = decode_b64(&node.encrypted_meta_b64)?;
-    let vault = vault.keys_for(&binding, &raw);
-    match verify_metadata(&vault.master_key, &binding, &raw)? {
-        SealedMetadata::Verified(sealed) => {
-            decrypt_node_file_metadata(vault, node.id, binding.version, sealed)
-        }
-        SealedMetadata::Unverified(_) => Err(DriveError::Integrity {
-            message: format!(
-                "this file has no authenticated details: it was uploaded by an older version or \
-                 forged by the server. If you trust it, run: drive-cli download --node-id {} \
-                 --allow-unverified --out <file>",
-                node.id
-            ),
-        }),
-    }
-}
-
 /// The commit that gives `current` the contents of `old`, its node at `old_version`. Refuses
 /// unauthenticated details, because the commit would vouch for them.
 fn seal_restored_version(
@@ -2552,134 +2198,6 @@ fn seal_restored_version(
     })
 }
 
-/// What lists show of an item.
-struct Details {
-    name: String,
-    size_bytes: u64,
-    mime_type: String,
-    taken_at: Option<i64>,
-    marks: Marks,
-    /// The hash of a file's contents, if they are proven to be the owner's.
-    content: Option<[u8; 32]>,
-    /// For the small picture of a photo or video.
-    preview_key: Option<PreviewKey>,
-}
-
-impl Details {
-    fn content_id(&self) -> String {
-        let mut digits = self.content.map(|hash| blake3::Hash::from(hash).to_hex().to_string());
-        digits.iter_mut().for_each(|digits| digits.truncate(32));
-        digits.unwrap_or_default()
-    }
-
-    fn dated_at(&self) -> Option<i64> {
-        gallery::dated(self.taken_at, &self.name, &self.mime_type)
-    }
-}
-
-impl From<FileMetadata> for Details {
-    fn from(file: FileMetadata) -> Self {
-        let marks = file.marks();
-        // What stored it may not have known, such as the sync of earlier versions.
-        let mime_type = match file.mime_type.as_str() {
-            "" | UNKNOWN_MIME_TYPE => mime_type_of(&file.name).to_string(),
-            _ => file.mime_type,
-        };
-        let content = blake3::Hash::from_hex(&file.blake3_hash).ok().map(|hash| *hash.as_bytes());
-        let preview_key = content
-            .filter(|_| gallery::is_media(&mime_type))
-            .map(|content| PreviewKey::new(&file.file_key, &content));
-        Self {
-            marks,
-            name: file.name,
-            size_bytes: file.size_bytes,
-            mime_type,
-            taken_at: file.taken_at,
-            content,
-            preview_key,
-        }
-    }
-}
-
-impl From<NodeMetadata> for Details {
-    fn from(item: NodeMetadata) -> Self {
-        match item {
-            NodeMetadata::File(file) => file.into(),
-            NodeMetadata::Directory(folder) => Self {
-                name: folder.name,
-                size_bytes: 0,
-                mime_type: "inode/directory".to_string(),
-                taken_at: None,
-                marks: Marks { starred: folder.starred, ..Marks::default() },
-                content: None,
-                preview_key: None,
-            },
-        }
-    }
-}
-
-/// For `list_nodes`. Never fails, so that one bad entry cannot hide all the others; downloading an
-/// unreadable entry reports the actual error.
-fn list_entry(vault: &UnlockedVault, node: &NodeResponse) -> Details {
-    shown_entry(node.id, decrypt_node_summary(vault, node))
-}
-
-/// What to show for the result of [`decrypt_node_summary`].
-fn shown_entry(node_id: Uuid, opened: Result<(Details, bool), DriveError>) -> Details {
-    match opened {
-        Ok((details, true)) => details,
-        Ok((details, false)) => {
-            let name = format!("[UNVERIFIED] {}", details.name);
-            Details { name, marks: Marks::default(), content: None, preview_key: None, ..details }
-        }
-        Err(_) => Details {
-            name: format!("[UNREADABLE] {node_id}"),
-            size_bytes: 0,
-            mime_type: UNKNOWN_MIME_TYPE.to_string(),
-            taken_at: None,
-            marks: Marks::default(),
-            content: None,
-            preview_key: None,
-        },
-    }
-}
-
-/// Also returns whether they are authenticated.
-fn decrypt_node_summary(
-    vault: &UnlockedVault,
-    node: &NodeResponse,
-) -> Result<(Details, bool), DriveError> {
-    let binding = node_binding(node)?;
-    let NodeBinding { version, kind, .. } = binding;
-    let raw = decode_b64(&node.encrypted_meta_b64)?;
-    let vault = vault.keys_for(&binding, &raw);
-    let (raw_meta, verified) = match verify_metadata(&vault.master_key, &binding, &raw)? {
-        SealedMetadata::Verified(sealed) => (sealed, true),
-        SealedMetadata::Unverified(sealed) => (sealed, false),
-    };
-
-    if !node.is_dir
-        && let Ok(file_meta) = decrypt_node_file_metadata(vault, node.id, version, raw_meta)
-    {
-        return Ok((file_meta.into(), verified));
-    }
-
-    let node_meta: NodeMetadata = if raw_meta.starts_with(PQ_ENVELOPE_MAGIC) {
-        let kp = vault
-            .pq_keypair
-            .as_ref()
-            .ok_or_else(|| DriveError::Integrity {
-                message: "node metadata is PQ-sealed, but keystore has no PQ secret key"
-                    .to_string(),
-            })?;
-        decrypt_node_metadata_pq(&kp.secret, node.id, version, kind, raw_meta)?
-    } else {
-        decrypt_node_metadata(&vault.master_key, node.id, version, kind, raw_meta)?
-    };
-
-    Ok((node_meta.into(), verified))
-}
-
 /// `item` gives the folder and the name of an item.
 fn resolve_display_path<'a>(
     node_id: Uuid,
@@ -2726,71 +2244,15 @@ fn hash_reader_bounded<R: Read>(mut reader: R) -> Result<([u8; 32], u64), DriveE
     Ok((*hasher.finalize().as_bytes(), total))
 }
 
-/// Collision-free `v2` deterministic resume plan (matches `drive-cli`).
-fn derive_resume_plan(
-    master_key: &SecretKey,
-    file_blake3: &[u8; 32],
-    version: u64,
-    session: Option<&str>,
-) -> (Uuid, SecretKey) {
-    let session_bytes = session.unwrap_or("").as_bytes();
-
-    let mut node_input = Vec::with_capacity(16 + 32 + 8 + 4 + session_bytes.len());
-    node_input.extend_from_slice(b"opsdesk-r-nodev2");
-    node_input.extend_from_slice(file_blake3);
-    node_input.extend_from_slice(&version.to_be_bytes());
-    node_input.extend_from_slice(&(session_bytes.len() as u32).to_be_bytes());
-    node_input.extend_from_slice(session_bytes);
-    let node_hash = blake3::keyed_hash(master_key.as_bytes(), &node_input);
-    let node_id = uuid_from_hash(node_hash.as_bytes());
-
-    let mut key_input = Vec::with_capacity(16 + 32 + 8 + 4 + session_bytes.len());
-    key_input.extend_from_slice(b"opsdesk-r-fkeyv2");
-    key_input.extend_from_slice(file_blake3);
-    key_input.extend_from_slice(&version.to_be_bytes());
-    key_input.extend_from_slice(&(session_bytes.len() as u32).to_be_bytes());
-    key_input.extend_from_slice(session_bytes);
-    let key_hash = blake3::keyed_hash(master_key.as_bytes(), &key_input);
-    let file_key = SecretKey::from_bytes(*key_hash.as_bytes());
-
-    (node_id, file_key)
-}
-
 /// Where contents go, or already are.
 enum Plan {
     New(Uuid, SecretKey),
     There(Box<(NodeResponse, FileMetadata)>),
 }
 
-/// Session salt for re-uploading content whose previous node was deleted (matches `drive-cli`).
-fn session_after_delete(session: Option<&str>, deleted_at: i64) -> String {
-    format!("{}|after-delete-{deleted_at}", session.unwrap_or(""))
-}
-
-/// Collision-free `v2` deterministic chunk `blob_id` (matches `drive-cli`).
-fn derive_resume_blob_id(
-    file_key: &SecretKey,
-    node_id: Uuid,
-    version: u64,
-    chunk_index: u32,
-    file_blake3: &[u8; 32],
-) -> Uuid {
-    let mut input = Vec::with_capacity(16 + 16 + 8 + 4 + 32);
-    input.extend_from_slice(b"opsdesk-r-blobv2");
-    input.extend_from_slice(node_id.as_bytes());
-    input.extend_from_slice(&version.to_be_bytes());
-    input.extend_from_slice(&chunk_index.to_be_bytes());
-    input.extend_from_slice(file_blake3);
-    let hash = blake3::keyed_hash(file_key.as_bytes(), &input);
-    uuid_from_hash(hash.as_bytes())
-}
-
-fn uuid_from_hash(bytes: &[u8; 32]) -> Uuid {
-    let mut raw = [0u8; 16];
-    raw.copy_from_slice(&bytes[..16]);
-    raw[6] = (raw[6] & 0x0f) | 0x40;
-    raw[8] = (raw[8] & 0x3f) | 0x80;
-    Uuid::from_bytes(raw)
+fn seconds_since_1970() -> i64 {
+    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    i64::try_from(since.as_secs()).unwrap_or(0)
 }
 
 fn parse_uuid(value: &str, field: &str) -> Result<Uuid, DriveError> {
@@ -2849,6 +2311,8 @@ fn map_http_error(status: StatusCode, raw_body: &str) -> DriveError {
 
 #[cfg(test)]
 mod tests {
+    use drive_core::PqPublicKey;
+
     use super::*;
 
     #[test]
@@ -2914,7 +2378,7 @@ mod tests {
             wrapped_pq_secret_key_b64: None,
             wrapped_older_keys_b64: None,
         };
-        assert!(unlock_pq_with_kek(&record, generate_key(), &derive_kek("password", &[0u8; SALT_LEN]).unwrap()).is_err());
+        assert!(client::unlock_pq_with_kek(&record, generate_key(), &derive_kek("password", &[0u8; SALT_LEN]).unwrap()).is_err());
     }
 
     #[test]
@@ -3056,7 +2520,7 @@ mod tests {
         assert!(!decrypt_node_summary(&vault, &node).unwrap().1);
         assert!(matches!(
             open_verified_file_metadata(&vault, &node),
-            Err(DriveError::Integrity { .. })
+            Err(client::ClientError::Integrity { .. })
         ));
 
         // The same bytes tagged with the master key are accepted, but only in the same folder.

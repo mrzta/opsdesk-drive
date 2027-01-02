@@ -6,8 +6,8 @@ namespace OpsDeskDrive.Services;
 /// <summary>One line of a part of the server: what it is, and how much. With a bar when it is a share of something.</summary>
 internal sealed record ConsoleFact(string Label, string Value, double? Fraction = null, bool Warn = false);
 
-/// <summary>Facts that belong together, such as those of one copy of the server.</summary>
-internal sealed record ConsoleGroup(string? Title, HealthState? State, string? Note, IReadOnlyList<ConsoleFact> Facts);
+/// <summary>Facts that belong together, such as how much room each list takes.</summary>
+internal sealed record ConsoleGroup(string? Title, string? Note, IReadOnlyList<ConsoleFact> Facts);
 
 /// <summary>
 /// One thing the server checks, with what there is to see when somebody looks closer, or whether it can be set
@@ -140,7 +140,7 @@ internal static class ServerConsole
             }
             IReadOnlyList<ConsoleGroup> groups = check.Id switch
             {
-                "copies" => Copies(health.Copies, now),
+                "copies" when TheServer(health) is { } server => One(Server(server, now)),
                 "database" when health.Database is { } database => Database(database, now),
                 "storage" when health.Storage is { } storage => One(Storage(storage, now)),
                 "backup" when health.Backup is { } backup => One(Backup(backup, now)),
@@ -162,74 +162,52 @@ internal static class ServerConsole
     }
 
     private static IReadOnlyList<ConsoleGroup> One(List<ConsoleFact> facts) =>
-        facts.Count == 0 ? Array.Empty<ConsoleGroup>() : new ConsoleGroup[] { new(null, null, null, facts) };
+        facts.Count == 0 ? Array.Empty<ConsoleGroup>() : new ConsoleGroup[] { new(null, null, facts) };
 
-    private static IReadOnlyList<ConsoleGroup> Copies(IReadOnlyList<ServerCopy> copies, DateTimeOffset now)
+    /// <summary>There is one server. If more are listed, it is the one that answered.</summary>
+    private static ServerCopy? TheServer(ServerHealth health) =>
+        health.Copies.FirstOrDefault(copy => copy.AnsweredThis) ?? health.Copies.FirstOrDefault();
+
+    private static List<ConsoleFact> Server(ServerCopy server, DateTimeOffset now)
     {
-        // One copy is simply the server.
-        var several = copies.Count > 1;
-        var groups = new List<ConsoleGroup>();
-        foreach (var copy in copies)
+        var facts = new List<ConsoleFact>();
+        Add(facts, "Version", server.Version);
+        if (server.StartedAt is { } started)
         {
-            var facts = new List<ConsoleFact>();
-            Add(facts, "Version", copy.Version);
-            if (copy.StartedAt is { } started)
-            {
-                facts.Add(new("Running for", Lasting(now - Time(started))));
-            }
-            if (several && copy.SeenAt is { } seen)
-            {
-                facts.Add(new("Last heard from", Sentence(Ago(Time(seen), now)), Warn: copy.State == HealthState.Trouble));
-            }
-            Add(facts, "Machine", Machine(copy.Machine));
-            if (several && copy.SharePercent is { } share)
-            {
-                // The stronger machines get more by themselves.
-                facts.Add(new("Its share of the requests", Percent(share), Math.Min(1, share / 100)));
-            }
-            if (copy.Load is { } load && copy.Processors is > 0 and var processors)
-            {
-                var busy = Math.Min(1, load / processors);
-                facts.Add(new(processors == 1 ? "Processor" : $"Processors ({processors})", $"{Percent(100 * busy)} busy", busy));
-            }
-            if (copy.MemoryTotalBytes is > 0 and var total && copy.MemoryFreeBytes is { } free)
-            {
-                var used = total - Math.Min(free, total);
-                facts.Add(new("Memory of the machine", $"{Bytes(used)} of {Bytes(total)} used", (double)used / total));
-            }
-            Add(facts, "Memory the server itself uses", copy.OwnMemoryBytes, Bytes);
-            Add(facts, "Requests right now", copy.RequestsNow, Count);
-            Add(facts, "Devices waiting for changes", copy.DevicesWaiting, Count);
-            Add(facts, "Connections to the database", copy.DatabaseConnections, Count);
-            if (copy.Machine is { } machine)
-            {
-                // What the test found, for whoever looks closer.
-                Add(facts, "Making a small file safe takes", machine.DiskSyncMs, Milliseconds);
-                Add(facts, "The disk writes", machine.DiskWriteMbS, Speed);
-                Add(facts, "The disk reads", machine.DiskReadMbS, Speed);
-                Add(facts, "The processors work through", machine.ProcessorMbS, Speed);
-                if (machine.TestedAt is { } tested)
-                {
-                    facts.Add(new("Machine tested", Sentence(Ago(Time(tested), now))));
-                }
-            }
-            if (!several)
-            {
-                groups.Add(new(null, null, null, facts));
-                continue;
-            }
-            string?[] notes =
-            [
-                copy.AnsweredThis ? "Answered this PC just now." : null,
-                copy.OnDuty ? "Does the backups and the clean-up." : null,
-            ];
-            groups.Add(new(copy.Name ?? "A copy without a name", copy.State, Sentences(notes), facts));
+            facts.Add(new("Running for", Lasting(now - Time(started))));
         }
-        return groups.Where(group => group.Facts.Count > 0 || group.Title is not null).ToList();
+        Add(facts, "Machine", Machine(server.Machine));
+        if (server.Load is { } load && server.Processors is > 0 and var processors)
+        {
+            var busy = Math.Min(1, load / processors);
+            facts.Add(new(processors == 1 ? "Processor" : $"Processors ({processors})", $"{Percent(100 * busy)} busy", busy));
+        }
+        if (server.MemoryTotalBytes is > 0 and var total && server.MemoryFreeBytes is { } free)
+        {
+            var used = total - Math.Min(free, total);
+            facts.Add(new("Memory of the machine", $"{Bytes(used)} of {Bytes(total)} used", (double)used / total));
+        }
+        Add(facts, "Memory the server itself uses", server.OwnMemoryBytes, Bytes);
+        Add(facts, "Requests right now", server.RequestsNow, Count);
+        Add(facts, "Devices waiting for changes", server.DevicesWaiting, Count);
+        Add(facts, "Connections to the database", server.DatabaseConnections, Count);
+        if (server.Machine is { } machine)
+        {
+            // What the test found, for whoever looks closer.
+            Add(facts, "Making a small file safe takes", machine.DiskSyncMs, Milliseconds);
+            Add(facts, "The disk writes", machine.DiskWriteMbS, Speed);
+            Add(facts, "The disk reads", machine.DiskReadMbS, Speed);
+            Add(facts, "The processors work through", machine.ProcessorMbS, Speed);
+            if (machine.TestedAt is { } tested)
+            {
+                facts.Add(new("Machine tested", Sentence(Ago(Time(tested), now))));
+            }
+        }
+        return facts;
     }
 
     /// <summary>
-    /// What kind of machine a copy runs on, in everyday words. Nothing before it was tested, and
+    /// What kind of machine the server runs on, in everyday words. Nothing before it was tested, and
     /// nothing for a word of the server that this app does not know: the numbers are still shown.
     /// </summary>
     public static string? Machine(CopyMachine? machine)
@@ -275,28 +253,11 @@ internal static class ServerConsole
         var groups = new List<ConsoleGroup>();
         if (facts.Count > 0)
         {
-            groups.Add(new(null, null, null, facts));
-        }
-        if (database.Standbys.Length > 0)
-        {
-            groups.Add(new("Standby databases", null, "Each follows the main one, to take over if it breaks.",
-                database.Standbys.Select(standby =>
-                {
-                    var behind = Join(
-                        ", ",
-                        standby.BehindSeconds is > 0 and var seconds ? Seconds(seconds) : null,
-                        standby.BehindBytes is > 0 and var bytes ? Bytes(bytes) : null);
-                    return standby.InStep switch
-                    {
-                        true => new ConsoleFact(standby.Name, "In step"),
-                        false => new ConsoleFact(standby.Name, behind.Length > 0 ? $"Behind by {behind}" : "Behind", Warn: true),
-                        null => new ConsoleFact(standby.Name, behind.Length > 0 ? $"Behind by {behind}" : "Not known"),
-                    };
-                }).ToList()));
+            groups.Add(new(null, null, facts));
         }
         if (database.Tables.Length > 0)
         {
-            groups.Add(new("What takes the room", null, "Lists and details only. They are sealed like the files, and nothing in them can be read here.",
+            groups.Add(new("What takes the room", "Lists and details only. They are sealed like the files, and nothing in them can be read here.",
                 database.Tables.Select(table => new ConsoleFact(table.Name, Join(
                     " \u00b7 ",
                     table.SizeBytes is { } size ? Bytes(size) : null,
@@ -541,8 +502,6 @@ internal static class ServerConsole
             "started" => ("\uE768", false),
             "stopped" => ("\uE71A", false),
             "updated" => ("\uE896", false),
-            "copy_lost" => ("\uE7BA", true),
-            "duty_moved" => ("\uE8AB", false),
             "backup_made" => ("\uE8F7", false),
             "backup_failed" => ("\uE7BA", true),
             "cleaned_up" => ("\uEA99", false),

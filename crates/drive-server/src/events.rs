@@ -40,8 +40,6 @@ fn text(kind: &str) -> &'static str {
         "started" => "Server started",
         "stopped" => "Server stopped",
         "updated" => "Updated to a new version",
-        "copy_lost" => "A copy of the server is gone",
-        "duty_moved" => "Another copy took over the backups and the clean-up",
         "backup_made" => "Backup made",
         "backup_failed" => "Backup failed",
         "cleaned_up" => "Cleaned up",

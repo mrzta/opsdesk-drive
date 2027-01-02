@@ -6,7 +6,7 @@ use std::{
 use axum::{
     body::Body,
     extract::{DefaultBodyLimit, Path, Query, Request, State},
-    http::{header, HeaderMap, HeaderValue, StatusCode},
+    http::{header, HeaderMap, HeaderName, HeaderValue, StatusCode},
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{delete, get, post, put},
@@ -47,6 +47,7 @@ use crate::{
     storage::{BlobCheck, BlobStore},
     upgrade,
     tables::Tables,
+    web,
 };
 
 const UNKNOWN_SALT_CONTEXT: &str = "opsdesk-drive 2026-12-29 salt for unknown accounts v1";
@@ -59,6 +60,14 @@ pub(crate) const KEYSTORE_LOCK_KEY: i64 = 0x6f70_7364_6b73;
 pub(crate) const AUTH_REGISTER_LOCK_KEY: i64 = 0x6f70_7364_6175;
 
 pub(crate) const SESSION_TOKEN_PREFIX: &str = "opsd_";
+/// Of a browser's session. A server from before 2.1, which would let it do everything, does not know it.
+pub(crate) const BROWSER_TOKEN_PREFIX: &str = "opsb_";
+const BROWSER_TOKEN_CONTEXT: &str = "opsdesk-drive 2027-01-02 browser session v1";
+
+/// Whether this looks like the token of a session.
+fn is_session_token(token: &str) -> bool {
+    token.starts_with(SESSION_TOKEN_PREFIX) || token.starts_with(BROWSER_TOKEN_PREFIX)
+}
 const SESSION_TTL_DAYS: i64 = 30;
 const AUTH_VERIFIER_CONTEXT: &str = "opsdesk-drive v1 server-auth-verifier";
 
@@ -157,6 +166,7 @@ pub fn build_router_with(state: AppState, access: Access) -> Router {
             "/api/v1/nodes/{node_id}",
             get(get_node).delete(delete_node),
         )
+        .route("/api/v1/nodes/list", get(web::list_nodes))
         .route("/api/v1/nodes/whole", post(whole_files))
         .route(
             "/api/v1/nodes/{node_id}/versions",
@@ -207,7 +217,7 @@ pub fn build_router_with(state: AppState, access: Access) -> Router {
         ));
 
     Router::new()
-        .route("/", get(front_page))
+        .route("/", get(async || front_page(false).await))
         .route("/healthz", get(healthz))
         .merge(public_auth_routes)
         .merge(api_routes)
@@ -225,14 +235,17 @@ pub fn build_router_with(state: AppState, access: Access) -> Router {
 
 /// For people who open the server's address in a browser: where to get the app. It says nothing about
 /// this server, such as its version.
-async fn front_page() -> Response {
+pub(crate) async fn front_page(in_browser: bool) -> Response {
     const POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
     (
         [
             (header::CONTENT_TYPE, "text/html; charset=utf-8"),
             (header::CONTENT_SECURITY_POLICY, POLICY),
         ],
-        include_str!("../static/home.html"),
+        include_str!("../static/home.html").replace(
+            "<!-- browser -->",
+            if in_browser { r#"<div class="apps"><a href="/drive">Open your drive in this browser</a></div>"# } else { "" },
+        ),
     )
         .into_response()
 }
@@ -251,6 +264,8 @@ pub(crate) async fn protect_response(mut response: Response) -> Response {
         (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
         (header::REFERRER_POLICY, "no-referrer"),
         (header::CACHE_CONTROL, "no-store"),
+        // So that no page from elsewhere that opens one of these, or is opened by it, can reach into it.
+        (HeaderName::from_static("cross-origin-opener-policy"), "same-origin"),
     ] {
         response
             .headers_mut()
@@ -282,31 +297,24 @@ pub(crate) async fn require_api_token(
         return Ok(next.run(req).await);
     }
 
-    if token.starts_with(SESSION_TOKEN_PREFIX) {
+    if is_session_token(token) {
         let token_hash = hash_session_token(token);
-        #[derive(sqlx::FromRow)]
-        struct RenewRow {
-            created_at: DateTime<Utc>,
-            expires_at: DateTime<Utc>,
-        }
-        let session: Option<RenewRow> = sqlx::query_as(
-            r#"
-            SELECT created_at, expires_at
-            FROM sessions
-            WHERE token_hash = $1
-              AND revoked_at IS NULL
-              AND expires_at > NOW()
-            "#,
-        )
+        let session: Option<web::Session> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT id, browser, created_at, expires_at FROM sessions WHERE token_hash = $1 AND {}",
+            web::STILL_WORKS
+        )))
         .bind(token_hash.as_slice())
         .fetch_optional(&state.pool)
         .await?;
 
         if let Some(session) = session {
+            if session.browser && !web::may_ask(req.method(), req.uri().path(), session.id) {
+                return Err(AppError::Forbidden("use the app for this".to_string()));
+            }
             // A device in use stays signed in. Renewing daily avoids a write per request.
             let renewed = (Utc::now() + Duration::days(SESSION_TTL_DAYS))
                 .min(session.created_at + Duration::days(180));
-            if renewed - session.expires_at > Duration::days(1) {
+            if !session.browser && renewed - session.expires_at > Duration::days(1) {
                 sqlx::query("UPDATE sessions SET expires_at = $1 WHERE token_hash = $2")
                     .bind(renewed)
                     .bind(token_hash.as_slice())
@@ -505,7 +513,10 @@ async fn auth_register(
     .execute(&mut *tx)
     .await?;
 
-    let (session_token, expires_at) = insert_session(&mut tx, user_id).await?;
+    if let Some(bundle) = &req.recovery {
+        recovery::store_recovery_key(&mut tx, user_id, "default", bundle).await?;
+    }
+    let (session_token, expires_at) = insert_session(&mut tx, user_id, web::is_browser(&headers)).await?;
     admin_login::forget(&mut tx).await?;
 
     tx.commit().await?;
@@ -600,7 +611,7 @@ async fn auth_login(
             },
         )));
     }
-    let (session_token, expires_at) = insert_session(&mut tx, user.id).await?;
+    let (session_token, expires_at) = insert_session(&mut tx, user.id, web::is_browser(&headers)).await?;
     let keystore = fetch_keystore_row(&mut tx, &user.keystore_id, &headers).await?;
     tx.commit().await?;
 
@@ -622,7 +633,7 @@ async fn auth_logout(State(state): State<AppState>, req: Request) -> Result<Stat
         .and_then(|s| s.strip_prefix("Bearer "));
 
     if let Some(token) = provided
-        && token.starts_with(SESSION_TOKEN_PREFIX)
+        && is_session_token(token)
     {
         let token_hash = hash_session_token(token);
         sqlx::query(
@@ -660,30 +671,37 @@ pub(crate) fn compute_auth_verifier(auth_salt: &[u8], auth_key: &[u8]) -> [u8; 3
 }
 
 pub(crate) fn hash_session_token(token: &str) -> [u8; 32] {
+    if token.starts_with(BROWSER_TOKEN_PREFIX) {
+        return blake3::derive_key(BROWSER_TOKEN_CONTEXT, token.as_bytes());
+    }
     *blake3::hash(token.as_bytes()).as_bytes()
 }
 
 pub(crate) async fn insert_session(
     conn: &mut PgConnection,
     user_id: Uuid,
+    browser: bool,
 ) -> Result<(String, DateTime<Utc>), AppError> {
     let mut raw = [0u8; 32];
     fill_random(&mut raw);
     let place = crate::people::token_part(conn).await?;
-    let session_token = format!("{SESSION_TOKEN_PREFIX}{place}{}", B64_URL.encode(raw));
+    let prefix = if browser { BROWSER_TOKEN_PREFIX } else { SESSION_TOKEN_PREFIX };
+    let session_token = format!("{prefix}{place}{}", B64_URL.encode(raw));
     let token_hash = hash_session_token(&session_token);
-    let expires_at = Utc::now() + Duration::days(SESSION_TTL_DAYS);
+    let now = Utc::now();
+    let expires_at = if browser { web::ends_at(now) } else { now + Duration::days(SESSION_TTL_DAYS) };
 
     sqlx::query(
         r#"
-        INSERT INTO sessions (id, user_id, token_hash, expires_at)
-        VALUES ($1, $2, $3, $4)
+        INSERT INTO sessions (id, user_id, token_hash, expires_at, browser)
+        VALUES ($1, $2, $3, $4, $5)
         "#,
     )
     .bind(Uuid::new_v4())
     .bind(user_id)
     .bind(token_hash.as_slice())
     .bind(expires_at)
+    .bind(browser)
     .execute(&mut *conn)
     .await?;
 

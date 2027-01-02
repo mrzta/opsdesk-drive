@@ -1,8 +1,7 @@
 name: Server image
 
 # Publishes the server as ghcr.io/<owner>/opsdesk-drive-server, with the version of the release and as the newest
-# one of its first number, such as "2", the setup page beside it as "setup", and then the Helm chart that names
-# exactly this image of the server. On other branches they are only built.
+# one of its first number, such as "2", and the setup page beside it as "setup". On other branches they are only built.
 on:
   push:
     branches:
@@ -13,7 +12,7 @@ permissions:
 
 env:
   IMAGE: ghcr.io/${{ github.repository_owner }}/opsdesk-drive-server
-  DESCRIPTION: OpsDesk Drive server. It never sees passwords, keys, names or contents.
+  DESCRIPTION: OpsDesk Drive server. With the apps, it never sees passwords, keys, names or contents.
 
 jobs:
   # Two jobs, so that a hole in the setup page's Docker program, which only Docker can mend, does not hold back
@@ -113,28 +112,6 @@ jobs:
           fi
           docker buildx imagetools create "${tags[@]}" "$IMAGE@$DIGEST"
           docker buildx imagetools inspect "$IMAGE:$TAG"
-      - name: Publish the Helm chart
-        id: chart
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.version.outputs.tag }}
-          DIGEST: ${{ steps.version.outputs.digest }}
-        run: |
-          chart=deploy/helm/opsdesk-drive
-          sed -i "s/^  digest: \"\"$/  digest: $DIGEST/" "$chart/values.yaml"
-          grep -q "^  digest: sha256:" "$chart/values.yaml"
-          helm registry login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$GH_TOKEN"
-          helm package "$chart" --version "${TAG#v}" --app-version "${TAG#v}"
-          helm push "opsdesk-drive-${TAG#v}.tgz" "oci://ghcr.io/$GITHUB_REPOSITORY_OWNER/charts" 2>&1 | tee push.log
-          digest=$(sed -n 's/^Digest: //p' push.log)
-          echo "digest=${digest:?}" >> "$GITHUB_OUTPUT"
-      - name: Sign the Helm chart
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
-        with:
-          subject-name: ghcr.io/${{ github.repository_owner }}/charts/opsdesk-drive
-          subject-digest: ${{ steps.chart.outputs.digest }}
-          push-to-registry: true
-
   publish-setup:
     name: Publish the setup page
     needs: [publish, build-setup]

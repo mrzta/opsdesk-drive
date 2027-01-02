@@ -102,6 +102,10 @@ Options, after the name:
                            night. --auto-update turns it on again.
   --no-photo-search        Leave out the files with which the apps find photos by what they show (390 MB).
                            --photo-search gets them later.
+  --web-interface          Let people open their drive in a browser too, such as on a Mac or an iPhone. The page
+                           comes from this server each time: somebody who breaks in here could change it
+                           and read the files of everybody who signs in there, and the folders that
+                           others share with them. --no-web-interface turns it off again.
   --accept-docker-terms    Install Docker if it is missing, without asking. Its terms are shown when
                            you are asked: Docker Engine is under the Apache License 2.0.
   --private-dns            Encrypt the DNS lookups of this whole machine (DNS over TLS, to Quad9 and
@@ -277,8 +281,7 @@ accept_docker() {
   # Docker brings its own containerd, which would take the place of the one that the cluster runs on.
   if has_kubernetes; then
     fail "This machine belongs to a Kubernetes cluster, and installing Docker could break that." \
-      "Use the Helm chart there: https://github.com/mrzta/opsdesk-drive/blob/main/docs/kubernetes.md" \
-      "Or set the drive up on a machine of its own."
+      "Set the drive up on a machine of its own."
   fi
   if [ -n "$DOCKER_ACCEPTED" ]; then return 0; fi
   has_terminal || fail "Docker is missing, and there is nobody to ask whether to install it." \
@@ -1006,6 +1009,7 @@ EOF
   # The apps then know that nobody has to do anything.
   if can_update_itself; then set_env_value UPDATES_ITSELF true; else set_env_value UPDATES_ITSELF ""; fi
   if [ -n "$PHOTO_SEARCH" ]; then set_env_value PHOTO_SEARCH "$PHOTO_SEARCH"; fi
+  if [ -n "$WEB_INTERFACE" ]; then set_env_value WEB_INTERFACE "$WEB_INTERFACE"; fi
 
   set_env_value HTTPS_PORT "$PORT"
   # Without a use for port 80, only this machine itself gets it, on any free port.
@@ -2237,7 +2241,7 @@ page_facts() {
   fact docker_free "$(size_text "$(free_kb "$(docker_folder)")")"
 }
 
-# A machine of a cluster, where the Helm chart is the better way.
+# A machine of a Kubernetes cluster, which Docker could break.
 has_kubernetes() {
   local place
   for place in /etc/kubernetes/kubelet.conf /var/lib/rancher/k3s/agent /var/lib/rancher/rke2/agent /var/snap/microk8s/current; do
@@ -2254,6 +2258,7 @@ page_server() {
   fact proxy "$(get_env_value BEHIND_PROXY)"
   fact version "$(get_env_value DRIVE_VERSION)"
   fact updates_itself "$(get_env_value UPDATES_ITSELF)"
+  fact web_interface "$(get_env_value WEB_INTERFACE)"
   for name in postgres drive-server caddy; do
     part="$(container "$name")"
     if [ -n "$part" ] && [ "$(docker inspect -f '{{.State.Running}}' "$part")" = true ]; then running+="$name "; fi
@@ -2385,6 +2390,7 @@ main() {
   GUIDED=""
   DOCKER_ACCEPTED=""
   PHOTO_SEARCH=""
+  WEB_INTERFACE=""
   AUTO_UPDATE=""
   AUTOMATIC=""
   ANSWERED=""
@@ -2419,6 +2425,8 @@ main() {
       --browser) browser=1 ;;
       --photo-search) PHOTO_SEARCH=on ;;
       --no-photo-search) PHOTO_SEARCH=off ;;
+      --web-interface) WEB_INTERFACE=on ;;
+      --no-web-interface) WEB_INTERFACE=off ;;
       --auto-update) AUTO_UPDATE=on ;;
       --no-auto-update) AUTO_UPDATE=off ;;
       # Only for the setup page, which has asked already, and always says all that was chosen for a new server.

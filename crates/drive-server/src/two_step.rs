@@ -416,7 +416,7 @@ async fn verify(
                 .bind(challenge.id)
                 .execute(&mut *tx)
                 .await?;
-            let (session_token, expires_at) = insert_session(&mut tx, challenge.user_id).await?;
+            let (session_token, expires_at) = insert_session(&mut tx, challenge.user_id, crate::web::is_browser(&headers)).await?;
             let keystore_id: String =
                 sqlx::query_scalar("SELECT keystore_id FROM users WHERE id = $1")
                     .bind(challenge.user_id)

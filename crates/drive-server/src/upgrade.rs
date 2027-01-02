@@ -134,7 +134,7 @@ pub(crate) async fn upgrade_vault(
     .bind(compute_auth_verifier(&auth_salt, &auth_key).as_slice())
     .execute(&mut *tx)
     .await?;
-    let (session_token, expires_at) = insert_session(&mut tx, user_id).await?;
+    let (session_token, expires_at) = insert_session(&mut tx, user_id, false).await?;
     let keystore = fetch_keystore_row(&mut tx, "default", &headers).await?;
     tx.commit().await?;
     tracing::info!(user_id = %user_id, "existing vault upgraded to an account");

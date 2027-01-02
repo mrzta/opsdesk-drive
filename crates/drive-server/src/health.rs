@@ -11,7 +11,6 @@ use uuid::Uuid;
 
 use crate::{
     backup,
-    copies::LOST_AFTER,
     error::AppError,
     events::{self, Event},
     limits,
@@ -37,8 +36,6 @@ const MANY_WRONG: i64 = 100;
 const S3_ANSWERS_WITHIN: Duration = Duration::from_secs(3);
 const SLOW_DATABASE_MS: f64 = 100.0;
 const SLOW_DISK_MS: f64 = 1000.0;
-/// A standby that is further behind than this would lose something if it had to take over.
-const BEHIND_SECONDS: f64 = 60.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -69,7 +66,7 @@ impl Check {
     }
 }
 
-/// What a copy of the server says about itself every few seconds.
+/// What the server says about itself every few seconds.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct Report {
@@ -192,8 +189,6 @@ struct CopyOfServer {
     seen_at: i64,
     answered_this: bool,
     on_duty: bool,
-    /// Of the requests of the last minutes. `None` with only one copy.
-    share_percent: Option<f64>,
     #[serde(flatten)]
     report: Report,
 }
@@ -209,7 +204,8 @@ struct Database {
     from_memory_percent: Option<f64>,
     longest_query_seconds: Option<f64>,
     tables: Vec<Table>,
-    standbys: Vec<Standby>,
+    /// Always empty. Apps before 2.1 expect it.
+    standbys: [(); 0],
 }
 
 #[derive(Debug, Serialize, FromRow)]
@@ -217,14 +213,6 @@ struct Table {
     name: String,
     size_bytes: i64,
     rows: i64,
-}
-
-#[derive(Debug, Serialize, FromRow)]
-struct Standby {
-    name: String,
-    in_step: bool,
-    behind_bytes: Option<i64>,
-    behind_seconds: Option<f64>,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -401,62 +389,29 @@ fn overall(checks: &[Check]) -> Health {
         .unwrap_or(Good)
 }
 
+/// The server itself, as the only one in the list that the apps know from when there could be several.
 async fn copies(people: &People) -> Result<Vec<CopyOfServer>, sqlx::Error> {
-    #[derive(FromRow)]
-    struct Row {
-        id: Uuid,
-        name: String,
-        version: Option<String>,
-        started_at: DateTime<Utc>,
-        seen_at: DateTime<Utc>,
-        silent_seconds: f64,
-        on_duty: bool,
-        report: sqlx::types::Json<Report>,
-    }
-    let rows: Vec<Row> = sqlx::query_as(
-        r#"
-        SELECT id, name, version, started_at, seen_at, on_duty, report,
-               EXTRACT(EPOCH FROM NOW() - seen_at)::FLOAT8 AS silent_seconds
-        FROM server_copies ORDER BY name, started_at
-        "#,
-    )
-    .fetch_all(&people.main().pool)
-    .await?;
-    let mut copies: Vec<CopyOfServer> = rows.into_iter().map(|row| {
-        let answered_this = row.id == people.id();
-        // It knows best itself how it is doing right now.
-        let report = if answered_this { people.report() } else { row.report.0 };
-        let lost = !answered_this && row.silent_seconds > LOST_AFTER.as_secs_f64();
-        CopyOfServer {
-            id: row.id,
-            name: row.name,
-            state: if lost { Trouble } else { strain(&report).map_or(Good, |_| Attention) },
-            version: row.version,
-            started_at: row.started_at.timestamp_millis(),
-            seen_at: if answered_this { Utc::now() } else { row.seen_at }.timestamp_millis(),
-            answered_this,
-            on_duty: row.on_duty && !lost,
-            share_percent: None,
-            report,
-        }
-    }).collect();
-    share_out(&mut copies);
-    Ok(copies)
-}
-
-/// Fills in how much of the work each copy does.
-fn share_out(copies: &mut [CopyOfServer]) {
-    let several = copies.len() > 1;
-    let lately: Vec<u64> = copies
-        .iter_mut()
-        .map(|copy| copy.report.requests_lately.take().filter(|_| copy.state != Trouble).unwrap_or(0))
-        .collect();
-    let all: u64 = lately.iter().sum();
-    if several && all > 0 {
-        for (copy, requests) in copies.iter_mut().zip(lately) {
-            copy.share_percent = Some((1000.0 * requests as f64 / all as f64).round() / 10.0);
-        }
-    }
+    let row: Option<(String, Option<String>, DateTime<Utc>, bool)> =
+        sqlx::query_as("SELECT name, version, started_at, on_duty FROM server_copies WHERE id = $1")
+            .bind(people.id())
+            .fetch_optional(&people.main().pool)
+            .await?;
+    let mut report = people.report();
+    report.requests_lately = None;
+    Ok(row
+        .into_iter()
+        .map(|(name, version, started_at, on_duty)| CopyOfServer {
+            id: people.id(),
+            name,
+            state: strain(&report).map_or(Good, |_| Attention),
+            version,
+            started_at: started_at.timestamp_millis(),
+            seen_at: Utc::now().timestamp_millis(),
+            answered_this: true,
+            on_duty,
+            report: report.clone(),
+        })
+        .collect())
 }
 
 /// What a machine has too little of.
@@ -474,25 +429,10 @@ fn strain(report: &Report) -> Option<&'static str> {
 
 fn check_copies(copies: &[CopyOfServer]) -> Check {
     let new = |state, detail: String| Check::new("copies", "Server", state, detail);
-    let all = copies.len();
-    let lost = copies.iter().filter(|copy| copy.state == Trouble).count();
-    if lost > 0 {
-        let running = all - lost;
-        return new(Trouble, format!("{lost} of {all} copies cannot be reached. {running} still running."));
+    match copies.iter().find_map(|copy| strain(&copy.report)) {
+        Some(what) => new(Attention, format!("The machine is short of {what}.")),
+        None => new(Good, "It is running.".to_string()),
     }
-    if let Some((copy, what)) = copies.iter().find_map(|copy| Some((copy, strain(&copy.report)?))) {
-        return new(Attention, match all {
-            1 => format!("The machine is short of {what}."),
-            _ => format!("The machine of {} is short of {what}.", copy.name),
-        });
-    }
-    if copies.iter().any(|copy| copy.version != copies[0].version) {
-        return new(Attention, "The copies have different versions, as during an update.".to_string());
-    }
-    new(Good, match all {
-        0 | 1 => "It is running.".to_string(),
-        _ => format!("All {all} copies are running."),
-    })
 }
 
 async fn database(pool: &Tables) -> Result<Database, sqlx::Error> {
@@ -540,16 +480,6 @@ async fn database(pool: &Tables) -> Result<Database, sqlx::Error> {
     .fetch_all(&mut *conn)
     .await?;
     // Without the right to see it, there are rows without a name.
-    let standbys = sqlx::query_as(
-        r#"
-        SELECT application_name AS name, sync_state IN ('sync', 'quorum') AS in_step,
-               pg_wal_lsn_diff(pg_current_wal_lsn(), replay_lsn)::BIGINT AS behind_bytes,
-               EXTRACT(EPOCH FROM replay_lag)::FLOAT8 AS behind_seconds
-        FROM pg_stat_replication WHERE state IS NOT NULL ORDER BY application_name
-        "#,
-    )
-    .fetch_all(&mut *conn)
-    .await?;
     Ok(Database {
         version: Some(row.version),
         started_at: Some(row.started_at.timestamp_millis()),
@@ -560,17 +490,12 @@ async fn database(pool: &Tables) -> Result<Database, sqlx::Error> {
         from_memory_percent: row.from_memory_percent,
         longest_query_seconds: row.longest_query_seconds,
         tables,
-        standbys,
+        standbys: [],
     })
 }
 
 fn check_database(database: &Database) -> Check {
     let new = |state, detail: String| Check::new("database", "Database", state, detail);
-    let behind = |standby: &&Standby| standby.behind_seconds.is_some_and(|seconds| seconds > BEHIND_SECONDS);
-    if let Some(standby) = database.standbys.iter().find(behind) {
-        let minutes = (standby.behind_seconds.unwrap_or_default() / 60.0).ceil();
-        return new(Attention, format!("Its standby {} is {minutes} minutes behind.", standby.name));
-    }
     if let Some((used, most)) = database.connections.zip(database.connections_max)
         && used * 10 > most * 9
     {
@@ -816,49 +741,26 @@ mod tests {
         assert!(Machine::parse("", "", "").memory_total.is_none());
     }
 
-    fn copy(state: Health, version: &str, report: Report) -> CopyOfServer {
-        CopyOfServer {
-            id: Uuid::nil(),
-            name: "b".to_string(),
-            state,
-            version: Some(version.to_string()),
-            started_at: 0,
-            seen_at: 0,
-            answered_this: false,
-            on_duty: false,
-            share_percent: None,
-            report,
-        }
-    }
-
     #[test]
-    fn each_copy_shows_its_share_of_the_requests() {
-        let copy = |state, requests| copy(state, "v1", Report { requests_lately: Some(requests), ..Report::default() });
-        let shares = |mut copies: Vec<CopyOfServer>| {
-            share_out(&mut copies);
-            assert!(copies.iter().all(|copy| copy.report.requests_lately.is_none()));
-            copies.iter().map(|copy| copy.share_percent).collect::<Vec<_>>()
-        };
-        assert_eq!(shares(vec![copy(Good, 5)]), [None]);
-        assert_eq!(shares(vec![copy(Good, 0), copy(Good, 0)]), [None, None]);
-        assert_eq!(shares(vec![copy(Good, 2), copy(Good, 1), copy(Trouble, 9)]), [Some(66.7), Some(33.3), Some(0.0)]);
-    }
-
-    #[test]
-    fn the_copies_are_judged_together() {
-        let fine = || copy(Good, "v1", Report::default());
-        let judge = |copies: &[CopyOfServer]| {
-            let check = check_copies(copies);
+    fn a_machine_that_is_short_of_something_is_told() {
+        let judge = |report: Report| {
+            let copy = CopyOfServer {
+                id: Uuid::nil(),
+                name: "b".to_string(),
+                state: Good,
+                version: None,
+                started_at: 0,
+                seen_at: 0,
+                answered_this: true,
+                on_duty: true,
+                report,
+            };
+            let check = check_copies(&[copy]);
             (check.state, check.detail)
         };
-        assert_eq!(judge(&[fine()]), (Good, "It is running.".to_string()));
-        assert_eq!(judge(&[fine(), fine(), fine()]), (Good, "All 3 copies are running.".to_string()));
-        let (state, text) = judge(&[fine(), copy(Trouble, "v1", Report::default())]);
-        assert_eq!((state, text.as_str()), (Trouble, "1 of 2 copies cannot be reached. 1 still running."));
-        assert_eq!(judge(&[fine(), copy(Good, "v2", Report::default())]).0, Attention);
+        assert_eq!(judge(Report::default()), (Good, "It is running.".to_string()));
         let short = Report { memory_free_bytes: Some(GIB / 100), memory_total_bytes: Some(GIB), ..Report::default() };
-        assert_eq!(judge(&[copy(Attention, "v1", short.clone())]).1, "The machine is short of memory.");
-        assert_eq!(judge(&[fine(), copy(Attention, "v1", short)]).1, "The machine of b is short of memory.");
+        assert_eq!(judge(short), (Attention, "The machine is short of memory.".to_string()));
         let busy = |load| Report { load: Some(load), processors: Some(2), ..Report::default() };
         assert_eq!((strain(&busy(4.0)), strain(&busy(4.1))), (None, Some("processor time")));
     }
@@ -897,15 +799,6 @@ mod tests {
         assert_eq!(check_database(&database(0.4, 90)).detail, "Answers in 0.4 ms.");
         assert_eq!(check_database(&database(0.4, 91)).state, Attention);
         assert_eq!(check_database(&database(200.0, 9)).state, Attention);
-        let standby = |seconds| Standby {
-            name: "db-2".to_string(),
-            in_step: false,
-            behind_bytes: None,
-            behind_seconds: seconds,
-        };
-        let with = |seconds| Database { standbys: vec![standby(seconds)], ..database(0.4, 9) };
-        assert_eq!([None, Some(3.0), Some(90.0)].map(|s| check_database(&with(s)).state), [Good, Good, Attention]);
-        assert_eq!(check_database(&with(Some(90.0))).detail, "Its standby db-2 is 2 minutes behind.");
     }
 
     #[test]

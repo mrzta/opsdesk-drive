@@ -4,6 +4,7 @@
 
 - **`crates/drive-core`**: the encryption, the pieces, and the rules for syncing. No network and no files. See [how it works](how-it-works.md).
 - **`crates/drive-server`**: the server, with Axum, SQLx and PostgreSQL. Encrypted pieces are in `<DATA_DIR>/blobs` or in S3 storage, everything else in the database.
+- **`crates/drive-web`**: `drive-core` for the page in the browser, `crates/drive-server/static/drive.*`. The rules that all clients follow are in `drive-core/src/client.rs`.
 - **`crates/drive-setup`**: the page in the browser that sets a server up. It runs `deploy/install.sh` on the machine and never stays there.
 - **`crates/drive-ffi`**: the client that all apps share, for C# and Kotlin through UniFFI.
 - **`crates/drive-sync`**: the synced folder on Windows and Ubuntu.
@@ -37,17 +38,18 @@ DATABASE_URL="postgres://drive:drive@127.0.0.1:5432/opsdesk_drive" \
 |---|---|
 | `scripts/test-e2e.sh` | Starts a server of its own, uploads a file, looks for readable traces of it on the disk, and compares what comes back |
 | `scripts/soak-test.sh` | Uploads a large file (`SIZE_MB`), stops halfway and goes on, and measures the server's memory. Needs `SERVER_URL`, `API_TOKEN` and `DATA_DIR` |
-| `scripts/test-copies.sh` | Runs three copies of the server on one database and kills them while files are stored. Needs Docker, and `DRIVE_IMAGE`. With `STORAGE=s3` the pieces are in S3 storage, which is killed too, and `STORAGE=move` moves them there meanwhile |
-| `scripts/test-kubernetes.sh` | Installs the Helm chart in a cluster of three machines, and kills copies, the database and a machine while files are stored. Then it changes versions, forth and back. Needs Docker, kind, helm and kubectl |
+| `scripts/test-crash.sh` | Kills a server again and again while files are stored, and then looks whether anything is missing. Needs Docker, and `DRIVE_IMAGE`. With `STORAGE=s3` the pieces are in S3 storage, which is killed too, and `STORAGE=move` moves them there meanwhile |
 | `scripts/test-guide.sh` | Plays through the questions of the installer without installing anything |
 | `scripts/test-install.sh` | Installs for real. Only for a machine that you can throw away |
 | `scripts/test-setup.sh` | Sets a server up through the page in the browser, and uses each of its buttons. Needs `DRIVE_IMAGE`, and `SETUP_IMAGE` from `docker build --target setup .`. The same kind of machine |
 | `scripts/scan.sh` | Looks for known security holes, secrets and unsafe settings with [Trivy](https://trivy.dev): `project` in the files here, `image IMAGE` and `setup IMAGE` in our two images, `others` in the images beside it. GitHub runs it on each push and each week, and publishes no image with a serious hole that can be fixed |
+| `scripts/test-web.sh` | Opens a drive in Chromium, Firefox and WebKit, against a real server and one that lies. Needs Docker and `SERVER_BIN` |
+| `scripts/build-web.sh` | Makes `drive-core.wasm` and `drive-core.js` in `crates/drive-server/static` from `crates/drive-web`. Run it after each change in `drive-core` or `drive-web`, and add both files to the commit: GitHub makes them anew and compares. Needs Docker |
 | `scripts/test-update.sh` | Lets a server update itself to versions that work and that do not. The same kind of machine |
 
 ## Change the tables
 
-Several copies of the server are updated one after the other, and an update can be taken back. So for a while, **an older version works with the tables of a newer one**:
+An update that does not work is taken back. So **an older version works with the tables of a newer one**:
 
 - A migration only adds: tables, columns with a default, indexes. What is not needed any more goes with a later release, once no server uses it.
 - A new column that has to be there needs a default, as the older version does not fill it in.

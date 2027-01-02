@@ -54,6 +54,8 @@ services:
       GC_GRACE_SECS: ${GC_GRACE_SECS:-604800}
       UNFINISHED_UPLOAD_HOURS: ${UNFINISHED_UPLOAD_HOURS:-48}
       RUST_LOG: ${RUST_LOG:-drive_server=info,tower_http=info}
+      # Whether people can open their drive in a browser, at /drive. install.sh --web-interface turns it on.
+      WEB_INTERFACE: ${WEB_INTERFACE:-off}
       # Empty: no backups. install.sh --backup-to fills in both.
       BACKUP_DIR: ${BACKUP_DIR:-}
       BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-30}

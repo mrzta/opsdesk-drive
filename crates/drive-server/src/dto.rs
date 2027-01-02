@@ -209,6 +209,19 @@ pub struct RegisterRequest {
     /// The one that the setup of the server showed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub starting_password: Option<String>,
+    /// The page in the browser makes the recovery key together with the account.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovery: Option<RecoveryBundleDto>,
+}
+
+/// The vault's keys wrapped under a recovery key, and what shows later that somebody has that key.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecoveryBundleDto {
+    pub recovery_proof_b64: String,
+    pub salt_b64: String,
+    pub wrapped_master_key_b64: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wrapped_pq_secret_key_b64: Option<String>,
 }
 
 /// Request payload for `POST /api/v1/auth/challenge`.
@@ -280,13 +293,9 @@ pub struct RewrappedVault {
 /// Request payload for `PUT /api/v1/auth/recovery-key`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SetRecoveryKeyRequest {
-    /// Proves the current password.
     pub auth_key_b64: String,
-    pub recovery_proof_b64: String,
-    pub salt_b64: String,
-    pub wrapped_master_key_b64: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub wrapped_pq_secret_key_b64: Option<String>,
+    #[serde(flatten)]
+    pub bundle: RecoveryBundleDto,
 }
 
 /// Request payload for `POST /api/v1/auth/recovery/start`.

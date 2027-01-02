@@ -197,6 +197,9 @@ secret='{"what":"backup-to","name":"192.168.77.5","place":{"bucket":{"address":"
 expect "a bucket that does not answer" "$(do_it "$secret") $(got work.said | grep -c very-secret)" "false 0"
 ask POST look > /dev/null
 expect "the server goes on as before" "$(healthy 9443) $(got facts.backup)" '{"status":"ok"} /srv/setup-test/backup'
+expect "drives in a browser" "$(do_it '{"what":"web-interface","name":"192.168.77.5","on":true}') $(curl -sk -o /dev/null -w '%{http_code}' https://127.0.0.1:9443/drive)" "true 200"
+ask POST look > /dev/null
+expect "it says so" "$(got facts.web_interface)" on
 expect "no updates at night" "$(do_it '{"what":"update-itself","name":"192.168.77.5","on":false}') $(sed -n 's/^AUTO_UPDATE=//p' /opt/opsdesk-drive/.env)" "true off"
 
 expect "finishing" "$(ask POST finish)" 204

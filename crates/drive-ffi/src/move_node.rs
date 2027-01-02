@@ -6,9 +6,7 @@ use super::{
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
-pub(crate) fn name_key(name: &str) -> String {
-    name.trim().to_lowercase()
-}
+pub(crate) use drive_core::client::name_key;
 
 fn is_descendant(nodes: &[NodeResponse], ancestor: Uuid, candidate: Uuid) -> bool {
     if candidate == ancestor {

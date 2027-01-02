@@ -7,7 +7,7 @@
         <CollectionViewSource x:Name="PhotosSource" IsSourceGrouped="True" />
         <CollectionViewSource x:Name="AlbumsSource" IsSourceGrouped="True" />
     </UserControl.Resources>
-    <Grid Padding="24,16,0,0" RowSpacing="8">
+    <Grid Padding="24,16,0,0" RowSpacing="8" Background="Transparent">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />

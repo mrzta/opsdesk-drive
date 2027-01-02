@@ -263,8 +263,7 @@ async fn made_within(place: &Place, time: Duration) -> Result<Option<DateTime<Ut
     Ok(made.rfind(|at| (Utc::now() - *at).to_std().is_ok_and(|age| age < time)))
 }
 
-/// Makes a backup whenever the last one is older than `every`. Tries again soon after a failure. Of
-/// several copies of the server, only the one on duty does.
+/// Makes a backup whenever the last one is older than `every`. Tries again soon after a failure.
 pub fn spawn_backup_worker(
     pool: Tables,
     store: BlobStore,

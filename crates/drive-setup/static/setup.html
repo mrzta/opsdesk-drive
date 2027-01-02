@@ -201,7 +201,7 @@
     const farWay = () => taken() ? 'behind' : 'internet';
     const noAnswers = () => ({
       reach: facts.public_ip ? farWay() : 'home', name: '', found: null, home: addresses()[0] ?? '', edit_proxy: taken().startsWith('docker:'),
-      where: facts.folder ? 'suggested' : 'docker', folder: '', backup: 'none', path: '', restore: false, bucket: noBucket(), photo_search: true,
+      where: facts.folder ? 'suggested' : 'docker', folder: '', backup: 'none', path: '', restore: false, bucket: noBucket(), photo_search: true, web_interface: false,
     });
 
     function begin() {
@@ -250,9 +250,8 @@
       }
       show('Where do you want to use your drive?', isFirst && step(1),
         isFirst && facts.unfinished && h('p', { class: 'problem' }, 'The last try did not finish. Here are the questions once more, and only what you choose now counts.'),
-        facts.kubernetes === 'yes' && h('div', { class: 'problem' },
-          p('This machine seems to belong to a Kubernetes cluster. What is set up here runs beside the cluster, and only on this one machine.'),
-          p('For a drive inside the cluster, which goes on when a machine breaks, use ', h('a', { href: 'https://github.com/mrzta/opsdesk-drive/blob/main/docs/kubernetes.md', target: '_blank', rel: 'noreferrer' }, 'the Helm chart'), ' instead.')),
+        facts.kubernetes === 'yes' && h('p', { class: 'problem' },
+          'This machine seems to belong to a Kubernetes cluster. What is set up here runs beside the cluster, in Docker. A machine of its own is better.'),
         choices('reach', wanted.reach, [
           [farWay(), 'Everywhere', facts.public_ip ? 'At home and on the way, with a name such as drive.example.com and a certificate that every device trusts.' : 'This server cannot reach the internet, so this is not possible now.'],
           ['home', 'Only in my own network', 'No name is needed. The apps ask once whether you trust this server.'],
@@ -362,6 +361,8 @@
       return [field, check];
     }
 
+    const webRisk = 'For a Mac or an iPhone, for example. The page comes from this server each time: somebody who breaks in here could change it and read the files of everybody who signs in there, and the folders that others share with them.';
+
     function stepReady() {
       const [field, check] = terms();
       const where = { suggested: facts.folder, docker: 'the usual place', own: wanted.folder }[wanted.where];
@@ -372,13 +373,14 @@
           h('dt', {}, 'Files'), h('dd', {}, where),
           h('dt', {}, 'Second copy'), h('dd', {}, backup + (wanted.backup !== 'none' && wanted.restore ? ', which is put back first' : ''))),
         tick(wanted.photo_search, 'Find photos by what they show', 'Needs 390 MB more. The search itself happens on your devices, and nobody else sees what is looked for.', (on) => { wanted.photo_search = on; }),
+        tick(wanted.web_interface, 'Let people open their drive in a browser too', webRisk, (on) => { wanted.web_interface = on; }),
         p('From now on the drive updates itself at night. If a new version does not work, it goes back to the one before.'),
         field,
         h('div', { class: 'buttons' }, button('Set it up', async () => {
           check();
           await start({
             what: 'set-up', ...way(), folder: { suggested: facts.folder, docker: null, own: wanted.folder }[wanted.where], backup: placeOf(wanted),
-            restore: wanted.backup !== 'none' && wanted.restore, photo_search: wanted.photo_search,
+            restore: wanted.backup !== 'none' && wanted.restore, photo_search: wanted.photo_search, web_interface: wanted.web_interface,
           });
         }), button('Back', async () => stepBackup(), true)));
     }
@@ -390,7 +392,7 @@
       update: ['Updating', 'The update is finished'], 'turn-off': ['Turning the drive off', 'The drive is off'],
       'turn-on': ['Turning the drive on', 'The drive is on'], backup: ['Making a backup', 'The backup is finished'],
       'backup-check': ['Checking the backup', 'The backup is complete'], login: ['Making a new login', 'The admin login'],
-      'backup-to': ['Changing the second copy', 'The second copy is set up'], 'update-itself': ['Changing the updates', 'That is changed'],
+      'backup-to': ['Changing the second copy', 'The second copy is set up'], 'update-itself': ['Changing the updates', 'That is changed'], 'web-interface': ['Changing the web interface', 'That is changed'],
       restore: ['Putting your backup back', 'Your drive is back'], 'without-restore': ['Starting without the backup', 'Your drive is ready'],
       reach: ['Changing the way to your drive', 'Your drive is ready'],
     };
@@ -560,6 +562,8 @@
         row('Version ' + (facts.version || 'chosen by hand'), canUpdate ? facts.newest + ' is there.' : isBroken ? 'The newest one did not work here.' : facts.version ? 'This is the newest one.' : 'It stays until you set it up once more.', canUpdate && !isOff && button('Update now', wish('update'))),
         row('Updates at night', facts.updates_itself === 'true' ? 'It looks for a new version every night.' : 'It does not update itself.',
           !isOff && button(facts.updates_itself === 'true' ? 'Switch off' : 'Switch on', wish('update-itself', { name: facts.name, on: facts.updates_itself !== 'true' }), true)),
+        row('In a browser', facts.web_interface === 'on' ? 'People can open their drive at ' + address + '/drive' : webRisk,
+          !isOff && button(facts.web_interface === 'on' ? 'Switch off' : 'Switch on', wish('web-interface', { name: facts.name, on: facts.web_interface !== 'on' }), true)),
         row('Second copy', facts.backup ? 'Once a day to ' + facts.backup : 'There is none yet. If this disk breaks, everything is gone.',
           isOn && facts.backup && button('Back up now', wish('backup'), true), isOn && facts.backup && button('Check it', wish('backup-check'), true),
           !isOff && button(facts.backup ? 'Change' : 'Add one', async () => changeBackup(), !!facts.backup)),

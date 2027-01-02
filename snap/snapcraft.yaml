@@ -19,7 +19,7 @@ description: |
   How to set up a server: https://github.com/mrzta/opsdesk-drive
 
   Free and open source, under the AGPL 3.0.
-version: '1.1.3'
+version: '2.1.0'
 license: AGPL-3.0-only
 website: https://github.com/mrzta/opsdesk-drive
 source-code: https://github.com/mrzta/opsdesk-drive

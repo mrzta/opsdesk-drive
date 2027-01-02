@@ -29,7 +29,11 @@ public class ServerConsoleTests
         Assert.Equal((HealthState.Good, "Everything is well"), (well.State, well.Title));
         Assert.True(well.Reached);
 
-        var look = ServerConsole.Verdict(ServerConsoleSamples.Copies(Now));
+        var look = ServerConsole.Verdict(ServerConsoleSamples.Healthy(Now) with
+        {
+            State = HealthState.Attention,
+            Checks = [Check("copies", HealthState.Good, "Server"), Check("database", HealthState.Attention, "Database")],
+        });
         Assert.Equal((HealthState.Attention, "Something needs a look"), (look.State, look.Title));
         Assert.Equal("Database needs a look.", look.Detail);
 
@@ -124,7 +128,7 @@ public class ServerConsoleTests
     }
 
     [Fact]
-    public void OneCopyIsSimplyTheServer()
+    public void TellsAboutTheServerAndItsMachine()
     {
         var server = Section(ServerConsoleSamples.Healthy(Now), "copies");
         var only = Assert.Single(server.Groups);
@@ -136,46 +140,35 @@ public class ServerConsoleTests
         Assert.Equal("1.5 GB of 4 GB used", Fact(server, "Memory of the machine"));
         Assert.Equal("70 MB", Fact(server, "Memory the server itself uses"));
         Assert.Equal("3", Fact(server, "Requests right now"));
-        Assert.Null(Fact(server, "Last heard from"));
-        // The machine is told about, but one copy has no share of anything, and is not called a copy.
         Assert.Equal("Medium, with an ordinary disk (like an SSD)", Fact(server, "Machine"));
         Assert.Equal("1.8 ms", Fact(server, "Making a small file safe takes"));
         Assert.Equal("410 MB a second", Fact(server, "The disk writes"));
         Assert.Equal("2,600 MB a second", Fact(server, "The processors work through"));
         Assert.Equal("22 days ago", Fact(server, "Machine tested"));
-        Assert.Null(Fact(server, "Its share of the requests"));
-        Assert.DoesNotContain(only.Facts, fact => (fact.Label + fact.Value).Contains("cop", StringComparison.OrdinalIgnoreCase));
         var memory = only.Facts.Single(fact => fact.Label == "Memory of the machine");
         Assert.Equal(0.375, memory.Fraction);
     }
 
     [Fact]
-    public void SeveralCopiesAreNamedWithWhatEachDoes()
+    public void AServerWithMoreWorkThanProcessorsIsFullyBusy()
     {
-        var server = Section(ServerConsoleSamples.Copies(Now), "copies");
-        Assert.Equal(["drive-server-0", "drive-server-1", "drive-server-2"], server.Groups.Select(group => group.Title));
-        Assert.Equal("Does the backups and the clean-up.", server.Groups[0].Note);
-        Assert.Equal("Answered this PC just now.", server.Groups[1].Note);
-        Assert.Equal(string.Empty, server.Groups[2].Note);
-        Assert.All(server.Groups, group => Assert.Equal(HealthState.Good, group.State));
-        Assert.Equal("Just now", server.Groups[2].Facts.Single(fact => fact.Label == "Last heard from").Value);
-        // Each machine in everyday words, and the stronger one with more of the work.
-        string?[] Of(string label) => server.Groups.Select(group => group.Facts.SingleOrDefault(fact => fact.Label == label)?.Value).ToArray();
-        Assert.Equal(
-            ["Strong, with a quick disk (like NVMe)", "Medium, with an ordinary disk (like an SSD)", "Small, with a slow disk (like a hard disk)"],
-            Of("Machine"));
-        Assert.Equal(["54%", "33%", "13%"], Of("Its share of the requests"));
-        Assert.Equal(0.54, server.Groups[0].Facts.Single(fact => fact.Label == "Its share of the requests").Fraction);
-        Assert.Equal(["0.3 ms", "1.9 ms", "14 ms"], Of("Making a small file safe takes"));
+        var healthy = ServerConsoleSamples.Healthy(Now);
+        var server = Section(healthy with { Copies = [healthy.Copies[0] with { Load = 9 }] }, "copies");
+        var processors = Assert.Single(server.Groups).Facts.Single(fact => fact.Label == "Processors (4)");
+        Assert.Equal(("100% busy", 1.0), (processors.Value, processors.Fraction));
+    }
 
-        // More work than processors is all of them busy, not more.
-        var lost = ServerConsoleSamples.Copies(Now);
-        lost = lost with { Copies = [lost.Copies[0] with { Load = 9, State = HealthState.Trouble, SeenAt = At(0.05) }, lost.Copies[1]] };
-        var first = Section(lost, "copies").Groups[0];
-        Assert.Equal(HealthState.Trouble, first.State);
-        Assert.Equal(1, first.Facts.Single(fact => fact.Label == "Processors (4)").Fraction);
-        var heard = first.Facts.Single(fact => fact.Label == "Last heard from");
-        Assert.Equal(("3 minutes ago", true), (heard.Value, heard.Warn));
+    [Fact]
+    public void ShowsOnlyTheServerThatAnswered()
+    {
+        var healthy = ServerConsoleSamples.Healthy(Now);
+        var answered = healthy.Copies[0];
+        var other = answered with { Id = "other", Version = "v1.1.5", AnsweredThis = false };
+        var server = Section(healthy with { Copies = [other, answered] }, "copies");
+        Assert.Single(server.Groups);
+        Assert.Equal("v1.2.0", Fact(server, "Version"));
+        // None says that it answered: the first.
+        Assert.Equal("v1.1.5", Fact(Section(healthy with { Copies = [other, answered with { AnsweredThis = false }] }, "copies"), "Version"));
     }
 
     [Fact]
@@ -183,47 +176,40 @@ public class ServerConsoleTests
     {
         Assert.Null(ServerConsole.Machine(null));
         CopyMachine Found(string? strength, string? disk) => new(strength, disk, 0.3, 850, null, null, null);
+        Assert.Equal("Strong, with a quick disk (like NVMe)", ServerConsole.Machine(Found("strong", "fast")));
+        Assert.Equal("Small, with a slow disk (like a hard disk)", ServerConsole.Machine(Found("small", "slow")));
         Assert.Equal("Strong", ServerConsole.Machine(Found("strong", null)));
         Assert.Equal("Slow disk (like a hard disk)", ServerConsole.Machine(Found(null, "slow")));
         Assert.Equal("Small", ServerConsole.Machine(Found("small", "from_a_newer_server")));
         Assert.Null(ServerConsole.Machine(Found("huge", "tape")));
 
-        var copies = ServerConsoleSamples.Copies(Now);
-        copies = copies with
-        {
-            Copies =
-            [
-                copies.Copies[0] with { Machine = null, SharePercent = null },
-                copies.Copies[1] with { Machine = Found("huge", "tape") },
-            ],
-        };
-        var groups = Section(copies, "copies").Groups;
+        var healthy = ServerConsoleSamples.Healthy(Now);
+        ConsoleSection On(CopyMachine? machine) =>
+            Section(healthy with { Copies = [healthy.Copies[0] with { Machine = machine }] }, "copies");
         // Not tested yet: the row is as it was before there were tests.
-        Assert.DoesNotContain(groups[0].Facts, fact => fact.Label is "Machine" or "Its share of the requests" or "The disk writes");
-        Assert.Contains(groups[0].Facts, fact => fact.Label == "Version");
+        var untested = On(null);
+        Assert.Null(Fact(untested, "Machine"));
+        Assert.Null(Fact(untested, "The disk writes"));
+        Assert.Equal("v1.2.0", Fact(untested, "Version"));
         // A word from a newer server: no verdict, but the numbers.
-        Assert.DoesNotContain(groups[1].Facts, fact => fact.Label == "Machine");
-        Assert.Equal("850 MB a second", groups[1].Facts.Single(fact => fact.Label == "The disk writes").Value);
-        Assert.DoesNotContain(groups[1].Facts, fact => fact.Label is "The disk reads" or "Machine tested");
+        var unknown = On(Found("huge", "tape"));
+        Assert.Null(Fact(unknown, "Machine"));
+        Assert.Equal("850 MB a second", Fact(unknown, "The disk writes"));
+        Assert.Null(Fact(unknown, "The disk reads"));
+        Assert.Null(Fact(unknown, "Machine tested"));
     }
 
     [Fact]
-    public void TellsAboutTheDatabaseAndItsStandbys()
+    public void TellsAboutTheDatabase()
     {
-        var single = Section(ServerConsoleSamples.Healthy(Now), "database");
-        Assert.Equal("PostgreSQL 19.0", Fact(single, "Version"));
-        Assert.Equal("0.4 ms", Fact(single, "Answers in"));
-        Assert.Equal("9 of 100", Fact(single, "Connections in use"));
-        Assert.Equal("99.6%", Fact(single, "Answered from memory, without the disk"));
+        var database = Section(ServerConsoleSamples.Healthy(Now), "database");
+        Assert.Equal("PostgreSQL 19.0", Fact(database, "Version"));
+        Assert.Equal("0.4 ms", Fact(database, "Answers in"));
+        Assert.Equal("9 of 100", Fact(database, "Connections in use"));
+        Assert.Equal("99.6%", Fact(database, "Answered from memory, without the disk"));
         // Not known is not shown, and never as zero.
-        Assert.Null(Fact(single, "Longest question still running"));
-        Assert.DoesNotContain(single.Groups, group => group.Title == "Standby databases");
-        Assert.Equal("41 MB \u00b7 28,114 rows", Fact(single, "Files and folders of everybody"));
-
-        var several = Section(ServerConsoleSamples.Copies(Now), "database");
-        var standbys = several.Groups.Single(group => group.Title == "Standby databases").Facts;
-        Assert.Equal(new ConsoleFact("drive-db-2", "In step"), standbys[0]);
-        Assert.Equal(new ConsoleFact("drive-db-3", "Behind by 48 seconds, 38 MB", Warn: true), standbys[1]);
+        Assert.Null(Fact(database, "Longest question still running"));
+        Assert.Equal("41 MB \u00b7 28,114 rows", Fact(database, "Files and folders of everybody"));
     }
 
     [Fact]
@@ -251,7 +237,7 @@ public class ServerConsoleTests
         Assert.Equal("214", Fact(Section(bad, "sign_ins"), "Wrong passwords in the last 24 hours"));
 
         // Storage that is not a disk has no room to show.
-        var s3 = Section(ServerConsoleSamples.Copies(Now), "storage");
+        var s3 = Section(healthy with { Storage = new("s3", null, null, 267UL << 30, 18.0, At(0.4), 310UL << 20, false) }, "storage");
         Assert.Equal("S3 storage", Fact(s3, "Kept in"));
         Assert.Null(Fact(s3, "Room"));
         // A part that says nothing has nothing to open.
@@ -335,7 +321,6 @@ public class ServerConsoleTests
         Assert.Equal("26 Dec, 14:10", Of("backup_made", 72).When);
         Assert.False(Of("backup_made", 1).Bad);
         Assert.True(Of("backup_failed", 1).Bad);
-        Assert.True(Of("copy_lost", 1).Bad);
         Assert.True(Of("problem", 1).Bad);
         Assert.False(Of("problem_over", 1).Bad);
         // A kind from a newer server is shown, plainly.
@@ -378,7 +363,7 @@ public class ServerConsoleTests
     [Fact]
     public void TheSamplesShowWhatTheyAreFor()
     {
-        foreach (var name in new[] { "console", "console-problems", "console-copies", "console-old", "console-offline" })
+        foreach (var name in new[] { "console", "console-problems", "console-old", "console-offline" })
         {
             var sample = ServerConsoleSamples.Named(name, Now);
             Assert.Equal(name == "console-old", sample.Health is null);
@@ -394,7 +379,6 @@ public class ServerConsoleTests
                 Assert.Equal(ServerConsole.DayBars, ServerConsole.Day(health.Traffic!, ChartMeasure.Requests, Now).Bars.Count);
             }
         }
-        Assert.Equal(3, ServerConsoleSamples.Copies(Now).Copies.Length);
         Assert.Single(ServerConsoleSamples.Healthy(Now).Copies);
         Assert.Empty(ServerConsoleSamples.Healthy(Now).Problems);
         Assert.Equal(4, ServerConsoleSamples.Problems(Now).Problems.Length);

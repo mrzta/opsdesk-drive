@@ -112,6 +112,9 @@ your files, their names or your password. The name and email address that they t
 you are encrypted with their own key. If they let their server send you the invitation,
 that server and their email provider see your address.
 
+All this is about the app. If you open your drive in a browser instead, the page comes from
+that server each time, and whoever controls it could change it and read your files.
+
 ## Sharing and file requests
 
 If you create a share link, anyone with that link (and the password, if you set

@@ -80,13 +80,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - run: shellcheck deploy/*.sh scripts/test-guide.sh scripts/test-update.sh scripts/test-copies.sh scripts/test-setup.sh
+      - run: shellcheck deploy/*.sh scripts/test-guide.sh scripts/test-update.sh scripts/test-crash.sh scripts/test-setup.sh
       - run: bash scripts/test-guide.sh
       - run: docker build -t drive-server:test . && docker build --target setup -t drive-setup:test .
       # First, as the other one leaves a web server and changed DNS settings behind.
       - run: |
           for storage in folder s3 move; do
-            sudo DRIVE_IMAGE=drive-server:test STORAGE="$storage" bash scripts/test-copies.sh
+            sudo DRIVE_IMAGE=drive-server:test STORAGE="$storage" bash scripts/test-crash.sh
           done
       - run: sudo DRIVE_IMAGE=drive-server:test SETUP_IMAGE=drive-setup:test bash scripts/test-setup.sh
       - run: sudo DRIVE_IMAGE=drive-server:test bash scripts/test-update.sh
@@ -103,22 +103,24 @@ jobs:
       - run: shellcheck scripts/scan.sh .github/scripts/*.sh
       - run: scripts/scan.sh project
 
-  kubernetes:
-    name: Kubernetes
+  web:
+    name: Page in the browser
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - run: shellcheck deploy/helm/*.sh scripts/test-kubernetes.sh
-      - name: Get kind
+      - run: shellcheck scripts/build-web.sh scripts/test-web.sh
+      # Nobody can read the finished encryption, so this is what shows that it was made from the source beside it.
+      - run: bash scripts/build-web.sh
+      - run: git diff --exit-code --stat -- crates/drive-server/static
+      - name: Install Rust
         run: |
-          curl -fsSLO https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-amd64
-          curl -fsSL https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-amd64.sha256sum | sha256sum -c -
-          sudo install kind-linux-amd64 /usr/local/bin/kind
-      - run: docker build -t drive-server:test .
-      - run: DRIVE_IMAGE=drive-server:test bash scripts/test-kubernetes.sh
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - run: cargo build --locked -p drive-server
+      - run: bash scripts/test-web.sh
 
   windows:
     name: File Explorer folder on Windows

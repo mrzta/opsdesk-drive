@@ -1,0 +1,23 @@
+[package]
+name = "drive-web"
+description = "The encryption of OpsDesk Drive for the page in the browser"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+blake3.workspace = true
+drive-core = { path = "../drive-core" }
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+# The same as the program that makes the JavaScript for it, see scripts/build-web.sh.
+wasm-bindgen = "=0.2.131"
+zeroize.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { version = "0.4", features = ["wasm_js"] }
+uuid = { workspace = true, features = ["js"] }

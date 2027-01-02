@@ -11,6 +11,7 @@ use std::{
 };
 
 use drive_core::{
+    client::is_media,
     freshness::{self, check_older_keys, Freshness, FreshnessError, Shown},
     key_mark, vault_fingerprint, KeyMark, PreviewKey, SecretKey,
 };
@@ -18,7 +19,7 @@ use uuid::Uuid;
 
 use super::shared_folders::has_new_key;
 use super::{
-    decrypt_node_summary, gallery, parallel, resolve_display_path, shown_entry, ChangesResponse,
+    decrypt_node_summary, parallel, resolve_display_path, shown_entry, ChangesResponse,
     Details, DriveClient, DriveError, NodeResponse, NodeSummary, TrashItemDto, UnlockedVault,
 };
 
@@ -157,7 +158,7 @@ impl Index {
         let date = |item: &Item| contents.get(&item.details.content?).copied();
         self.by_id
             .iter()
-            .filter(|(_, item)| gallery::is_media(&item.details.mime_type))
+            .filter(|(_, item)| is_media(&item.details.mime_type))
             .filter(|(_, item)| item.details.dated_at().is_none())
             .filter_map(|(id, item)| Some((*id, date(item)?)))
             .collect()

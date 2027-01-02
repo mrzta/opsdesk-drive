@@ -14,7 +14,7 @@ public sealed partial class ConsoleSectionView : UserControl
 {
     private sealed record FactRow(TextBlock Label, TextBlock Value, ProgressBar? Bar);
 
-    private sealed record GroupRows(StateIcon? Icon, TextBlock? Note, List<FactRow> Facts);
+    private sealed record GroupRows(TextBlock? Note, List<FactRow> Facts);
 
     private readonly List<GroupRows> _groups = [];
     private string? _shape;
@@ -74,7 +74,7 @@ public sealed partial class ConsoleSectionView : UserControl
         }
 
         var shape = string.Join('\n', section.Groups.Select(group =>
-            $"{group.Title}\t{group.State is null}\t{string.Join('\t', group.Facts.Select(fact => $"{fact.Label}{(fact.Fraction is null ? "" : "#")}"))}"));
+            $"{group.Title}\t{string.Join('\t', group.Facts.Select(fact => $"{fact.Label}{(fact.Fraction is null ? "" : "#")}"))}"));
         if (shape != _shape)
         {
             _shape = shape;
@@ -83,7 +83,6 @@ public sealed partial class ConsoleSectionView : UserControl
         for (var at = 0; at < section.Groups.Count; at++)
         {
             var (group, rows) = (section.Groups[at], _groups[at]);
-            rows.Icon?.Show(group.State);
             if (rows.Note is { } note)
             {
                 Set(note, group.Note ?? string.Empty);
@@ -120,17 +119,9 @@ public sealed partial class ConsoleSectionView : UserControl
         foreach (var group in groups)
         {
             var panel = new StackPanel { Spacing = 10 };
-            StateIcon? icon = null;
             TextBlock? note = null;
             if (group.Title is { } title)
             {
-                var heading = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-                if (group.State is not null)
-                {
-                    icon = new StateIcon { IconSize = 16, VerticalAlignment = VerticalAlignment.Center };
-                    AutomationProperties.SetAccessibilityView(icon, Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
-                    heading.Children.Add(icon);
-                }
                 var name = new TextBlock
                 {
                     Text = title,
@@ -138,10 +129,9 @@ public sealed partial class ConsoleSectionView : UserControl
                     TextWrapping = TextWrapping.Wrap,
                 };
                 AutomationProperties.SetHeadingLevel(name, Microsoft.UI.Xaml.Automation.Peers.AutomationHeadingLevel.Level3);
-                AutomationProperties.SetName(name, group.State is { } state ? $"{title}: {StateIcon.Word(state)}" : title);
-                heading.Children.Add(name);
+                AutomationProperties.SetName(name, title);
                 note = new TextBlock { Style = (Style)Application.Current.Resources["FaintTextStyle"], Margin = new Thickness(0, -6, 0, 0) };
-                panel.Children.Add(heading);
+                panel.Children.Add(name);
                 panel.Children.Add(note);
             }
             var facts = new List<FactRow>();
@@ -170,7 +160,7 @@ public sealed partial class ConsoleSectionView : UserControl
                 facts.Add(new(label, value, bar));
             }
             Groups.Children.Add(panel);
-            _groups.Add(new(icon, note, facts));
+            _groups.Add(new(note, facts));
         }
     }
 

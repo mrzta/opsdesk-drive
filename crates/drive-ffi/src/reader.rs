@@ -6,12 +6,13 @@ use std::{
     sync::{Arc, Mutex, PoisonError},
 };
 
-use drive_core::{FileMetadata, PieceChecker, CHUNK_SIZE};
+use drive_core::{
+    client::{open_piece, pieces_of},FileMetadata, PieceChecker, CHUNK_SIZE};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use super::{
-    check_response, open_verified_file_metadata, parallel, parse_uuid, ChunkRefDto, DriveClient, DriveError,
+    check_response, open_verified_file_metadata, parallel, parse_uuid, DriveClient, DriveError,
     NodeResponse, NODE_REQUEST_TIMEOUT,
 };
 
@@ -122,7 +123,7 @@ impl OpenFile {
             || Ok(wanted.find(|at| together(*at).any(|at| self.kept(at).is_none()))),
             |at| {
                 let sealed = self.client.get_blob(self.blobs[at as usize])?;
-                open_piece(&self.metadata, self.node_id, self.version, at, &sealed).map(|piece| (at, piece))
+                Ok((at, open_piece(&self.metadata, self.node_id, self.version, at, &sealed)?))
             },
             |(at, piece)| {
                 unchecked.push((at, Arc::new(piece)));
@@ -205,32 +206,6 @@ impl std::io::Read for Contents<'_> {
     }
 }
 
-/// The blobs in order, if there are exactly as many as a file of this size has.
-fn pieces_of(metadata: &FileMetadata, mut chunks: Vec<ChunkRefDto>) -> Result<Vec<Uuid>, DriveError> {
-    chunks.sort_by_key(|chunk| chunk.chunk_index);
-    let complete = chunks.len() as u64 == metadata.size_bytes.div_ceil(CHUNK_SIZE as u64)
-        && chunks.iter().enumerate().all(|(at, chunk)| i64::from(chunk.chunk_index) == at as i64);
-    if !complete {
-        return Err(damaged("the server does not have the whole file"));
-    }
-    Ok(chunks.into_iter().map(|chunk| chunk.blob_id).collect())
-}
-
-fn open_piece(
-    metadata: &FileMetadata,
-    node_id: Uuid,
-    version: u64,
-    index: u32,
-    sealed: &[u8],
-) -> Result<Zeroizing<Vec<u8>>, DriveError> {
-    let piece = Zeroizing::new(metadata.open_piece(node_id, version, index, sealed)?);
-    let left = metadata.size_bytes - u64::from(index) * CHUNK_SIZE as u64;
-    if piece.len() as u64 != left.min(CHUNK_SIZE as u64) {
-        return Err(damaged("a piece of the file has the wrong size"));
-    }
-    Ok(piece)
-}
-
 fn damaged(message: &str) -> DriveError {
     DriveError::Integrity { message: message.to_string() }
 }
@@ -243,7 +218,7 @@ mod tests {
         net::TcpListener,
     };
 
-    use drive_core::{encrypt_chunk, generate_key};
+    use drive_core::{client::ChunkRefDto, encrypt_chunk, generate_key};
 
     use super::*;
 
@@ -372,7 +347,7 @@ mod tests {
 
         let (metadata, id) = (metadata(CHUNK_SIZE + 5), Uuid::new_v4());
         let short = encrypt_chunk(&metadata.file_key, id, 0, 1, b"short").unwrap();
-        assert!(matches!(open_piece(&metadata, id, 1, 0, &short), Err(DriveError::Integrity { .. })));
+        assert!(matches!(open_piece(&metadata, id, 1, 0, &short), Err(drive_core::client::ClientError::Integrity { .. })));
 
         let chunk = |chunk_index| ChunkRefDto { chunk_index, blob_id: Uuid::new_v4(), size_bytes: 1 };
         assert_eq!(pieces_of(&metadata, vec![chunk(1), chunk(0)]).unwrap().len(), 2);

@@ -317,14 +317,6 @@ public sealed partial class PeoplePage : UserControl
             : "None yet");
         Set(BackupDetailText, stats.BackupsOn ? "Once a day, to another place" : "Not set up. The guide of the server says how");
 
-        var copies = _health?.Copies.Length ?? 0;
-        if (copies > 1)
-        {
-            // No one machine to tell about.
-            Set(ServerText, $"{copies} copies");
-            Set(ServerDetailText, stats.ServerVersion is { } version ? $"They share the work. This one runs {version}." : "They share the work.");
-            return;
-        }
         Set(ServerText, stats.ServerVersion ?? "Running");
         var memory = stats.MemoryTotalBytes is { } total && stats.MemoryFreeBytes is { } free && total > 0
             ? $" Memory {100 - (100 * Math.Min(free, total) / total)}% used."
@@ -769,7 +761,7 @@ public sealed partial class PeoplePage : UserControl
 
     /// <summary>
     /// A made-up server: `people` or `console` for one that is well, `console-problems`,
-    /// `console-copies`, `console-old` and `console-offline`. With `-open`, what is behind the checks
+    /// `console-old` and `console-offline`. With `-open`, what is behind the checks
     /// shows too. `console-live` is a server whose day changes every two seconds, to see that the page
     /// follows without jumping. Nothing is asked of any server.
     /// </summary>
@@ -783,7 +775,7 @@ public sealed partial class PeoplePage : UserControl
         ShowSampleData(kind == "console-live" ? "console" : kind);
         if (kind == "console-live")
         {
-            string[] days = ["console-problems", "console-copies", "console-offline", "console"];
+            string[] days = ["console-problems", "console-offline", "console"];
             var turn = 0;
             var live = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
             live.Tick += (_, _) => ShowSampleData(days[turn++ % days.Length]);

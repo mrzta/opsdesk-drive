@@ -30,7 +30,7 @@
 		-Server
 	}
 
-	# No CORS headers are added: drive-server intentionally serves native clients only.
+	# No CORS headers are added: no page from elsewhere may ask drive-server for anything.
 	reverse_proxy drive-server:8080 {
 		header_up X-Forwarded-For {client_ip}
 	}

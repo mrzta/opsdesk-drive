@@ -100,14 +100,15 @@ async fn list_devices(
     }
 
     let caller = caller(&state.pool, &headers).await?;
-    let rows: Vec<Row> = sqlx::query_as(
+    let rows: Vec<Row> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         r#"
         SELECT id, encrypted_info, created_at, last_used_at
         FROM sessions
-        WHERE user_id = $1 AND revoked_at IS NULL AND expires_at > NOW()
+        WHERE user_id = $1 AND {}
         ORDER BY last_used_at DESC NULLS LAST, created_at DESC, id
         "#,
-    )
+        crate::web::STILL_WORKS
+    )))
     .bind(caller.user_id)
     .fetch_all(&state.pool)
     .await?;

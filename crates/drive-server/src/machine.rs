@@ -1,4 +1,4 @@
-//! What the machine of a copy of the server is good at.
+//! What the machine of the server is good at.
 //!
 //! Rented machines are never all alike: some have hard disks, others NVMe, some have one processor and
 //! others many. So each copy tries its machine out when it starts, which takes a few seconds. The strongest
@@ -56,14 +56,6 @@ pub struct Tested {
     /// How much all processors together can hash.
     pub processor_mb_s: f64,
     pub tested_at: i64,
-}
-
-impl Tested {
-    /// To compare machines with. Only clear differences count, so that the numbers of two that are alike,
-    /// which are never the same, do not make them take turns.
-    pub fn rank(&self) -> i16 {
-        self.strength as i16 * 10 + self.disk.map_or(1, |disk| disk as i16)
-    }
 }
 
 pub(crate) fn processors() -> u64 {
@@ -263,7 +255,7 @@ mod tests {
     }
 
     #[test]
-    fn machines_are_ranked() {
+    fn machines_are_told_apart() {
         use {Disk::*, Strength::*};
         assert_eq!(strength(1, Some(2 * GIB), Some(Fast)), Small);
         assert_eq!(strength(8, Some(2 * GIB), Some(Fast)), Small);
@@ -271,28 +263,6 @@ mod tests {
         assert_eq!(strength(8, Some(16 * GIB), Some(Slow)), Strength::Medium);
         assert_eq!(strength(4, Some(8 * GIB - GIB / 4), Some(Fast)), Strong);
         assert_eq!(strength(4, None, None), Strength::Medium);
-
-        let rank = |strength, disk| {
-            Tested {
-                strength,
-                disk,
-                disk_sync_ms: None,
-                disk_write_mb_s: None,
-                disk_read_mb_s: None,
-                processor_mb_s: 1.0,
-                tested_at: 0,
-            }
-            .rank()
-        };
-        let ranks = [
-            rank(Small, Some(Slow)),
-            rank(Small, Some(Fast)),
-            rank(Strength::Medium, Some(Slow)),
-            rank(Strength::Medium, None),
-            rank(Strong, Some(Disk::Medium)),
-            rank(Strong, Some(Fast)),
-        ];
-        assert!(ranks.is_sorted_by(|a, b| a < b), "{ranks:?}");
     }
 
     #[test]

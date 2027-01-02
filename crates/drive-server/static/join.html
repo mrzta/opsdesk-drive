@@ -43,6 +43,7 @@
 
     <div id="invitation">
       <div class="buttons"><a class="button" id="open">Open OpsDesk Drive</a></div>
+      <!-- browser -->
       <p class="small">If the app is on this device, it opens with everything filled in. You only choose a password.</p>
 
       <h2>You don't have the app yet?</h2>
@@ -57,7 +58,7 @@
       </div>
 
       <p id="after">Install it, then come back to this page and open it with the button above.</p>
-      <p id="apple" class="problem" hidden>There is no app for iPhone and iPad yet. Open this link on an Android phone, a Windows PC or an Ubuntu computer.</p>
+      <p id="apple" class="problem" hidden>There is no app for iPhone and iPad yet. Use it in the browser if there is a button for it above, or open this link on an Android phone, a Windows PC or an Ubuntu computer.</p>
 
       <details>
         <summary>The app does not open?</summary>
@@ -92,6 +93,8 @@
       if (name) show('name', name);
       const link = `opsdeskdrive://join?server=${encodeURIComponent(location.host)}${name ? `&name=${name}` : ''}#${code}`;
       document.getElementById('open').href = link;
+      const browser = document.getElementById('browser');
+      if (browser) browser.href = `/drive#join=${code}${name ? `&name=${name}` : ''}`;
       return link;
     };
     let link;

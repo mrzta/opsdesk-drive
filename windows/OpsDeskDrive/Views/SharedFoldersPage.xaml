@@ -72,6 +72,7 @@
         <Grid
             x:Name="FolderPanel"
             Visibility="Collapsed"
+            Background="Transparent"
             AllowDrop="True"
             DragOver="OnDragOver"
             Drop="OnDrop">

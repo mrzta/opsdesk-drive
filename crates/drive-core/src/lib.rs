@@ -1,4 +1,5 @@
 pub mod chunker;
+pub mod client;
 pub mod crypto;
 pub mod device_link;
 pub mod error;

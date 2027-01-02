@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Looks for known security holes, secrets and unsafe settings with Trivy (https://trivy.dev).
 #
-# usage: scripts/scan.sh project            the files of this repository and the Helm chart
+# usage: scripts/scan.sh project            the files of this repository
 #        scripts/scan.sh image IMAGE...     images of our own, by name or as a folder or .tar from "docker build"
 #        scripts/scan.sh setup IMAGE...     the same for the setup page, which has to run as root
 #        scripts/scan.sh others             the images of others that a server runs beside ours, only to read
@@ -74,24 +74,7 @@ project() {
   local code=0
   "$TRIVY" filesystem --skip-db-update --quiet --scanners vuln,secret,misconfig --severity HIGH,CRITICAL --exit-code 1 \
     --ignore-unfixed --ignorefile scripts/scan-allowed.yaml \
-    --skip-dirs target --skip-dirs '**/worktrees' --skip-dirs '**/node_modules' --skip-dirs deploy/helm . || code=1
-
-  # Without these the chart refuses to be drawn, and Trivy then skips it and is content.
-  cat > "$work/values.yaml" << 'VALUES'
-host: drive.example.com
-secretName: drive
-image: {tag: v1.0.0}
-s3: {endpoint: https://s3.example.com, bucket: drive}
-backup: {s3: {endpoint: https://s3.example.net, bucket: backup}}
-gateway: {className: example, tlsSecret: drive-tls}
-VALUES
-  "$TRIVY" config --helm-values "$work/values.yaml" --severity HIGH,CRITICAL --exit-code 1 deploy/helm/opsdesk-drive \
-    2> "$work/log" || code=1
-  cat "$work/log" >&2
-  if grep -q "Skipping chart" "$work/log"; then
-    echo "The Helm chart was not checked. Does it need another value in scripts/scan.sh?" >&2
-    code=1
-  fi
+    --skip-dirs target --skip-dirs '**/worktrees' --skip-dirs '**/node_modules' . || code=1
   return "$code"
 }
 
@@ -109,7 +92,7 @@ images() { # WHICH-SETTINGS IMAGE...
 others() {
   local image list
   # From the files themselves, so that none is forgotten.
-  mapfile -t list < <(sed -n 's/^ *image: \([a-z][^ $]*\)$/\1/p' deploy/docker-compose.yml deploy/helm/opsdesk-drive/values.yaml)
+  mapfile -t list < <(sed -n 's/^ *image: \([a-z][^ $]*\)$/\1/p' deploy/docker-compose.yml)
   for image in "${list[@]}"; do count "$image"; done
 }
 

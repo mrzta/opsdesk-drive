@@ -12,6 +12,8 @@ For the curious, and for who wants to check it. Everything is encrypted and decr
 | Your username. It gets a code made from it, so who runs the server can only check a guess | What you did, such as adding or deleting, without the names |
 | What you search for | How folders are nested, and which files are photos or videos, as those have a small picture |
 
+**This holds for the apps.** In a browser it holds only as long as the server hands out its page unchanged, see [In the browser](#in-the-browser).
+
 It also can't change a file unnoticed. The details of each file are authenticated together with its place and version, so a server cannot forge a file, move it or mix up its pieces. A server that shows an older copy than a device has seen is noticed, and the apps ask before they go on.
 
 ## Encryption
@@ -23,6 +25,21 @@ It also can't change a file unnoticed. The details of each file are authenticate
 - **Keys in memory** are wiped when they are no longer needed.
 
 The code is in [`crates/drive-core`](../crates/drive-core).
+
+## In the browser
+
+The admin can let people open their drive in a browser, at `https://ADDRESS/drive`. It is off until then. The page uses the same encryption as the apps, compiled for the browser, and follows the same rules about what to believe. Passwords, names and contents are only readable in the browser, and the server gets what it gets from the apps.
+
+**It is weaker than the apps all the same.** An app is on your device once, and stays as it is. The page comes from the server each time. Whoever controls the server could change it, for everybody or once for one person, and leave no trace. Such a page gets the password and the keys. They open everything that is stored for that person, also from years before, and every shared folder that the person is in. Nothing in the page can prevent that, so the page says it above the button. Whoever only uses the apps, and shares no folder with somebody who signs in there, loses nothing.
+
+What limits the rest:
+
+- **Nothing is kept in the browser**: no cookies, no storage. Reloading the page means signing in again.
+- **The session ends** after an hour without use, and after 12 hours at the latest. The server lets it do less than an app: it cannot delete anything for good, sign out other devices, change the password or get the sealed keys.
+- **The page runs only its own program.** The browser refuses any other (`web.rs`), names and texts are only ever shown as text, and files that could carry a program are saved and never opened.
+- **An older copy** of the drive is noticed while the page is open, but not between two visits, as the page remembers nothing.
+
+If you think that a false page was handed out, changing the password is not enough, as the keys stay the same. Use **I lost a device** in an app, which makes new keys. What was stored before counts as seen. Shared folders keep their keys: their owners have to take that person out and invite them again.
 
 ## Your keys
 
@@ -159,5 +176,5 @@ The apps can find "dog on a beach". A recognition model ([SigLIP 2](https://hugg
 - **Deleting for good** (`DELETE /api/v1/trash/{id}`) includes everything below a folder, and is refused with `409` while something in it is not in the trash. The server keeps only the fact that the node was deleted, so `GET /api/v1/nodes/{id}` still returns `deleted_at` to devices that were offline.
 - **Restoring a version** is done by the client, because metadata is only valid under its own version number: it seals new metadata for the old chunks and commits that as the next version. `content_version` in the metadata records which version the chunks were encrypted under. Clients older than this field cannot download such files.
 - **Cleaning up** checks each piece again under a lock that is shared with storing, so a piece that is just being stored cannot be deleted.
-- **Several copies** of the server can run on the same database and the same data folder or S3 storage, behind one proxy. Each of them asks the database about everything that another one may have changed, such as who is paused, how much somebody stores, or how many wrong passwords came from an address (kept for 15 minutes, as a keyed hash). One of them has the duty to make backups and to clean up, which is a lock in PostgreSQL. When it is gone, another one takes over. Each copy tries out its machine when it starts, and the strongest one gets the duty. `GET /livez` says whether a copy runs, and `GET /healthz` whether it reaches the database. `TRUST_PROXY` is `true` for one proxy in front, or the number of them.
+- **One server** works on a database. What matters is in there and not only in its memory, such as who is paused, how much somebody stores, or how many wrong passwords came from an address (kept for 15 minutes, as a keyed hash). So it can stop at any moment and go on afterwards. Backups and the clean-up need a lock in the database, in case a second server is there for a moment, as during an update.
 - **S3 storage** can take the place of the folder. The database then says which pieces there are and under which name, so the S3 server only has to store, read and delete. Each upload gets a new random name and none is ever replaced. A piece counts only once it is stored and its row is there. When one goes, its row goes first and the object two days later. An S3 server that does not answer, or a bucket that is not there, never looks like a lost piece: the answer is `503`, and the apps try again. `move-to-s3` copies everything while the server runs, and takes the lock that all changes need for the last pieces only.

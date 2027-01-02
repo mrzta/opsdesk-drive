@@ -14,6 +14,7 @@ use uuid::Uuid;
 
 use crate::{
     dto::{
+        RecoveryBundleDto,
         AuthResponse, ChangePasswordRequest, RecoveryBundleResponse, RecoveryFinishRequest,
         RecoveryStartRequest, ReplaceKeysRequest, RewrappedVault, SetRecoveryKeyRequest,
     },
@@ -79,26 +80,22 @@ fn recovery_verifier(proof_b64: &str) -> Result<[u8; 32], AppError> {
     Ok(blake3::derive_key(RECOVERY_VERIFIER_CONTEXT, &proof))
 }
 
-/// `PUT /api/v1/auth/recovery-key` — store the vault keys wrapped under a new recovery key. It
-/// replaces an earlier one.
-pub(crate) async fn set_recovery_key(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Json(req): Json<SetRecoveryKeyRequest>,
-) -> Result<StatusCode, AppError> {
-    let verifier = recovery_verifier(&req.recovery_proof_b64)?;
-    let salt = decode_b64(&req.salt_b64, "salt_b64")?;
-    let master = decode_b64(&req.wrapped_master_key_b64, "wrapped_master_key_b64")?;
-    let pq = decode_optional(req.wrapped_pq_secret_key_b64.as_deref())?;
+pub(crate) async fn store_recovery_key(
+    conn: &mut PgConnection,
+    user: Uuid,
+    keystore_id: &str,
+    bundle: &RecoveryBundleDto,
+) -> Result<(), AppError> {
+    let verifier = recovery_verifier(&bundle.recovery_proof_b64)?;
+    let salt = decode_b64(&bundle.salt_b64, "salt_b64")?;
+    let master = decode_b64(&bundle.wrapped_master_key_b64, "wrapped_master_key_b64")?;
+    let pq = decode_optional(bundle.wrapped_pq_secret_key_b64.as_deref())?;
     if salt.len() != 16 || master.is_empty() {
         return Err(AppError::BadRequest(
             "the recovery bundle is incomplete".to_string(),
         ));
     }
-
-    let mut tx = state.pool.begin().await?;
-    let (user, _) = user_with_password(&mut tx, &headers, &req.auth_key_b64).await?;
-    require_pq_key_if_vault_has_one(&mut tx, &user.keystore_id, pq.is_some()).await?;
+    require_pq_key_if_vault_has_one(conn, keystore_id, pq.is_some()).await?;
     sqlx::query(
         r#"
         INSERT INTO recovery_keys (user_id, verifier, salt, wrapped_master_key, wrapped_pq_secret_key)
@@ -111,13 +108,26 @@ pub(crate) async fn set_recovery_key(
             created_at = NOW()
         "#,
     )
-    .bind(user.id)
+    .bind(user)
     .bind(verifier.as_slice())
     .bind(&salt)
     .bind(&master)
     .bind(&pq)
-    .execute(&mut *tx)
+    .execute(conn)
     .await?;
+    Ok(())
+}
+
+/// `PUT /api/v1/auth/recovery-key` — store the vault keys wrapped under a new recovery key. It
+/// replaces an earlier one.
+pub(crate) async fn set_recovery_key(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<SetRecoveryKeyRequest>,
+) -> Result<StatusCode, AppError> {
+    let mut tx = state.pool.begin().await?;
+    let (user, _) = user_with_password(&mut tx, &headers, &req.auth_key_b64).await?;
+    store_recovery_key(&mut tx, user.id, &user.keystore_id, &req.bundle).await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -191,7 +201,7 @@ pub(crate) async fn recovery_finish(
     let row = proven_recovery(&mut tx, &req.account_id, &req.recovery_proof_b64).await?;
     let two_step_disabled = crate::two_step::disable_for_recovery(&mut tx, row.user_id).await?;
     replace_password(&mut tx, row.user_id, &row.keystore_id, &req.vault, None).await?;
-    let (session_token, expires_at) = insert_session(&mut tx, row.user_id).await?;
+    let (session_token, expires_at) = insert_session(&mut tx, row.user_id, false).await?;
     let keystore = fetch_keystore_row(&mut tx, &row.keystore_id, &headers).await?;
     tx.commit().await?;
     tracing::info!(
@@ -289,7 +299,7 @@ pub(crate) async fn replace_keys(
         .bind(user.id)
         .execute(&mut *tx)
         .await?;
-    let (session_token, expires_at) = insert_session(&mut tx, user.id).await?;
+    let (session_token, expires_at) = insert_session(&mut tx, user.id, false).await?;
     let keystore = fetch_keystore_row(&mut tx, &user.keystore_id, &headers).await?;
     tx.commit().await?;
     tracing::info!(user_id = %user.id, "vault keys and password replaced");

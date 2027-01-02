@@ -36,7 +36,7 @@ play() {
     export TERMINAL="$work/answers" INSTALL_DIR="$work/etc"
     # shellcheck source=/dev/null
     source "$work/functions.sh"
-    GUIDED="" PROXY="" DOCKER_ACCEPTED="" PHOTO_SEARCH="" UPDATE=0 VERSION=v0.0.0
+    GUIDED="" PROXY="" DOCKER_ACCEPTED="" PHOTO_SEARCH="" WEB_INTERFACE="" UPDATE=0 VERSION=v0.0.0
     AUTO_UPDATE="" AUTOMATIC="" ANSWERED="" RESTORE="" PRIVATE_DNS="" LOCK="$work/lock"
     DATA_DIR="" BACKUP="" MOVE_TO="" MOVED_FROM="" PROXY_NETWORK="" EDIT_PROXY=""
     BUCKET="" NEW="" NO_RESTORE="" EMPTY="" OWN_SERVER="" NOTHING_TO_MOVE="" PIECES_ASIDE="" TLS="" PORT="" IPV6="" UNDO=""
@@ -195,7 +195,7 @@ says "--accept-docker-terms"
 
 play "no Docker beside a cluster" 'y\n' 'has_kubernetes() { :; }; DOCKER_ACCEPTED=1; accept_docker; echo went on'
 check "$code" 1 "stops"
-says "Helm chart"
+says "on a machine of its own"
 play "Docker beside a cluster" '' 'touch "$work/etc/docker"; has_kubernetes() { :; }; accept_docker; echo went on'
 says "went on"
 

@@ -64,6 +64,9 @@ pub struct NewServer {
     pub restore: bool,
     #[serde(default)]
     pub photo_search: bool,
+    /// Let people open their drive in a browser.
+    #[serde(default)]
+    pub web_interface: bool,
 }
 
 /// For the server that is there.
@@ -94,6 +97,8 @@ pub enum Wish {
     /// Other settings than before, which also gets the newest version.
     BackupTo { name: String, place: Option<Place> },
     UpdateItself { name: String, on: bool },
+    /// Whether people can open their drive in a browser.
+    WebInterface { name: String, on: bool },
 }
 
 /// Names of settings, and what they are set to.
@@ -188,7 +193,8 @@ fn set_up(new: &NewServer) -> Result<Task, String> {
     }
     args.extend([if new.restore { "--restore-from" } else { "--backup-to" }.to_string(), to]);
     let search = if new.photo_search { "--photo-search" } else { "--no-photo-search" };
-    args.extend([search, "--auto-update", "--new"].map(String::from));
+    let web = if new.web_interface { "--web-interface" } else { "--no-web-interface" };
+    args.extend([search, web, "--auto-update", "--new"].map(String::from));
     Ok(Task { what: "set-up", script: Script::Install(args), secrets })
 }
 
@@ -233,6 +239,11 @@ impl Wish {
                 let args = vec![name(server)?, option.to_string()];
                 Ok(Task { what: "update-itself", script: Script::Install(args), secrets: Vec::new() })
             }
+            Self::WebInterface { name: server, on } => {
+                let option = if *on { "--web-interface" } else { "--no-web-interface" };
+                let args = vec![name(server)?, option.to_string()];
+                Ok(Task { what: "web-interface", script: Script::Install(args), secrets: Vec::new() })
+            }
         }
     }
 }
@@ -257,17 +268,17 @@ mod tests {
         let (args, secrets) = task(json!({ "what": "set-up", "name": " https://Drive.Example.com/ ", "reach": "internet", "photo_search": true })).unwrap();
         assert_eq!(
             args.join(" "),
-            "drive.example.com --auto-cert --port 443 --behind-proxy off --backup-to off --photo-search --auto-update --new"
+            "drive.example.com --auto-cert --port 443 --behind-proxy off --backup-to off --photo-search --no-web-interface --auto-update --new"
         );
         assert!(secrets.is_empty());
         let (args, _) = task(json!({
             "what": "set-up", "name": "192.168.1.20", "reach": "home", "port": 9443, "folder": "/mnt/big/drive",
-            "backup": { "folder": "/mnt/usb" },
+            "backup": { "folder": "/mnt/usb" }, "web_interface": true,
         })).unwrap();
         assert_eq!(
             args.join(" "),
             "192.168.1.20 --self-signed --port 9443 --behind-proxy off --data-dir /mnt/big/drive --backup-to /mnt/usb \
-             --no-photo-search --auto-update --new"
+             --no-photo-search --web-interface --auto-update --new"
         );
         let (args, secrets) = task(json!({
             "what": "set-up", "name": "drive.example.com", "reach": "behind", "proxy": "docker:caddy", "edit_proxy": true, "photo_search": true,
@@ -276,7 +287,7 @@ mod tests {
         assert_eq!(
             args.join(" "),
             "drive.example.com --self-signed --port 9443 --behind-proxy docker:caddy --edit-proxy --restore-from s3://mine \
-             --photo-search --auto-update --new"
+             --photo-search --no-web-interface --auto-update --new"
         );
         assert_eq!(secrets, [
             ("BACKUP_S3_ENDPOINT", "https://s3.example.com".to_string()),
@@ -323,6 +334,7 @@ mod tests {
         assert_eq!(args(json!({ "what": "turn-off" })), "--for-page stop");
         assert_eq!(args(json!({ "what": "backup-to", "name": "drive.example.com", "place": null })), "drive.example.com --backup-to off");
         assert_eq!(args(json!({ "what": "update-itself", "name": "drive.example.com", "on": false })), "drive.example.com --no-auto-update");
+        assert_eq!(args(json!({ "what": "web-interface", "name": "drive.example.com", "on": true })), "drive.example.com --web-interface");
         assert_eq!(args(json!({ "what": "update" })), "");
     }
 

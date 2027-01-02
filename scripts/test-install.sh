@@ -36,6 +36,18 @@ expect "settings are private" "$(stat -c %a $INSTALL_DIR/.env)" 600
 expect "plain http is refused" "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:9443/healthz)" 400
 expect "strangers do not trust it" "$(curl -s https://127.0.0.1:9443/healthz; echo $?)" 60
 for closed in 80 443 8080; do expect "port $closed" "$(port $closed)" closed; done
+# By its right name: for any other, the web server in front answers 200 with nothing in it.
+in_browser() {
+  curl -sk --connect-to 192.168.77.5:9443:127.0.0.1:9443 -w ' %{http_code}' https://192.168.77.5:9443/drive | tr -d '\0' |
+    awk '/<html/ { page = "page" } END { print page $NF }'
+}
+expect "nobody opens a drive in a browser" "$(setting WEB_INTERFACE) $(in_browser)" "off 404"
+install_it 192.168.77.5 --web-interface
+expect "until the admin wants it" "$code $(setting WEB_INTERFACE) $(in_browser)" "0 on page200"
+install_it 192.168.77.5
+expect "an update leaves it on" "$code $(in_browser)" "0 page200"
+install_it 192.168.77.5 --no-web-interface
+expect "and off again" "$code $(in_browser)" "0 404"
 # GitHub's machines have no IPv6 to the outside, which must not stop it. --private-dns is tried here, unless the network
 # of this machine lets nobody out to port 853. GitHub does, and its user is "runner", so there it is never left out.
 dns_gets_out() {
@@ -44,6 +56,7 @@ dns_gets_out() {
   done
   return 1
 }
+saved=$(ls $INSTALL_DIR/backup | wc -l)
 before="$(secrets) $(sha256sum $INSTALL_DIR/certs/self-192.168.77.5.pem)"
 if [ "${SUDO_USER:-}" = runner ] || dns_gets_out; then
   install_it 192.168.77.5 --private-dns
@@ -56,7 +69,7 @@ else
   expect "update" $code 0
 fi
 expect "update keeps passwords and certificate" "$(secrets) $(sha256sum $INSTALL_DIR/certs/self-192.168.77.5.pem)" "$before"
-expect "update saves the database" "$(ls $INSTALL_DIR/backup | wc -l)" 1
+expect "update saves the database" "$(ls $INSTALL_DIR/backup | wc -l)" $((saved + 1))
 
 # The files in a folder of their own, on a server that runs already.
 mkdir -p /srv/drive-test && chmod 755 /srv/drive-test

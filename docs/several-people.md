@@ -1,7 +1,8 @@
 # Several people on one server
 
 **The guiding idea: a service like Filen, but on your own server.** The admin lets people in. Each person
-has a drive of their own, with their own keys. Nobody sees anyone else's files, not even the admin.
+has a drive of their own, with their own keys. Nobody sees anyone else's files, not even the admin. (In a browser, if the admin
+allows that, [this is weaker](how-it-works.md#in-the-browser).)
 
 ## What people see
 
@@ -71,7 +72,7 @@ username at sign-in, or from the id in a public link. It then passes the request
 forgets behind the door can therefore not show anybody else's things. The admin's drive is the one that was
 there before, in the schema `public`.
 
-- **The admin manages, but cannot read.** Names, files, photos and passwords of others stay sealed. The
+- **The admin manages, but cannot read** what people open with the apps. Names, files, photos and passwords of others stay sealed. The
   names and addresses that the admin types are sealed with the admin's own key, so the server does not know
   them either.
 - **No resets.** If somebody loses both their password and their recovery key, their files are gone. The

@@ -8,7 +8,6 @@ Everything from an empty server to a drive that your family or team uses every d
 | Letting others in | [Part 4](#part-4-let-others-in) | 5 minutes for each person |
 | Invited by somebody | [Part 5](#part-5-you-were-invited) | 10 minutes |
 | Looking after the server | [Part 6](#part-6-look-after-it) | 5 minutes a month |
-| Running Kubernetes | [Part 7](#part-7-on-kubernetes) | An afternoon |
 
 Stuck? Go to [When something is wrong](#when-something-is-wrong).
 
@@ -128,7 +127,7 @@ Then turn on what makes a phone worth it. All of it is under **Account**:
 | **App lock** | The app opens with your fingerprint or face |
 | **Find photos by what they show** | You can search for "dog on a beach". Your phone does this by itself, and nobody sees what you look for |
 
-There is no app for iPhone and Mac yet.
+There is no app for iPhone and Mac yet. If you switch on **In a browser** in the setup page, or add `--web-interface` to the setup line, people can open their drive at `https://YOUR-NAME/drive`. [Read first what that means](server.md#drives-in-a-browser).
 
 **Done when:** you put a file into the folder on the PC, and see it on the phone.
 
@@ -200,6 +199,7 @@ If you take somebody out later, the folder gets a new key by itself. They cannot
 Somebody gives you a place on their server. Your files are still only yours: **the person who runs the server cannot open them.** They see how much you store and when you were last active.
 
 1. **Get the app** for [Windows](https://apps.microsoft.com/detail/9NJK8L97RDM1), [Android](https://github.com/mrzta/opsdesk-drive/releases/latest/download/OpsDeskDrive-android.apk), or Ubuntu (App Center).
+   On a Mac, an iPhone or a PC where you cannot install anything, your invitation may have a button **Use it in this browser**. The page there tells you what to think of first.
 2. **Open the link** that you got, or scan its code with your phone's camera. The app opens with everything filled in. If not, choose **I have an invitation** in the app and paste the link.
 3. **Choose your own password.** Four or five random words that you use nowhere else.
 4. **Write your recovery key on paper.** If you lose it and your password, nobody can bring your files back, not even the person who invited you.
@@ -260,27 +260,6 @@ curl -fsSL https://github.com/mrzta/opsdesk-drive/releases/latest/download/unins
 
 ---
 
-## Part 7: On Kubernetes
-
-| | One server | Kubernetes |
-|---|---|---|
-| For | Families, small teams, nearly everybody | Who has a cluster, and somebody who knows it |
-| When the machine breaks | The drive is off until you put the backup on another one | The drive goes on |
-| Needs | One machine | Three machines and S3 storage |
-| Set up with | The line in Part 1 | A Helm chart |
-| Updates | By itself, at night | Only when you choose a version |
-
-**Do not run the line from Part 1 on a machine of a cluster.** It would set up a second drive beside the cluster that the chart knows nothing about. If Docker is missing there, the line refuses, as installing it could break the cluster.
-
-1. Check [what the cluster needs](kubernetes.md#what-the-cluster-needs).
-2. Follow the five steps of [the install](kubernetes.md#install). The last one gives you the admin login.
-3. Go on here with [Part 2](#part-2-get-the-apps). The apps are the same, and so is everything for the people who use them.
-4. Give it a [second copy](kubernetes.md#backups) in another place. Three copies of the server are no backup.
-
-You can start with one server and [move to a cluster later](kubernetes.md#backups), by way of a backup.
-
----
-
 ## When something is wrong
 
 | What you see | What to do |
@@ -312,4 +291,4 @@ Print this, and tick it off:
 
 ---
 
-*More: [simple guide](simple-guide.md), [the server](server.md), [several people](several-people.md), [Kubernetes](kubernetes.md), [how it works](how-it-works.md).*
+*More: [simple guide](simple-guide.md), [the server](server.md), [several people](several-people.md), [how it works](how-it-works.md).*

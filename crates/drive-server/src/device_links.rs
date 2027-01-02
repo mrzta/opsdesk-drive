@@ -352,7 +352,7 @@ pub(crate) async fn collect(
     .fetch_optional(&mut *tx)
     .await?;
     still_in.ok_or_else(gone)?;
-    let (session_token, expires_at) = insert_session(&mut tx, user).await?;
+    let (session_token, expires_at) = insert_session(&mut tx, user, false).await?;
     let keystore = fetch_keystore_row(&mut tx, &keystore, &headers).await?;
     tx.commit().await?;
     Ok((

@@ -1,7 +1,8 @@
-//! Several copies of the server on one database and one folder: they must act as one. Needs PostgreSQL:
-//! `DATABASE_URL=... cargo test -p drive-server --test copies -- --ignored`
+//! Nothing that matters may only be in the memory of the server, as it starts again at each update. So these tests ask
+//! several at once on the same database, which also shows what happens when requests come at the same moment. Needs
+//! PostgreSQL: `DATABASE_URL=... cargo test -p drive-server --test restarts -- --ignored`
 
-use std::{collections::HashSet, time::Duration};
+use std::time::Duration;
 
 use axum::{
     body::Body,
@@ -35,7 +36,7 @@ async fn count(pool: &PgPool, question: &'static str) -> i64 {
     sqlx::query_scalar(question).fetch_one(pool).await.unwrap()
 }
 
-/// All of them start at once on an empty database, as in a new cluster.
+/// All of them start at once on an empty database.
 #[sqlx::test(migrations = false)]
 #[ignore = "needs PostgreSQL"]
 async fn copies_that_start_together_agree(pool: PgPool) {
@@ -291,67 +292,43 @@ async fn nothing_comes_back_of_somebody_who_was_removed(pool: PgPool) {
 
 #[sqlx::test]
 #[ignore = "needs PostgreSQL"]
-async fn the_admin_sees_how_all_copies_are_doing(pool: PgPool) {
+async fn the_admin_sees_how_the_server_is_doing(pool: PgPool) {
     let server = three(&pool).await;
     let admin = server.admin().await;
     let (_, anna) = server.join(&admin, "anna", Some(1000)).await;
     server.file(&anna, &[1; 50]).await;
-    let quick = Duration::from_millis(100);
-    let mut running: Vec<_> = server
-        .copies
-        .iter()
-        .map(|(_, people)| {
-            let (stop, stopped) = watch::channel(false);
-            let (duty, seeking) = people.seek_duty(quick, stopped.clone());
-            (stop, people.spawn_workers(3600, 604_800, 48, duty, stopped), seeking)
-        })
-        .collect();
-
-    let health = async |copy: usize| {
-        let (status, body) = server.ask(copy, Method::GET, HEALTH, &admin, vec![]).await;
+    let (stop, stopped) = watch::channel(false);
+    let people = &server.copies[0].1;
+    let (duty, seeking) = people.seek_duty(Duration::from_millis(100), stopped.clone());
+    let working = people.spawn_workers(3600, 604_800, 48, duty, stopped);
+    let look = async || {
+        let (status, body) = server.ask(0, Method::GET, HEALTH, &admin, vec![]).await;
         assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
         serde_json::from_slice::<Value>(&body).unwrap()
     };
-    let settled = async |how_many: usize| {
-        let settled = async {
-            loop {
-                let seen = health(0).await;
-                let copies = seen["copies"].as_array().unwrap();
-                let on_duty = copies.iter().filter(|copy| copy["on_duty"] == json!(true)).count();
-                if copies.len() == how_many && on_duty == 1 {
-                    return seen;
-                }
-                tokio::time::sleep(quick).await;
-            }
-        };
-        tokio::time::timeout(SOON * 4, settled).await.expect("all copies, and one on duty")
-    };
-    settled(3).await;
-    // Each writes down its start right after it says that it is there.
     let started = async {
-        while count(&pool, "SELECT COUNT(*) FROM server_events WHERE kind = 'started'").await < 3 {
-            tokio::time::sleep(quick).await;
+        loop {
+            let seen = look().await;
+            if seen["copies"][0]["answered_this"] == json!(true) && !seen["events"].as_array().unwrap().is_empty() {
+                return seen;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
         }
     };
-    tokio::time::timeout(SOON * 4, started).await.expect("three starts");
-    let seen = settled(3).await;
-    let copies = seen["copies"].as_array().unwrap();
-    assert_eq!(copies.iter().filter(|copy| copy["answered_this"] == json!(true)).count(), 1);
-    let ids: HashSet<&str> = copies.iter().map(|copy| copy["id"].as_str().unwrap()).collect();
-    assert_eq!(ids.len(), 3);
-    for (what, kinds) in [("checks", 8), ("events", 3)] {
-        assert_eq!(seen[what].as_array().unwrap().len(), kinds, "{}", seen[what]);
-    }
-    let check = |seen: &Value, id: &str| {
+    let seen = tokio::time::timeout(SOON * 4, started).await.expect("the start");
+    assert_eq!((seen["copies"].as_array().unwrap().len(), seen["checks"].as_array().unwrap().len()), (1, 8));
+    assert_eq!(seen["events"][0]["kind"], json!("started"));
+    let check = |id: &str| {
         let all = seen["checks"].as_array().unwrap().clone();
         all.into_iter().find(|check| check["id"] == json!(id)).unwrap()
     };
-    assert_eq!(check(&seen, "copies")["detail"], json!("All 3 copies are running."));
+    assert_eq!(check("copies")["detail"], json!("It is running."));
     // No backups are set up here, and somebody should know.
-    assert_eq!((&check(&seen, "backup")["state"], &seen["state"]), (&json!("off"), &json!("attention")));
-    assert_eq!(check(&seen, "requests")["state"], json!("good"));
+    assert_eq!((&check("backup")["state"], &seen["state"]), (&json!("off"), &json!("attention")));
+    assert_eq!(check("requests")["state"], json!("good"));
     assert!(seen["database"]["answer_ms"].as_f64().unwrap() > 0.0);
-    assert!(seen["database"]["tables"].as_array().unwrap().len() == 8, "{}", seen["database"]);
+    assert_eq!(seen["database"]["tables"].as_array().unwrap().len(), 8, "{}", seen["database"]);
+    // Apps before 2.1 expect it.
     assert_eq!(seen["database"]["standbys"], json!([]));
     assert_eq!((&seen["storage"]["kind"], &seen["storage"]["used_bytes"]), (&json!("folder"), &json!(50)));
     assert_eq!(seen["sign_ins"]["devices"], json!(2));
@@ -359,38 +336,13 @@ async fn the_admin_sees_how_all_copies_are_doing(pool: PgPool) {
     assert!(points.iter().map(|point| point["requests"].as_i64().unwrap()).sum::<i64>() > 0);
 
     // It is nobody else's business.
-    for copy in 0..3 {
-        assert_eq!(server.ask(copy, Method::GET, HEALTH, &anna, vec![]).await.0, StatusCode::FORBIDDEN);
-        assert_eq!(server.ask(copy, Method::GET, HEALTH, "", vec![]).await.0, StatusCode::UNAUTHORIZED);
-    }
-
-    // One stops as it should, and is not missed. The duty goes on.
-    let (stop, working, seeking) = running.pop().unwrap();
+    assert_eq!(server.ask(0, Method::GET, HEALTH, &anna, vec![]).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(server.ask(0, Method::GET, HEALTH, "", vec![]).await.0, StatusCode::UNAUTHORIZED);
     stop.send_replace(true);
     working.await.unwrap();
     seeking.await.unwrap();
-    let seen = settled(2).await;
-    assert_eq!(check(&seen, "copies")["state"], json!("good"));
-
-    // One is gone without a word.
-    let (_stop, working, seeking) = running.pop().unwrap();
-    working.abort();
-    seeking.abort();
-    let answered = settled(2).await["copies"].as_array().unwrap().clone();
-    let other = answered.iter().find(|copy| copy["answered_this"] == json!(false)).unwrap()["id"].clone();
-    sqlx::query("UPDATE server_copies SET seen_at = NOW() - INTERVAL '2 minutes' WHERE id = $1::UUID")
-        .bind(other.as_str().unwrap())
-        .execute(&pool)
-        .await
-        .unwrap();
-    let seen = health(0).await;
-    assert_eq!((&check(&seen, "copies")["state"], &seen["state"]), (&json!("trouble"), &json!("trouble")));
-    let (stop, working, _) = running.pop().unwrap();
-    stop.send_replace(true);
-    working.await.unwrap();
 }
 
-/// A copy that cannot reach the database is alive, but of no use.
 #[sqlx::test]
 #[ignore = "needs PostgreSQL"]
 async fn a_copy_without_its_database_is_alive_but_not_ready(pool: PgPool) {

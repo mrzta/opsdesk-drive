@@ -38,6 +38,7 @@ pub mod two_step;
 pub mod upgrade;
 pub mod usage;
 pub mod warnings;
+mod web;
 
 
 pub use config::Config;
@@ -45,7 +46,7 @@ pub use gc::{delete_leftovers, run_gc, run_gc_once, GcStats, GC_LOCK_KEY};
 pub use history::{
     NEVER_EXPIRES_AT, RETENTION_DAYS, TRASH_RETENTION_DAYS, VERSION_RETENTION_DAYS,
 };
-pub use people::{build_server, People};
+pub use people::{build_server, build_server_with, People};
 pub use routes::{build_router, build_router_with, Access, AppState};
 pub use s3::S3Settings;
 pub use storage::BlobStore;

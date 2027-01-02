@@ -159,6 +159,11 @@ impl Freshness {
         &self.path
     }
 
+    /// The newest version of an item that was seen.
+    pub fn newest_seen(&self, id: Uuid) -> Option<u64> {
+        self.state.versions.get(&id).copied()
+    }
+
     /// Whether the server's snapshot has gone backwards from what was already seen.
     pub fn check(&self, shown: Shown<'_>) -> Option<Rollback> {
         let Shown { change, history, older_keys, items } = shown;
@@ -168,7 +173,8 @@ impl Freshness {
         if older_keys < self.state.older_keys {
             return Some(Rollback::Keys { seen: self.state.older_keys, now: older_keys });
         }
-        if history.zip(self.state.history).is_some_and(|(now, seen)| now != seen) {
+        // One that said so before and says nothing now has something to hide.
+        if self.state.history.is_some_and(|seen| history != Some(seen)) {
             return Some(Rollback::History);
         }
         if change < self.state.change {
@@ -391,12 +397,12 @@ mod tests {
         let key = SecretKey::generate();
         let (first, second) = (Uuid::from_u128(1), Uuid::from_u128(2));
         let mut freshness = Freshness::open(&path, key.clone()).unwrap();
-        // A record from before servers had an id, and a server that has none yet.
+        // A record from before servers had an id.
         freshness.record(shown(5, &[])).unwrap();
         let now = Shown { history: Some(first), older_keys: 1, ..shown(6, &[]) };
         assert_eq!(freshness.check(now), None);
         freshness.record(now).unwrap();
-        assert_eq!(freshness.check(Shown { history: None, ..now }), None);
+        assert_eq!(freshness.check(Shown { history: None, ..now }), Some(Rollback::History));
 
         // More has happened there since than this device had seen.
         let restored = Shown { change: 100, history: Some(second), ..now };

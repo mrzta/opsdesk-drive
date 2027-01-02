@@ -610,8 +610,9 @@ mod tests {
     use crate::{leave, runner::remember_account, setup};
 
     fn join(server: &str, name: &str, code: &str) -> Session {
-        let typed = Details { server: server.into(), username: name.into(), password: code.into() };
-        let Step::OwnPassword(invited) = sign_in(typed).unwrap() else { panic!("{name} should choose a password") };
+        let typed = Details { server: server.into(), username: String::new(), password: code.into() };
+        let Step::OwnPassword(mut invited) = sign_in(typed).unwrap() else { panic!("{name} should choose a password") };
+        invited.username = name.into();
         choose_password(&invited, &format!("quite a long password of {name}")).unwrap().session
     }
 

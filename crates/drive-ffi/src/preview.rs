@@ -6,8 +6,7 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use super::{
-    check_response, open_verified_file_metadata, parallel, parse_uuid, ChunkRefDto, DriveClient, DriveError,
-    NodeResponse, NODE_REQUEST_TIMEOUT,
+    open_verified_file_metadata, parallel, parse_uuid, ChunkRefDto, DriveClient, DriveError,
 };
 
 /// Largest file that can be previewed in memory.
@@ -30,17 +29,8 @@ impl DriveClient {
     pub fn preview_file(&self, node_id: String) -> Result<FilePreview, DriveError> {
         let parsed_id = parse_uuid(&node_id, "node_id")?;
         let vault = self.fetch_and_unlock_vault()?;
-        let url = format!("{}/api/v1/nodes/{parsed_id}", self.base_url);
-        let resp = self
-            .with_auth(self.http.get(&url))
-            .timeout(NODE_REQUEST_TIMEOUT)
-            .send()?;
-        let mut node: NodeResponse = check_response(resp)?.json()?;
-        if node.id != parsed_id {
-            return Err(DriveError::Integrity {
-                message: "the server returned a different file".to_string(),
-            });
-        }
+        let mut node = self.one_node(parsed_id)?;
+        self.refuse_older_item(&vault, &node)?;
         if node.is_dir {
             return Err(DriveError::InvalidArgument {
                 message: "folders cannot be previewed".to_string(),

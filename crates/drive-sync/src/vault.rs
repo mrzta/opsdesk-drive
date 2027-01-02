@@ -1535,7 +1535,10 @@ impl Vault {
         if resp.status() == StatusCode::NOT_FOUND {
             return Ok(None);
         }
-        Ok(Some(check(resp)?.json()?))
+        let node: NodeDto = check(resp)?.json()?;
+        // Its details only fit its own id, so without this another item would pass for the one asked for.
+        ensure!(node.id == id, "the server returned a different item");
+        Ok(Some(node))
     }
 
     /// Decrypt a node's details, refusing any that this vault did not authenticate.

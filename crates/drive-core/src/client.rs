@@ -44,6 +44,10 @@ fn wrong(message: &str) -> ClientError {
 pub const SHORTEST_PASSWORD: usize = 12;
 
 pub fn check_new_password(password: &str) -> Result<(), ClientError> {
+    // An app would take it for one from an invitation, which is meant for the server.
+    if looks_like_starting_password(password) {
+        return Err(ClientError::Refused("that looks like a starting password; use four random words, for example".to_string()));
+    }
     if password.chars().count() < SHORTEST_PASSWORD {
         return Err(ClientError::Refused(format!("use at least {SHORTEST_PASSWORD} characters, such as four random words")));
     }
@@ -51,6 +55,12 @@ pub fn check_new_password(password: &str) -> Result<(), ClientError> {
         return Err(ClientError::Refused("that is too easy to guess; use four random words, for example".to_string()));
     }
     Ok(())
+}
+
+/// Whether this is written like the starting passwords that a server makes, for the admin or in an invitation.
+pub fn looks_like_starting_password(text: &str) -> bool {
+    let letters: Vec<char> = text.chars().filter(|c| !c.is_whitespace() && *c != '-').collect();
+    letters.len() == 16 && letters.iter().all(|c| c.is_ascii_uppercase() || ('2'..='9').contains(c))
 }
 
 /// Two items in a folder with the same key count as the same name.

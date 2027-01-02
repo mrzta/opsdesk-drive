@@ -82,8 +82,9 @@ pub fn sign_in(typed: Details) -> Result<Step, String> {
                     again, and sign in with the admin login that it shows."
             .to_string());
     }
-    // Somebody who was invited joins in the same way as the admin did.
-    if !status.has_users || looks_like_starting_password(details.password.clone()) {
+    // Somebody who was invited joins in the same way as the admin did. With a username it is somebody's own password,
+    // which the server must not learn.
+    if !status.has_users || has_only_a_starting_password(&details.username, &details.password) {
         let checked = drive_ffi::check_starting_password(
             details.server.clone(),
             details.password.clone(),
@@ -103,7 +104,12 @@ pub fn sign_in(typed: Details) -> Result<Step, String> {
         details.username.clone(),
         details.password.clone(),
     )
-    .map_err(explain)?;
+    .map_err(|error| match error {
+        DriveError::Unauthorized { .. } if looks_like_starting_password(details.password.clone()) => {
+            format!("{} If this is a starting password, leave the username empty.", plain_sign_in(&error))
+        }
+        error => explain(error),
+    })?;
     Ok(match begun.session {
         Some(made) => Step::SignedIn(Session::new(&details.server, &details.username, made)),
         None => Step::Code(Challenge { token: begun.challenge_token.unwrap_or_default(), details }),

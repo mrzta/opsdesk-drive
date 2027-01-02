@@ -738,7 +738,8 @@ public sealed partial class MainWindow : Window
             SignedInResult? signedIn = null;
             var status = await DriveVaultService.CheckServerAuthStatusAsync(serverUrl);
             // Somebody who was invited joins in the same way as the admin did.
-            firstTime = !status.HasUsers || await IsInvitedAsync(serverUrl, password);
+            // With a username it is somebody's own password, which the server must not learn.
+            firstTime = !status.HasUsers || (chooses && await IsInvitedAsync(serverUrl, password));
             if (firstTime)
             {
                 if (!status.HasUsers && !status.NeedsAdminLogin)
@@ -771,7 +772,20 @@ public sealed partial class MainWindow : Window
             }
             else
             {
-                var begin = await _vault.BeginTwoStepSignInAsync(serverUrl, email, password);
+                TwoStepSignInResult begin;
+                try
+                {
+                    begin = await _vault.BeginTwoStepSignInAsync(serverUrl, email, password);
+                }
+                catch (Exception ex) when (DriveVaultService.IsUnauthorized(ex)
+                    && OpsDesk.Drive.Ffi.DriveFfiMethods.LooksLikeStartingPassword(password))
+                {
+                    SetAuthStatus(
+                        InfoBarSeverity.Error,
+                        "Sign-in failed",
+                        "Your username or password is incorrect. If this is a starting password, leave the username empty.");
+                    return;
+                }
                 if (begin.TwoStepRequired)
                 {
                     var dialog = new TwoStepSignInDialog();

@@ -382,6 +382,17 @@ impl DriveClient {
         known.before.check(shown).map_or(Ok(()), |_| Err(DriveError::OlderCopy))
     }
 
+    /// The same for looking at one item, without asking the server once more: whether this device has seen a newer
+    /// version of it.
+    pub(crate) fn refuse_older_item(&self, vault: &UnlockedVault, item: &NodeResponse) -> Result<(), DriveError> {
+        let Some(known) = self.known(vault)? else { return Ok(()) };
+        let version = u64::try_from(item.version).unwrap_or(0);
+        if known.before.newest_seen(item.id).is_some_and(|seen| version < seen) {
+            return Err(DriveError::OlderCopy);
+        }
+        Ok(())
+    }
+
     /// Notes which keys the vault has now, so that a server which goes back to those before is noticed on this
     /// device, whether or not anything was looked at with the new ones.
     pub(crate) fn note_keys(&self, vault: &UnlockedVault) -> Result<(), DriveError> {

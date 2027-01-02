@@ -12,8 +12,8 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use super::{
-    check_response, open_verified_file_metadata, parallel, parse_uuid, DriveClient, DriveError,
-    NodeResponse, NODE_REQUEST_TIMEOUT,
+    open_verified_file_metadata, parallel, parse_uuid, DriveClient, DriveError,
+    NodeResponse,
 };
 
 /// Decrypted pieces kept in memory.
@@ -46,10 +46,9 @@ impl DriveClient {
     pub fn open_file(self: Arc<Self>, node_id: String) -> Result<Arc<OpenFile>, DriveError> {
         let parsed_id = parse_uuid(&node_id, "node_id")?;
         let vault = self.fetch_and_unlock_vault()?;
-        let url = format!("{}/api/v1/nodes/{parsed_id}", self.base_url);
-        let resp = self.with_auth(self.http.get(&url)).timeout(NODE_REQUEST_TIMEOUT).send()?;
-        let node: NodeResponse = check_response(resp)?.json()?;
-        if node.id != parsed_id || node.is_dir {
+        let node = self.one_node(parsed_id)?;
+        self.refuse_older_item(&vault, &node)?;
+        if node.is_dir {
             return Err(damaged("the server returned something else than this file"));
         }
         let version =

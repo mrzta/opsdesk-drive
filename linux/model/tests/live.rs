@@ -71,8 +71,11 @@ fn a_first_day_with_the_app() {
 }
 
 fn first_sign_in(server: &str, starting: &str) -> Session {
+    // A new server gets no password at all that is not a starting password, so that it cannot collect them.
+    let refused = sign_in(typed(server, "not the password")).unwrap_err();
+    assert!(refused.starts_with("This server is new"), "{refused}");
     assert_eq!(
-        sign_in(typed(server, "not the password")).unwrap_err(),
+        sign_in(typed(server, "AAAA-AAAA-AAAA-AAAA")).unwrap_err(),
         "The username or password is not right."
     );
     let Step::OwnPassword(invited) = sign_in(typed(server, starting)).unwrap() else {
@@ -82,7 +85,13 @@ fn first_sign_in(server: &str, starting: &str) -> Session {
     let welcome = choose_password(&invited, OWN).unwrap();
     assert!(welcome.recovery_key.unwrap().len() > 20);
 
-    assert!(sign_in(typed(server, starting)).unwrap_err().contains("used already"));
+    let nameless = Details { username: String::new(), ..typed(server, starting) };
+    assert!(sign_in(nameless).unwrap_err().contains("used already"));
+    assert!(sign_in(typed(server, starting)).unwrap_err().contains("leave the username empty"));
+    assert_eq!(
+        sign_in(typed(server, "not the password")).unwrap_err(),
+        "The username or password is not right."
+    );
     let Step::SignedIn(session) = sign_in(typed(server, OWN)).unwrap() else {
         panic!("no code was turned on");
     };
@@ -404,10 +413,11 @@ fn people(server: &str, places: &Places, session: &Session, drive: &DriveClient)
     assert!(matches!(standing(&person().unwrap(), now), Standing::Invited(1..)));
     assert_eq!(person().unwrap().name.as_deref(), Some("Ben"));
 
-    let ben = |password: &str| Details { server: server.into(), username: "ben".into(), password: password.into() };
-    let Step::OwnPassword(invited) = sign_in(ben(&invitation.starting_password)).unwrap() else {
+    let ben = Details { username: String::new(), ..typed(server, &invitation.starting_password) };
+    let Step::OwnPassword(mut invited) = sign_in(ben).unwrap() else {
         panic!("an invitation leads to one's own password");
     };
+    invited.username = "ben".into();
     let his = choose_password(&invited, OWN).unwrap().session;
     let his_drive = his.connect(places).unwrap();
     let usage = his_drive.get_usage().unwrap();

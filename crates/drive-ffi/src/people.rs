@@ -599,8 +599,7 @@ fn open(vault: &UnlockedVault, id: Uuid, sealed_b64: &str) -> Option<Label> {
 /// taking it for somebody's own.
 #[uniffi::export]
 pub fn looks_like_starting_password(text: String) -> bool {
-    let letters: Vec<char> = text.chars().filter(|c| !c.is_whitespace() && *c != '-').collect();
-    letters.len() == 16 && letters.iter().all(|c| c.is_ascii_uppercase() || ('2'..='9').contains(c))
+    drive_core::client::looks_like_starting_password(&text)
 }
 
 /// Take somebody off the server with all their files, for good. Needs the admin's password.

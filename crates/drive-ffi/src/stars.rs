@@ -208,7 +208,7 @@ impl DriveClient {
     pub fn is_starred(&self, node_id: String) -> Result<bool, DriveError> {
         let id = parse_uuid(&node_id, "node_id")?;
         let vault = self.fetch_and_unlock_vault()?;
-        let node: NodeResponse = self.get_json(&format!("nodes/{id}"))?;
+        let node = self.one_node(id)?;
         let meta = open_verified_metadata(&vault, &node)?;
         Ok(is_starred_meta(&meta))
     }
@@ -236,7 +236,7 @@ impl DriveClient {
     ) -> Result<u64, DriveError> {
         let id = parse_uuid(&node_id, "node_id")?;
         let vault = self.fetch_and_unlock_vault()?;
-        let current: NodeResponse = self.get_json(&format!("nodes/{id}"))?;
+        let current = self.one_node(id)?;
         self.refuse_older_copy(Some(&current))?;
         if current.deleted_at.is_some() {
             return Err(DriveError::InvalidArgument {

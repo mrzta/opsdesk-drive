@@ -540,6 +540,14 @@ pub fn check_server_auth_status(server_url: String) -> Result<ServerAuthStatus, 
 /// way to [`set_up_account`].
 #[uniffi::export]
 pub fn check_starting_password(server_url: String, starting_password: String) -> Result<(), DriveError> {
+    // The server learns it. Somebody's own password must never get there, whatever a server says about itself.
+    if !client::looks_like_starting_password(&starting_password) {
+        return Err(DriveError::InvalidArgument {
+            message: "this server is new, so sign in with the starting password that its setup showed, such as \
+                      K7QF-92MD-WX4T-HB3N"
+                .to_string(),
+        });
+    }
     let base_url = validate_server_url(&server_url)?;
     let http = http_builder(&base_url).timeout(Duration::from_secs(20)).build()?;
     let url = format!("{base_url}/api/v1/auth/admin-login");
@@ -1305,9 +1313,7 @@ impl DriveClient {
     pub fn content_hash(&self, node_id: String) -> Result<String, DriveError> {
         let parsed_id = parse_uuid(&node_id, "node_id")?;
         let vault = self.fetch_and_unlock_vault()?;
-        let url = format!("{}/api/v1/nodes/{parsed_id}", self.base_url);
-        let resp = self.with_auth(self.http.get(&url)).timeout(NODE_REQUEST_TIMEOUT).send()?;
-        let node: NodeResponse = check_response(resp)?.json()?;
+        let node = self.one_node(parsed_id)?;
         if node.is_dir {
             return Err(DriveError::InvalidArgument {
                 message: format!("node {parsed_id} is a directory, not a file"),
@@ -1327,10 +1333,8 @@ impl DriveClient {
         let parsed_id = parse_uuid(&node_id, "node_id")?;
         let vault = self.fetch_and_unlock_vault()?;
 
-        let url = format!("{}/api/v1/nodes/{parsed_id}", self.base_url);
-        let resp = self.with_auth(self.http.get(&url)).timeout(NODE_REQUEST_TIMEOUT).send()?;
-        let mut node: NodeResponse = check_response(resp)?.json()?;
-
+        let mut node = self.one_node(parsed_id)?;
+        self.refuse_older_item(&vault, &node)?;
         if node.is_dir {
             return Err(DriveError::InvalidArgument {
                 message: format!("node {parsed_id} is a directory, not a file"),
@@ -1593,7 +1597,7 @@ impl DriveClient {
     pub fn restore_version(&self, node_id: String, version: u64) -> Result<u64, DriveError> {
         let parsed_id = parse_uuid(&node_id, "node_id")?;
         let vault = self.fetch_and_unlock_vault()?;
-        let current: NodeResponse = self.get_json(&format!("nodes/{parsed_id}"))?;
+        let current = self.one_node(parsed_id)?;
         self.refuse_older_copy(Some(&current))?;
         if current.deleted_at.is_some() {
             return Err(DriveError::InvalidArgument {
@@ -1740,7 +1744,7 @@ impl DriveClient {
     ) -> Result<ShareResult, DriveError> {
         let parsed_id = parse_uuid(&node_id, "node_id")?;
         let vault = self.fetch_and_unlock_vault()?;
-        let node: NodeResponse = self.get_json(&format!("nodes/{parsed_id}"))?;
+        let node = self.one_node(parsed_id)?;
         self.refuse_older_copy(Some(&node))?;
         if node.deleted_at.is_some() {
             return Err(DriveError::NotFound {
@@ -1877,7 +1881,7 @@ impl DriveClient {
         };
         let contents = reader::Contents::new(self, node, &metadata, version);
         self.store_contents(vault, new, contents, None)?;
-        let now: NodeResponse = self.get_json(&format!("nodes/{}", node.id))?;
+        let now = self.one_node(node.id)?;
         Ok((open_verified_file_metadata(vault, &now)?, version + 1))
     }
 
@@ -1950,9 +1954,7 @@ impl DriveClient {
             });
         }
         let vault = self.fetch_and_unlock_vault()?;
-        let url = format!("{}/api/v1/nodes/{parsed_id}", self.base_url);
-        let resp = self.with_auth(self.http.get(&url)).send()?;
-        let current: NodeResponse = check_response(resp)?.json()?;
+        let current = self.one_node(parsed_id)?;
         self.refuse_older_copy(Some(&current))?;
         if current.deleted_at.is_some() {
             return Err(DriveError::InvalidArgument {
@@ -2052,13 +2054,24 @@ impl DriveClient {
         }
     }
 
-    fn find_node(&self, node_id: Uuid) -> Result<Option<NodeResponse>, DriveError> {
+    pub(crate) fn find_node(&self, node_id: Uuid) -> Result<Option<NodeResponse>, DriveError> {
         let url = format!("{}/api/v1/nodes/{node_id}", self.base_url);
         let resp = self.with_auth(self.http.get(&url)).timeout(NODE_REQUEST_TIMEOUT).send()?;
         if resp.status() == StatusCode::NOT_FOUND {
             return Ok(None);
         }
-        Ok(Some(check_response(resp)?.json()?))
+        let node: NodeResponse = check_response(resp)?.json()?;
+        // Its details only fit its own id, so without this another item would pass for the one asked for.
+        if node.id != node_id {
+            return Err(DriveError::Integrity { message: "the server returned a different item".to_string() });
+        }
+        Ok(Some(node))
+    }
+
+    /// An item that has to be there. Every look at a single one goes through here or [`Self::find_node`].
+    pub(crate) fn one_node(&self, node_id: Uuid) -> Result<NodeResponse, DriveError> {
+        self.find_node(node_id)?
+            .ok_or_else(|| DriveError::NotFound { message: format!("node {node_id} is not on the server") })
     }
 
     fn head_blob(&self, blob_id: Uuid) -> Result<Option<u64>, DriveError> {

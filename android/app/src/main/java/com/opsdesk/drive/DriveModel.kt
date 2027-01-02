@@ -710,12 +710,19 @@ class DriveModel(private val app: Application) {
                         gate = Gate.OwnPassword(address, email, password, invited = email.isEmpty())
                         return@attempt
                     }
-                    // Somebody who was invited joins in the same way as the admin did.
-                    if (looksLikeStartingPassword(password)) {
-                        askForOwnPassword(address, email, password, invited = email.isEmpty())
+                    // Somebody who was invited joins in the same way as the admin did. With a username it is somebody's
+                    // own password, which the server must not learn.
+                    if (email.isEmpty() && looksLikeStartingPassword(password)) {
+                        askForOwnPassword(address, email, password, invited = true)
                         return@attempt
                     }
-                    val step = ask { beginTwoStepSignIn(address, email, password) }
+                    val step = try {
+                        ask { beginTwoStepSignIn(address, email, password) }
+                    } catch (e: DriveException.Unauthorized) {
+                        if (!looksLikeStartingPassword(password)) throw e
+                        signInError = "${plainSignIn(e)} If this is a starting password, leave the username empty."
+                        return@attempt
+                    }
                     val ready = step.session
                     if (ready != null) start(address, email, ready)
                     else gate = Gate.Code(address, email, password, step.challengeToken.orEmpty())
@@ -1938,6 +1945,7 @@ class DriveModel(private val app: Application) {
         toOpen.trySend(Intent.createChooser(send, null))
     }
 
+    /** A page of ours or of the person's server, in their browser. */
     fun browse(address: String) {
         toOpen.trySend(Intent(Intent.ACTION_VIEW, Uri.parse(address)))
     }
